@@ -4197,6 +4197,32 @@ mod tests {
         assert_eq!(ids, ["claude-plan", "copilot-plan"]);
     }
 
+    /// A reset GitHub sent and the app could not read keeps the figure and says
+    /// so, rather than claiming none was sent.
+    #[test]
+    fn an_unreadable_seat_reset_is_said_on_the_row_through_the_section() {
+        let mut state = both_readings();
+        let unreadable = Seat {
+            resets_at: None,
+            reset_unreadable: true,
+            ..seat(1_234.56, capped())
+        };
+        state.copilot_plan.read.succeeded(unreadable, NOW, None);
+        let section = crate::plan_usage::copilot_seat_section(state.copilot_plan_mut(), NOW);
+        let metric = &section["metrics"][0];
+        assert_eq!(metric["value"], "$12.35 / $39.00 \u{b7} 32%");
+        assert_eq!(metric["note"], "reset date unreadable");
+        // None sent at all is a different note.
+        let none_sent = Seat {
+            resets_at: None,
+            reset_unreadable: false,
+            ..seat(1_234.56, capped())
+        };
+        state.copilot_plan.read.succeeded(none_sent, NOW, None);
+        let section = crate::plan_usage::copilot_seat_section(state.copilot_plan_mut(), NOW);
+        assert_eq!(section["metrics"][0]["note"], "no reset date reported");
+    }
+
     /// One Copilot card whatever parts are set up: the seat's meter then the
     /// halves when both are, a header with no figure of its own when only a
     /// billing half is (nothing asked of the seat, so nothing said about it),

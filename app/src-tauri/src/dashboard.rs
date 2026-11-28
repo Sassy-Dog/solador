@@ -4418,6 +4418,9 @@ mod tests {
         let waiting = "Waiting for the first reading\u{2026}";
         assert_eq!(empty(&state, none, "copilot"), waiting);
         assert_eq!(empty(&state, none, "item:copilot-plan"), waiting);
+        // The seat row is in the `copilot` scope and could hold it alone, so the
+        // billing source is asserted on its own: it waits on the same token.
+        assert_eq!(empty(&state, none, "item:copilot-personal"), waiting);
         assert_eq!(empty(&state, none, "item:claude-plan"), a);
         state.copilot_personal_unconfigure();
         let c = off(crate::settings::COPILOT_TITLE);
@@ -4440,8 +4443,9 @@ mod tests {
         assert_eq!(empty(&state, claude_on, "item:codex-plan"), o);
         assert_eq!(empty(&state, claude_on, "item:openai-api"), o);
         // Copilot's own sentence, once its token has been read and is absent.
-        // (Until then its tiles wait, which the assertions before the
-        // unconfigure show.)
+        // (Until then the tiles that ride that token wait, which the assertions
+        // before the unconfigure show; the organization row goes by its flag, so
+        // with the flag off it never waits.)
         assert_eq!(empty(&state, none, "item:copilot-plan"), c);
         assert_eq!(empty(&state, none, "copilot"), c);
         assert_eq!(empty(&state, none, "item:copilot-personal"), c);

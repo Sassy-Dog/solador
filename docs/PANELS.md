@@ -114,9 +114,13 @@
   busiest window's reset, and `reset since read` when every window rolled over
   after its read; never blank. Attention follows the row's colour, which is its
   worst live meter's, and not the verdict: a red meter (90% or more) is the only
-  plan state that raises it, and the chip reads `AI Usage · N`. A spend cap has no pace: Claude's reply states no
-  reset for it (`no reset date reported`), and where one does (Copilot's) the
-  note says `resets in …`, still with no pace. Under `THIS MACHINE`, Claude Code's token rollups (`LAST 5H`, `LAST
+  plan state that raises it, and the chip reads `AI Usage · N`. Spend above a
+  cap of zero has no share but is over its limit, so its meter is red and full;
+  nothing spent against a zero cap stays muted. A spend cap has no pace: no
+  source states when its period began (Claude's reply states no reset for it,
+  `no reset date reported`; Copilot's does state one, and the note says
+  `resets in …`), so there is no elapsed share to measure. Under `THIS
+  MACHINE`, Claude Code's token rollups (`LAST 5H`, `LAST
   7D`, top projects; their own `PanelInterval::ClaudeRollups`, #615), which the
   tile folds into one `Claude Code` row. The header's figure is labelled, because
   the tile covers several vendors: `trailing` is `Claude Code · 1.2M today` and
@@ -214,10 +218,10 @@
   no float reaches the meter), so a figure reads `$12.35 / $39.00 · 32%`. An
   `unlimited` seat has no limit: `$X spent` with no fill, never red. The meter's
   note is `resets in …` from `quota_reset_date_utc` (else the date-only
-  `quota_reset_date`), `reset date unreadable` when GitHub sent a reset as text that
-  could not be read (the figure still shows), or `no reset date reported` when it sent none, and a
+  `quota_reset_date`), `reset date unreadable` when GitHub sent a reset that could not be
+  read, text that is no date or a value that is not text (the figure still shows), or `no reset date reported` when it sent none, and a
   reset that has passed since the read mutes the meter (`reset since read`, no
-  fill). **`has_quota` is never branched on**: it turns `false` once the quota is
+  fill). **`has_quota` is never read**: it turns `false` once the quota is
   used up, which is a figure to show. **The endpoint is undocumented**, so it
   degrades like the Claude and Codex plan readers: anything the row cannot trust
   reads `—` and says why, never a zero, and the figure goes with it. Most say it
@@ -229,7 +233,7 @@
   path). The cases are: `token_based_billing: false`
   (an annual premium-request plan, whose figures are requests and never dollars),
   a missing, negative or non-finite figure (a missing or null
-  `token_based_billing`, `unlimited` or `login` is a missing figure, never a plan
+  `token_based_billing`, `unlimited` or `login` (a blank `login` included) is a missing figure, never a plan
   type, an uncapped seat or another account; only a stated `false` is a cap), a body that no
   longer decodes, and a
   present `login` that is not the configured username (ASCII case-insensitive; the

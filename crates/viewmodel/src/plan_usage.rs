@@ -336,6 +336,17 @@ fn spend_percent(spend: &Spend) -> Option<f64> {
     from_amounts.or(spend.stated_percent)
 }
 
+/// Spend above a cap of zero: it has no share, yet it is over its limit.
+/// Nothing spent against a zero cap is not over it. Only amounts in one
+/// currency compare.
+fn over_zero_cap(spend: &Spend) -> bool {
+    matches!(
+        (&spend.used, &spend.limit),
+        (Some(used), Some(limit))
+            if used.currency == limit.currency && limit.minor == 0 && used.minor > 0
+    )
+}
+
 /// A spend's meter: `Budget` when it is the plan's only limit (an Enterprise
 /// seat), `Extra usage` beside windows. Extra usage that is switched off has
 /// no meter.
@@ -371,7 +382,14 @@ pub fn spend_metric(spend: &Spend, beside_windows: bool, now: i64) -> Option<Met
         (false, false, Some(reset)) => reset,
         (false, false, None) => "no reset date reported".to_owned(),
     };
-    let live = percent.filter(|_| !reset_passed);
+    // A cap of zero has no share to show, so spend above it is full and red
+    // whatever share the service stated.
+    let live = if over_zero_cap(spend) {
+        Some(100.0)
+    } else {
+        percent
+    }
+    .filter(|_| !reset_passed);
     Some(Metric {
         label: if beside_windows {
             "Extra usage"
@@ -1007,6 +1025,32 @@ mod tests {
             spend_metric(&zero_cap, false, NOW).expect("metric").value,
             "$1.00 / $0.00 · 12%"
         );
+        let over = spend_metric(&zero_cap, false, NOW).expect("metric");
+        assert_eq!((over.fraction, over.color), (Some(1.0), color::RED));
+        let unstated = Spend {
+            stated_percent: None,
+            ..zero_cap.clone()
+        };
+        let over = spend_metric(&unstated, false, NOW).expect("metric");
+        assert_eq!(over.value, "$1.00 / $0.00");
+        assert_eq!((over.fraction, over.color), (Some(1.0), color::RED));
+        // Nothing spent against nothing has used none of nothing.
+        let idle = Spend {
+            used: Some(usd(0)),
+            ..unstated.clone()
+        };
+        let m = spend_metric(&idle, false, NOW).expect("metric");
+        assert_eq!((m.fraction, m.color), (None, color::MUTED));
+        // A zero cap in another currency than the spend says nothing about it.
+        let eur = Spend {
+            used: Some(Money {
+                currency: Some("EUR".into()),
+                ..usd(100)
+            }),
+            ..unstated
+        };
+        let m = spend_metric(&eur, false, NOW).expect("metric");
+        assert_eq!((m.fraction, m.color), (None, color::MUTED));
         let only_used = Spend {
             used: Some(usd(100)),
             limit: None,

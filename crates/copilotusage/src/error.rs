@@ -113,7 +113,10 @@ impl CopilotUsageError {
                 format!("{stock} — check the org, which needs enhanced billing")
             }
             (ErrorKind::NotFound, Level::User) => {
-                format!("{stock} — check the username, whose plan must be self-bought")
+                format!(
+                    "{stock} — check the username; this read covers only usage billed to \
+                     that account itself, not to an employer"
+                )
             }
             (ErrorKind::UnexpectedStatus { status }, _) => {
                 fault::http_status_message(status, VENDOR)

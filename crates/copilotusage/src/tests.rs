@@ -492,6 +492,10 @@ async fn a_user_403_names_plan_read_and_an_org_403_names_administration_read() {
 async fn a_404_names_the_org_or_the_username() {
     let user = one_status(404, Billed::User("example-user"), false).await;
     assert!(user.user_message().contains("username"));
+    // A seat holder is not told to buy a plan: the read covers only what the
+    // account itself is billed.
+    assert!(!user.user_message().contains("self-bought"));
+    assert!(user.user_message().contains("not to an employer"));
     let org = one_status(404, Billed::Org("example-org"), false).await;
     assert!(org.user_message().contains("enhanced billing"));
 }
