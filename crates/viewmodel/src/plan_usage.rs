@@ -397,7 +397,9 @@ pub fn spend_metric(spend: &Spend, beside_windows: bool, now: i64) -> Option<Met
             "Budget"
         }
         .to_owned(),
-        value: match percent {
+        // Over a zero cap there is no share: the amounts answer, whatever share
+        // the service stated.
+        value: match percent.filter(|_| !over_zero_cap(spend)) {
             Some(p) => format!("{amounts} · {p:.0}%"),
             None => amounts,
         },
@@ -585,9 +587,11 @@ pub fn plan_row(provider: &str, plan: &Plan, now: i64, read_at: i64, fresh: bool
     } else if let Some(metric) = spend.as_ref().filter(|_| plan.windows.is_empty()) {
         // With no share to state, the amounts are the verdict: `$312 spent`.
         let value = match metric.fraction {
-            Some(_) => format!(
-                "{} of budget",
-                metric.value.rsplit(" · ").next().unwrap_or_default()
+            // `value` ends in ` · N%` only when a share could be stated; over a
+            // zero cap there is none, and the amounts are the headline.
+            Some(_) => metric.value.rsplit_once(" · ").map_or_else(
+                || metric.value.clone(),
+                |(_, share)| format!("{share} of budget"),
             ),
             None => metric.value.clone(),
         };
@@ -1023,7 +1027,8 @@ mod tests {
         };
         assert_eq!(
             spend_metric(&zero_cap, false, NOW).expect("metric").value,
-            "$1.00 / $0.00 · 12%"
+            "$1.00 / $0.00",
+            "over a zero cap the stated share is left out"
         );
         let over = spend_metric(&zero_cap, false, NOW).expect("metric");
         assert_eq!((over.fraction, over.color), (Some(1.0), color::RED));
@@ -1218,6 +1223,64 @@ mod tests {
         assert_eq!(row.detail, "Budget: $312 / $500 · 62%.");
         assert_eq!(row.metrics.len(), 1);
         assert_eq!(row.metrics[0].label, "Budget");
+    }
+
+    /// Over a zero cap there is no share to state: the headline and the meter
+    /// both read the amounts, whatever share the service stated, in red.
+    #[test]
+    fn spend_over_a_zero_cap_reads_its_amounts_and_never_a_share() {
+        for stated_percent in [None, Some(12.0)] {
+            let plan = Plan {
+                name: Some("Enterprise".into()),
+                windows: Vec::new(),
+                spend: Some(Spend {
+                    used: Some(usd(500)),
+                    limit: Some(usd(0)),
+                    stated_percent,
+                    enabled: Some(true),
+                    resets_at: None,
+                    reset_unreadable: false,
+                }),
+            };
+            let row = plan_row("Claude", &plan, NOW, NOW, true);
+            assert_eq!(row.value, "$5.00 / $0.00", "{stated_percent:?}");
+            assert_eq!(row.value_color, color::RED, "{stated_percent:?}");
+            assert_eq!(row.detail, "Budget: $5.00 / $0.00.", "{stated_percent:?}");
+            assert_eq!(row.metrics[0].value, "$5.00 / $0.00");
+            assert_eq!(row.metrics[0].fraction, Some(1.0));
+            assert_eq!(row.metrics[0].color, color::RED);
+        }
+        // A reset that has passed since the read still mutes the meter.
+        let rolled = Plan {
+            name: Some("Enterprise".into()),
+            windows: Vec::new(),
+            spend: Some(Spend {
+                used: Some(usd(500)),
+                limit: Some(usd(0)),
+                stated_percent: None,
+                enabled: Some(true),
+                resets_at: Some(NOW - 60),
+                reset_unreadable: false,
+            }),
+        };
+        let row = plan_row("Claude", &rolled, NOW, NOW, true);
+        assert_eq!(row.metrics[0].fraction, None);
+        assert_eq!(row.metrics[0].color, color::MUTED);
+        // Nothing spent against a zero cap is muted, amounts only.
+        let idle = Plan {
+            spend: Some(Spend {
+                used: Some(usd(0)),
+                limit: Some(usd(0)),
+                stated_percent: None,
+                enabled: Some(true),
+                resets_at: None,
+                reset_unreadable: false,
+            }),
+            ..rolled
+        };
+        let row = plan_row("Claude", &idle, NOW, NOW, true);
+        assert_eq!(row.value, "$0.00 / $0.00");
+        assert_eq!(row.value_color, color::MUTED);
     }
 
     #[test]

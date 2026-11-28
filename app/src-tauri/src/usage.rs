@@ -595,6 +595,11 @@ pub struct UsageState {
     copilot_personal: CopilotState,
     /// The same token's second reading: the owner's own plan or seat limit.
     copilot_plan: CopilotPlanState,
+    /// Bumped each time Personal is unconfigured. A reading captures it when it
+    /// begins and is dropped at record time, under the lock, if it has moved: a
+    /// token removed mid-pass cannot be undone by the answer of a request that
+    /// was already in flight.
+    copilot_personal_generation: u64,
 }
 
 impl UsageState {
@@ -684,8 +689,23 @@ impl UsageState {
     /// Personal's token is gone (or was never there): both of its readings go,
     /// the billing half and the seat meter, on the same frame.
     pub fn copilot_personal_unconfigure(&mut self) {
+        self.copilot_personal_generation = self.copilot_personal_generation.wrapping_add(1);
         self.copilot_personal.unconfigure();
         self.copilot_plan.unconfigure();
+    }
+
+    /// A pass holding Personal's token begins both readings and returns the
+    /// generation they belong to (see [`Self::copilot_personal_is_current`]).
+    pub fn copilot_personal_begin(&mut self) -> u64 {
+        self.copilot_personal.read.begin();
+        self.copilot_plan.read.begin();
+        self.copilot_personal_generation
+    }
+
+    /// Whether Personal has not been unconfigured since `generation` was taken.
+    #[must_use]
+    pub fn copilot_personal_is_current(&self, generation: u64) -> bool {
+        self.copilot_personal_generation == generation
     }
 
     /// Local usage was turned off, so nothing from the logs is kept. Back to the
@@ -4221,6 +4241,23 @@ mod tests {
         state.copilot_plan.read.succeeded(none_sent, NOW, None);
         let section = crate::plan_usage::copilot_seat_section(state.copilot_plan_mut(), NOW);
         assert_eq!(section["metrics"][0]["note"], "no reset date reported");
+    }
+
+    /// Spend above a zero cap: the card's headline and meter read the amounts,
+    /// red, with no share.
+    #[test]
+    fn a_copilot_seat_over_a_zero_cap_reads_its_amounts_in_red() {
+        let mut state = both_readings();
+        let zero = Seat {
+            used: credits(500.0),
+            ..seat(0.0, Allowance::Capped(credits(0.0)))
+        };
+        state.copilot_plan.read.succeeded(zero, NOW, None);
+        let section = crate::plan_usage::copilot_seat_section(state.copilot_plan_mut(), NOW);
+        assert_eq!(section["value"], "$5.00 / $0.00");
+        assert_eq!(section["valueColor"], color::hex(color::RED));
+        assert_eq!(section["metrics"][0]["value"], "$5.00 / $0.00");
+        assert_eq!(section["metrics"][0]["color"], color::hex(color::RED));
     }
 
     /// One Copilot card whatever parts are set up: the seat's meter then the

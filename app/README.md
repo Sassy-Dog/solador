@@ -1712,7 +1712,8 @@ vendor's failure from reading as the other's.
     //     seat's limit the meter is red and a Needs Attention row. An unlimited
     //     seat reads "$X spent" with `fraction` null and is never red. Anything
     //     it cannot trust (not credit-billed, a missing or negative figure, a
-    //     missing or blank `login`, `unlimited` or `token_based_billing`, another account's login) is "—" with
+    //     missing or blank `login`, `unlimited` or `token_based_billing`,
+    //     another account's login) is "—" with
     //     `metrics: []` and the reason as a `⚠ copilot-plan:` line, never a zero.
   ],
   "apis": [         // ALWAYS a list, empty when neither Admin key is there; Anthropic's
@@ -2083,8 +2084,12 @@ in ~1d 1h`, amber), else the busiest window's reset (its share when it states
 none). It is never blank: a plan whose every window rolled over after its read
 says `reset since read`. Attention follows the row's colour, which is its worst
 live meter's, not its verdict: only a red meter (90% or more) raises it. Spend
-above a cap of zero has no share but is over its limit, so it is red too. A spend
-cap has no pace: no source states when its period began.
+above a cap of zero has no share but is over its limit, so it is red and full,
+for Claude's `Budget` and `Extra usage` as for Copilot's. It reads the amounts
+alone (`$5.00 / $0.00`, whatever share the service stated), and on a row whose
+only limit it is the headline reads the same amounts; a reset that has passed
+since the read still mutes it. A spend cap has no pace: no source states when
+its period began.
 
 **A plan is not an account.** The reading is whichever account each tool is
 signed in as on this machine, it sits in its own block, and it is never merged
