@@ -26,9 +26,10 @@
 //! requests, never dollars), a missing figure (a missing `token_based_billing`
 //! included: absent is unknown, never a plan type), a negative or non-finite one,
 //! and a response whose `login` is not the account the operator named. Each is
-//! a [`SeatError`], never a zero. `has_quota` is decoded and never branched
-//! on: it turns `false` once the quota is used up, which is a figure to show,
-//! not an absence of one.
+//! a [`SeatError`], never a zero. `has_quota` is not decoded at all, so a
+//! value of any type cannot cost the figure: it turns `false` once the quota is
+//! used up, which is a figure to show, not an absence of one. The reset fields
+//! are read leniently for the same reason: neither is needed for the figure.
 
 use std::fmt;
 
@@ -107,10 +108,11 @@ pub(crate) struct SeatBody {
     pub(crate) login: Option<String>,
     #[serde(default)]
     pub(crate) copilot_plan: Option<String>,
+    /// Held as raw JSON: a reset that is not text must not cost the figure.
     #[serde(default)]
-    pub(crate) quota_reset_date_utc: Option<String>,
+    pub(crate) quota_reset_date_utc: Option<serde_json::Value>,
     #[serde(default)]
-    pub(crate) quota_reset_date: Option<String>,
+    pub(crate) quota_reset_date: Option<serde_json::Value>,
     #[serde(default)]
     pub(crate) quota_snapshots: Option<Snapshots>,
 }
@@ -131,10 +133,7 @@ pub(crate) struct Quota {
     pub(crate) unlimited: Option<bool>,
     #[serde(default)]
     pub(crate) token_based_billing: Option<bool>,
-    /// Decoded to say it is known, never read: see the module note.
-    #[serde(default)]
-    #[allow(dead_code)]
-    pub(crate) has_quota: Option<bool>,
+    // `has_quota` is deliberately not decoded: see the module note.
 }
 
 // ---- errors ----
@@ -280,10 +279,12 @@ impl std::error::Error for SeatError {}
 pub(crate) fn interpret(body: &SeatBody, expected_login: &str) -> Result<Seat, SeatError> {
     // First: another account's figures are never read further, let alone shown
     // under this username.
-    // A login GitHub did not send is a missing field, not another account.
+    // A login GitHub did not send (absent, null or blank) is a missing field,
+    // not another account.
     let login = body
         .login
         .as_deref()
+        .filter(|l| !l.trim().is_empty())
         .ok_or(SeatError::new(SeatErrorKind::MissingFigure))?;
     if !login.trim().eq_ignore_ascii_case(expected_login.trim()) {
         return Err(SeatError::new(SeatErrorKind::WrongAccount));
@@ -334,18 +335,22 @@ fn credits(figure: Option<f64>) -> Result<Credits, SeatError> {
 }
 
 /// The reset instant (the timestamp when it parses, else the date's midnight
-/// UTC), and whether GitHub sent a reset that could not be read. A reset that
-/// reads as neither is not a failed read: the figure stands, and the note says
-/// the date was unreadable. GitHub sending none is `(None, false)`.
+/// UTC), and whether GitHub sent a reset that could not be read: text that is
+/// neither a timestamp nor a date, or a value that is not text at all. An
+/// unreadable reset is not a failed read: the figure stands, and the note says
+/// the date was unreadable. GitHub sending none (absent or null) is
+/// `(None, false)`.
 fn reset(body: &SeatBody) -> (Option<i64>, bool) {
     let stamp = body
         .quota_reset_date_utc
-        .as_deref()
+        .as_ref()
+        .and_then(serde_json::Value::as_str)
         .and_then(|s| DateTime::parse_from_rfc3339(s.trim()).ok())
         .map(|t| t.timestamp());
     let at = stamp.or_else(|| {
         body.quota_reset_date
-            .as_deref()
+            .as_ref()
+            .and_then(serde_json::Value::as_str)
             .and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok())
             .and_then(|d| d.and_hms_opt(0, 0, 0))
             .map(|t| t.and_utc().timestamp())

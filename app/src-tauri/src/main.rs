@@ -3562,7 +3562,8 @@ const COPILOT_NEEDS_BILLING_MESSAGE: &str =
 type CopilotSlot = fn(&mut UsageState) -> &mut usage::CopilotState;
 
 /// A test's stand-in for api.github.com: where every Copilot read goes while it
-/// is set, so a poll with a stored token never reaches the live API.
+/// is set. A client built while it is unset is refused ([`copilot_client`]), so
+/// a test that forgets it can never reach the live API.
 #[cfg(test)]
 static COPILOT_TEST_BASE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
@@ -3570,9 +3571,16 @@ static COPILOT_TEST_BASE: std::sync::Mutex<Option<String>> = std::sync::Mutex::n
 /// read alike.
 fn copilot_client(token: &str) -> Option<copilotusage::CopilotUsageClient> {
     #[cfg(test)]
-    if let Some(base) = COPILOT_TEST_BASE.lock().expect("test base").clone() {
-        return copilotusage::CopilotUsageClient::with_base_url(&base, token);
+    {
+        // Under test the live API is never an option: a test that has no stand-in
+        // set fails here, loudly, instead of reaching api.github.com.
+        let base = COPILOT_TEST_BASE.lock().expect("test base").clone();
+        let base = base.expect(
+            "a test built a Copilot client with COPILOT_TEST_BASE unset: point it at a local server",
+        );
+        copilotusage::CopilotUsageClient::with_base_url(&base, token)
     }
+    #[cfg(not(test))]
     copilotusage::CopilotUsageClient::new(token)
 }
 
@@ -3584,27 +3592,54 @@ async fn read_copilot(
     slot: CopilotSlot,
     token: &str,
     billed: copilotusage::Billed<'_>,
+    generation: Option<u64>,
 ) {
     // `new` returns `None` only for a blank token, which `Present` excludes.
     let Some(client) = copilot_client(token) else {
         return;
     };
-    slot(&mut app.usage.lock().expect("usage state poisoned"))
-        .read
-        .begin();
+    {
+        let mut state = app.usage.lock().expect("usage state poisoned");
+        // Personal only: a token removed since the pass began has unconfigured
+        // the half, and beginning it again would bring it back.
+        if generation.is_some_and(|g| !state.copilot_personal_is_current(g)) {
+            return;
+        }
+        slot(&mut state).read.begin();
+    }
     let read = client.month_to_date(billed, github::now_utc()).await;
     // The crate's errors are a kind and a status code, so this cannot carry the
-    // token, a URL or a body. Before the lock: `eprintln!` panics on a closed
-    // stderr.
-    if let Err(e) = &read.ai_credit {
-        eprintln!("{id}: {}", e.user_message());
+    // token, a URL or a body. Logged after the check, so a dropped result prints
+    // nothing, and after the lock is released: `eprintln!` panics on a closed
+    // stderr and must not poison it.
+    let lines: Vec<String> = [
+        read.ai_credit
+            .as_ref()
+            .err()
+            .map(|e| format!("{id}: {}", e.user_message())),
+        read.premium_request
+            .as_ref()
+            .err()
+            .map(|e| format!("{id} premium requests: {}", e.user_message())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    {
+        let mut state = app.usage.lock().expect("usage state poisoned");
+        // Personal only: a token removed while the request was in flight has
+        // already cleared this half, and its late answer must not bring the row
+        // back. Compared under the lock the removal takes, so there is no gap.
+        if generation.is_some_and(|g| !state.copilot_personal_is_current(g)) {
+            return;
+        }
+        // Stamped as the read completes, so the footer's `last ok` is the last
+        // success and not the moment the pass began.
+        slot(&mut state).record(read, panel::now_unix());
     }
-    if let Err(e) = &read.premium_request {
-        eprintln!("{id} premium requests: {}", e.user_message());
+    for line in lines {
+        eprintln!("{line}");
     }
-    // Stamped as the read completes, so the footer's `last ok` is the last
-    // success and not the moment the pass began.
-    slot(&mut app.usage.lock().expect("usage state poisoned")).record(read, panel::now_unix());
 }
 
 /// Copilot's organization half: reads the **Actions billing** token and
@@ -3641,6 +3676,7 @@ async fn poll_copilot_org(app: &Arc<App>) {
                 slot,
                 &token,
                 copilotusage::Billed::Org(&org),
+                None,
             )
             .await;
         }
@@ -3699,20 +3735,48 @@ async fn poll_copilot_personal(app: &Arc<App>) {
                 .unreadable(CREDENTIAL_UNREADABLE_MESSAGE.to_owned());
         }
         Credential::Present(token) => {
-            {
+            let generation = {
+                // Both readings begin before the first request, so neither row
+                // is missing while the other's round trip runs.
                 let mut state = app.usage.lock().expect("usage state poisoned");
                 state.copilot_personal_mut().note_login(&username);
                 state.copilot_plan_mut().note_login(&username);
-            }
+                state.copilot_personal_begin()
+            };
             read_copilot(
                 app,
                 usage::COPILOT_PERSONAL_ID,
                 slot,
                 &token,
                 copilotusage::Billed::User(&username),
+                Some(generation),
             )
             .await;
-            read_copilot_seat(app, &token, &username).await;
+            drop(token);
+            // The operator may have removed the token while the billing read
+            // was in flight. Read the credential again rather than send the one
+            // held from before, and say what it now is.
+            match read_credential(&*app.credentials, SecretKey::CopilotPersonalToken) {
+                Credential::Present(token) => {
+                    read_copilot_seat(app, &token, &username, generation).await;
+                }
+                Credential::Absent => app
+                    .usage
+                    .lock()
+                    .expect("usage state poisoned")
+                    .copilot_personal_unconfigure(),
+                Credential::Unreadable => {
+                    let mut state = app.usage.lock().expect("usage state poisoned");
+                    state
+                        .copilot_personal_mut()
+                        .read
+                        .unreadable(CREDENTIAL_UNREADABLE_MESSAGE.to_owned());
+                    state
+                        .copilot_plan_mut()
+                        .read
+                        .unreadable(CREDENTIAL_UNREADABLE_MESSAGE.to_owned());
+                }
+            }
         }
     }
 }
@@ -3721,28 +3785,33 @@ async fn poll_copilot_personal(app: &Arc<App>) {
 /// token lives for this call, as in [`read_copilot`]. A mismatched login, a plan
 /// that is not billed in credits and a figure that is not a figure are each a
 /// failure with a reason, never a zero (`crates/copilotusage`'s `seat`).
-async fn read_copilot_seat(app: &Arc<App>, token: &str, username: &str) {
+async fn read_copilot_seat(app: &Arc<App>, token: &str, username: &str, generation: u64) {
     // `new` returns `None` only for a blank token, which `Present` excludes.
     let Some(client) = copilot_client(token) else {
         return;
     };
-    app.usage
-        .lock()
-        .expect("usage state poisoned")
-        .copilot_plan_mut()
-        .read
-        .begin();
+    // The row began with the pass (`poll_copilot_personal`), before any request.
     let result = client.seat(username).await;
     // The crate's errors are a kind and a status code: no token, URL or body.
-    // Before the lock: `eprintln!` panics on a closed stderr.
-    if let Err(e) = &result {
-        eprintln!("{}: {}", usage::COPILOT_PLAN_ID, e.user_message());
+    // Logged after the check and after the lock: a dropped result prints
+    // nothing, and `eprintln!` panics on a closed stderr and must not poison it.
+    let line = result
+        .as_ref()
+        .err()
+        .map(|e| format!("{}: {}", usage::COPILOT_PLAN_ID, e.user_message()));
+    {
+        let mut state = app.usage.lock().expect("usage state poisoned");
+        // A token removed while the request was in flight has already cleared
+        // the row: its late answer must not bring it back. Compared under the
+        // lock the removal takes, so there is no gap.
+        if !state.copilot_personal_is_current(generation) {
+            return;
+        }
+        state.copilot_plan_mut().record(result, panel::now_unix());
     }
-    app.usage
-        .lock()
-        .expect("usage state poisoned")
-        .copilot_plan_mut()
-        .record(result, panel::now_unix());
+    if let Some(line) = line {
+        eprintln!("{line}");
+    }
 }
 
 /// Walks Claude Code's log root, returning the summary and the shell's own
@@ -9847,8 +9916,24 @@ mod tests {
         );
     }
 
-    /// Restores [`COPILOT_TEST_BASE`] when dropped, panic or not.
-    struct CopilotBaseGuard;
+    /// Holds [`COPILOT_TEST_BASE`] for one test, which it points at `base` (or
+    /// leaves unset), and restores it when dropped, panic or not. The base is
+    /// process-global, so tests that touch it queue on one lock.
+    struct CopilotBaseGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    static COPILOT_BASE_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    impl CopilotBaseGuard {
+        fn hold(base: Option<String>) -> Self {
+            let turn = COPILOT_BASE_TURN
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *COPILOT_TEST_BASE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = base;
+            CopilotBaseGuard(turn)
+        }
+    }
 
     impl Drop for CopilotBaseGuard {
         fn drop(&mut self) {
@@ -9856,6 +9941,362 @@ mod tests {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         }
+    }
+
+    /// A client built with no stand-in set is refused, never the live API.
+    #[test]
+    #[should_panic(expected = "COPILOT_TEST_BASE unset")]
+    fn a_copilot_client_with_no_test_base_is_refused() {
+        let _unset = CopilotBaseGuard::hold(None);
+        let _ = copilot_client("github_pat_x");
+    }
+
+    /// A local server for the Copilot reads: `on_request(path)` runs as each
+    /// request arrives, and its answer is `(status, body)`.
+    fn copilot_server(
+        rt: &tokio::runtime::Runtime,
+        on_request: impl Fn(&str) -> (u16, &'static str) + Send + Sync + 'static,
+    ) -> String {
+        let on_request = Arc::new(on_request);
+        rt.block_on(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move {
+                loop {
+                    let Ok((mut socket, _)) = listener.accept().await else {
+                        break;
+                    };
+                    let on_request = Arc::clone(&on_request);
+                    tokio::spawn(async move {
+                        let mut buf = [0_u8; 4096];
+                        let n = socket.read(&mut buf).await.unwrap_or(0);
+                        let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                        let target = head.split_whitespace().nth(1).unwrap_or("").to_owned();
+                        let (status, body) = on_request(&target);
+                        let reply = format!(
+                            "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = socket.write_all(reply.as_bytes()).await;
+                    });
+                }
+            });
+            base
+        })
+    }
+
+    /// The first request of a first pass finds both readings already begun: the
+    /// plan row is `reading` while the billing read is in flight, not missing.
+    #[test]
+    fn both_personal_readings_begin_before_the_first_request() {
+        let (_dir, rt, app) = test_app();
+        let app = Arc::new(app);
+        app.credentials
+            .set_secret(SecretKey::CopilotPersonalToken, "github_pat_x")
+            .unwrap();
+        app.store.lock().unwrap().settings_mut().copilot_username = "example-user".into();
+        let seen: Arc<std::sync::Mutex<Vec<(String, bool, bool)>>> = Arc::default();
+        let base = copilot_server(&rt, {
+            let (app, seen) = (Arc::clone(&app), Arc::clone(&seen));
+            move |path| {
+                let mut state = app.usage.lock().unwrap();
+                let plan = state.copilot_plan_mut().read.configured == panel::Configured::Present;
+                let billing =
+                    state.copilot_personal_mut().read.configured == panel::Configured::Present;
+                seen.lock().unwrap().push((path.to_owned(), plan, billing));
+                (500, "")
+            }
+        });
+        let _base = CopilotBaseGuard::hold(Some(base));
+        rt.block_on(poll_copilot_personal(&app));
+        let seen = seen.lock().unwrap();
+        assert!(!seen.is_empty(), "the pass made requests");
+        let first = &seen[0];
+        assert!(
+            first.1 && first.2,
+            "the first request {} found the plan row begun: {}, billing begun: {}",
+            first.0,
+            first.1,
+            first.2
+        );
+    }
+
+    /// Removing Personal's token bumps the generation a reading captured when it
+    /// began, and only that moves it.
+    #[test]
+    fn unconfiguring_personal_moves_the_generation_and_nothing_else_does() {
+        let mut state = UsageState::new();
+        let generation = state.copilot_personal_begin();
+        assert!(state.copilot_personal_is_current(generation));
+        assert_eq!(state.copilot_personal_begin(), generation, "begin keeps it");
+        state.copilot_org_mut().unconfigure();
+        assert!(state.copilot_personal_is_current(generation));
+        state.copilot_personal_unconfigure();
+        assert!(!state.copilot_personal_is_current(generation));
+        let fresh = state.copilot_personal_begin();
+        assert!(state.copilot_personal_is_current(fresh));
+    }
+
+    /// A 200 that lands after the token was removed (the removal unconfigured the
+    /// half while the request was in flight) is dropped: the billing row stays
+    /// gone, with no figure and no clock.
+    #[test]
+    fn a_late_billing_answer_after_the_token_was_removed_is_dropped() {
+        let (_dir, rt, app) = test_app();
+        let app = Arc::new(app);
+        let base = copilot_server(&rt, {
+            let app = Arc::clone(&app);
+            move |_| {
+                app.usage.lock().unwrap().copilot_personal_unconfigure();
+                (200, r#"{"usageItems": []}"#)
+            }
+        });
+        let _base = CopilotBaseGuard::hold(Some(base));
+        let generation = app.usage.lock().unwrap().copilot_personal_begin();
+        rt.block_on(read_copilot(
+            &app,
+            usage::COPILOT_PERSONAL_ID,
+            UsageState::copilot_personal_mut,
+            "github_pat_x",
+            copilotusage::Billed::User("example-user"),
+            Some(generation),
+        ));
+        let mut state = app.usage.lock().unwrap();
+        let half = state.copilot_personal_mut();
+        assert_eq!(half.read.configured, panel::Configured::Absent);
+        assert!(half.read.summary.is_none() && half.read.last_updated.is_none());
+    }
+
+    /// The same for the seat: a valid 200 after the removal does not bring the
+    /// plan row back.
+    #[test]
+    fn a_late_seat_answer_after_the_token_was_removed_is_dropped() {
+        const SEAT_OK: &str = include_str!("../../../crates/copilotusage/tests/fixtures/seat.json");
+        let (_dir, rt, app) = test_app();
+        let app = Arc::new(app);
+        let base = copilot_server(&rt, {
+            let app = Arc::clone(&app);
+            move |_| {
+                app.usage.lock().unwrap().copilot_personal_unconfigure();
+                (200, SEAT_OK)
+            }
+        });
+        let _base = CopilotBaseGuard::hold(Some(base));
+        let generation = app.usage.lock().unwrap().copilot_personal_begin();
+        rt.block_on(read_copilot_seat(
+            &app,
+            "github_pat_x",
+            "example-user",
+            generation,
+        ));
+        let mut state = app.usage.lock().unwrap();
+        let plan = state.copilot_plan_mut();
+        assert_eq!(plan.read.configured, panel::Configured::Absent);
+        assert!(plan.read.summary.is_none() && plan.read.last_updated.is_none());
+    }
+
+    /// The credential alone goes while the billing read is in flight (nothing
+    /// unconfigures the rows): the pass reads it again, finds it absent, sends no
+    /// seat request, and the plan row does not stay on `reading`.
+    #[test]
+    fn a_credential_deleted_mid_pass_unconfigures_the_rows_the_pass_began() {
+        let (_dir, rt, app) = test_app();
+        let app = Arc::new(app);
+        app.credentials
+            .set_secret(SecretKey::CopilotPersonalToken, "github_pat_x")
+            .unwrap();
+        app.store.lock().unwrap().settings_mut().copilot_username = "example-user".into();
+        let seat_requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let base = copilot_server(&rt, {
+            let (app, seat_requests) = (Arc::clone(&app), Arc::clone(&seat_requests));
+            move |path| {
+                if path.contains("/copilot_internal/user") {
+                    seat_requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                } else {
+                    app.credentials
+                        .delete_secret(SecretKey::CopilotPersonalToken)
+                        .unwrap();
+                }
+                (500, "")
+            }
+        });
+        let _base = CopilotBaseGuard::hold(Some(base));
+        rt.block_on(poll_copilot_personal(&app));
+        assert_eq!(seat_requests.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let mut state = app.usage.lock().unwrap();
+        assert_eq!(
+            state.copilot_plan_mut().read.configured,
+            panel::Configured::Absent,
+            "the plan row was left on reading"
+        );
+        assert_eq!(
+            state.copilot_personal_mut().read.configured,
+            panel::Configured::Absent
+        );
+    }
+
+    /// A credential store that answers, then refuses once `unreadable` is set.
+    struct FlippingCredentialStore {
+        inner: MemoryCredentialStore,
+        unreadable: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl FlippingCredentialStore {
+        fn check(&self) -> Result<(), SecretError> {
+            if self.unreadable.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(SecretError::CorruptBlob {
+                    account: "solador-secrets".to_owned(),
+                });
+            }
+            Ok(())
+        }
+    }
+
+    impl CredentialStore for FlippingCredentialStore {
+        fn secret(&self, key: SecretKey) -> Result<Option<String>, SecretError> {
+            self.check()?;
+            self.inner.secret(key)
+        }
+
+        fn set_secret(&self, key: SecretKey, value: &str) -> Result<(), SecretError> {
+            self.inner.set_secret(key, value)
+        }
+
+        fn delete_secret(&self, key: SecretKey) -> Result<(), SecretError> {
+            self.inner.delete_secret(key)
+        }
+
+        fn secret_bytes(&self, key: SecretKey) -> Result<Option<Vec<u8>>, SecretError> {
+            self.check()?;
+            self.inner.secret_bytes(key)
+        }
+
+        fn set_secret_bytes(&self, key: SecretKey, value: &[u8]) -> Result<(), SecretError> {
+            self.inner.set_secret_bytes(key, value)
+        }
+    }
+
+    /// The store answers for the first read and refuses the second, while the
+    /// billing read is in flight: no seat request goes out, and both rows say the
+    /// store would not answer rather than staying on `reading`.
+    #[test]
+    fn a_store_that_goes_unreadable_mid_pass_says_so_on_both_rows() {
+        let unreadable = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (_dir, rt, app) = test_app_over(FlippingCredentialStore {
+            inner: MemoryCredentialStore::new(),
+            unreadable: Arc::clone(&unreadable),
+        });
+        let app = Arc::new(app);
+        app.credentials
+            .set_secret(SecretKey::CopilotPersonalToken, "github_pat_x")
+            .unwrap();
+        app.store.lock().unwrap().settings_mut().copilot_username = "example-user".into();
+        let seat_requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let base = copilot_server(&rt, {
+            let (unreadable, seat_requests) = (Arc::clone(&unreadable), Arc::clone(&seat_requests));
+            move |path| {
+                if path.contains("/copilot_internal/user") {
+                    seat_requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                } else {
+                    unreadable.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                (500, "")
+            }
+        });
+        let _base = CopilotBaseGuard::hold(Some(base));
+        rt.block_on(poll_copilot_personal(&app));
+        assert_eq!(seat_requests.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let mut state = app.usage.lock().unwrap();
+        assert_eq!(
+            state.copilot_plan_mut().read.last_error.as_deref(),
+            Some(CREDENTIAL_UNREADABLE_MESSAGE)
+        );
+        assert_eq!(
+            state.copilot_personal_mut().read.last_error.as_deref(),
+            Some(CREDENTIAL_UNREADABLE_MESSAGE)
+        );
+    }
+
+    /// Personal is unconfigured after the pass took its generation and before
+    /// `read_copilot` runs: it sends nothing and does not begin the half again.
+    #[test]
+    fn a_billing_read_for_a_generation_that_has_moved_sends_nothing() {
+        let (_dir, rt, app) = test_app();
+        let app = Arc::new(app);
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let base = copilot_server(&rt, {
+            let requests = Arc::clone(&requests);
+            move |_| {
+                requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                (200, r#"{"usageItems": []}"#)
+            }
+        });
+        let _base = CopilotBaseGuard::hold(Some(base));
+        let generation = app.usage.lock().unwrap().copilot_personal_begin();
+        app.usage.lock().unwrap().copilot_personal_unconfigure();
+        rt.block_on(read_copilot(
+            &app,
+            usage::COPILOT_PERSONAL_ID,
+            UsageState::copilot_personal_mut,
+            "github_pat_x",
+            copilotusage::Billed::User("example-user"),
+            Some(generation),
+        ));
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let mut state = app.usage.lock().unwrap();
+        assert_eq!(
+            state.copilot_personal_mut().read.configured,
+            panel::Configured::Absent
+        );
+    }
+
+    /// A token removed while the billing read is in flight: no request goes out
+    /// with it afterwards, and neither row comes back.
+    #[test]
+    fn a_token_removed_mid_pass_sends_nothing_further_and_the_rows_stay_gone() {
+        let (_dir, rt, app) = test_app();
+        let app = Arc::new(app);
+        app.credentials
+            .set_secret(SecretKey::CopilotPersonalToken, "github_pat_x")
+            .unwrap();
+        app.store.lock().unwrap().settings_mut().copilot_username = "example-user".into();
+        let seat_requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let base = copilot_server(&rt, {
+            let (app, seat_requests) = (Arc::clone(&app), Arc::clone(&seat_requests));
+            move |path| {
+                if path.contains("/copilot_internal/user") {
+                    seat_requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                } else {
+                    // The operator removes the token while this read is in flight,
+                    // as the Settings save does: the credential goes, then the rows.
+                    app.credentials
+                        .delete_secret(SecretKey::CopilotPersonalToken)
+                        .unwrap();
+                    app.usage.lock().unwrap().copilot_personal_unconfigure();
+                }
+                (500, "")
+            }
+        });
+        let _base = CopilotBaseGuard::hold(Some(base));
+        rt.block_on(poll_copilot_personal(&app));
+        assert_eq!(
+            seat_requests.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "the seat was requested with a token that had been removed"
+        );
+        let card = copilot_card(&app);
+        assert!(card["plans"].as_array().unwrap().is_empty());
+        for id in ["copilot-plan", "copilot-personal"] {
+            let line = card["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|l| l["id"] == id)
+                .unwrap();
+            assert_eq!(line["on"], false, "{id} came back");
+        }
+        assert!(card["footer"].is_null(), "no warning for a removed token");
     }
 
     /// With a token stored, a pass notes the username on both readings, and each
@@ -9911,8 +10352,7 @@ mod tests {
                 base
             }
         });
-        let _restore = CopilotBaseGuard;
-        *COPILOT_TEST_BASE.lock().unwrap() = Some(base);
+        let _restore = CopilotBaseGuard::hold(Some(base));
 
         let plan_row = |card: &Value| card["plans"].as_array().unwrap().first().cloned();
         let plan_warning = |card: &Value| {

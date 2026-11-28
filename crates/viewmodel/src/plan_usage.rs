@@ -336,6 +336,17 @@ fn spend_percent(spend: &Spend) -> Option<f64> {
     from_amounts.or(spend.stated_percent)
 }
 
+/// Spend above a cap of zero: it has no share, yet it is over its limit.
+/// Nothing spent against a zero cap is not over it. Only amounts in one
+/// currency compare.
+fn over_zero_cap(spend: &Spend) -> bool {
+    matches!(
+        (&spend.used, &spend.limit),
+        (Some(used), Some(limit))
+            if used.currency == limit.currency && limit.minor == 0 && used.minor > 0
+    )
+}
+
 /// A spend's meter: `Budget` when it is the plan's only limit (an Enterprise
 /// seat), `Extra usage` beside windows. Extra usage that is switched off has
 /// no meter.
@@ -371,7 +382,14 @@ pub fn spend_metric(spend: &Spend, beside_windows: bool, now: i64) -> Option<Met
         (false, false, Some(reset)) => reset,
         (false, false, None) => "no reset date reported".to_owned(),
     };
-    let live = percent.filter(|_| !reset_passed);
+    // A cap of zero has no share to show, so spend above it is full and red
+    // whatever share the service stated.
+    let live = if over_zero_cap(spend) {
+        Some(100.0)
+    } else {
+        percent
+    }
+    .filter(|_| !reset_passed);
     Some(Metric {
         label: if beside_windows {
             "Extra usage"
@@ -379,7 +397,9 @@ pub fn spend_metric(spend: &Spend, beside_windows: bool, now: i64) -> Option<Met
             "Budget"
         }
         .to_owned(),
-        value: match percent {
+        // Over a zero cap there is no share: the amounts answer, whatever share
+        // the service stated.
+        value: match percent.filter(|_| !over_zero_cap(spend)) {
             Some(p) => format!("{amounts} · {p:.0}%"),
             None => amounts,
         },
@@ -567,9 +587,11 @@ pub fn plan_row(provider: &str, plan: &Plan, now: i64, read_at: i64, fresh: bool
     } else if let Some(metric) = spend.as_ref().filter(|_| plan.windows.is_empty()) {
         // With no share to state, the amounts are the verdict: `$312 spent`.
         let value = match metric.fraction {
-            Some(_) => format!(
-                "{} of budget",
-                metric.value.rsplit(" · ").next().unwrap_or_default()
+            // `value` ends in ` · N%` only when a share could be stated; over a
+            // zero cap there is none, and the amounts are the headline.
+            Some(_) => metric.value.rsplit_once(" · ").map_or_else(
+                || metric.value.clone(),
+                |(_, share)| format!("{share} of budget"),
             ),
             None => metric.value.clone(),
         };
@@ -1005,8 +1027,35 @@ mod tests {
         };
         assert_eq!(
             spend_metric(&zero_cap, false, NOW).expect("metric").value,
-            "$1.00 / $0.00 · 12%"
+            "$1.00 / $0.00",
+            "over a zero cap the stated share is left out"
         );
+        let over = spend_metric(&zero_cap, false, NOW).expect("metric");
+        assert_eq!((over.fraction, over.color), (Some(1.0), color::RED));
+        let unstated = Spend {
+            stated_percent: None,
+            ..zero_cap.clone()
+        };
+        let over = spend_metric(&unstated, false, NOW).expect("metric");
+        assert_eq!(over.value, "$1.00 / $0.00");
+        assert_eq!((over.fraction, over.color), (Some(1.0), color::RED));
+        // Nothing spent against nothing has used none of nothing.
+        let idle = Spend {
+            used: Some(usd(0)),
+            ..unstated.clone()
+        };
+        let m = spend_metric(&idle, false, NOW).expect("metric");
+        assert_eq!((m.fraction, m.color), (None, color::MUTED));
+        // A zero cap in another currency than the spend says nothing about it.
+        let eur = Spend {
+            used: Some(Money {
+                currency: Some("EUR".into()),
+                ..usd(100)
+            }),
+            ..unstated
+        };
+        let m = spend_metric(&eur, false, NOW).expect("metric");
+        assert_eq!((m.fraction, m.color), (None, color::MUTED));
         let only_used = Spend {
             used: Some(usd(100)),
             limit: None,
@@ -1174,6 +1223,64 @@ mod tests {
         assert_eq!(row.detail, "Budget: $312 / $500 · 62%.");
         assert_eq!(row.metrics.len(), 1);
         assert_eq!(row.metrics[0].label, "Budget");
+    }
+
+    /// Over a zero cap there is no share to state: the headline and the meter
+    /// both read the amounts, whatever share the service stated, in red.
+    #[test]
+    fn spend_over_a_zero_cap_reads_its_amounts_and_never_a_share() {
+        for stated_percent in [None, Some(12.0)] {
+            let plan = Plan {
+                name: Some("Enterprise".into()),
+                windows: Vec::new(),
+                spend: Some(Spend {
+                    used: Some(usd(500)),
+                    limit: Some(usd(0)),
+                    stated_percent,
+                    enabled: Some(true),
+                    resets_at: None,
+                    reset_unreadable: false,
+                }),
+            };
+            let row = plan_row("Claude", &plan, NOW, NOW, true);
+            assert_eq!(row.value, "$5.00 / $0.00", "{stated_percent:?}");
+            assert_eq!(row.value_color, color::RED, "{stated_percent:?}");
+            assert_eq!(row.detail, "Budget: $5.00 / $0.00.", "{stated_percent:?}");
+            assert_eq!(row.metrics[0].value, "$5.00 / $0.00");
+            assert_eq!(row.metrics[0].fraction, Some(1.0));
+            assert_eq!(row.metrics[0].color, color::RED);
+        }
+        // A reset that has passed since the read still mutes the meter.
+        let rolled = Plan {
+            name: Some("Enterprise".into()),
+            windows: Vec::new(),
+            spend: Some(Spend {
+                used: Some(usd(500)),
+                limit: Some(usd(0)),
+                stated_percent: None,
+                enabled: Some(true),
+                resets_at: Some(NOW - 60),
+                reset_unreadable: false,
+            }),
+        };
+        let row = plan_row("Claude", &rolled, NOW, NOW, true);
+        assert_eq!(row.metrics[0].fraction, None);
+        assert_eq!(row.metrics[0].color, color::MUTED);
+        // Nothing spent against a zero cap is muted, amounts only.
+        let idle = Plan {
+            spend: Some(Spend {
+                used: Some(usd(0)),
+                limit: Some(usd(0)),
+                stated_percent: None,
+                enabled: Some(true),
+                resets_at: None,
+                reset_unreadable: false,
+            }),
+            ..rolled
+        };
+        let row = plan_row("Claude", &idle, NOW, NOW, true);
+        assert_eq!(row.value, "$0.00 / $0.00");
+        assert_eq!(row.value_color, color::MUTED);
     }
 
     #[test]

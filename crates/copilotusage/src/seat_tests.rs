@@ -73,6 +73,15 @@ async fn the_seat_is_requested_with_a_bearer_token_and_no_version_header() {
         "no version header on an undocumented endpoint"
     );
     assert!(request.url.query().is_none(), "no query string");
+    // GitHub refuses a request that names no client.
+    assert_eq!(
+        request
+            .headers
+            .get("user-agent")
+            .and_then(|v| v.to_str().ok()),
+        Some("solador"),
+        "GitHub requires a User-Agent"
+    );
 }
 
 #[tokio::test]
@@ -169,6 +178,53 @@ fn has_quota_false_with_valid_figures_still_gives_the_figures() {
     let v = with_quota(&json!({"has_quota": false}));
     let seat = seat_of(&v).expect("figures");
     assert_eq!(seat.used.usd_minor(), 1_234_560);
+}
+
+#[test]
+fn a_wrong_typed_reset_or_has_quota_never_loses_the_figure() {
+    // A reset that is present but not text: the figure stands, the date is
+    // unreadable. Neither field is needed for the figure.
+    for bad in [json!(12345), json!(true), json!({"at": 1}), json!(["x"])] {
+        let mut v = fixture();
+        v["quota_reset_date_utc"] = bad.clone();
+        v["quota_reset_date"] = bad;
+        let seat = seat_of(&v).expect("the figure still decodes");
+        assert_eq!(seat.used.usd_minor(), 1_234_560);
+        assert_eq!((seat.resets_at, seat.reset_unreadable), (None, true));
+    }
+    // One readable field beside an unreadable one still reads.
+    let mut v = fixture();
+    v["quota_reset_date_utc"] = json!(7);
+    let seat = seat_of(&v).expect("seat");
+    assert_eq!(
+        (seat.resets_at, seat.reset_unreadable),
+        (Some(1_796_083_200), false)
+    );
+    // `has_quota` is never read, so its type cannot matter.
+    let v = with_quota(&json!({"has_quota": "yes"}));
+    assert_eq!(seat_of(&v).expect("figures").used.usd_minor(), 1_234_560);
+}
+
+#[test]
+fn an_absent_or_null_premium_interactions_is_a_missing_figure() {
+    let mut v = fixture();
+    v["quota_snapshots"]["premium_interactions"] = Value::Null;
+    assert_eq!(kind(&v), SeatErrorKind::MissingFigure);
+    v["quota_snapshots"]
+        .as_object_mut()
+        .unwrap()
+        .remove("premium_interactions");
+    assert_eq!(kind(&v), SeatErrorKind::MissingFigure);
+}
+
+#[test]
+fn an_absent_has_quota_still_gives_the_figures() {
+    let mut v = fixture();
+    v["quota_snapshots"]["premium_interactions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("has_quota");
+    assert_eq!(seat_of(&v).expect("figures").used.usd_minor(), 1_234_560);
 }
 
 #[test]
@@ -312,6 +368,11 @@ fn another_accounts_figures_are_never_returned() {
     assert_eq!(kind(&v), SeatErrorKind::MissingFigure);
     v.as_object_mut().unwrap().remove("login");
     assert_eq!(kind(&v), SeatErrorKind::MissingFigure);
+    // A blank login names no account either.
+    for blank in ["", "   "] {
+        v["login"] = json!(blank);
+        assert_eq!(kind(&v), SeatErrorKind::MissingFigure, "{blank:?}");
+    }
     let message = interpret(&body(&fixture()), "someone-else")
         .expect_err("mismatch")
         .user_message();
