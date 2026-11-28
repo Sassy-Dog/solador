@@ -688,8 +688,11 @@
   and no `X-GitHub-Api-Version`, decoded into a typed model that keeps only
   `login`, `copilot_plan`, `quota_reset_date_utc` / `quota_reset_date` and
   `quota_snapshots.premium_interactions.{credits_used, entitlement, unlimited,
-  token_based_billing, has_quota}` (the body's organization list, enterprise ids
-  and tracking ids are never decoded), and every rule on it degrades to `—`
+  token_based_billing}` (the two reset fields are held as raw JSON and read as
+  a date only when they are text, so a reset of another type costs the date and
+  never the figure; `has_quota` is not decoded at all; the body's organization
+  list, enterprise ids and tracking ids are never decoded), and every rule on
+  it degrades to `—`
   with a reason rather than to a figure that might be wrong (see `docs/PANELS.md`,
   AI Usage). Credits are `credits × $0.01`, held as exact thousandths of a credit
   (`copilotusage::Credits`) so no float reaches the meter. It adds no key, part or

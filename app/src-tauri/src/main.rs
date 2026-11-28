@@ -10040,7 +10040,7 @@ mod tests {
 
     /// A 200 that lands after the token was removed (the removal unconfigured the
     /// half while the request was in flight) is dropped: the billing row stays
-    /// gone and nothing is logged for it.
+    /// gone, with no figure and no clock.
     #[test]
     fn a_late_billing_answer_after_the_token_was_removed_is_dropped() {
         let (_dir, rt, app) = test_app();
@@ -10094,6 +10094,161 @@ mod tests {
         let plan = state.copilot_plan_mut();
         assert_eq!(plan.read.configured, panel::Configured::Absent);
         assert!(plan.read.summary.is_none() && plan.read.last_updated.is_none());
+    }
+
+    /// The credential alone goes while the billing read is in flight (nothing
+    /// unconfigures the rows): the pass reads it again, finds it absent, sends no
+    /// seat request, and the plan row does not stay on `reading`.
+    #[test]
+    fn a_credential_deleted_mid_pass_unconfigures_the_rows_the_pass_began() {
+        let (_dir, rt, app) = test_app();
+        let app = Arc::new(app);
+        app.credentials
+            .set_secret(SecretKey::CopilotPersonalToken, "github_pat_x")
+            .unwrap();
+        app.store.lock().unwrap().settings_mut().copilot_username = "example-user".into();
+        let seat_requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let base = copilot_server(&rt, {
+            let (app, seat_requests) = (Arc::clone(&app), Arc::clone(&seat_requests));
+            move |path| {
+                if path.contains("/copilot_internal/user") {
+                    seat_requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                } else {
+                    app.credentials
+                        .delete_secret(SecretKey::CopilotPersonalToken)
+                        .unwrap();
+                }
+                (500, "")
+            }
+        });
+        let _base = CopilotBaseGuard::hold(Some(base));
+        rt.block_on(poll_copilot_personal(&app));
+        assert_eq!(seat_requests.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let mut state = app.usage.lock().unwrap();
+        assert_eq!(
+            state.copilot_plan_mut().read.configured,
+            panel::Configured::Absent,
+            "the plan row was left on reading"
+        );
+        assert_eq!(
+            state.copilot_personal_mut().read.configured,
+            panel::Configured::Absent
+        );
+    }
+
+    /// A credential store that answers, then refuses once `unreadable` is set.
+    struct FlippingCredentialStore {
+        inner: MemoryCredentialStore,
+        unreadable: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl FlippingCredentialStore {
+        fn check(&self) -> Result<(), SecretError> {
+            if self.unreadable.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(SecretError::CorruptBlob {
+                    account: "solador-secrets".to_owned(),
+                });
+            }
+            Ok(())
+        }
+    }
+
+    impl CredentialStore for FlippingCredentialStore {
+        fn secret(&self, key: SecretKey) -> Result<Option<String>, SecretError> {
+            self.check()?;
+            self.inner.secret(key)
+        }
+
+        fn set_secret(&self, key: SecretKey, value: &str) -> Result<(), SecretError> {
+            self.inner.set_secret(key, value)
+        }
+
+        fn delete_secret(&self, key: SecretKey) -> Result<(), SecretError> {
+            self.inner.delete_secret(key)
+        }
+
+        fn secret_bytes(&self, key: SecretKey) -> Result<Option<Vec<u8>>, SecretError> {
+            self.check()?;
+            self.inner.secret_bytes(key)
+        }
+
+        fn set_secret_bytes(&self, key: SecretKey, value: &[u8]) -> Result<(), SecretError> {
+            self.inner.set_secret_bytes(key, value)
+        }
+    }
+
+    /// The store answers for the first read and refuses the second, while the
+    /// billing read is in flight: no seat request goes out, and both rows say the
+    /// store would not answer rather than staying on `reading`.
+    #[test]
+    fn a_store_that_goes_unreadable_mid_pass_says_so_on_both_rows() {
+        let unreadable = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (_dir, rt, app) = test_app_over(FlippingCredentialStore {
+            inner: MemoryCredentialStore::new(),
+            unreadable: Arc::clone(&unreadable),
+        });
+        let app = Arc::new(app);
+        app.credentials
+            .set_secret(SecretKey::CopilotPersonalToken, "github_pat_x")
+            .unwrap();
+        app.store.lock().unwrap().settings_mut().copilot_username = "example-user".into();
+        let seat_requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let base = copilot_server(&rt, {
+            let (unreadable, seat_requests) = (Arc::clone(&unreadable), Arc::clone(&seat_requests));
+            move |path| {
+                if path.contains("/copilot_internal/user") {
+                    seat_requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                } else {
+                    unreadable.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                (500, "")
+            }
+        });
+        let _base = CopilotBaseGuard::hold(Some(base));
+        rt.block_on(poll_copilot_personal(&app));
+        assert_eq!(seat_requests.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let mut state = app.usage.lock().unwrap();
+        assert_eq!(
+            state.copilot_plan_mut().read.last_error.as_deref(),
+            Some(CREDENTIAL_UNREADABLE_MESSAGE)
+        );
+        assert_eq!(
+            state.copilot_personal_mut().read.last_error.as_deref(),
+            Some(CREDENTIAL_UNREADABLE_MESSAGE)
+        );
+    }
+
+    /// Personal is unconfigured after the pass took its generation and before
+    /// `read_copilot` runs: it sends nothing and does not begin the half again.
+    #[test]
+    fn a_billing_read_for_a_generation_that_has_moved_sends_nothing() {
+        let (_dir, rt, app) = test_app();
+        let app = Arc::new(app);
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let base = copilot_server(&rt, {
+            let requests = Arc::clone(&requests);
+            move |_| {
+                requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                (200, r#"{"usageItems": []}"#)
+            }
+        });
+        let _base = CopilotBaseGuard::hold(Some(base));
+        let generation = app.usage.lock().unwrap().copilot_personal_begin();
+        app.usage.lock().unwrap().copilot_personal_unconfigure();
+        rt.block_on(read_copilot(
+            &app,
+            usage::COPILOT_PERSONAL_ID,
+            UsageState::copilot_personal_mut,
+            "github_pat_x",
+            copilotusage::Billed::User("example-user"),
+            Some(generation),
+        ));
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let mut state = app.usage.lock().unwrap();
+        assert_eq!(
+            state.copilot_personal_mut().read.configured,
+            panel::Configured::Absent
+        );
     }
 
     /// A token removed while the billing read is in flight: no request goes out
