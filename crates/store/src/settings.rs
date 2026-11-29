@@ -726,6 +726,13 @@ pub struct Settings {
     /// Read Codex's saved ChatGPT sign-in (`~/.codex/auth.json`) to show the
     /// Codex plan's limit windows. Off by default, for the same reasons.
     pub codex_plan_usage_enabled: bool,
+    /// Float the window's size (CSS px) at the top of the page, for an operator
+    /// describing the breakpoints they want. Settings → Preferences.
+    ///
+    /// Off by default: it is a tool for talking about layout, not part of the
+    /// cockpit. No field-level serde default, so [`Settings::default`] is the
+    /// one place the answer lives.
+    pub show_window_size: bool,
     /// Read Claude Code's local logs for this machine's token rollups.
     ///
     /// This and the next two are the sources that once needed no adding. The
@@ -885,6 +892,7 @@ impl Default for Settings {
             // Off: reading another program's sign-in is opt-in. See the fields.
             claude_plan_usage_enabled: false,
             codex_plan_usage_enabled: false,
+            show_window_size: false,
             claude_local_logs_enabled: false,
             local_monitoring_enabled: false,
             service_health_enabled: false,
@@ -1045,6 +1053,19 @@ mod tests {
         );
     }
 
+    /// Every store written before the window-size readout existed opens
+    /// without it, and a tick in Preferences survives the file.
+    #[test]
+    fn a_store_file_without_the_window_size_key_shows_no_readout() {
+        for stored in [r#"{}"#, r#"{"crash_reporting_enabled":true}"#] {
+            let s: Settings = serde_json::from_str(stored).expect("deserialize");
+            assert!(!s.show_window_size, "{stored}");
+        }
+        let shown: Settings =
+            serde_json::from_str(r#"{"show_window_size":true}"#).expect("deserialize");
+        assert!(shown.show_window_size);
+    }
+
     /// The two preferences with no UI on either side: a store file written
     /// before either existed must still opt *in*, because the original's
     /// `WorkflowDisplayOptions()` default is `true` and an upgrade that
@@ -1099,6 +1120,7 @@ mod tests {
             crash_reporting_enabled: true,
             claude_plan_usage_enabled: true,
             codex_plan_usage_enabled: true,
+            show_window_size: true,
             claude_local_logs_enabled: true,
             local_monitoring_enabled: true,
             service_health_enabled: true,

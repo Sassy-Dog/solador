@@ -353,7 +353,21 @@ function generalTab(g) {
   // Where the shared Refresh Interval went (#615): Rust says, this paints.
   box.append(help(g.cadenceNote));
 
-  return [box, crashReportingGroup(g.crashReporting)];
+  return [box, crashReportingGroup(g.crashReporting), windowSizeGroup(g.windowSize)];
+}
+
+/** Preferences → Show the window size. Saves on `change`, like the crash box:
+ *  it changes only what is painted, so there is no draft to hold. The readout
+ *  itself is painted by `render`, from whatever Rust answered. */
+function windowSizeGroup(w) {
+  const box = group(w.heading);
+  const toggle = checkbox(w.value);
+  toggle.addEventListener("change", () =>
+    mutate("settings_set_show_window_size", { enabled: toggle.checked })
+  );
+  box.appendChild(field("general-window-size", w.label, toggle));
+  box.appendChild(help(w.help));
+  return box;
 }
 
 /** The crash-reporting opt-in.
@@ -1973,6 +1987,9 @@ function render() {
   $s("settingsTitle").textContent = S.view.title;
   $s("settingsClose").textContent = S.view.closeLabel;
   $s("settingsStatus").textContent = S.status;
+  // Every answer carries it, whichever tab is open, so ticking the box shows
+  // the readout at once; the overview's reads take over once Settings closes.
+  paintWindowSize(S.view.general?.windowSize?.readout ?? null);
   renderTabs();
   renderBody();
 }

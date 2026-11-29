@@ -996,6 +996,44 @@ test('a Machines tile can drop its Disk strip, and only Machines tiles offer it'
   await expect(page.getByLabel('Disk strip',{exact:true})).toHaveValue('false');
 });
 
+test('the window-size readout floats over the top without moving the page, and leaves when turned off', async ({page,baseURL}) => {
+  await page.setViewportSize({ width: 1024, height: 740 });
+  await openDashboard(page, baseURL);
+  // A fresh store's overview carries the key, and it is off.
+  const pill = page.locator('.window-size');
+  await expect(pill).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.dashboardReadsDone)).toBeGreaterThan(1);
+  const page_ = ['.db-chrome', '.db-attention', '.db-grid'];
+  const before = await boxes(page, page_);
+
+  await page.evaluate(() => window.__SET_DASHBOARD__({ windowSize: { label: 'Window size' } }));
+  await expect(pill).toBeVisible();
+  await expect(pill).toHaveAttribute('title', 'Window size');
+  // The window, in CSS px, and it follows a resize.
+  await expect(pill).toHaveText('1024 × 740');
+  await expect(pill).toHaveAttribute('aria-label', 'Window size: 1024 × 740');
+  await page.setViewportSize({ width: 640, height: 500 });
+  await expect(pill).toHaveText('640 × 500');
+  await page.setViewportSize({ width: 1024, height: 740 });
+  await expect(pill).toHaveText('1024 × 740');
+  // Out of the flow: nothing it sits over moved or changed size for it.
+  expect(await boxes(page, page_)).toEqual(before);
+  // At the top, and click-through: the point under its centre belongs to the page.
+  const box = await pill.boundingBox();
+  expect(box.y).toBeLessThan(before[0].y + before[0].height);
+  await expect(pill).toHaveCSS('pointer-events', 'none');
+  const under = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.window-size'), { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+  expect(under).toBeNull();
+
+  // It stays over a tile's Full view.
+  await openFull(page, 'ghWorkflows');
+  await expect(pill).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.evaluate(() => window.__SET_DASHBOARD__({ windowSize: null }));
+  await expect(pill).toBeHidden();
+});
+
 test('Settings header keeps space around the logo and Done button', async ({page,baseURL}) => {
   await openDashboard(page,baseURL);
   for (const width of [375,1200]) {

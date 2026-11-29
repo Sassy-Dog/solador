@@ -480,15 +480,24 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .gh-runner-status { font-size:9px; font-weight:700; white-space:nowrap;
   flex:none; text-align:right; overflow:hidden; }
 /* The runner list's right-click menu — one "Forget" item over an absent row.
-   Fixed at the pointer (coordinates via CSSOM, from github.js). No page z-index
-   war to win: nothing else in the app floats, so any positive value clears the
-   panels. */
+   Fixed at the pointer (coordinates via CSSOM, from github.js). The stack it
+   joins: this and the toolbar tooltips (`.db-tooltip`) at 10, the window-size
+   readout below at 9, a tile's View menu (`.db-view-menu`) at 5. */
 .ctx-menu { position:fixed; z-index:10; background:var(--panelAlt);
   border:1px solid var(--line); border-radius:6px; padding:3px; }
 .ctx-item { display:block; font:inherit; font-size:11px; color:var(--ink);
   background:none; border:0; border-radius:4px; padding:4px 12px;
   cursor:pointer; white-space:nowrap; }
 .ctx-item:hover, .ctx-item:focus-visible { background:var(--line); }
+/* Preferences → Show the window size (app.js). Fixed and out of the flow, so it
+   cannot move or resize anything it measures, and click-through, so the toolbar
+   under it still answers. Under the context menu and the toolbar tooltips (10);
+   over the page and a tile's View menu (5). */
+.window-size { position:fixed; top:6px; left:50%; transform:translateX(-50%);
+  z-index:9; pointer-events:none; padding:2px 8px; border:1px solid var(--line);
+  border-radius:999px; background:var(--panelAlt); color:var(--ink);
+  font:11px/1.4 var(--mono); font-variant-numeric:tabular-nums;
+  white-space:nowrap; opacity:.92; }
 
 /* ---- Services -----------------------------------------------------------
    One-line rows: dot, vendor, state word. No `--panel-cols` split — the list is

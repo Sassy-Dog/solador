@@ -3011,7 +3011,9 @@ fn dashboard_view_in(width: f64, app: &App) -> Value {
         openclaw_unscoped(app),
     ];
     cadence::attach(&mut payloads, &settings);
-    dashboard::view(&layout, &payloads)
+    let mut view = dashboard::view(&layout, &payloads);
+    view["windowSize"] = crate::settings::window_size_readout(&settings);
+    view
 }
 
 fn persist_dashboard(
@@ -5230,6 +5232,26 @@ fn settings_set_crash_reporting(enabled: bool, state: tauri::State<'_, Arc<App>>
     if enabled && persisted {
         state.crash_reporting.set_consent(true);
     }
+    settings_response(&state, status)
+}
+
+/// The Preferences box that floats the window's size over the page. Saves on
+/// the spot; the readout itself rides `settings_view` and `dashboard_view`
+/// (`settings::window_size_readout`).
+#[tauri::command]
+fn settings_set_show_window_size(enabled: bool, state: tauri::State<'_, Arc<App>>) -> Value {
+    let status = {
+        let mut store = state.store.lock().expect("store poisoned");
+        store.settings_mut().show_window_size = enabled;
+        save_status(
+            &store,
+            if enabled {
+                "Window size shown."
+            } else {
+                "Window size hidden."
+            },
+        )
+    };
     settings_response(&state, status)
 }
 
@@ -7617,7 +7639,11 @@ fn dump_dashboard_with(
         dump_openclaw(openclaw::Fixture::Connected),
     ];
     cadence::attach(&mut payloads, &cadences);
-    dashboard::view(layout, &payloads)
+    let mut view = dashboard::view(layout, &payloads);
+    // The real payload's shape, off as in a fresh store: an e2e spec that wants
+    // the readout turns it on in its own copy.
+    view["windowSize"] = crate::settings::window_size_readout(&cadences);
+    view
 }
 
 /// The layout behind `sample-dashboard-chips.json`: one source per way an
@@ -8362,6 +8388,7 @@ fn main() {
             panel_interval_save,
             panel_interval_clear,
             settings_set_crash_reporting,
+            settings_set_show_window_size,
             settings_save_source,
             settings_add_host,
             settings_probe_host_certificate,
@@ -12048,6 +12075,23 @@ mod tests {
             .unwrap();
         let rows = hosts["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 2, "this machine and the remote");
+    }
+
+    /// The overview carries the window-size readout only while Preferences
+    /// asks for it: the page has nothing else to go on once Settings closes.
+    #[test]
+    fn dashboard_view_carries_the_window_size_readout_only_when_asked() {
+        let (_dir, _rt, app) = app_with_remotes(0);
+        assert!(dashboard_view_in(1400.0, &app)["windowSize"].is_null());
+        app.store
+            .lock()
+            .expect("store poisoned")
+            .settings_mut()
+            .show_window_size = true;
+        assert_eq!(
+            dashboard_view_in(1400.0, &app)["windowSize"],
+            json!({ "label": "Window size" })
+        );
     }
 
     /// A tile's row gap is the tile's own, carried on `dashboard_view`, so a
