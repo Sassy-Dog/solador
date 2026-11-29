@@ -702,6 +702,9 @@
     full: (id) => tileFull(id),
   };
   function render(force = false) {
+    // First, before any early return: the readout floats over the Full view
+    // too, and an unforced render there is the only read it gets.
+    paintWindowSize(model.windowSize);
     // A tile's Full view never outlives its tile: hidden or removed, the
     // overview comes back, never the panel under a name it no longer has.
     // A missing tile has no views, so its Detail (and the Full view button

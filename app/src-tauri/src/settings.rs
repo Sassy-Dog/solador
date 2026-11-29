@@ -1554,7 +1554,34 @@ fn general_tab(settings: &Settings, crash: CrashFacts) -> Value {
         // source polls on its own cadence, edited in its tile's Configure.
         "cadenceNote": "Poll cadences are set per source, in the Configure of the tile it feeds (GitHub Repos and Runners, Service Health, AI Usage, Usage, Containers, Azure Cost, Sentry Crons). Host metrics poll every second regardless — that cadence is the charts' time axis.",
         "crashReporting": crash_reporting_section(settings, crash),
+        "windowSize": window_size_section(settings),
     })
+}
+
+/// The window-size readout's toggle. Saves on the spot, like the crash box:
+/// it changes nothing but what is painted, so there is no draft to keep.
+fn window_size_section(settings: &Settings) -> Value {
+    json!({
+        "heading": "Window Size",
+        "label": "Show the window size",
+        "value": settings.show_window_size,
+        "help": "Shows the window\u{2019}s width \u{d7} height in CSS pixels at the top of the window, for picking layout breakpoints. It floats over the page and takes no space, so it never changes the size it reports. Off by default.",
+        "readout": window_size_readout(settings),
+    })
+}
+
+/// Whether the page floats its window size, and what it calls it: `null` when
+/// the operator has not asked for it.
+///
+/// Carried by both `dashboard_view` and the Preferences tab, so the readout
+/// appears the moment its box is ticked and stays right once Settings closes.
+/// The numbers are not here: only the page can measure itself.
+pub(crate) fn window_size_readout(settings: &Settings) -> Value {
+    if settings.show_window_size {
+        json!({ "label": "Window size" })
+    } else {
+        Value::Null
+    }
 }
 
 /// The crash-reporting opt-in, and one line saying what it is currently doing.
@@ -4487,6 +4514,37 @@ mod tests {
         );
         let status = refused["status"].as_str().expect("status");
         assert!(status.contains("not running in this session"), "{status}");
+    }
+
+    // MARK: - window size
+
+    fn window_size_group(shown: bool) -> Value {
+        let settings = Settings {
+            show_window_size: shown,
+            ..Settings::default()
+        };
+        view(
+            sections(&settings, &[], &[]),
+            &StoredSecrets::default(),
+            &facts(),
+            CrashFacts::default(),
+            no_updates(),
+        )["general"]["windowSize"]
+            .clone()
+    }
+
+    #[test]
+    fn the_window_size_box_is_unticked_and_paints_nothing_on_a_default_store() {
+        let group = window_size_group(false);
+        assert_eq!(group["value"], false);
+        assert!(group["readout"].is_null(), "{group}");
+    }
+
+    #[test]
+    fn a_ticked_window_size_box_hands_the_page_its_readout() {
+        let group = window_size_group(true);
+        assert_eq!(group["value"], true);
+        assert_eq!(group["readout"], json!({ "label": "Window size" }));
     }
 
     #[test]

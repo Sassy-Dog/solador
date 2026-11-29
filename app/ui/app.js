@@ -105,6 +105,50 @@ const refreshPanels = async () => {
   await Promise.allSettled(PANEL_REFRESHERS.map((fn) => fn()));
 };
 
+// Preferences → Show the window size: a pill fixed at the top of the page, out
+// of the flow, so it cannot change the size it reports. Rust decides whether it
+// shows and names it (`windowSize` on `dashboard_view` and on the Preferences
+// tab, `null` when off); the numbers are measured here, the one place that can.
+// Not a live region: a resize drag would read a number per frame aloud.
+let windowSizeEl = null;
+let windowSizeLabel = "";
+
+/** The readout's text: the window the operator is resizing, in CSS px — the
+ *  number the `@media` rules compare against. The overview's `dashboard`
+ *  container queries and the `width` sent to Rust's layout are narrower by the
+ *  body's padding on both sides (`--cockpit-gap`) and, where one shows, a
+ *  classic scrollbar's width, so a breakpoint described in this number is
+ *  converted, not re-measured. */
+function windowSizeText() {
+  return `${innerWidth} × ${innerHeight}`;
+}
+
+function paintWindowSizeText() {
+  if (!windowSizeEl || windowSizeEl.hidden) return;
+  const text = windowSizeText();
+  windowSizeEl.textContent = text;
+  windowSizeEl.setAttribute("aria-label", `${windowSizeLabel}: ${text}`);
+}
+
+/** `spec` is Rust's `{label}`, or null to take the readout away. */
+function paintWindowSize(spec) {
+  if (!spec) {
+    if (windowSizeEl) windowSizeEl.hidden = true;
+    return;
+  }
+  if (!windowSizeEl) {
+    windowSizeEl = document.createElement("div");
+    windowSizeEl.className = "window-size";
+    windowSizeEl.setAttribute("role", "note");
+    document.body.append(windowSizeEl);
+  }
+  windowSizeLabel = spec.label;
+  windowSizeEl.title = spec.label;
+  windowSizeEl.hidden = false;
+  paintWindowSizeText();
+}
+addEventListener("resize", paintWindowSizeText);
+
 const CHARTS = new Map();
 
 // Per-paint unique gradient ids: `url(#id)` resolves document-wide, so every

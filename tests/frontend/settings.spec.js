@@ -78,6 +78,15 @@ async function stubIpc(page, cockpit, settings, probe, updates, discover, search
             // update check is not a settings mutation and nothing is
             // persisted. A test that wants a different state passes one.
             if (command.startsWith("update_")) return window.__UPDATES__ || updates;
+            // Answers as Rust would after the save: the box and the readout
+            // flipped together, so a spec can follow the pill in and out
+            // through Settings' own re-render, without a reload.
+            if (command === "settings_set_show_window_size") {
+              const next = structuredClone(settings);
+              next.general.windowSize.value = args.enabled;
+              next.general.windowSize.readout = args.enabled ? { label: "Window size" } : null;
+              return { status: "Saved.", settings: next };
+            }
             return { status: "Saved.", settings };
           },
         },
@@ -505,6 +514,51 @@ test("the crash-reporting toggle saves on the spot and paints Rust's sentence", 
     },
   ]);
   await expect(toggle).toBeChecked({ checked: c.value });
+});
+
+test("the window-size toggle saves on the spot, and the readout follows Rust's answer in and out", async ({
+  page,
+  baseURL,
+}) => {
+  const settings = await openSettings(page, baseURL);
+  await tab(page, "general").click();
+  const w = settings.general.windowSize;
+  expect(w.value).toBe(false);
+  expect(w.readout).toBeNull();
+
+  const toggle = page.locator("#general-window-size");
+  const pill = page.locator(".window-size");
+  await expect(toggle).not.toBeChecked();
+  await expect(pill).toHaveCount(0);
+  // One click is the save, as with the crash box, and the pill arrives with
+  // Rust's answer, not with the click: the stub answers with the box flipped.
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(pill).toBeVisible();
+  await expect(pill).toHaveAttribute("title", "Window size");
+  // And leaves the same way.
+  await page.locator("#general-window-size").click();
+  await expect(page.locator("#general-window-size")).not.toBeChecked();
+  await expect(pill).toBeHidden();
+  expect(await calls(page, "settings_set_show_window_size")).toEqual([
+    { command: "settings_set_show_window_size", args: { enabled: true } },
+    { command: "settings_set_show_window_size", args: { enabled: false } },
+  ]);
+});
+
+test("a Preferences answer carrying the readout floats it over Settings", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, (settings) => {
+    settings.general.windowSize.value = true;
+    settings.general.windowSize.readout = { label: "Window size" };
+  });
+  // Whichever tab is open: the answer carries it, not the Preferences tab.
+  const pill = page.locator(".window-size");
+  await expect(pill).toBeVisible();
+  await expect(pill).toHaveAttribute("title", "Window size");
+  await expect(pill).toHaveCSS("pointer-events", "none");
+  await tab(page, "general").click();
+  await expect(page.locator("#general-window-size")).toBeChecked();
+  await expect(pill).toBeVisible();
 });
 
 // A status is Rust's sentence and can be any length (a disconnected gateway
