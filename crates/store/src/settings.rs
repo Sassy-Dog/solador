@@ -532,6 +532,8 @@ impl Settings {
             service_health_enabled: on_before_sources_were_added(),
             sentry_usage_enabled: on_before_sources_were_added(),
             sentry_crons_enabled: on_before_sources_were_added(),
+            copilot_seat_enabled: on_before_sources_were_added(),
+            copilot_personal_billing_enabled: on_before_sources_were_added(),
             ..Settings::default()
         }
     }
@@ -658,10 +660,23 @@ pub struct Settings {
     /// on until Actions billing is set up (`source_save::Requires`).
     #[serde(default)]
     pub copilot_org_enabled: bool,
-    /// The username whose own Copilot plan the personal half reads (non-secret;
+    /// The username whose own Copilot plan the personal parts read (non-secret;
     /// the token is a credential). Empty means unset.
     #[serde(default)]
     pub copilot_username: String,
+    /// The Copilot source's Personal part is on: the seat read, the token
+    /// owner's own plan or employer seat limit. Copilot's personal token feeds
+    /// this and [`Self::copilot_personal_billing_enabled`], so the token alone
+    /// cannot say which of the two the operator picked. A file from before the
+    /// parts were split keeps both on, and reads as it did: a token present
+    /// switches both on.
+    #[serde(default = "on_before_sources_were_added")]
+    pub copilot_seat_enabled: bool,
+    /// The Copilot source's Billed to you part is on: what GitHub billed to the
+    /// token owner's own account, which needs the token's account permission
+    /// Plan: Read. See [`Self::copilot_seat_enabled`].
+    #[serde(default = "on_before_sources_were_added")]
+    pub copilot_personal_billing_enabled: bool,
     /// OpenClaw gateway URL (non-secret; the bearer token is a credential).
     pub openclaw_gateway_url: String,
     /// Fire an OS notification once when a tracked run transitions into the
@@ -884,6 +899,8 @@ impl Default for Settings {
             actions_billing_org: String::new(),
             copilot_org_enabled: false,
             copilot_username: String::new(),
+            copilot_seat_enabled: false,
+            copilot_personal_billing_enabled: false,
             openclaw_gateway_url: String::new(),
             notify_on_approval_needed: true,
             notify_on_service_change: true,
@@ -997,6 +1014,30 @@ mod tests {
         let upgraded: Settings = serde_json::from_str("{}").expect("deserialize");
         assert!(!upgraded.copilot_org_enabled);
         assert!(upgraded.copilot_username.is_empty());
+    }
+
+    /// Personal's token fed the seat and the personal billing read at once
+    /// before they were two parts, so a file from then keeps both on: an
+    /// operator who had both sees both after the upgrade. A new store reads
+    /// neither until a part is ticked, and a saved choice stands.
+    #[test]
+    fn a_store_file_from_before_the_personal_split_keeps_both_reads() {
+        let new = Settings::default();
+        assert!(!new.copilot_seat_enabled && !new.copilot_personal_billing_enabled);
+
+        let upgraded: Settings = serde_json::from_str("{}").expect("deserialize");
+        assert!(upgraded.copilot_seat_enabled && upgraded.copilot_personal_billing_enabled);
+        let no_section = Settings::before_sources_were_added();
+        assert!(no_section.copilot_seat_enabled && no_section.copilot_personal_billing_enabled);
+
+        let chosen: Settings =
+            serde_json::from_str(r#"{"copilot_personal_billing_enabled":false}"#)
+                .expect("deserialize");
+        assert!(
+            !chosen.copilot_personal_billing_enabled,
+            "a saved choice stands"
+        );
+        assert!(chosen.copilot_seat_enabled);
     }
 
     /// A store file written before crash reporting existed — which is every
@@ -1114,6 +1155,8 @@ mod tests {
             actions_billing_org: "org-fixture".into(),
             copilot_org_enabled: true,
             copilot_username: "user-fixture".into(),
+            copilot_seat_enabled: true,
+            copilot_personal_billing_enabled: false,
             openclaw_gateway_url: "https://gateway.example".into(),
             notify_on_approval_needed: false,
             notify_on_service_change: false,
@@ -1171,6 +1214,9 @@ mod tests {
                 service_health_enabled: true,
                 sentry_usage_enabled: true,
                 sentry_crons_enabled: true,
+                // And a_store_file_from_before_the_personal_split_keeps_both_reads.
+                copilot_seat_enabled: true,
+                copilot_personal_billing_enabled: true,
                 ..Settings::default()
             }
         );

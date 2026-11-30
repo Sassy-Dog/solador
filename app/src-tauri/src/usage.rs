@@ -203,6 +203,37 @@ pub const COPILOT_PERSONAL_ID: &str = "copilot-personal";
 /// the card was one) is rewritten to `item:copilot-plan` when the store is read
 /// (`StoreData::carry_copilot_item_scopes_onto_card`).
 pub const COPILOT_PLAN_ID: &str = "copilot-plan";
+/// Which of the Copilot source's two personal parts are on: Personal, the
+/// seat ([`COPILOT_PLAN_ID`]), and Billed to you, what GitHub billed to the
+/// token owner ([`COPILOT_PERSONAL_ID`]). One token feeds both, so the token
+/// alone cannot say which the operator picked; each part's flag does. An
+/// employer's seat is read with a token the employer owns, which can't be given
+/// the Plan: Read that Billed to you needs, so either part can be on alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CopilotPersonalReads {
+    pub seat: bool,
+    pub billing: bool,
+}
+
+impl CopilotPersonalReads {
+    /// Neither part, as a new store starts.
+    pub const NONE: Self = Self {
+        seat: false,
+        billing: false,
+    };
+    /// Both parts, as a store from before they were split reads.
+    pub const BOTH: Self = Self {
+        seat: true,
+        billing: true,
+    };
+
+    /// Whether the token is read for anything.
+    #[must_use]
+    pub const fn any(self) -> bool {
+        self.seat || self.billing
+    }
+}
+
 /// A billing half's label: GitHub's own term for what is billed, on any plan,
 /// with or without included credits.
 pub const COPILOT_HALF_LABEL: &str = "Additional usage";
@@ -595,11 +626,21 @@ pub struct UsageState {
     copilot_personal: CopilotState,
     /// The same token's second reading: the owner's own plan or seat limit.
     copilot_plan: CopilotPlanState,
-    /// Bumped each time Personal is unconfigured. A reading captures it when it
-    /// begins and is dropped at record time, under the lock, if it has moved: a
-    /// token removed mid-pass cannot be undone by the answer of a request that
-    /// was already in flight.
-    copilot_personal_generation: u64,
+    /// One per personal reading, each bumped when that reading is dropped: both
+    /// when Personal's token goes, one when its own part is unticked. A reading
+    /// captures them when it begins and is dropped at record time, under the
+    /// lock, if its own has moved: a token removed or a part unticked mid-pass
+    /// cannot be undone by the answer of a request that was already in flight,
+    /// and the other part's answer is untouched.
+    copilot_personal_generation: CopilotPersonalGeneration,
+}
+
+/// Which round of each of Personal's readings a pass belongs to (see
+/// [`UsageState::copilot_personal_generation`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CopilotPersonalGeneration {
+    billing: u64,
+    seat: u64,
 }
 
 impl UsageState {
@@ -689,22 +730,90 @@ impl UsageState {
     /// Personal's token is gone (or was never there): both of its readings go,
     /// the billing half and the seat meter, on the same frame.
     pub fn copilot_personal_unconfigure(&mut self) {
-        self.copilot_personal_generation = self.copilot_personal_generation.wrapping_add(1);
+        let generation = &mut self.copilot_personal_generation;
+        generation.billing = generation.billing.wrapping_add(1);
+        generation.seat = generation.seat.wrapping_add(1);
         self.copilot_personal.unconfigure();
         self.copilot_plan.unconfigure();
     }
 
-    /// A pass holding Personal's token begins both readings and returns the
-    /// generation they belong to (see [`Self::copilot_personal_is_current`]).
-    pub fn copilot_personal_begin(&mut self) -> u64 {
-        self.copilot_personal.read.begin();
-        self.copilot_plan.read.begin();
+    /// A personal part that is off reads nothing and keeps nothing: its
+    /// figure, warning and login go. It is left not yet decided rather than
+    /// absent, because whether the token is there is not this reading's to say
+    /// while its part is off: ticked again, it waits on the next pass, and a
+    /// credential store that then will not answer says so (as
+    /// [`CopilotState::note_enabled`] does for the organization half) instead
+    /// of saying nothing. Only the dropped reading's generation moves, so its
+    /// answer in flight is dropped when it lands, and the other part's, which
+    /// may still hold the token, is still its own.
+    pub fn copilot_personal_keep_only(&mut self, reads: CopilotPersonalReads) {
+        let generation = &mut self.copilot_personal_generation;
+        if !reads.billing {
+            generation.billing = generation.billing.wrapping_add(1);
+            self.copilot_personal = CopilotState::default();
+        }
+        if !reads.seat {
+            generation.seat = generation.seat.wrapping_add(1);
+            self.copilot_plan = CopilotPlanState::default();
+        }
+    }
+
+    /// The generation a pass belongs to. A pass takes it **before** it reads
+    /// its parts' flags: a part unticked at Finish after that moment moves its
+    /// own generation (`copilot_personal_keep_only`), so whatever this pass
+    /// then asks for that part is dropped, however the two interleave.
+    #[must_use]
+    pub fn copilot_personal_generation(&self) -> CopilotPersonalGeneration {
         self.copilot_personal_generation
     }
 
-    /// Whether Personal has not been unconfigured since `generation` was taken.
+    /// A pass holding Personal's token begins the readings its parts ask for,
+    /// each only if it has not been dropped since `generation` was taken (see
+    /// [`Self::copilot_billing_is_current`] and
+    /// [`Self::copilot_seat_is_current`]).
+    pub fn copilot_personal_begin(
+        &mut self,
+        reads: CopilotPersonalReads,
+        generation: CopilotPersonalGeneration,
+    ) {
+        if reads.billing && self.copilot_billing_is_current(generation) {
+            self.copilot_personal.read.begin();
+        }
+        if reads.seat && self.copilot_seat_is_current(generation) {
+            self.copilot_plan.read.begin();
+        }
+    }
+
+    /// [`Self::copilot_personal_begin`] under the generation as it stands, for
+    /// tests that drive one reading without a pass.
+    #[cfg(test)]
+    pub fn copilot_personal_begin_now(
+        &mut self,
+        reads: CopilotPersonalReads,
+    ) -> CopilotPersonalGeneration {
+        let generation = self.copilot_personal_generation();
+        self.copilot_personal_begin(reads, generation);
+        generation
+    }
+
+    /// Whether the billing half has not been dropped since `generation` was
+    /// taken: its token removed, or Billed to you unticked.
     #[must_use]
-    pub fn copilot_personal_is_current(&self, generation: u64) -> bool {
+    pub fn copilot_billing_is_current(&self, generation: CopilotPersonalGeneration) -> bool {
+        self.copilot_personal_generation.billing == generation.billing
+    }
+
+    /// Whether the seat reading has not been dropped since `generation` was
+    /// taken: its token removed, or Personal unticked.
+    #[must_use]
+    pub fn copilot_seat_is_current(&self, generation: CopilotPersonalGeneration) -> bool {
+        self.copilot_personal_generation.seat == generation.seat
+    }
+
+    /// Whether neither reading has been dropped since `generation` was taken.
+    #[cfg(test)]
+    #[must_use]
+    pub fn copilot_personal_is_current(&self, generation: CopilotPersonalGeneration) -> bool {
         self.copilot_personal_generation == generation
     }
 
@@ -1423,10 +1532,13 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
         now,
     );
 
-    // Copilot's organization half is a flag, read here so that unticking it
-    // removes its half from the card on this frame; the personal half goes with
-    // its key (`unconfigure_spend`).
-    let copilot_plan = copilot_seat_view(&state.copilot_plan, inputs.spend_cadence_secs, now);
+    // Each Copilot part is a flag, read here so that unticking it removes its
+    // piece of the card on this frame: the organization half, the seat and the
+    // personal half. Removing Personal's token takes both personal readings
+    // with it (`unconfigure_spend`).
+    let personal = inputs.copilot_personal;
+    let copilot_plan = copilot_seat_view(&state.copilot_plan, inputs.spend_cadence_secs, now)
+        .filter(|_| personal.seat);
     let copilot_views = [
         (
             COPILOT_ORG_ID,
@@ -1441,17 +1553,21 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
             )
             .filter(|_| inputs.copilot_org),
         ),
+        // Never `flagged`: a store from before the personal parts were split
+        // reads Billed to you as on even with no token, and a flag with no
+        // token to read must not wait forever. Its pass begins it.
         (
             COPILOT_PERSONAL_ID,
             &state.copilot_personal,
-            true,
+            personal.billing,
             false,
             copilot_section(
                 COPILOT_PERSONAL_ID,
                 &state.copilot_personal,
                 inputs.spend_cadence_secs,
                 now,
-            ),
+            )
+            .filter(|_| personal.billing),
         ),
     ];
 
@@ -1501,10 +1617,15 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     ];
     // The Copilot card's seat read, the third of the plans: it rides Personal's
     // token like the personal half and is on, loading or unreadable on the same
-    // terms, but its warning and clock are its own.
+    // terms, but its warning and clock are its own. With its part off it says
+    // nothing at all, as the personal half does.
     let plan_read = &state.copilot_plan.read;
-    let plan_key = plan_read.key_read();
-    let plan_loading = plan_read.is_loading() || plan_read.is_undecided();
+    let plan_key = if personal.seat {
+        plan_read.key_read()
+    } else {
+        KeyRead::default()
+    };
+    let plan_loading = personal.seat && (plan_read.is_loading() || plan_read.is_undecided());
     let (plan_on, plan_warning, plan_clock, copilot_seat_section) = match copilot_plan {
         Some(v) => (true, v.warning, v.freshness, Some(v.section)),
         None => (
@@ -1644,11 +1765,17 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     let message = if any_part {
         message
     } else {
-        nothing_added_message(&[
-            state.anthropic_api.key_read(),
-            state.openai_api.key_read(),
-            state.copilot_personal.read.key_read(),
-        ])
+        // Copilot's token is held by whichever personal readings are on, so
+        // each of those is a key the sentence waits on; one that is off reads
+        // nothing and is no evidence either way.
+        let mut reads = vec![state.anthropic_api.key_read(), state.openai_api.key_read()];
+        if personal.billing {
+            reads.push(state.copilot_personal.read.key_read());
+        }
+        if personal.seat {
+            reads.push(state.copilot_plan.read.key_read());
+        }
+        nothing_added_message(&reads)
     };
     json!({
         "id": kind.id(),
@@ -2111,6 +2238,7 @@ pub const FIXTURE_PLANS: PlanInputs = PlanInputs {
     claude_local_logs: true,
     spend_cadence_secs: 60 * 60,
     copilot_org: true,
+    copilot_personal: CopilotPersonalReads::BOTH,
 };
 
 /// The Claude half of the fixture: a busy 5h window, a busier week, and four
@@ -2280,11 +2408,18 @@ mod tests {
     /// either way.
     #[test]
     fn the_plan_block_is_its_own_reading_beside_the_rollups() {
-        let off = ai(&measured());
+        let off = ai_usage_view(
+            &measured(),
+            PlanInputs {
+                copilot_personal: CopilotPersonalReads::BOTH,
+                ..LOGS_ONLY
+            },
+            NOW,
+        );
         assert_eq!(
             off["plans"].as_array().unwrap().len(),
             1,
-            "only Copilot, which rides its own token"
+            "only Copilot, which rides its own parts and token"
         );
 
         let on = ai_on(&measured());
@@ -2865,7 +3000,11 @@ mod tests {
 
     #[test]
     fn ai_usage_with_only_spend_added_has_no_setup_line() {
-        let payload = ai_usage_view(&measured(), PlanInputs::OFF, NOW);
+        let personal = PlanInputs {
+            copilot_personal: CopilotPersonalReads::BOTH,
+            ..PlanInputs::OFF
+        };
+        let payload = ai_usage_view(&measured(), personal, NOW);
         assert!(payload["message"].is_null());
         let ids: Vec<&str> = payload["plans"]
             .as_array()
@@ -3771,6 +3910,118 @@ mod tests {
 
     const COPILOT_ON: PlanInputs = PlanInputs {
         copilot_org: true,
+        ..PERSONAL_ON
+    };
+
+    /// A personal part that is off says nothing at all, not even that it is
+    /// waiting: before the first pass its reading is undecided, and that is
+    /// only the ticked parts' to wait on.
+    #[test]
+    fn a_personal_part_that_is_off_is_not_waiting_before_the_first_pass() {
+        let state = UsageState::new();
+        let seat_only = PlanInputs {
+            copilot_personal: CopilotPersonalReads {
+                seat: true,
+                billing: false,
+            },
+            ..PlanInputs::OFF
+        };
+        let payload = ai_usage_view(&state, seat_only, NOW);
+        assert_eq!(line(&payload, COPILOT_PLAN_ID)["loading"], true);
+        let billing = line(&payload, COPILOT_PERSONAL_ID);
+        assert_eq!(billing["loading"], false);
+        assert_eq!(billing["undecided"], false);
+        assert!(billing["warning"].is_null());
+        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        for id in [COPILOT_PLAN_ID, COPILOT_PERSONAL_ID] {
+            assert_eq!(line(&payload, id)["loading"], false, "{id}");
+        }
+    }
+
+    /// Unticking one personal part drops only its reading and its answer in
+    /// flight: the other part's answer is still its own, because the token it
+    /// was read with has not gone. The dropped reading is left undecided, not
+    /// absent: ticked again before a pass, it is waiting, never "not set up".
+    #[test]
+    fn keeping_one_personal_part_drops_only_the_other_and_its_answer_in_flight() {
+        let mut state = both_readings();
+        let generation = state.copilot_personal_begin_now(CopilotPersonalReads::BOTH);
+        state.copilot_personal_keep_only(CopilotPersonalReads {
+            seat: true,
+            billing: false,
+        });
+        assert_eq!(state.copilot_personal, CopilotState::default());
+        assert!(state.copilot_plan.read.summary.is_some());
+        assert!(!state.copilot_billing_is_current(generation));
+        assert!(state.copilot_seat_is_current(generation));
+        // The seat unticked in turn: now its answer goes too, and the billing
+        // half's generation does not move a second time.
+        let generation = state.copilot_personal_begin_now(CopilotPersonalReads::BOTH);
+        state.copilot_personal_keep_only(CopilotPersonalReads {
+            seat: false,
+            billing: true,
+        });
+        assert!(state.copilot_billing_is_current(generation));
+        assert!(!state.copilot_seat_is_current(generation));
+        // Billed to you ticked again before a pass: waiting, and the seat's
+        // figure is still there.
+        let mut state = both_readings();
+        state.copilot_personal_keep_only(CopilotPersonalReads {
+            seat: true,
+            billing: false,
+        });
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
+        assert!(copilot_row(&payload, COPILOT_PERSONAL_ID).is_none());
+        assert_eq!(line(&payload, COPILOT_PERSONAL_ID)["loading"], true);
+        assert!(plan_row_of(&payload).unwrap()["metrics"][0].is_object());
+    }
+
+    /// A pass takes its generation before it reads the flags. Billed to you
+    /// unticked at Finish in between (the pass still read it as on): the pass
+    /// does not begin it, and its answer would be dropped; the seat begins.
+    #[test]
+    fn a_part_unticked_after_the_pass_took_its_generation_is_not_begun() {
+        let mut state = UsageState::new();
+        let generation = state.copilot_personal_generation();
+        state.copilot_personal_keep_only(CopilotPersonalReads {
+            seat: true,
+            billing: false,
+        });
+        state.copilot_personal_begin(CopilotPersonalReads::BOTH, generation);
+        assert!(!state.copilot_personal.read.is_loading());
+        assert!(!state.copilot_billing_is_current(generation));
+        assert!(state.copilot_plan.read.is_loading());
+        assert!(state.copilot_seat_is_current(generation));
+    }
+
+    /// Unticking the seat alone hides its meter and its warning on the same
+    /// frame, before any pass has dropped the figure, and keeps Billed to you.
+    #[test]
+    fn unticking_the_seat_hides_its_meter_at_once_and_keeps_the_half() {
+        let state = both_readings();
+        let billed_only = PlanInputs {
+            copilot_personal: CopilotPersonalReads {
+                seat: false,
+                billing: true,
+            },
+            ..PlanInputs::OFF
+        };
+        let payload = ai_usage_view(&state, billed_only, NOW);
+        let card = plan_row_of(&payload).unwrap();
+        assert_eq!(card["label"], "Copilot");
+        assert!(card["metrics"].as_array().unwrap().is_empty());
+        assert!(copilot_row(&payload, COPILOT_PERSONAL_ID).is_some());
+        let seat = line(&payload, COPILOT_PLAN_ID);
+        assert_eq!(seat["on"], false);
+        assert_eq!(seat["loading"], false);
+        assert!(seat["warning"].is_null());
+    }
+
+    /// Both of Personal's parts ticked, the seat and Billed to you, as a store
+    /// from before they were split reads: what every reading below assumes
+    /// unless it is about a part being off.
+    const PERSONAL_ON: PlanInputs = PlanInputs {
+        copilot_personal: CopilotPersonalReads::BOTH,
         ..PlanInputs::OFF
     };
 
@@ -3886,7 +4137,7 @@ mod tests {
             .copilot_personal
             .read
             .succeeded(copilot_usage(None, None), NOW, None);
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         let row = copilot_row(&payload, COPILOT_PERSONAL_ID).expect("row");
         assert_eq!(row["value"], "\u{2014}");
         assert_eq!(row["note"], "30 included");
@@ -3894,7 +4145,7 @@ mod tests {
         let mut none = copilot_usage(None, None);
         none.credits.included = None;
         state.copilot_personal.read.succeeded(none, NOW, None);
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert!(copilot_row(&payload, COPILOT_PERSONAL_ID).expect("row")["note"].is_null());
     }
 
@@ -3906,7 +4157,7 @@ mod tests {
         let mut state = nothing_added();
         state.copilot_personal.login = "example-user".into();
         state.copilot_personal.read.begin();
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         let half = copilot_row(&payload, COPILOT_PERSONAL_ID).expect("half");
         assert_eq!(half["value"], "\u{2014}");
         assert!(half["note"].is_null());
@@ -3920,7 +4171,7 @@ mod tests {
             .copilot_personal
             .read
             .failed("GitHub is failing".into());
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         let half = copilot_row(&payload, COPILOT_PERSONAL_ID).expect("half");
         assert_eq!(half["value"], "\u{2014}");
         assert!(half["note"].is_null());
@@ -3960,7 +4211,7 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("copilot-org"));
-        let off = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let off = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert!(copilot_row(&off, COPILOT_ORG_ID).is_none());
         assert!(off["footer"].is_null());
         let line = off["lines"]
@@ -4046,7 +4297,7 @@ mod tests {
             .copilot_personal
             .read
             .unreadable("keychain locked".to_owned());
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert!(payload["message"].is_null());
         assert_eq!(
             payload["footer"]["text"],
@@ -4055,13 +4306,62 @@ mod tests {
         assert!(copilot_row(&payload, COPILOT_PERSONAL_ID).is_none());
     }
 
+    /// With one personal part on, its own reading is the one that holds the
+    /// token: an unreadable token there is not "nothing added", whichever part
+    /// it is, and the reading of the part that is off is no evidence at all.
+    #[test]
+    fn an_unreadable_token_under_one_personal_part_is_not_the_setup_sentence() {
+        for (reads, id) in [
+            (
+                CopilotPersonalReads {
+                    seat: true,
+                    billing: false,
+                },
+                COPILOT_PLAN_ID,
+            ),
+            (
+                CopilotPersonalReads {
+                    seat: false,
+                    billing: true,
+                },
+                COPILOT_PERSONAL_ID,
+            ),
+        ] {
+            let mut state = nothing_added();
+            if reads.seat {
+                state.copilot_plan = CopilotPlanState::default();
+                state
+                    .copilot_plan
+                    .read
+                    .unreadable("keychain locked".to_owned());
+            } else {
+                state.copilot_personal = CopilotState::default();
+                state
+                    .copilot_personal
+                    .read
+                    .unreadable("keychain locked".to_owned());
+            }
+            let inputs = PlanInputs {
+                copilot_personal: reads,
+                ..PlanInputs::OFF
+            };
+            let payload = ai_usage_view(&state, inputs, NOW);
+            assert!(payload["message"].is_null(), "{id}: {payload}");
+            assert_eq!(
+                payload["footer"]["text"],
+                format!("\u{26a0} {id}: keychain locked"),
+                "{id}"
+            );
+        }
+    }
+
     #[test]
     fn the_setup_sentence_names_github_copilot_and_waits_on_its_token() {
         assert!(crate::settings::none_added_message().contains("GitHub Copilot"));
         let mut state = nothing_added();
         state.copilot_personal = CopilotState::default();
         // Its token is not read yet: the tile waits, it does not say "none".
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert_eq!(payload["message"]["text"], PROVIDERS_LOADING_MESSAGE);
         // The organization flag counts as a part that is on.
         let payload = ai_usage_view(&nothing_added(), COPILOT_ON, NOW);
@@ -4094,7 +4394,7 @@ mod tests {
         assert_eq!(ticked["loading"], true);
         assert!(copilot_row(&ticked, COPILOT_ORG_ID).is_none());
 
-        let unticked = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let unticked = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert_eq!(line(&unticked)["loading"], false);
         assert_eq!(line(&unticked)["undecided"], false);
         // The personal half, absent, is simply not set up.
@@ -4118,7 +4418,7 @@ mod tests {
             NOW - 7 * 3_600,
             None,
         );
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert!(payload["footer"]["text"]
             .as_str()
             .unwrap()
@@ -4187,7 +4487,7 @@ mod tests {
 
     #[test]
     fn the_copilot_plan_row_is_a_plan_with_one_spend_cap_meter() {
-        let payload = ai_usage_view(&both_readings(), PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&both_readings(), PERSONAL_ON, NOW);
         let row = plan_row_of(&payload).expect("a plan row");
         assert_eq!(row["label"], "Copilot \u{b7} Business");
         let metrics = row["metrics"].as_array().unwrap();
@@ -4207,7 +4507,14 @@ mod tests {
             );
             s
         };
-        let payload = ai_usage_view(&state_with_all, SUBSCRIPTION_ONLY, NOW);
+        let payload = ai_usage_view(
+            &state_with_all,
+            PlanInputs {
+                claude: true,
+                ..PERSONAL_ON
+            },
+            NOW,
+        );
         let ids: Vec<&str> = payload["plans"]
             .as_array()
             .unwrap()
@@ -4267,7 +4574,7 @@ mod tests {
     #[test]
     fn one_copilot_card_carries_the_seat_meter_and_the_halves_that_are_set_up() {
         // Both: `Copilot · Business`, the Budget meter, then the one half.
-        let payload = ai_usage_view(&both_readings(), PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&both_readings(), PERSONAL_ON, NOW);
         let card = plan_row_of(&payload).expect("the card");
         assert_eq!(card["label"], "Copilot \u{b7} Business");
         assert_eq!(card["metrics"][0]["label"], "Budget");
@@ -4305,13 +4612,13 @@ mod tests {
             .copilot_plan
             .read
             .succeeded(seat(1_234.56, capped()), NOW, None);
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         let card = plan_row_of(&payload).expect("the card");
         assert_eq!(card["metrics"].as_array().unwrap().len(), 1);
         assert!(card["halves"].as_array().unwrap().is_empty());
 
         // Nothing set up: no card.
-        let payload = ai_usage_view(&nothing_added(), PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&nothing_added(), PERSONAL_ON, NOW);
         assert!(plan_row_of(&payload).is_none());
     }
 
@@ -4327,7 +4634,7 @@ mod tests {
                 .copilot_plan
                 .read
                 .succeeded(seat(used, capped()), NOW, None);
-            let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+            let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
             let row = plan_row_of(&payload).expect("row");
             assert_eq!(row["color"], color::hex(shade), "{used}");
         }
@@ -4336,7 +4643,7 @@ mod tests {
             .copilot_plan
             .read
             .succeeded(seat(3_900.0, capped()), NOW, None);
-        let row = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let row = ai_usage_view(&state, PERSONAL_ON, NOW);
         let row = plan_row_of(&row).expect("row");
         assert_eq!(row["metrics"][0]["value"], "$39.00 / $39.00 \u{b7} 100%");
         assert_eq!(row["value"], "100% of budget");
@@ -4349,7 +4656,7 @@ mod tests {
             .copilot_plan
             .read
             .succeeded(seat(5_000.0, Allowance::Unlimited), NOW, None);
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         let row = plan_row_of(&payload).expect("row");
         let meter = &row["metrics"][0];
         assert_eq!(meter["value"], "$50.00 spent");
@@ -4364,7 +4671,7 @@ mod tests {
         let mut no_reset = seat(1_234.56, capped());
         no_reset.resets_at = None;
         state.copilot_plan.read.succeeded(no_reset, NOW, None);
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert_eq!(
             plan_row_of(&payload).unwrap()["metrics"][0]["note"],
             "no reset date reported"
@@ -4372,7 +4679,7 @@ mod tests {
         let mut gone = seat(3_900.0, capped());
         gone.resets_at = Some(i64::try_from(NOW).unwrap() - 60);
         state.copilot_plan.read.succeeded(gone, NOW, None);
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         let meter = &plan_row_of(&payload).unwrap()["metrics"][0];
         assert_eq!(meter["note"], "reset since read");
         assert_ne!(
@@ -4387,7 +4694,7 @@ mod tests {
     /// unchanged, and it sits in the same card as the seat.
     #[test]
     fn the_personal_half_says_it_is_billed_to_the_account() {
-        let payload = ai_usage_view(&both_readings(), PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&both_readings(), PERSONAL_ON, NOW);
         let billed = copilot_row(&payload, COPILOT_PERSONAL_ID).expect("billing half");
         assert_eq!(billed["label"], "Additional usage");
         assert_eq!(billed["owner"], "billed to example-user");
@@ -4449,7 +4756,7 @@ mod tests {
             },
         ];
         state.copilot_personal.read.succeeded(usage, NOW, None);
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         let row = copilot_row(&payload, COPILOT_PERSONAL_ID).unwrap();
         assert_eq!(row["products"][0]["name"], "Code Quality");
         assert_eq!(row["products"][0]["value"], "\u{2014}");
@@ -4464,7 +4771,7 @@ mod tests {
             premium: None,
         };
         state.copilot_personal.read.succeeded(empty, NOW, None);
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         let row = copilot_row(&payload, COPILOT_PERSONAL_ID).unwrap();
         assert!(row["products"].as_array().unwrap().is_empty());
         assert_eq!(row["value"], "$0.00");
@@ -4483,7 +4790,7 @@ mod tests {
             ))),
             NOW,
         );
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert!(line(&payload, COPILOT_PLAN_ID)["warning"]["text"]
             .as_str()
             .unwrap()
@@ -4504,7 +4811,7 @@ mod tests {
             .copilot_personal
             .read
             .failed("GitHub is failing on its side".into());
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert!(line(&payload, COPILOT_PERSONAL_ID)["warning"]["text"]
             .as_str()
             .unwrap()
@@ -4525,7 +4832,7 @@ mod tests {
             .copilot_plan
             .read
             .succeeded(seat(1_234.56, capped()), NOW - 7 * 3_600, None);
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert!(line(&payload, COPILOT_PLAN_ID)["clock"]["text"]
             .as_str()
             .unwrap()
@@ -4551,7 +4858,7 @@ mod tests {
         ] {
             let mut state = both_readings();
             state.copilot_plan.record(Err(SeatError::new(kind)), NOW);
-            let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+            let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
             let row = plan_row_of(&payload).expect("the row stays, as a dash");
             assert_eq!(row["value"], "\u{2014}", "{kind:?}");
             assert_eq!(row["label"], "Copilot", "{kind:?}");
@@ -4574,7 +4881,7 @@ mod tests {
         state
             .copilot_plan
             .record(Err(SeatError::new(SeatErrorKind::WrongAccount)), NOW);
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert!(line(&payload, COPILOT_PLAN_ID)["warning"]["text"]
             .as_str()
             .unwrap()
@@ -4606,7 +4913,7 @@ mod tests {
     fn removing_personal_hides_the_plan_row_with_the_billing_row() {
         let mut state = both_readings();
         state.copilot_personal_unconfigure();
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert!(plan_row_of(&payload).is_none());
         assert!(copilot_row(&payload, COPILOT_PERSONAL_ID).is_none());
         assert_eq!(line(&payload, COPILOT_PLAN_ID)["on"], false);
@@ -4625,7 +4932,7 @@ mod tests {
             .read
             .unreadable("keychain locked".into());
         state.copilot_plan.read.unreadable("keychain locked".into());
-        let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
+        let payload = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert!(plan_row_of(&payload).is_none());
         assert!(line(&payload, COPILOT_PLAN_ID)["warning"]["text"]
             .as_str()

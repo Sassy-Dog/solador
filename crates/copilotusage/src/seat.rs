@@ -237,7 +237,10 @@ impl SeatError {
         let stock = self.fault().map_or_else(String::new, |f| f.message(VENDOR));
         match self.kind {
             SeatErrorKind::Request(ErrorKind::Unauthorized | ErrorKind::Forbidden) => {
-                format!("{stock} \u{2014} it needs User permissions \u{2192} Plan: Read")
+                format!(
+                    "{stock} \u{2014} check it has not expired or been revoked; this read \
+                     needs no permission named for Copilot or billing"
+                )
             }
             SeatErrorKind::Request(ErrorKind::UnexpectedStatus { status }) => {
                 fault::http_status_message(status, VENDOR)

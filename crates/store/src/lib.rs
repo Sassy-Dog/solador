@@ -1663,6 +1663,8 @@ mod tests {
             actions_billing_org: "org-fixture".into(),
             copilot_org_enabled: true,
             copilot_username: "user-fixture".into(),
+            copilot_seat_enabled: true,
+            copilot_personal_billing_enabled: false,
             openclaw_gateway_url: "https://gateway.example".into(),
             // Flipped off the default so the round trip proves the field
             // persists rather than reappearing from `Default`.

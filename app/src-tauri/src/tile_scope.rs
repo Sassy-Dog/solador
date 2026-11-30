@@ -1330,7 +1330,12 @@ mod tests {
         let mut state = crate::usage::UsageState::new();
         state.anthropic_api_mut().unconfigure();
         state.openai_api_mut().unconfigure();
-        let p = crate::usage::ai_usage_view(&state, crate::plan_usage::PlanInputs::OFF, AI_NOW);
+        // Personal's parts ticked, so their token is the Copilot tile's to wait on.
+        let personal = crate::plan_usage::PlanInputs {
+            copilot_personal: crate::usage::CopilotPersonalReads::BOTH,
+            ..crate::plan_usage::PlanInputs::OFF
+        };
+        let p = crate::usage::ai_usage_view(&state, personal, AI_NOW);
         let out = scoped(&p, "copilot");
         assert_eq!(out["loading"], true);
         assert_eq!(text(&out), crate::usage::PROVIDERS_LOADING_MESSAGE);
@@ -1338,7 +1343,7 @@ mod tests {
             assert_eq!(scoped(&p, scope)["loading"], false, "{scope}");
         }
         state.copilot_personal_unconfigure();
-        let p = crate::usage::ai_usage_view(&state, crate::plan_usage::PlanInputs::OFF, AI_NOW);
+        let p = crate::usage::ai_usage_view(&state, personal, AI_NOW);
         let out = scoped(&p, "copilot");
         assert_eq!(out["loading"], false);
         assert_eq!(

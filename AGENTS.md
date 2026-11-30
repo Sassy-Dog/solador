@@ -154,8 +154,10 @@ Detail for each is in `docs/APP-INTERNALS.md` and `docs/PANELS.md`.
   store written before the switches keeps what it had
   (`on_before_sources_were_added`). Anthropic, OpenAI and GitHub Copilot are
   three sources that all feed the one AI Usage tile (`aiUsage`); each is added
-  when any part is on (Copilot: its organization flag, or its personal key
-  stored), which is derived, never stored. A part not set up says nothing.
+  when any part is on (Copilot: its organization flag, or its personal token
+  stored, which feeds two flagged parts, Personal's seat and Billed to you, as
+  Sentry's token feeds its two), which is derived, never stored. A part not set
+  up says nothing.
   Copilot's organization half owns no key: it reads the Actions billing token
   and organization, and its part is refused until those are set up
   (`store::source_save::Requires`).

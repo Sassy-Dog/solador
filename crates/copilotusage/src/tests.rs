@@ -481,6 +481,7 @@ async fn a_body_that_does_not_parse_is_undecodable() {
 async fn a_user_403_names_plan_read_and_an_org_403_names_administration_read() {
     let user = one_status(403, Billed::User("example-user"), false).await;
     assert!(user.user_message().contains("Plan: read"));
+    assert!(user.user_message().contains("your own account owns"));
     assert!(!user.user_message().contains("Administration"));
     let org = one_status(403, Billed::Org("example-org"), false).await;
     assert!(org.user_message().contains("Administration: read"));
