@@ -325,7 +325,15 @@ run 46453715073: the hidden preview's inspector, 587 → 489px). Every `before`
 in `status-layout.spec.js` is read after `layoutSettled` (two frames) or an
 `expect.poll` on the floor itself. Delaying `requestAnimationFrame` by 1.5 s in
 an init script reproduces it every time; 250 ms did not in six runs, because the
-next read can be up to a second away. Reads left as they were: `.db-tile-content` in
+next read can be up to a second away. That file's `bounds()`, and its reads of
+the attention chips, the row count strips and a row's name, query and measure in
+ONE `evaluate` too: `locator.evaluate` and `locator.evaluateAll` query in one
+round trip and measure in another, and `render()` rebuilds the attention chips
+and every tile's `.db-item`s on each tick (`replaceChildren()` in
+`dashboard.js`), so a tick between the two read the overview baseline as 0×0
+boxes at 0,0 in the merge queue. Shrinking the 1 s tick
+to 5 ms in an init script reproduces it (8 of 12 failed with the locator read,
+12 of 12 passed with one `evaluate`). Reads left as they were: `.db-tile-content` in
 `status-layout.spec.js` is never replaced by a render, and the Settings specs
 run while `settingsOpen` stops the overview and panel polls. The one poll
 left running there is the About tab's 1.5 s `update_status` (`settings.js`).

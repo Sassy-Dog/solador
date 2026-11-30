@@ -40,10 +40,14 @@ async function open(page, baseURL, sources = null) {
   await expect(page.locator('.db-tile').first()).toBeVisible();
   return frames;
 }
-const bounds = (page, selector) => page.locator(selector).evaluateAll(elements => elements.map(el => {
+// Query and measure in ONE evaluate. `locator.evaluateAll` queries in one
+// round trip and evaluates in another, and the overview rebuilds every tile's
+// rows on its 1 s tick (`rows.replaceChildren()` in dashboard.js render), so a
+// tick between the two hands it detached `.db-item`s that measure 0×0 at 0,0.
+const bounds = (page, selector) => page.evaluate(selector => [...document.querySelectorAll(selector)].map(el => {
   const r = el.getBoundingClientRect();
   return { x:r.x, y:r.y + scrollY, width:r.width, height:r.height };
-}));
+}), selector);
 // app/ui/layout-stability.js records a panel's height floor on the animation
 // frame after its content changes, so content replaced before that frame has
 // run is measured without the floor the previous content would have set.
@@ -137,8 +141,8 @@ for (const width of [375, 1024, 1600]) {
     const [one] = model.attention = frames.dashboard_view.attention.slice(-2, -1);
     model.tiles[0].rows[0].value = 'single';
     await changeDashboard(page, model);
-    const [row, chip] = await page.locator('.db-attention-items, .db-attention-items button')
-      .evaluateAll(els => els.map(el => el.getBoundingClientRect()));
+    const [row, chip] = await page.evaluate(() => [...document.querySelectorAll('.db-attention-items, .db-attention-items button')]
+      .map(el => el.getBoundingClientRect().toJSON()));
     await expect(page.locator('.db-attention-items button')).toHaveText(one.label);
     expect(Math.round(row.x)).toBe(Math.round(chip.x));
     expect(chip.width).toBeLessThan(row.width / 2);
@@ -156,7 +160,7 @@ test('a long repo name ellipsizes before the count strip does, and the numbers s
   await changeDashboard(page, model);
   const tile = page.locator('.db-tile[data-tile="overview-ghWorkflows"]');
   await expect(tile.locator('.db-item-name').first()).toHaveText(repos.rows[0].label);
-  const strips = await tile.locator('.db-item .db-row-counts').evaluateAll(els => els.map(el => ({
+  const strips = await page.evaluate(() => [...document.querySelectorAll('.db-tile[data-tile="overview-ghWorkflows"] .db-item .db-row-counts')].map(el => ({
     clipped: el.scrollWidth > el.clientWidth,
     edges: [...el.querySelectorAll('strong')].map(n => Math.round(n.getBoundingClientRect().right)),
   })));
@@ -165,8 +169,10 @@ test('a long repo name ellipsizes before the count strip does, and the numbers s
     expect(s.clipped).toBe(false);
     expect(s.edges).toEqual(strips[0].edges);
   }
-  const name = tile.locator('.db-item-name').first();
-  expect(await name.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => {
+    const name = document.querySelector('.db-tile[data-tile="overview-ghWorkflows"] .db-item-name');
+    return name.scrollWidth > name.clientWidth;
+  })).toBe(true);
 });
 
 for (const presentation of ['summary', 'detailed']) test(`all overview sources retain their ${presentation} footprint when status filters empty their rows`, async ({ page, baseURL }) => {
