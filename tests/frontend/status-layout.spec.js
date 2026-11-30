@@ -73,6 +73,7 @@ for (const width of [375, 1024, 1600]) {
       tile.querySelector('.db-tile-rows').getBoundingClientRect().top -
       tile.querySelector('.db-tile-note').getBoundingClientRect().bottom,
     )).toBeLessThanOrEqual(8);
+    await layoutSettled(page);
     const before = await bounds(page, '.db-grid, .db-tile, .db-tile-footer, .db-host-stats, .db-item');
     const failed = structuredClone(initial);
     failed.attention = failed.sources.map(s => ({ source:s.id, label:`${s.title} · 999 need attention`, color:'#ff9384' }));
@@ -178,6 +179,7 @@ for (const presentation of ['summary', 'detailed']) test(`all overview sources r
     await page.evaluate(model => { window.framesForTest.dashboard_view = model; }, next);
     await expect(page.locator('.db-tile')).toHaveCount(next.sources.length);
   });
+  await layoutSettled(page);
   const before = await bounds(page, '.db-tile, .db-tile-footer');
   next.tiles.forEach(t => { t.rows = []; t.warnings = []; });
   await swapReport(page, 'a frame swap', async () => {
@@ -257,6 +259,7 @@ test('the Machines tile warns when every remote host is unreachable, and clears 
   model.tiles[0].rows[0].value = 'baseline';
   await changeDashboard(page, model);
   await expect(hostsTile().locator('.db-warning')).toHaveCount(0);
+  await layoutSettled(page);
   const before = await bounds(page, '.db-grid, .db-tile, .db-tile-footer, .db-host-stats, .db-item');
 
   // Every remote host down at once (#446): the Machines tile's fixed-height
@@ -290,6 +293,7 @@ test('the Machines tile warns when every remote host is unreachable, and clears 
 test('live resource details keep the inspector and its actions anchored', async ({ page, baseURL }) => {
   const frames = await open(page, baseURL);
   await page.locator('.db-tile .db-item').first().click();
+  await layoutSettled(page);
   const before = await bounds(page, '.db-inspector, .db-inspector > .db-form-actions, .db-grid');
   const next = structuredClone(frames.dashboard_view);
   const hosts = next.sources.find(s => s.id === 'hosts');
@@ -316,6 +320,7 @@ test('live hidden previews keep Restore and Remove anchored', async ({ page, bas
   });
   await page.locator('[data-action="edit"]').click();
   await page.locator('.db-hidden-count').click();
+  await layoutSettled(page);
   const before = await bounds(page, '.db-inspector, .db-hidden-preview .db-form-actions');
   hidden.rows = [];
   hidden.warnings = [{text:'Long diagnostic '.repeat(40),color:'#ff9384'}];
