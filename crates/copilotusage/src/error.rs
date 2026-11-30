@@ -98,7 +98,8 @@ impl CopilotUsageError {
     ///
     /// The credential and 404 arms keep the hint only this crate has, and which
     /// one depends on the half: the org read needs Administration: read and an
-    /// org admin, the personal read needs Plan: read.
+    /// org admin, the personal read needs Plan: read, which only a token the
+    /// person's own account owns can be given.
     #[must_use]
     pub fn user_message(&self) -> String {
         let stock = self.fault().message(VENDOR);
@@ -107,7 +108,10 @@ impl CopilotUsageError {
                 format!("{stock} — it needs Administration: read, and an org admin")
             }
             (ErrorKind::Forbidden | ErrorKind::Unauthorized, Level::User) => {
-                format!("{stock} — it needs the user permission Plan: read")
+                format!(
+                    "{stock} — it needs the user permission Plan: read, on a token \
+                     your own account owns"
+                )
             }
             (ErrorKind::NotFound, Level::Org) => {
                 format!("{stock} — check the org, which needs enhanced billing")

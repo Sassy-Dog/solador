@@ -2024,7 +2024,8 @@ test("a refusal from Rust leaves the Azure steps open with what was typed", asyn
   await expect(page.locator("#walk-container")).toHaveValue("cost-exports");
 });
 
-// MARK: GitHub Copilot's steps: an organization half with no key, a personal half with the one
+// MARK: GitHub Copilot's steps: an organization half with no key, and two personal parts (the
+// seat, and what is billed to you) over the one token and username, asked once
 
 test("GitHub Copilot: the organization half asks for no key, and the personal token is the one key sent", async ({
   page,
@@ -2036,7 +2037,7 @@ test("GitHub Copilot: the organization half asks for no key, and the personal to
   await addConnection(page, "copilot");
 
   await expect(stepHeading(page)).toHaveText(labels.pickHeading);
-  await expect(page.locator(".walk-pick")).toHaveCount(2);
+  await expect(page.locator(".walk-pick")).toHaveCount(3);
   // Said before the part is ticked: the organization half reads Actions billing's token.
   await expect(pick(page, "org")).toContainText("Needs Actions billing");
   await pick(page, "org").locator("input").check();
@@ -2068,6 +2069,88 @@ test("GitHub Copilot: the organization half asks for no key, and the personal to
   });
   expect(await calls(page, "settings_save_secret")).toEqual([]);
   expect(await writesOf(page)).toEqual(["settings_save_source"]);
+});
+
+/** A store where Copilot's two personal parts are on, as one from before they were split
+ *  reads: a token stored, the username saved. */
+function withCopilotPersonal(settings) {
+  const entry = catalogEntry(settings, "copilot");
+  entry.walk.added = true;
+  for (const id of ["personal", "billed"]) {
+    const part = partOf(entry, id);
+    part.on = true;
+    part.secret.stored = true;
+    part.inputs[0].value = "example-user";
+  }
+}
+
+test("GitHub Copilot: Personal and Billed to you ask for their one token and username once", async ({
+  page,
+  baseURL,
+}) => {
+  const settings = await openSettings(page, baseURL);
+  const entry = catalogEntry(settings, "copilot");
+  const labels = settings.connections.walkLabels;
+  await addConnection(page, "copilot");
+  await pick(page, "personal").locator("input").check();
+  await pick(page, "billed").locator("input").check();
+  // Pick, Personal, Ready: Billed to you has nothing left to ask.
+  await expect(stepLine(page)).toHaveText("GitHub Copilot \u00b7 step 1 of 3");
+  await next(page);
+  await expect(stepHeading(page)).toHaveText(partOf(entry, "personal").title);
+  await page.locator("#walk-secret").fill("github_pat_secret");
+  await page.locator("#walk-username").fill("example-user");
+  await next(page);
+  await expect(stepHeading(page)).toHaveText(labels.readyHeading);
+  await page.locator(".walk-finish").click();
+  expect((await saves(page))[0].args).toMatchObject({
+    kind: "copilot", parts: ["personal", "billed"], secret: "github_pat_secret",
+    inputs: { username: "example-user" },
+  });
+});
+
+test("GitHub Copilot: Billed to you alone asks for the token and username on its own step", async ({
+  page,
+  baseURL,
+}) => {
+  const settings = await openSettings(page, baseURL);
+  const billed = partOf(catalogEntry(settings, "copilot"), "billed");
+  await addConnection(page, "copilot");
+  await pick(page, "billed").locator("input").check();
+  await next(page);
+  await expect(stepHeading(page)).toHaveText(billed.title);
+  // Its help names the one permission it needs, which a token an organization owns can't have.
+  await expect(page.locator(".walk")).toContainText("Plan: Read");
+  await page.locator("#walk-secret").fill("github_pat_secret");
+  await page.locator("#walk-username").fill("example-user");
+  await next(page);
+  await page.locator(".walk-finish").click();
+  expect((await saves(page))[0].args).toMatchObject({
+    kind: "copilot", parts: ["billed"], secret: "github_pat_secret",
+    inputs: { username: "example-user" },
+  });
+});
+
+test("unticking Billed to you keeps Personal's token and username and sends no key", async ({
+  page,
+  baseURL,
+}) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, withCopilotPersonal);
+  await addConnection(page, "copilot");
+  await expect(pick(page, "personal").locator("input")).toBeChecked();
+  await expect(pick(page, "billed").locator("input")).toBeChecked();
+  await pick(page, "billed").locator("input").uncheck();
+  await next(page);
+  // The stored token is kept by leaving the field empty, and the username is the saved one.
+  await expect(page.locator(".walk-stored")).toBeVisible();
+  await expect(page.locator("#walk-username")).toHaveValue("example-user");
+  await next(page);
+  await page.locator(".walk-finish").click();
+  const [save] = await saves(page);
+  expect(save.args).toMatchObject({
+    kind: "copilot", parts: ["personal"], secret: null, inputs: { username: "example-user" },
+  });
+  expect(await calls(page, "settings_save_secret")).toEqual([]);
 });
 
 test("GitHub Copilot's organization half alone sends no key and no values", async ({ page, baseURL }) => {

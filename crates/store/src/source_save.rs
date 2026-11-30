@@ -265,6 +265,29 @@ const SENTRY_SLUG: SourceInput = SourceInput {
     }),
 };
 
+/// Copilot's personal token, named by both of its personal parts: the seat
+/// (`personal`) and what is billed to the account (`billed`). Removing it drops
+/// both readings (`SpendFigure::CopilotPersonal`).
+const COPILOT_PERSONAL_KEY: PartKey = PartKey {
+    secret: KeyAt::Item(SecretKey::CopilotPersonalToken),
+    missing: "Enter a fine-grained token.",
+    unreadable: "Couldn't read the credential store, so a stored token can't be \
+        removed. Nothing changed.",
+    spend: Some(SpendFigure::CopilotPersonal),
+};
+
+/// The GitHub username both of Copilot's personal parts read for.
+const COPILOT_USERNAME: SourceInput = SourceInput {
+    id: "username",
+    number: false,
+    advanced: false,
+    required: Some("Enter the GitHub username whose Copilot plan to read."),
+    apply: Apply::Setting(|settings, value| {
+        value.clone_into(&mut settings.copilot_username);
+        Ok(())
+    }),
+};
+
 /// A monthly event quota: empty is zero (no quota, which hides the bar), and
 /// anything else must be a whole number.
 fn quota(value: &str) -> Result<u64, &'static str> {
@@ -442,25 +465,22 @@ pub const SOURCES: [SourceSpec; 11] = [
                 }),
                 ..SourcePart::new("org")
             },
+            // The seat: the token owner's own plan or employer seat limit.
             SourcePart {
-                key: Some(PartKey {
-                    secret: KeyAt::Item(SecretKey::CopilotPersonalToken),
-                    missing: "Enter a fine-grained token.",
-                    unreadable: "Couldn't read the credential store, so a stored token can't be \
-                        removed. Nothing changed.",
-                    spend: Some(SpendFigure::CopilotPersonal),
-                }),
-                inputs: &[SourceInput {
-                    id: "username",
-                    number: false,
-                    advanced: false,
-                    required: Some("Enter the GitHub username whose Copilot plan to read."),
-                    apply: Apply::Setting(|settings, value| {
-                        value.clone_into(&mut settings.copilot_username);
-                        Ok(())
-                    }),
-                }],
+                key: Some(COPILOT_PERSONAL_KEY),
+                flag: Some(|settings| &mut settings.copilot_seat_enabled),
+                inputs: &[COPILOT_USERNAME],
                 ..SourcePart::new("personal")
+            },
+            // What GitHub billed to the token owner's own account. The same
+            // token and username as the seat, asked once, so either part can be
+            // on alone: an employer's seat has nothing billed to the person, and
+            // a token whose owner is that employer can't be given Plan: Read.
+            SourcePart {
+                key: Some(COPILOT_PERSONAL_KEY),
+                flag: Some(|settings| &mut settings.copilot_personal_billing_enabled),
+                inputs: &[COPILOT_USERNAME],
+                ..SourcePart::new("billed")
             },
         ],
         wake: SourceWake::UsageProviders,
@@ -2390,7 +2410,8 @@ mod tests {
             } else if spec.kind == "actionsBilling" {
                 assert_eq!(required, ["org"]);
             } else if spec.kind == "copilot" {
-                assert_eq!(required, ["username"]);
+                // Personal and Billed to you name the one username.
+                assert_eq!(required, ["username", "username"]);
             } else if spec.kind == "account" {
                 assert_eq!(required, ["name"]);
             } else {
@@ -2435,11 +2456,13 @@ mod tests {
             .iter()
             .filter_map(|part| part.key)
             .collect();
-        assert_eq!(keyed.len(), 1, "the personal part is the only keyed one");
-        assert!(matches!(
-            keyed[0].secret,
-            KeyAt::Item(SecretKey::CopilotPersonalToken)
-        ));
+        assert_eq!(keyed.len(), 2, "the two personal parts, and not org");
+        for key in keyed {
+            assert!(matches!(
+                key.secret,
+                KeyAt::Item(SecretKey::CopilotPersonalToken)
+            ));
+        }
 
         let env = Fake::new();
         set_up_actions_billing(&env);
@@ -2447,7 +2470,7 @@ mod tests {
             &env,
             "copilot",
             None,
-            &parts(&["org", "personal"]),
+            &parts(&["org", "personal", "billed"]),
             Some(" copilot_secret "),
             &typed(&[("username", " example-user ")]),
             true,
@@ -2456,11 +2479,13 @@ mod tests {
         assert_eq!(
             *env.credentials.written.borrow(),
             [SecretKey::CopilotPersonalToken],
-            "only the personal token is written"
+            "only the personal token is written, once for both parts that name it"
         );
         assert_eq!(billing_token(&env).as_deref(), Some("billing_secret"));
         let store = env.store.lock().unwrap();
         assert!(store.settings().copilot_org_enabled);
+        assert!(store.settings().copilot_seat_enabled);
+        assert!(store.settings().copilot_personal_billing_enabled);
         assert_eq!(store.settings().copilot_username, "example-user");
         assert_eq!(store.settings().actions_billing_org, "acme");
         assert!(store
@@ -2529,6 +2554,148 @@ mod tests {
             "Enter the GitHub username whose Copilot plan to read."
         );
         assert!(env.credentials.written.borrow().is_empty());
+    }
+
+    #[test]
+    fn billed_to_you_needs_the_same_username() {
+        let env = Fake::new();
+        let refusal = save_source_with(
+            &env,
+            "copilot",
+            None,
+            &parts(&["billed"]),
+            Some("copilot_secret"),
+            &[],
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(
+            refusal,
+            "Enter the GitHub username whose Copilot plan to read."
+        );
+        assert!(env.credentials.written.borrow().is_empty());
+    }
+
+    fn copilot_flags(env: &Fake) -> (bool, bool) {
+        let store = env.store.lock().unwrap();
+        let settings = store.settings();
+        (
+            settings.copilot_seat_enabled,
+            settings.copilot_personal_billing_enabled,
+        )
+    }
+
+    fn personal_token(env: &Fake) -> Option<String> {
+        env.credentials
+            .secret(SecretKey::CopilotPersonalToken)
+            .unwrap()
+    }
+
+    /// An employer's seat: the token reads the seat, and nothing asks GitHub
+    /// what was billed to the person, which that token cannot read.
+    #[test]
+    fn personal_alone_keeps_the_token_and_turns_billed_to_you_off() {
+        let env = Fake::new();
+        save_source_with(
+            &env,
+            "copilot",
+            None,
+            &parts(&["personal"]),
+            Some("copilot_secret"),
+            &typed(&[("username", "example-user")]),
+            false,
+        )
+        .unwrap();
+        assert_eq!(copilot_flags(&env), (true, false));
+        assert_eq!(personal_token(&env).as_deref(), Some("copilot_secret"));
+    }
+
+    #[test]
+    fn billed_to_you_alone_keeps_the_token_and_turns_the_seat_off() {
+        let env = Fake::new();
+        save_source_with(
+            &env,
+            "copilot",
+            None,
+            &parts(&["billed"]),
+            Some("copilot_secret"),
+            &typed(&[("username", "example-user")]),
+            false,
+        )
+        .unwrap();
+        assert_eq!(copilot_flags(&env), (false, true));
+        assert_eq!(personal_token(&env).as_deref(), Some("copilot_secret"));
+        assert_eq!(
+            env.store.lock().unwrap().settings().copilot_username,
+            "example-user"
+        );
+    }
+
+    /// The operator's case: both were on, and the billing read is refused for
+    /// a token the employer owns. Unticking it keeps the token, the username
+    /// and the seat's figure.
+    #[test]
+    fn unticking_billed_to_you_keeps_the_token_the_username_and_the_seat() {
+        let env = Fake::new();
+        save_source_with(
+            &env,
+            "copilot",
+            None,
+            &parts(&["personal", "billed"]),
+            Some("copilot_secret"),
+            &typed(&[("username", "example-user")]),
+            false,
+        )
+        .unwrap();
+        env.credentials.written.borrow_mut().clear();
+        save_source_with(
+            &env,
+            "copilot",
+            None,
+            &parts(&["personal"]),
+            None,
+            &typed(&[("username", "example-user")]),
+            false,
+        )
+        .unwrap();
+        assert_eq!(copilot_flags(&env), (true, false));
+        assert_eq!(personal_token(&env).as_deref(), Some("copilot_secret"));
+        assert!(env.credentials.written.borrow().is_empty());
+        assert!(
+            env.spend_dropped.borrow().is_empty(),
+            "the seat keeps its figure"
+        );
+        assert_eq!(
+            env.store.lock().unwrap().settings().copilot_username,
+            "example-user"
+        );
+    }
+
+    #[test]
+    fn unticking_both_personal_parts_deletes_the_token_and_drops_both_readings() {
+        let env = Fake::new();
+        set_up_actions_billing(&env);
+        save_source_with(
+            &env,
+            "copilot",
+            None,
+            &parts(&["org", "personal", "billed"]),
+            Some("copilot_secret"),
+            &typed(&[("username", "example-user")]),
+            false,
+        )
+        .unwrap();
+        save_source(&env, "copilot", &parts(&["org"]), None, false).unwrap();
+        assert_eq!(personal_token(&env), None);
+        assert_eq!(copilot_flags(&env), (false, false));
+        assert!(env
+            .store
+            .lock()
+            .unwrap()
+            .settings()
+            .copilot_username
+            .is_empty());
+        assert_eq!(*env.spend_dropped.borrow(), [SpendFigure::CopilotPersonal]);
     }
 
     #[test]

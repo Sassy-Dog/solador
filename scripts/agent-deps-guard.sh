@@ -63,7 +63,7 @@ if grep -q '^solador-actionsbilling ' <<< "$agent_tree"; then
     exit 1
 fi
 # The Copilot usage reader (crates/copilotusage, #789) holds an org-admin
-# billing token or a personal Plan: read token for a cockpit tile; a daemon on a
+# billing token or a personal Copilot token for a cockpit tile; a daemon on a
 # host has no business with either.
 if grep -q '^solador-copilotusage ' <<< "$agent_tree"; then
     echo "::error::agent/ resolves solador-copilotusage — that crate reads GitHub Copilot usage with an org-admin or personal billing token for the cockpit's AI Usage tile; the agent must never carry it"

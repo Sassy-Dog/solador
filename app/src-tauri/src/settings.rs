@@ -1123,6 +1123,7 @@ const AZURE_BUDGET_PART_TITLE: &str = "Monthly budget";
 const SUBSCRIPTION_PART_TITLE: &str = "Subscription";
 const COPILOT_ORG_PART_TITLE: &str = "Organization";
 const COPILOT_PERSONAL_PART_TITLE: &str = "Personal";
+const COPILOT_BILLED_PART_TITLE: &str = "Billed to you";
 const COPILOT_PERSONAL_UNREAD_TITLE: &str = "Personal token not read";
 const LOCAL_PART_TITLE: &str = "Local usage";
 
@@ -1414,18 +1415,31 @@ fn connections_section(
             key_status(stored.openai_admin),
         ));
     }
+    // Which personal parts are on is named, not implied by the token: the one
+    // token feeds both, as Sentry's does. A token the store won't hand over is
+    // one entry, since nothing can say which part it would feed.
+    let personal_stored = stored.copilot_personal == StoredKey::Stored;
     let copilot = added_parts(&[
         (s.copilot_org_enabled, COPILOT_ORG_PART_TITLE),
         (
-            stored.copilot_personal != StoredKey::Absent,
-            if stored.copilot_personal == StoredKey::Unread {
-                COPILOT_PERSONAL_UNREAD_TITLE
-            } else {
-                COPILOT_PERSONAL_PART_TITLE
-            },
+            stored.copilot_personal == StoredKey::Unread,
+            COPILOT_PERSONAL_UNREAD_TITLE,
+        ),
+        (
+            personal_stored && s.copilot_seat_enabled,
+            COPILOT_PERSONAL_PART_TITLE,
+        ),
+        (
+            personal_stored && s.copilot_personal_billing_enabled,
+            COPILOT_BILLED_PART_TITLE,
         ),
     ]);
-    if !copilot.is_empty() {
+    if copilot_added(s, stored) {
+        let copilot = if copilot.is_empty() {
+            "No part picked".to_owned()
+        } else {
+            copilot
+        };
         // The organization half reads Actions billing's token and organization,
         // so it is not a working part without them.
         let needs_billing = s.copilot_org_enabled
@@ -2109,13 +2123,30 @@ const COPILOT_ORG_HELP: &str = "Month-to-date additional usage for the whole poo
 /// employer's seat is read here too.
 const COPILOT_PERSONAL_SUMMARY: &str = "Your plan or employer seat";
 
-/// The personal part's help: what it covers, which token, and why the plan and
-/// seat figure degrades to an em dash rather than to a wrong number.
-const COPILOT_PERSONAL_HELP: &str = "Your own Copilot plan, or a seat an employer assigns you: its limit and what you\u{2019}ve used of it this period as a budget meter on the Copilot card, plus anything billed to you personally as an Additional usage line. This needs a fine-grained personal access token owned by your own account with User permissions \u{2192} Plan: Read, and nothing else, plus your GitHub username. The token is kept in your OS credential store; the username is not a secret and is stored as a normal preference. The plan and seat figure comes from an endpoint GitHub doesn\u{2019}t document, so if GitHub changes it the budget shows \u{2014} rather than a wrong figure.";
+/// The personal part's help: the seat alone, which token, and why the plan and
+/// seat figure degrades to an em dash rather than to a wrong number. It names
+/// no permission for the seat: a token with none for Copilot or billing has
+/// been read, and that is all that is known.
+const COPILOT_PERSONAL_HELP: &str = "Your own Copilot plan, or a seat an employer assigns you: its limit and what you\u{2019}ve used of it this period, as a budget meter on the Copilot card. This needs a fine-grained personal access token and your GitHub username; the seat needs no permission named for Copilot or for billing. The token is kept in your OS credential store; the username is not a secret and is stored as a normal preference. The plan and seat figure comes from an endpoint GitHub doesn\u{2019}t document, so if GitHub changes it the budget shows \u{2014} rather than a wrong figure.";
+
+/// The Billed to you part's help: what is billed to the token owner, the one
+/// permission that reads it, and why an employer's seat has nothing here. A
+/// token whose resource owner is an organization offers no account
+/// permissions, so it can feed the seat but never this.
+const COPILOT_BILLED_HELP: &str = "Month-to-date additional usage GitHub billed to your own account, shown on the Copilot card as an Additional usage line billed to your username. It counts every GitHub product billed in AI credits, Copilot among them, and lists them by product. It reads with the same token and username as Personal, asked once, and that token must be owned by your own account with User permissions \u{2192} Plan: Read: a token whose resource owner is an organization can\u{2019}t be given that permission. A seat an employer assigns you is billed to the employer, not to you, so leave this off unless something is billed to your own account.";
+
+/// Whether the Copilot source exists: its organization part is on, or a
+/// personal token is stored (or may be). Sent rather than derived from the
+/// parts, as Sentry's is: a token with both personal parts off is still a
+/// source, and has something to remove.
+fn copilot_added(s: &Settings, stored: &StoredSecrets) -> bool {
+    s.copilot_org_enabled || stored.copilot_personal != StoredKey::Absent
+}
 
 /// GitHub Copilot's steps: the organization half, which owns no credential and
-/// reads the Actions billing token and organization, then the personal half,
-/// whose one token is the source's only key. The organization half is refused at
+/// reads the Actions billing token and organization, then the two personal
+/// parts, the seat and what is billed to you, which share the source's only key
+/// and its username, as Sentry's two parts share theirs. The organization half is refused at
 /// Finish while Actions billing is not set up (`store::source_save::Requires`),
 /// and its summary says so up front.
 fn copilot_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -> Value {
@@ -2134,31 +2165,56 @@ fn copilot_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) 
         "Organization usage",
         COPILOT_ORG_HELP,
     );
-    let mut personal = with_secret(
-        walk_part(
-            "personal",
-            COPILOT_PERSONAL_PART_TITLE,
-            COPILOT_PERSONAL_SUMMARY,
-            stored.copilot_personal != StoredKey::Absent,
-            "Personal plan and usage",
-            COPILOT_PERSONAL_HELP,
-        ),
-        stored.copilot_personal,
-        "Fine-grained PAT",
-        "github_pat_\u{2026}",
-        "token",
+    // Both personal parts carry the token and the username: the steps ask them
+    // once, on whichever part is picked first.
+    let keyed = stored.copilot_personal != StoredKey::Absent;
+    let personal_part =
+        |id: &str, title: &str, summary: &str, on: bool, ready: &str, help: &str| {
+            let mut part = with_secret(
+                walk_part(id, title, summary, keyed && on, ready, help),
+                stored.copilot_personal,
+                "Fine-grained PAT",
+                "github_pat_\u{2026}",
+                "token",
+            );
+            part["inputs"] = json!([walk_input(
+                "username",
+                "GitHub username",
+                &s.copilot_username,
+                false,
+                false
+            )]);
+            part
+        };
+    let personal = personal_part(
+        "personal",
+        COPILOT_PERSONAL_PART_TITLE,
+        COPILOT_PERSONAL_SUMMARY,
+        s.copilot_seat_enabled,
+        "Plan or seat limit",
+        COPILOT_PERSONAL_HELP,
     );
-    personal["inputs"] = json!([walk_input(
-        "username",
-        "GitHub username",
-        &s.copilot_username,
-        false,
-        false
-    )]);
+    let billed_summary = if s.copilot_username.is_empty() {
+        "Additional usage billed to your account".to_owned()
+    } else {
+        format!("Additional usage billed to {}", s.copilot_username)
+    };
+    let billed = personal_part(
+        "billed",
+        COPILOT_BILLED_PART_TITLE,
+        &billed_summary,
+        s.copilot_personal_billing_enabled,
+        "Usage billed to you",
+        COPILOT_BILLED_HELP,
+    );
     json!({
         "kind": "copilot", "title": COPILOT_TITLE,
         "feeds": "A Copilot card: your plan or seat\u{2019}s limit, and additional usage for an organization you administer or for you",
-        "walk": {"parts": [org, personal], "tile": tile_offer("aiUsage", tile_sources)},
+        "walk": {
+            "parts": [org, personal, billed],
+            "tile": tile_offer("aiUsage", tile_sources),
+            "added": copilot_added(s, stored),
+        },
     })
 }
 
@@ -3764,17 +3820,17 @@ mod tests {
             .cloned()
     }
 
-    /// Copilot is two parts with one key between them: the personal token. The
-    /// organization half owns none and reads Actions billing's, which its summary
-    /// says before the operator ticks it.
+    /// Copilot is three parts, and the two personal ones share its one key, the
+    /// personal token. The organization half owns none and reads Actions
+    /// billing's, which its summary says before the operator ticks it.
     #[test]
-    fn copilot_is_two_parts_with_one_key_and_reads_the_billing_org() {
+    fn copilot_is_three_parts_with_one_key_and_reads_the_billing_org() {
         let none = StoredSecrets::default();
         let fresh = view_of(&Settings::default(), &[], &[], &none, &facts());
         assert!(row_of(&fresh, "copilot").is_none(), "nothing is built in");
         let entry = catalog_entry(&fresh, "copilot");
         assert_eq!(entry["title"], "GitHub Copilot");
-        assert_eq!(part_ids(&entry), ["org", "personal"]);
+        assert_eq!(part_ids(&entry), ["org", "personal", "billed"]);
         let parts = entry["walk"]["parts"].as_array().unwrap();
         assert!(parts[0]["secret"].is_null(), "the org half owns no key");
         assert_eq!(
@@ -3782,9 +3838,13 @@ mod tests {
             "Needs Actions billing \u{2014} set it up first"
         );
         assert_eq!(parts[0]["on"], false);
-        assert!(!parts[1]["secret"].is_null());
-        assert_eq!(parts[1]["inputs"][0]["id"], "username");
-        assert!(parts[1]["help"].as_str().unwrap().contains("Plan: Read"));
+        // The seat and what is billed to you share one token and one username,
+        // so each part carries both and the steps ask them once.
+        for part in &parts[1..] {
+            assert!(!part["secret"].is_null());
+            assert_eq!(part["inputs"][0]["id"], "username");
+            assert_eq!(part["on"], false);
+        }
         // What each part says it is, so a member is not sent hunting for a
         // permission that does not exist: the organization is the whole pool of
         // one you administer, read with Administration: Read; personal covers an
@@ -3797,11 +3857,27 @@ mod tests {
         assert!(org_help.contains("with the organization\u{2019}s login beneath it"));
         assert!(org_help.contains("every GitHub product billed in AI credits"));
         assert!(org_help.contains("Nothing new is stored"));
+        // The seat asks for no permission it is not known to need: a token
+        // whose owner is the employer, with none for Copilot or billing, reads
+        // it. Plan: Read is Billed to you's alone, and that part says an
+        // employer's seat has nothing billed to the person.
         let personal_help = parts[1]["help"].as_str().unwrap();
         assert!(personal_help.contains("a seat an employer assigns you"));
-        assert!(personal_help.contains("User permissions \u{2192} Plan: Read"));
+        assert!(personal_help.contains("no permission named for Copilot"));
+        assert!(!personal_help.contains("Plan: Read"));
         assert!(personal_help.contains("doesn\u{2019}t document"));
         assert_eq!(parts[1]["summary"], "Your plan or employer seat");
+        let billed_help = parts[2]["help"].as_str().unwrap();
+        assert!(billed_help.contains("User permissions \u{2192} Plan: Read"));
+        assert!(billed_help.contains("owned by your own account"));
+        assert!(billed_help.contains("billed to the employer"));
+        assert!(billed_help.contains("leave this off"));
+        assert_eq!(parts[2]["title"], "Billed to you");
+        assert_eq!(
+            parts[2]["summary"],
+            "Additional usage billed to your account"
+        );
+        assert_eq!(entry["walk"]["added"], false);
         // Actions billing's walk says its token's permission feeds Copilot too.
         let billing = catalog_entry(&fresh, "actionsBilling")["walk"]["parts"][0]["help"]
             .as_str()
@@ -3838,17 +3914,60 @@ mod tests {
         assert_eq!(row["status"]["text"], "Needs Actions billing");
         assert_eq!(row["status"]["attention"], true);
 
-        // The personal token alone is a source too.
+        // The personal token alone is a source too, and its row names which
+        // of the two parts it feeds: the token cannot say.
         let stored = StoredSecrets {
             copilot_personal: StoredKey::Stored,
             ..StoredSecrets::default()
         };
-        let vm = view_of(&Settings::default(), &[], &[], &stored, &facts());
+        for (seat, billing, feeds) in [
+            (true, false, "Personal"),
+            (false, true, "Billed to you"),
+            (true, true, "Personal \u{b7} Billed to you"),
+            (false, false, "No part picked"),
+        ] {
+            let settings = Settings {
+                copilot_username: "example-user".into(),
+                copilot_seat_enabled: seat,
+                copilot_personal_billing_enabled: billing,
+                ..Settings::default()
+            };
+            let vm = view_of(&settings, &[], &[], &stored, &facts());
+            let row = row_of(&vm, "copilot").expect("a stored token is a source");
+            assert_eq!(row["feeds"], feeds);
+            assert_eq!(row["status"]["text"], "Configured");
+            let entry = catalog_entry(&vm, "copilot");
+            assert_eq!(entry["walk"]["added"], true, "{feeds}");
+            let parts = entry["walk"]["parts"].clone();
+            assert_eq!(parts[1]["on"], seat, "{feeds}");
+            assert_eq!(parts[2]["on"], billing, "{feeds}");
+            assert_eq!(
+                parts[2]["summary"],
+                "Additional usage billed to example-user"
+            );
+        }
+
+        // A flag on with no token is not a part on: the token is what reads.
+        let settings = Settings {
+            copilot_seat_enabled: true,
+            copilot_personal_billing_enabled: true,
+            ..Settings::default()
+        };
+        let vm = view_of(&settings, &[], &[], &none, &facts());
+        assert!(row_of(&vm, "copilot").is_none());
+        let entry = catalog_entry(&vm, "copilot");
+        assert_eq!(entry["walk"]["added"], false);
+        assert_eq!(entry["walk"]["parts"][1]["on"], false);
+        assert_eq!(entry["walk"]["parts"][2]["on"], false);
+
+        // A store that won't answer is one entry, whichever parts are on.
+        let unread = StoredSecrets {
+            copilot_personal: StoredKey::Unread,
+            ..StoredSecrets::default()
+        };
+        let vm = view_of(&settings, &[], &[], &unread, &facts());
         let row = row_of(&vm, "copilot").expect("row");
-        assert_eq!(row["feeds"], "Personal");
-        assert_eq!(row["status"]["text"], "Configured");
-        let parts = catalog_entry(&vm, "copilot")["walk"]["parts"].clone();
-        assert_eq!(parts[1]["on"], true);
+        assert_eq!(row["feeds"], "Personal token not read");
     }
     fn azure_view(settings: &Settings) -> Value {
         view_of(settings, &[], &[], &StoredSecrets::default(), &facts())

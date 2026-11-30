@@ -136,8 +136,9 @@
   (`counted 3h ago`), which is not when it was read: Anthropic's lag by hours.
   `apis` is always a list, empty when neither key is there.
   **GitHub Copilot** (`crates/copilotusage`) is **one card**, `copilot-plan`, in
-  `plans` after Codex's, whenever any Copilot part is set up (the organization
-  half, the personal half or the seat read). It is headed `Copilot`, or
+  `plans` after Codex's, whenever any Copilot part is set up (Organization, the
+  organization half; Personal, the seat read; or Billed to you, the personal
+  half). It is headed `Copilot`, or
   `Copilot · Business` when the seat read names the plan, and drawn as Claude's
   and Codex's are in the overview tile and in the Full view. Under its header sit
   the seat's `Budget` meter when there is one (described below), then a `halves`
@@ -166,14 +167,23 @@
   Actions billing drops the figure on the same frame, and the half then reads `—`
   and says `Actions billing isn't set up` (a `⚠` line under `copilot-org`);
   unticking the part removes its half from the card on the same frame, because the flag is read at
-  render time. The **personal half** has its own fine-grained token
-  (`copilot_personal_token`, user permission Plan: read and nothing else) and a
-  username; it is the source's only key, and its billing read covers only
-  usage billed to the person themselves (the same token also reads the
-  `copilot-plan` seat quota below), and the user-level billing endpoint leaves out a seat
-  an employer assigns and pays for (GitHub: usage for a license "managed and
-  billed through an organization or enterprise" is not in user-level endpoints),
-  which is why that half reads a measured `$0.00` for such a seat. Both halves ride
+  render time. The **personal half** is the **Billed to you** part
+  (`copilot_personal_billing_enabled`). It shares the source's only key, a
+  fine-grained token (`copilot_personal_token`), and a username with the
+  **Personal** part, the seat read below (`copilot_seat_enabled`), as Sentry's
+  two parts share theirs: asked once, kept while either part is ticked, and
+  deleted when neither is. Each part's flag is read at render time and by the
+  pass, so unticking one removes its piece of the card on the same frame and its
+  request from the next pass, drops any answer for it still in flight, and the
+  token stays for the other. A store written
+  before the two were split reads both flags on. Billed to you needs the token's
+  user permission Plan: read, which a token whose resource owner is an
+  organization cannot be given, and its read covers only usage billed to the
+  person themselves: the user-level billing endpoint leaves out a seat an
+  employer assigns and pays for (GitHub: usage for a license "managed and billed
+  through an organization or enterprise" is not in user-level endpoints), which is
+  why that half reads a measured `$0.00` for such a seat, and why an operator on
+  an employer's seat leaves it off and ticks only Personal. Both halves ride
   `PanelInterval::UsageProviders`
   (there is no tenth cadence) and read the `ai_credit` usage report and, beside
   it, the `premium_request` one, pinned to API version `2026-03-10` in this crate
@@ -204,12 +214,14 @@
   a failed read, a stale clock and a token the credential store would not read
   are `⚠` lines like any other row's, under their own source ids (`copilot-org`,
   `copilot-personal`).
-  **The card's seat meter is the owner's own limit.** It is read from the **same
-  Personal token**, on the pass `poll_copilot_personal` already runs
-  (`PanelInterval::UsageProviders`), from `GET /copilot_internal/user`: the one
-  source that answers for a member of an organization whose seat an employer
-  assigns (the documented usage and budget endpoints are admin-only). It adds no
-  key, part or cadence. It is the card's plan section in `plans`, after Claude's and
+  **The card's seat meter is the owner's own limit.** It is the **Personal**
+  part, read from the **same token** as Billed to you, on the one pass
+  `poll_copilot_personal` runs for both (`PanelInterval::UsageProviders`), from
+  `GET /copilot_internal/user`: the one source that answers for a member of an
+  organization whose seat an employer assigns (the documented usage and budget
+  endpoints are admin-only). It has been read with a token whose resource owner
+  is that employer and which holds no permission for Copilot or billing. It adds
+  no key or cadence. It is the card's plan section in `plans`, after Claude's and
   Codex's, built by `viewmodel::plan_usage::plan_row` like theirs (`plan_usage::copilot_card`
   then adds the halves), so it takes
   their meter, their colours and the red rule `dashboard::plan_rows` reads, with no
@@ -255,8 +267,11 @@
   (`copilot-plan`, apart from `copilot-personal`'s), so one endpoint failing never
   blanks or ages the other's figure. The card answers to `plans` *and* `copilot`, so a
   tile scoped `plans` also shows it once any Copilot part is set up (`plans` means
-  every plan limit); removing Personal's token hides the seat meter and the
-  personal half on the same frame, and a username change drops their figures.
+  every plan limit); removing the token (unticking both personal parts) hides
+  the seat meter and the personal half on the same frame, unticking one hides
+  only its own piece, and a username change drops their figures. A personal
+  part that is off reads nothing and says nothing: no request, no `⚠` line,
+  and no loading, even before the first pass.
   The header's warning and clock lines read in body order and each names its
   row's own id (`claude-plan`, `codex-plan`, `copilot-plan`, `anthropic-api`,
   `openai-api`, `copilot-org`, `copilot-personal`, and the rollups' `claude-today`,

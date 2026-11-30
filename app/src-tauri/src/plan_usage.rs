@@ -633,6 +633,10 @@ pub struct PlanInputs {
     /// unticking it removes its half from the card on this frame; the half owns no key to go
     /// missing.
     pub copilot_org: bool,
+    /// Which of the Copilot source's personal parts are on, read at render time
+    /// for the same reason: unticking one removes its piece of the card on this
+    /// frame, while the token stays for the other.
+    pub copilot_personal: crate::usage::CopilotPersonalReads,
 }
 
 impl PlanInputs {
@@ -644,6 +648,7 @@ impl PlanInputs {
         claude_local_logs: false,
         spend_cadence_secs: 60 * 60,
         copilot_org: false,
+        copilot_personal: crate::usage::CopilotPersonalReads::NONE,
     };
 
     #[must_use]

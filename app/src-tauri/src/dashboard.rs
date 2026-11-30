@@ -4189,7 +4189,14 @@ mod tests {
                 now,
                 None,
             );
-            let payload = crate::usage::ai_usage_view(&state, PlanInputs::OFF, now);
+            let payload = crate::usage::ai_usage_view(
+                &state,
+                PlanInputs {
+                    copilot_personal: crate::usage::CopilotPersonalReads::BOTH,
+                    ..PlanInputs::OFF
+                },
+                now,
+            );
             source_view("aiUsage", "AI Usage", &payload)
         };
         let plan_row = |source: &Value| {
@@ -4252,7 +4259,14 @@ mod tests {
             .copilot_personal_mut()
             .read
             .failed("GitHub rejected the credential".into());
-        let payload = crate::usage::ai_usage_view(&state, PlanInputs::OFF, now);
+        let payload = crate::usage::ai_usage_view(
+            &state,
+            PlanInputs {
+                copilot_personal: crate::usage::CopilotPersonalReads::BOTH,
+                ..PlanInputs::OFF
+            },
+            now,
+        );
         let source = source_view("aiUsage", "AI Usage", &payload);
 
         let copilot: Vec<&Value> = list(&source, "rows")
@@ -4407,23 +4421,35 @@ mod tests {
         state.anthropic_api_mut().unconfigure();
         state.openai_api_mut().unconfigure();
         let none = PlanInputs::OFF;
+        // Personal's two parts ticked, as a store from before they were split
+        // reads: their token is what the Copilot tiles wait on.
+        let personal = PlanInputs {
+            copilot_personal: crate::usage::CopilotPersonalReads::BOTH,
+            ..none
+        };
         // `plans` is every plan limit, Copilot's included, so it waits on
         // Copilot's token as well until a pass has read it.
         assert_eq!(
-            empty(&state, none, "plans"),
+            empty(&state, personal, "plans"),
             "Waiting for the first reading\u{2026}"
         );
         // Until Copilot's token has been read, only Copilot's tiles wait: no
         // other vendor's row does.
         let waiting = "Waiting for the first reading\u{2026}";
-        assert_eq!(empty(&state, none, "copilot"), waiting);
-        assert_eq!(empty(&state, none, "item:copilot-plan"), waiting);
+        assert_eq!(empty(&state, personal, "copilot"), waiting);
+        assert_eq!(empty(&state, personal, "item:copilot-plan"), waiting);
         // The seat row is in the `copilot` scope and could hold it alone, so the
         // billing source is asserted on its own: it waits on the same token.
-        assert_eq!(empty(&state, none, "item:copilot-personal"), waiting);
-        assert_eq!(empty(&state, none, "item:claude-plan"), a);
-        state.copilot_personal_unconfigure();
+        assert_eq!(empty(&state, personal, "item:copilot-personal"), waiting);
+        assert_eq!(empty(&state, personal, "item:claude-plan"), a);
+        // A personal part that is off waits on nothing: the token it would
+        // read is not its to wait for, and its flag already says it is not set
+        // up, as the organization half's does.
         let c = off(crate::settings::COPILOT_TITLE);
+        for scope in ["item:copilot-plan", "item:copilot-personal"] {
+            assert_eq!(empty(&state, none, scope), c, "{scope}");
+        }
+        state.copilot_personal_unconfigure();
         assert_eq!(empty(&state, none, "plans"), format!("{a} {o} {c}"));
         assert_eq!(empty(&state, none, "item:claude-plan"), a);
         assert_eq!(empty(&state, none, "item:anthropic-api"), a);
@@ -4563,7 +4589,14 @@ mod tests {
             now,
             None,
         );
-        let payload = crate::usage::ai_usage_view(&state, PlanInputs::OFF, now);
+        let payload = crate::usage::ai_usage_view(
+            &state,
+            PlanInputs {
+                copilot_personal: crate::usage::CopilotPersonalReads::BOTH,
+                ..PlanInputs::OFF
+            },
+            now,
+        );
         let source = source_view("aiUsage", "AI Usage", &payload);
         let scope = "item:copilot-plan";
         let t = DashboardTile::new("t", "aiUsage", "AI Usage", scope);

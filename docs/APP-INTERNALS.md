@@ -420,13 +420,28 @@
   `CopilotState { login, read: ProviderState<CopilotUsage> }`: `note_login`
   drops the figures when the login changes, the organization half is shown only
   while `PlanInputs::copilot_org` (the flag, read at render time) is on, and the
-  personal half goes with its key (`unconfigure_spend`). Both are polled by
+  personal half and the seat while their own parts are on
+  (`PlanInputs::copilot_personal`, a `usage::CopilotPersonalReads` of
+  `copilot_seat_enabled` and `copilot_personal_billing_enabled`, read at render
+  time); both go with their key (`unconfigure_spend`). Both are polled by
   `poll_usage_providers` (`poll_copilot_org`, `poll_copilot_personal`), after the
   two `poll_api_spend` calls. The personal token feeds a **second reading with
   its own state**, `UsageState.copilot_plan`, a `CopilotPlanState { login, read:
   ProviderState<copilotusage::Seat> }` read by `read_copilot_seat` on the same
   pass: its figures, warning and clock are `copilot-plan`'s alone, so neither
-  endpoint's failure touches the other's row. `copilot_personal_unconfigure`
+  endpoint's failure touches the other's row. Each pass first drops the
+  reading of a part that is off (`copilot_personal_keep_only`), leaving it
+  undecided rather than absent, so a part ticked again waits on its pass and a
+  credential store that then will not answer says so under it. Each reading
+  has its own generation (`usage::CopilotPersonalGeneration`): dropping one
+  moves only its own, so its answer still in flight is dropped when it lands
+  and the other part's lands. Finish on the source's steps applies the same
+  drop at once (`save_source_with_in`), so an answer cannot beat the woken
+  pass, and a pass takes its generation before it reads the flags, so one
+  that read a part as on just before Finish unticked it neither begins nor
+  keeps that part's reading. Then the pass begins and requests only the parts that are on, and with
+  neither on it reads no credential. The tile's setup sentence waits only on
+  the readings whose parts are on. `copilot_personal_unconfigure`
   drops both on the same frame (removing the token, or no username), and
   `note_login` drops the plan figures when the username changes. A failure that
   makes the figure untrustworthy or no longer true (a 404, a plan not billed in
@@ -522,11 +537,13 @@
   and must not be modelled as one**: an account id on these rollups would be an
   attribution invented to fill a gap — the unknown-as-zero error in another
   costume. If a number cannot be attributed, say so rather than attributing it.
-- **The three source switches and a downgrade**: `claude_local_logs_enabled`,
-  `local_monitoring_enabled` and `service_health_enabled` read as on when their
-  key is missing from `store.json` (`on_before_sources_were_added`), so a
-  downgrade to a build that drops them followed by an upgrade turns all three
-  back on, whatever they were set to before.
+- **The source switches and a downgrade**: `claude_local_logs_enabled`,
+  `local_monitoring_enabled`, `service_health_enabled`, Sentry's two part flags
+  and Copilot's two personal part flags (`copilot_seat_enabled`,
+  `copilot_personal_billing_enabled`) read as on when their key is missing from
+  `store.json` (`on_before_sources_were_added`), so a downgrade to a build that
+  drops them followed by an upgrade turns them back on, whatever they were set
+  to before.
 - **Anthropic and OpenAI → plan limits**: **another program's credential,
   read only while the operator has opted in** (`store.json`'s
   `claude_plan_usage_enabled` / `codex_plan_usage_enabled`, both `false` in a
@@ -658,11 +675,15 @@
   disagree on one name: its endpoint example and cookbook say a bucket's list is
   `results`, which the reader uses, and its published `UsageTimeBucket` schema
   says `result`.
-- **GitHub Copilot → organization and personal additional usage**: two halves, one
-  key. The **personal** half is a fine-grained PAT on the operator's own account
-  with the user permission Plan: read and nothing else
+- **GitHub Copilot → organization and personal additional usage, and the seat**:
+  three parts, one key. The **Personal** part (the seat) and the **Billed to
+  you** part (the personal half) share a fine-grained PAT
   (`SecretKey::CopilotPersonalToken`, item `copilot_personal_token`; **that name
-  is permanent**), plus a username (`copilot_username`, a normal preference). The
+  is permanent**) and a username (`copilot_username`, a normal preference), as
+  Sentry's two parts share theirs, each with its own flag. Billed to you needs
+  the token to be owned by the operator's own account with the user permission
+  Plan: read; the seat has been read with a token whose resource owner is the
+  employer and which holds no permission for Copilot or billing. The
   **organization** half owns no credential: it reads the Actions billing token
   (`actions_billing_token`) and organization fresh on every pass
   (`poll_copilot_org`), and the source's `org` part carries a read-only
@@ -695,8 +716,9 @@
   it degrades to `—`
   with a reason rather than to a figure that might be wrong (see `docs/PANELS.md`,
   AI Usage). Credits are `credits × $0.01`, held as exact thousandths of a credit
-  (`copilotusage::Credits`) so no float reaches the meter. It adds no key, part or
-  cadence: it rides `poll_copilot_personal` on `PanelInterval::UsageProviders`.
+  (`copilotusage::Credits`) so no float reaches the meter. It adds no key or
+  cadence: it is the Personal part, and rides `poll_copilot_personal` on
+  `PanelInterval::UsageProviders` beside Billed to you.
 - **Repos / GitHub Runners → accounts**: one token **per account**, each its own
   credential-store item (`SecretKey::VendorToken`, keyed by the account's id). A
   GitHub account is added, changed and removed through the same save table as

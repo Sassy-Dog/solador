@@ -15,8 +15,10 @@
 //! Rules that run through the crate:
 //!
 //! **The token is an argument.** An org read uses the Actions billing token
-//! (org Administration: read); a personal read uses its own fine-grained PAT
-//! (user permission Plan: read). Nothing here stores either, and neither
+//! (org Administration: read); a personal billing read uses its own
+//! fine-grained PAT (user permission Plan: read, on a token the person's own
+//! account owns), and the seat read the same PAT with no permission named for
+//! Copilot or billing. Nothing here stores either, and neither
 //! `Debug` nor any error carries it.
 //!
 //! **Nothing reads the wall clock.** `now` is always an argument.

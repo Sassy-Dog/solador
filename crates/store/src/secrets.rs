@@ -78,8 +78,10 @@ pub enum SecretKey {
     AnthropicAdminKey,
     /// OpenAI Admin API key, for the OpenAI source's API spend.
     OpenAiAdminKey,
-    /// Fine-grained GitHub PAT on the user's own account (user permission
-    /// Plan: read) behind the Copilot source's personal half. Its own item:
+    /// Fine-grained GitHub PAT behind the Copilot source's two personal parts,
+    /// Personal (the seat, no permission named for Copilot or billing) and
+    /// Billed to you (user permission Plan: read, on a token the user's own
+    /// account owns), kept while either is ticked. Its own item:
     /// the org half reads [`SecretKey::ActionsBillingToken`] instead and never
     /// writes it. **The account below is permanent once shipped.**
     CopilotPersonalToken,

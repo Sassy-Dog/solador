@@ -27,7 +27,7 @@ Credential Manager on Windows), never in `store.json`.
 | Vercel API token | Usage | read |
 | Anthropic Admin API key (`sk-ant-admin…`) | AI Usage (Anthropic source) | Admin API, read here only for `GET /v1/organizations/analytics/cost`. Only a Console organization can create one. |
 | OpenAI Admin API key | AI Usage (OpenAI source) | read here only for `GET /v1/organization/costs` |
-| GitHub fine-grained PAT, **Copilot personal** (`copilot_personal_token`) | AI Usage (GitHub Copilot source) | resource owner your own account; User permissions: **Plan: read** only; read here only for `GET /users/{username}/settings/billing/{ai_credit,premium_request}/usage` (what is billed to you personally) and for `GET /copilot_internal/user` (your own plan or employer-seat limit; an endpoint GitHub does not document, asked for with this token as a bearer header and nothing else). Both go to `api.github.com` only. Its own item. **The account name is permanent once shipped** |
+| GitHub fine-grained PAT, **Copilot personal** (`copilot_personal_token`) | AI Usage (GitHub Copilot source) | for **Billed to you**: resource owner your own account, User permissions: **Plan: read** only, read here only for `GET /users/{username}/settings/billing/{ai_credit,premium_request}/usage` (what is billed to you personally). For **Personal**: no permission named for Copilot or billing (a token whose resource owner is the employer that assigns the seat has been read), read here only for `GET /copilot_internal/user` (your own plan or employer-seat limit; an endpoint GitHub does not document, asked for with this token as a bearer header and nothing else). Each request is made only while its part is ticked, and both go to `api.github.com` only. Its own item. **The account name is permanent once shipped** |
 | OpenClaw bearer + device key | OpenClaw | gateway-dependent |
 
 An Admin API key can do far more than Solador asks of it, and neither vendor
@@ -37,8 +37,9 @@ vendor's own endpoint.
 The GitHub Copilot source's **organization** part owns no credential: it reads
 `actions_billing_token` and the Actions billing organization on every pass and
 keeps neither, so ticking it needs Actions billing set up, and removing it never
-touches that token. Only its **personal** part has a key of its own
-(`copilot_personal_token` above), which is the source's only typed key.
+touches that token. Only its two **personal** parts, Personal (the seat) and
+Billed to you, hold a key, and they share it (`copilot_personal_token` above):
+the source's only typed key, kept while either part is ticked.
 
 ### Borrowed sign-ins (read, never stored)
 

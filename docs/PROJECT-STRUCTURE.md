@@ -81,9 +81,10 @@
 │   ├── copilotusage/       # GitHub Copilot usage reader (#789): month-to-date AI
 │   │                       #   credits (and premium requests, where the plan still
 │   │                       #   bills them) for an organization or a person, from the
-│   │                       #   Actions billing token or a personal Plan: read token
-│   │                       #   the caller passes in; plus the token owner's own plan
-│   │                       #   or seat limit (`seat`, an undocumented endpoint).
+│   │                       #   Actions billing token or the personal token (Plan:
+│   │                       #   read, for Billed to you) the caller passes in; plus
+│   │                       #   the token owner's own plan or seat limit (`seat`, an
+│   │                       #   undocumented endpoint, no permission named for it).
 │   │                       #   No plan allowance exists in the billing API, so
 │   │                       #   there is no pool there. The tile is app/src-tauri's.
 │   │                       #   APP-ONLY — agent/ must never resolve it

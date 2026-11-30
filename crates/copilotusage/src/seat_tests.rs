@@ -436,11 +436,16 @@ async fn statuses_map_to_the_vocabulary_like_the_billing_reads() {
 }
 
 #[tokio::test]
-async fn a_403_names_user_permissions_plan_read() {
-    let message = one_status(403).await.user_message();
-    assert!(message.contains("User permissions"), "{message}");
-    assert!(message.contains("Plan: Read"), "{message}");
-    assert!(!message.contains("Administration"));
+async fn a_403_points_at_the_token_and_asks_for_no_permission() {
+    // The seat answers a fine-grained token with no Copilot or billing
+    // permission, one an employer owns included: naming Plan: Read here would
+    // send that operator after a permission their token cannot have.
+    for status in [401, 403] {
+        let message = one_status(status).await.user_message();
+        assert!(message.contains("expired or been revoked"), "{message}");
+        assert!(!message.contains("Plan"), "{message}");
+        assert!(!message.contains("Administration"), "{message}");
+    }
 }
 
 #[tokio::test]

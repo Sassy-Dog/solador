@@ -117,9 +117,10 @@ store under its own item, and Remove source forgets it.
 
 ## GitHub Copilot token
 
-The **GitHub Copilot** source has two independent parts, and both land on the one **Copilot**
-card on the AI Usage tile, each as an **Additional usage** line (GitHub's own term for
-the billed figure) with whose bill it is beneath.
+The **GitHub Copilot** source has three independent parts, and all of them land on the one
+**Copilot** card on the AI Usage tile: the seat's budget meter, then an **Additional usage**
+line (GitHub's own term for the billed figure) for each billing part, with whose bill it is
+beneath.
 
 - **Organization** shows the whole pool of an organization **you administer**,
   not your own usage, counting every GitHub product billed in AI credits
@@ -130,24 +131,35 @@ the billed figure) with whose bill it is beneath.
   turn the part on until that is done, and removing the part never deletes the
   Actions billing token.
 - **Personal** covers your own Copilot plan **or a seat an employer assigns you**
-  (its limit, what you have used of it this period and when it resets), plus
-  anything billed to you personally. The plan and seat figure comes from an
-  endpoint GitHub does not document, so if GitHub changes it the row shows `—`
-  rather than a wrong figure. It needs a token of its own, created on your
-  account:
+  (its limit, what you have used of it this period and when it resets), as the
+  card's budget meter. The figure comes from an endpoint GitHub does not
+  document, so if GitHub changes it the row shows `—` rather than a wrong figure.
+  It needs a fine-grained token and your GitHub username, and **no permission
+  named for Copilot or billing**: a token whose resource owner is the
+  organization that assigns your seat has been read with none.
+- **Billed to you** shows anything GitHub billed to **your own account** this
+  month, as an **Additional usage** line with `billed to <username>` beneath it.
+  It reads with the same token and username as Personal (asked once), and needs
+  that token to be **owned by your own account** with **Account permissions →
+  Plan: Read**. A token whose resource owner is an organization has no account
+  permissions to give, so it cannot read this. A seat a company or school
+  provides is billed to them, not to you, so **leave this part off for such a
+  seat**: it would only read `$0.00`, or be refused.
+
+The token, for both personal parts:
 
   1. **GitHub → Settings → Developer settings → Personal access tokens →
      Fine-grained tokens → Generate new token**.
-  2. Leave **Resource owner** as yourself.
-  3. Under **Account permissions**, grant read-only **Plan** (**Plan: Read**), and
-     nothing else. Leave every repository and organization permission at **No
-     access**.
-  4. Generate the token and copy it; it is shown only once.
+  2. For **Billed to you**, leave **Resource owner** as yourself and, under
+     **Account permissions**, grant read-only **Plan** (**Plan: Read**) and
+     nothing else. For **Personal** alone, no permission is needed.
+  3. Generate the token and copy it; it is shown only once.
 
 Then in Solador: **Settings → Sources → Add source → GitHub Copilot**, tick the
-parts you want, paste the token into the personal part and type your GitHub
-username, then choose **Finish**. Nothing is saved before that. The token is
-stored in your OS credential store under its own item, and Remove source forgets
+parts you want, paste the token into the first personal part's step and type
+your GitHub username, then choose **Finish**. Nothing is saved before that. The
+token is stored in your OS credential store under its own item; it is kept while
+either personal part is ticked, and unticking both, or Remove source, forgets
 it.
 
 ## Troubleshooting
@@ -185,13 +197,19 @@ older than the poll cadence expects.
 
 ### Copilot says the credential was rejected
 For the **organization** part, the Actions billing token needs **Administration:
-Read** and an organization admin, as above. For the **personal** part, the token
-needs the user permission **Plan: Read**. A **not found** message means the
-organization (and its enhanced billing platform) or the username is wrong. The
-personal **Additional usage** line (with `billed to …` beneath it) only counts usage
-billed to you personally, so a seat a company or school provides shows a
-measured `$0.00` there; the **Copilot · \<plan\>** budget meter above it is the
-seat's own limit. If the card says the token belongs to a different account, the
+Read** and an organization admin, as above. For **Billed to you** (the warning
+names `copilot-personal`), the token must be owned by your own account and
+have the user permission **Plan: Read**. A token whose resource owner is an
+organization can't be given that permission: if yours is one, untick **Billed to
+you** in the source's steps and keep **Personal**, which reads the seat without
+it. For **Personal** (the warning names `copilot-plan`), check the token has
+not expired or been revoked: that read needs no permission named for Copilot or
+billing, so a new token, pasted into the source's steps, replaces it. A **not
+found** message means the organization (and its enhanced billing platform) or
+the username is wrong. The **Billed to you** line (with `billed to
+…` beneath it) only counts usage billed to you personally, so a seat a company
+or school provides shows a measured `$0.00` there; the **Copilot · \<plan\>**
+budget meter above it is the seat's own limit. If the card says the token belongs to a different account, the
 token was created on another GitHub account than the username you typed. The
 **organization**'s **Additional usage** line (with the organization's login beneath it)
 counts every GitHub product billed in AI credits, Copilot among them, and lists
