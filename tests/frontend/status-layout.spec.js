@@ -40,10 +40,14 @@ async function open(page, baseURL, sources = null) {
   await expect(page.locator('.db-tile').first()).toBeVisible();
   return frames;
 }
-const bounds = (page, selector) => page.locator(selector).evaluateAll(elements => elements.map(el => {
+// Query and measure in ONE evaluate. `locator.evaluateAll` queries in one
+// round trip and evaluates in another, and the overview rebuilds every tile's
+// rows on its 1 s tick (`rows.replaceChildren()` in dashboard.js render), so a
+// tick between the two hands it detached `.db-item`s that measure 0×0 at 0,0.
+const bounds = (page, selector) => page.evaluate(selector => [...document.querySelectorAll(selector)].map(el => {
   const r = el.getBoundingClientRect();
   return { x:r.x, y:r.y + scrollY, width:r.width, height:r.height };
-}));
+}), selector);
 // app/ui/layout-stability.js records a panel's height floor on the animation
 // frame after its content changes, so content replaced before that frame has
 // run is measured without the floor the previous content would have set.
@@ -73,6 +77,7 @@ for (const width of [375, 1024, 1600]) {
       tile.querySelector('.db-tile-rows').getBoundingClientRect().top -
       tile.querySelector('.db-tile-note').getBoundingClientRect().bottom,
     )).toBeLessThanOrEqual(8);
+    await layoutSettled(page);
     const before = await bounds(page, '.db-grid, .db-tile, .db-tile-footer, .db-host-stats, .db-item');
     const failed = structuredClone(initial);
     failed.attention = failed.sources.map(s => ({ source:s.id, label:`${s.title} · 999 need attention`, color:'#ff9384' }));
@@ -136,8 +141,8 @@ for (const width of [375, 1024, 1600]) {
     const [one] = model.attention = frames.dashboard_view.attention.slice(-2, -1);
     model.tiles[0].rows[0].value = 'single';
     await changeDashboard(page, model);
-    const [row, chip] = await page.locator('.db-attention-items, .db-attention-items button')
-      .evaluateAll(els => els.map(el => el.getBoundingClientRect()));
+    const [row, chip] = await page.evaluate(() => [...document.querySelectorAll('.db-attention-items, .db-attention-items button')]
+      .map(el => el.getBoundingClientRect().toJSON()));
     await expect(page.locator('.db-attention-items button')).toHaveText(one.label);
     expect(Math.round(row.x)).toBe(Math.round(chip.x));
     expect(chip.width).toBeLessThan(row.width / 2);
@@ -155,7 +160,7 @@ test('a long repo name ellipsizes before the count strip does, and the numbers s
   await changeDashboard(page, model);
   const tile = page.locator('.db-tile[data-tile="overview-ghWorkflows"]');
   await expect(tile.locator('.db-item-name').first()).toHaveText(repos.rows[0].label);
-  const strips = await tile.locator('.db-item .db-row-counts').evaluateAll(els => els.map(el => ({
+  const strips = await page.evaluate(() => [...document.querySelectorAll('.db-tile[data-tile="overview-ghWorkflows"] .db-item .db-row-counts')].map(el => ({
     clipped: el.scrollWidth > el.clientWidth,
     edges: [...el.querySelectorAll('strong')].map(n => Math.round(n.getBoundingClientRect().right)),
   })));
@@ -164,8 +169,10 @@ test('a long repo name ellipsizes before the count strip does, and the numbers s
     expect(s.clipped).toBe(false);
     expect(s.edges).toEqual(strips[0].edges);
   }
-  const name = tile.locator('.db-item-name').first();
-  expect(await name.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => {
+    const name = document.querySelector('.db-tile[data-tile="overview-ghWorkflows"] .db-item-name');
+    return name.scrollWidth > name.clientWidth;
+  })).toBe(true);
 });
 
 for (const presentation of ['summary', 'detailed']) test(`all overview sources retain their ${presentation} footprint when status filters empty their rows`, async ({ page, baseURL }) => {
@@ -178,6 +185,7 @@ for (const presentation of ['summary', 'detailed']) test(`all overview sources r
     await page.evaluate(model => { window.framesForTest.dashboard_view = model; }, next);
     await expect(page.locator('.db-tile')).toHaveCount(next.sources.length);
   });
+  await layoutSettled(page);
   const before = await bounds(page, '.db-tile, .db-tile-footer');
   next.tiles.forEach(t => { t.rows = []; t.warnings = []; });
   await swapReport(page, 'a frame swap', async () => {
@@ -257,6 +265,7 @@ test('the Machines tile warns when every remote host is unreachable, and clears 
   model.tiles[0].rows[0].value = 'baseline';
   await changeDashboard(page, model);
   await expect(hostsTile().locator('.db-warning')).toHaveCount(0);
+  await layoutSettled(page);
   const before = await bounds(page, '.db-grid, .db-tile, .db-tile-footer, .db-host-stats, .db-item');
 
   // Every remote host down at once (#446): the Machines tile's fixed-height
@@ -290,6 +299,7 @@ test('the Machines tile warns when every remote host is unreachable, and clears 
 test('live resource details keep the inspector and its actions anchored', async ({ page, baseURL }) => {
   const frames = await open(page, baseURL);
   await page.locator('.db-tile .db-item').first().click();
+  await layoutSettled(page);
   const before = await bounds(page, '.db-inspector, .db-inspector > .db-form-actions, .db-grid');
   const next = structuredClone(frames.dashboard_view);
   const hosts = next.sources.find(s => s.id === 'hosts');
@@ -316,6 +326,7 @@ test('live hidden previews keep Restore and Remove anchored', async ({ page, bas
   });
   await page.locator('[data-action="edit"]').click();
   await page.locator('.db-hidden-count').click();
+  await layoutSettled(page);
   const before = await bounds(page, '.db-inspector, .db-hidden-preview .db-form-actions');
   hidden.rows = [];
   hidden.warnings = [{text:'Long diagnostic '.repeat(40),color:'#ff9384'}];

@@ -316,7 +316,24 @@ its baseline read in another: a tick landing between them is counted in the
 baseline and then held, and the overview's `refresh()` skips every later tick
 while that read is pending, so the count can never rise. Arm the gate
 (`__hold`) and read the baseline in the same `evaluate`; a longer poll timeout
-only fails later. Reads left as they were: `.db-tile-content` in
+only fails later. A fourth class is a baseline read before
+`app/ui/layout-stability.js` has written its floor: it sets a panel's
+`min-height` on the animation frame after a ResizeObserver delivery, so a test
+that opens or repaints a panel and measures at once records a height nothing
+holds yet, and the next 1 s read can paint an emptier frame below it (main's CI
+run 46453715073: the hidden preview's inspector, 587 → 489px). Every `before`
+in `status-layout.spec.js` is read after `layoutSettled` (two frames) or an
+`expect.poll` on the floor itself. Delaying `requestAnimationFrame` by 1.5 s in
+an init script reproduces it every time; 250 ms did not in six runs, because the
+next read can be up to a second away. That file's `bounds()`, and its reads of
+the attention chips, the row count strips and a row's name, query and measure in
+ONE `evaluate` too: `locator.evaluate` and `locator.evaluateAll` query in one
+round trip and measure in another, and `render()` rebuilds the attention chips
+and every tile's `.db-item`s on each tick (`replaceChildren()` in
+`dashboard.js`), so a tick between the two read the overview baseline as 0×0
+boxes at 0,0 in the merge queue. Shrinking the 1 s tick
+to 5 ms in an init script reproduces it (8 of 12 failed with the locator read,
+12 of 12 passed with one `evaluate`). Reads left as they were: `.db-tile-content` in
 `status-layout.spec.js` is never replaced by a render, and the Settings specs
 run while `settingsOpen` stops the overview and panel polls. The one poll
 left running there is the About tab's 1.5 s `update_status` (`settings.js`).
@@ -332,7 +349,8 @@ re-renders every 10 s (OpenClaw 2 s, any panel 1 s while loading, and Repos'
 change, `app.js` into `github.js`), so the window is narrower but real, and
 they are not audited or fixed here. Fix a failure that appears only under
 several workers at its cause, not with a retry or a longer timeout.
-Watch the three timing-sensitive waits named above first. `csp_server.py`
+Watch the three #722 waits named above first (the Detail focus, open-chip focus
+and runner height-reservation tests). `csp_server.py`
 holds no request state, so parallel workers share one server.
 
 **Per-panel specs enter a tile's Full view (#645); `?view=details` is gone (#647).**
