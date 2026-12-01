@@ -1639,8 +1639,19 @@ function startWalk(entry) {
     inputs,
     inputsStart: { ...inputs },
     addTile: true,
+    // What Next refused: a key's own sentence, and each blank required input's
+    // by id. `refusal` is Finish's, which Rust worded.
     problem: "",
+    problems: {},
+    refusal: "",
   };
+}
+
+/** Forgets what Next and Finish last refused; a step moved to has none. */
+function clearWalkProblems(walk) {
+  walk.problem = "";
+  walk.problems = {};
+  walk.refusal = "";
 }
 
 /** Whether `part` asks for nothing an earlier picked part has not already asked:
@@ -1653,6 +1664,25 @@ function walkCovered(part, earlier) {
   if (!part.secret && !inputs.length) return false;
   return (!part.secret || earlier.some(item => item.secret)) &&
     inputs.every(input => earlier.some(item => (item.inputs || []).some(seen => seen.id === input.id)));
+}
+
+/** The picked parts a step asks for on behalf of, by the id of the step: each
+ *  part `walkCovered` folds away is asked on the first earlier step that shares
+ *  its key or an input (else the first earlier step), so its help is shown
+ *  there rather than dropped with its step. */
+function walkFolded(parts, walk) {
+  const picked = pickedParts(parts, walk);
+  const folded = {};
+  picked.forEach((part, index) => {
+    const earlier = picked.slice(0, index);
+    if (!walkCovered(part, earlier)) return;
+    const hosts = earlier.filter((item, at) => !walkCovered(item, earlier.slice(0, at)));
+    const shares = item => (part.secret && item.secret) ||
+      (part.inputs || []).some(input => (item.inputs || []).some(seen => seen.id === input.id));
+    const host = hosts.find(shares) || hosts[0];
+    if (host) (folded[host.id] ||= []).push(part);
+  });
+  return folded;
 }
 
 /** What is asked, in order: which parts (when there is a choice), one step per
@@ -1694,14 +1724,17 @@ const walkInputsEdited = walk =>
   Boolean(walk) && Object.keys(walk.inputs).some(id => walk.inputs[id] !== walk.inputsStart[id]);
 
 /** One typed, non-secret value. It lives in the draft, so it survives Back and
- *  Next, and goes to Rust only at Finish. */
+ *  Next, and goes to Rust only at Finish. A blank one Next refused carries
+ *  Rust's sentence under it. */
 function walkInput(item, walk, onEnter, onEdit = () => {}) {
   const input = item.number ? numberInput(walk.inputs[item.id], 0) : textInput(walk.inputs[item.id]);
   // Rates are fractional; the default step of 1 would flag 0.106 invalid.
   if (item.number) input.step = "any";
   input.addEventListener("input", () => { walk.inputs[item.id] = input.value; onEdit(); });
   input.addEventListener("keydown", event => { if (event.key === "Enter") onEnter(); });
-  return field(`walk-${item.id}`, item.label, input);
+  const wrap = field(`walk-${item.id}`, item.label, input);
+  if (walk.problems[item.id]) wrap.appendChild(node("p", "help walk-problem", walk.problems[item.id]));
+  return wrap;
 }
 
 function walkPickStep(parts, walk, onChange) {
@@ -1725,8 +1758,13 @@ function walkPickStep(parts, walk, onChange) {
 
 /** One part. Its status only ever comes from a source that is already on: a
  *  first walk has read nothing, because reading is what Finish consents to. */
-function walkPartStep(part, walk, labels, onEnter, onEdit = () => {}) {
+function walkPartStep(part, walk, labels, onEnter, onEdit = () => {}, folded = []) {
   const content = [help(part.help)];
+  // A part folded into this step asks for the same key and inputs, but has its
+  // own requirement (a token the account itself owns), so its help is shown too.
+  for (const other of folded) {
+    content.push(node("p", "help walk-also", labels.alsoFor.replace("{title}", other.title)), help(other.help));
+  }
   if (part.on && part.status) content.push(node("p", "help walk-status", part.status));
   if (part.secret) {
     const input = textInput("", "password");
@@ -1737,17 +1775,20 @@ function walkPartStep(part, walk, labels, onEnter, onEdit = () => {}) {
     input.addEventListener("keydown", event => { if (event.key === "Enter") onEnter(); });
     content.push(field("walk-secret", part.secret.label, input));
     if (part.secret.stored) content.push(node("p", "help walk-stored", part.secret.storedLabel));
-    if (walk.problem) content.push(node("p", "help walk-problem", labels.keyRequired));
+    if (walk.problem) content.push(node("p", "help walk-problem", walk.problem));
   }
   const inputs = part.inputs || [];
   for (const item of inputs.filter(item => !item.advanced)) content.push(walkInput(item, walk, onEnter, onEdit));
   if (part.inputsHelp) content.push(help(part.inputsHelp));
   const extra = inputs.filter(item => item.advanced);
   if (extra.length) {
-    content.push(advanced(
+    const more = advanced(
       ...extra.map(item => walkInput(item, walk, onEnter, onEdit)),
       ...(part.advancedHelp ? [help(part.advancedHelp)] : []),
-    ));
+    );
+    // A value changed in here is open when the step is, or Back would hide it.
+    more.open = extra.some(item => walk.inputs[item.id] !== walk.inputsStart[item.id]);
+    content.push(more);
   }
   return content;
 }
@@ -1797,6 +1838,7 @@ async function finishWalk(entry, control) {
   const walk = S.walk;
   const { parts } = entry.walk;
   control.disabled = true;
+  walk.refusal = "";
   let result;
   const picked = pickedParts(parts, walk);
   const previous = new Set(S.view.connections.rows.map(row => row.id));
@@ -1822,6 +1864,7 @@ async function finishWalk(entry, control) {
     $s("settingsStatus").textContent = S.status;
     return;
   }
+  if (result && !result.saved) walk.refusal = result.status || "";
   if (result?.saved) {
     S.walk = null;
     S.editor = null;
@@ -1864,12 +1907,18 @@ function walkEditor(entry) {
   paintProgress();
 
   const advance = () => {
-    if (part?.secret && !part.secret.stored && !walk.secret.trim()) {
-      walk.problem = labels.keyRequired;
+    // Rust's own sentences: the key's, and each blank required input's.
+    const problem = part?.secret && !part.secret.stored && !walk.secret.trim() ? part.secret.missing : "";
+    const problems = Object.fromEntries((part?.inputs || [])
+      .filter(item => item.required && String(walk.inputs[item.id] ?? "").trim() === "")
+      .map(item => [item.id, item.required]));
+    clearWalkProblems(walk);
+    if (problem || Object.keys(problems).length) {
+      walk.problem = problem;
+      walk.problems = problems;
       render();
       return;
     }
-    walk.problem = "";
     walk.index += 1;
     render();
   };
@@ -1899,7 +1948,7 @@ function walkEditor(entry) {
   const content = step === "pick"
     ? walkPickStep(parts, walk, () => { paintProgress(); allowForward(); allowEarly(); })
     : step === "ready" ? walkReadyStep(parts, tile, walk, labels, entry.walk.removeHelp)
-    : walkPartStep(part, walk, labels, advance, allowEarly);
+    : walkPartStep(part, walk, labels, advance, allowEarly, walkFolded(parts, walk)[part.id] || []);
 
   const cancel = button(labels.cancelLabel, "walk-cancel");
   cancel.addEventListener("click", () => navigate(showConnections));
@@ -1911,7 +1960,7 @@ function walkEditor(entry) {
     remove.addEventListener("click", () => {
       walk.picked.clear();
       walk.secret = "";
-      walk.problem = "";
+      clearWalkProblems(walk);
       walk.index = walkSteps(parts, walk).length - 1;
       render();
     });
@@ -1927,7 +1976,7 @@ function walkEditor(entry) {
   if (walk.index > 0) {
     const back = button(labels.backLabel, "walk-back");
     back.addEventListener("click", () => {
-      walk.problem = "";
+      clearWalkProblems(walk);
       walk.index -= 1;
       render();
     });
@@ -1937,7 +1986,10 @@ function walkEditor(entry) {
 
   const page = node("div", "walk");
   page.dataset.step = step;
-  page.append(progress, node("h2", null, heading), ...content, actions);
+  // Finish's refusal, where Finish is: the top bar's status line is too small
+  // and too far to be the only place it is said.
+  const refusal = walk.refusal ? [node("p", "help walk-problem", walk.refusal)] : [];
+  page.append(progress, node("h2", null, heading), ...content, ...refusal, actions);
   // A render replaces the page, so keyboard focus would fall back to the top.
   // Only if nothing in the new page has taken it since: the frame can land after
   // the operator (or a fast test) has already clicked into another field, and

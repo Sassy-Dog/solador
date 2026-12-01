@@ -719,11 +719,27 @@ reads `Remove {title}?` and its button says `Remove` (`walkLabels.removeTitle`
 and `removeFinishLabel`); the save it sends is the same one. Removing a
 source leaves its tile for the operator to remove.
 
+**Next refuses what Finish would**, at the step that asks. A part's step with no
+key stored or typed shows that key's own sentence (`secret.missing`, the save
+table's `PartKey::missing`) under the key field, and a blank required input shows
+its `required` sentence under its field; the walk stays on the step either way.
+Both are stamped onto the walk payload from the save table, so Next and Finish
+refuse in the same words and none is authored in `app/ui`. When two picked parts
+share a key and inputs (Copilot's Personal and Billed to you) the walk asks once,
+on the first, and that step also shows each folded part's `help` under
+`Also for {title}:` (`walkLabels.alsoFor`), because the folded part may need
+something the first does not: Billed to you needs a token the account itself
+owns. A refusal from Finish (`saved: false`) is also drawn in the walk, wrapping
+and amber, directly above the action row, as well as in the top bar's status
+line; walking Back or Next clears it. **Advanced options** opens whenever an
+advanced input differs from the value the steps opened with, so a refused rate is
+not hidden behind a collapsed section.
+
 Steps opened on a source that is already added show **Finish** beside Next on
 the pick step and on each part's step, once something is picked, no tile is on
 offer (Ready is where an offered tile is accepted or declined, so it is never
 skipped) and every picked part has what it needs: its key stored or typed, every required input
-(`required` on the walk input, from the save table's `SourceInput::required`) filled, and a part that asks for nothing (a plan opt-in) already on. It sends
+(`required` on the walk input: the save table's `SourceInput::required` sentence, or null) filled, and a part that asks for nothing (a plan opt-in) already on. It sends
 the same `settings_save_source` call as Ready's Finish, so Rust stays the only
 validation and a refusal keeps the steps open. It is never offered on a source
 being added for the first time, and a removal always goes through its Ready

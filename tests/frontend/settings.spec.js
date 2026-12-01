@@ -714,7 +714,7 @@ test("the key step stops on an empty key, and the key leaves only at Finish", as
 
   await next(page);
   await expect(stepHeading(page), "no key, no next step").toHaveText(api.title);
-  await expect(page.locator(".walk-problem")).toHaveText(labels.keyRequired);
+  await expect(page.locator(".walk-problem")).toHaveText(api.secret.missing);
   await expect(page.locator(".walk-problem"), "it reads as a problem, not as help").not.toHaveCSS(
     "color",
     await page.locator(".walk .help").first().evaluate((el) => getComputedStyle(el).color),
@@ -885,7 +885,7 @@ for (const provider of PROVIDERS) {
     await expect(page.locator('[data-secret]'), "no Save that writes before Finish").toHaveCount(0);
 
     await next(page);
-    await expect(page.locator(".walk-problem")).toHaveText(labels.keyRequired);
+    await expect(page.locator(".walk-problem")).toHaveText(entry.walk.parts[0].secret.missing);
     await expect(stepLine(page)).toHaveText(`${title} · step 1 of 2`);
 
     await page.locator("#walk-secret").fill("tok_secret");
@@ -2009,6 +2009,7 @@ for (const [name, picks, fields] of [
     for (const id of picks) {
       for (const field of fields.filter((f) => (id === "budget") === (f === "budgetUsd"))) {
         await expect(page.locator(`#walk-${field}`)).toHaveValue("");
+        await page.locator(`#walk-${field}`).fill(typed[field]);
       }
       await next(page);
     }
@@ -2025,10 +2026,12 @@ test("a refusal from Rust leaves the Azure steps open with what was typed", asyn
   await addConnection(page, "azure");
   await pick(page, "export").locator("input").check();
   await next(page);
+  await page.locator("#walk-account").fill("stacmecost");
   await page.locator("#walk-container").fill("cost-exports");
   await next(page);
   await page.locator(".walk-finish").click();
   await expect(page.locator("#settingsStatus")).toHaveText("Enter the storage account that holds the cost export.");
+  await expect(page.locator(".walk .walk-problem")).toHaveText("Enter the storage account that holds the cost export.");
   await expect(page.locator(".walk")).toBeVisible();
   await page.locator(".walk-back").click();
   await expect(page.locator("#walk-container")).toHaveValue("cost-exports");
@@ -2064,7 +2067,7 @@ test("GitHub Copilot: the organization half asks for no key, and the personal to
   await expect(page.locator("#walk-secret")).toHaveAttribute("type", "password");
   await expect(page.locator("[data-secret]"), "no Save that writes before Finish").toHaveCount(0);
   await next(page);
-  await expect(page.locator(".walk-problem")).toHaveText(labels.keyRequired);
+  await expect(page.locator(".walk-problem").first()).toHaveText(partOf(entry, "personal").secret.missing);
   await page.locator("#walk-secret").fill("github_pat_secret");
   await page.locator("#walk-username").fill("example-user");
   await next(page);
@@ -2482,7 +2485,7 @@ test("Sentry asks which parts, then its token and slug once, whichever are picke
   await expect(page.locator("#walk-secret")).toHaveAttribute("type", "password");
   await expect(page.locator('[data-secret]'), "no Save that writes before Finish").toHaveCount(0);
   await next(page);
-  await expect(page.locator(".walk-problem")).toHaveText(labels.keyRequired);
+  await expect(page.locator(".walk-problem")).toHaveText(partOf(entry, "usage").secret.missing);
 
   await page.locator("#walk-secret").fill("sntrys_secret");
   await page.locator("#walk-orgSlug").fill("acme-fond-sea");
@@ -3397,4 +3400,119 @@ test("an unpaired host shows no refusal note until Test finds it refused, and a 
   // A pinned host is dialled over TLS, which the guard does not touch.
   const pinned = settings.hosts.rows.find((h) => h.pinned);
   expect(pinned.plainRefused).toBe(false);
+});
+
+// MARK: the walk says what each step needs, and refuses a blank at the step that asks (#818)
+
+test("Personal's step also shows Billed to you's requirement, in Rust's words, when both are ticked", async ({
+  page,
+  baseURL,
+}) => {
+  const settings = await openSettings(page, baseURL);
+  const entry = catalogEntry(settings, "copilot");
+  const labels = settings.connections.walkLabels;
+  await addConnection(page, "copilot");
+  await pick(page, "personal").locator("input").check();
+  await pick(page, "billed").locator("input").check();
+  await next(page);
+
+  await expect(stepHeading(page)).toHaveText(partOf(entry, "personal").title);
+  await expect(page.locator(".walk .help").nth(0)).toHaveText(partOf(entry, "personal").help);
+  await expect(page.locator(".walk-also")).toHaveText(
+    labels.alsoFor.replace("{title}", partOf(entry, "billed").title),
+  );
+  await expect(page.locator(".walk .help").nth(2)).toHaveText(partOf(entry, "billed").help);
+  await expect(page.locator(".walk")).toContainText("Plan: Read");
+});
+
+// Each input Rust requires: Next stays, and the sentence is Rust's, under the field.
+for (const [kind, partId, inputId, key, picks] of [
+  ["copilot", "personal", "username", "github_pat_secret", ["personal"]],
+  ["azure", "budget", "budgetUsd", null, ["budget"]],
+  ["actionsBilling", "billing", "org", "github_pat_secret", []],
+  ["account", "token", "name", "ghp_x", []],
+]) {
+  test(`Next refuses a blank ${kind} ${inputId} with Rust's sentence under the field`, async ({ page, baseURL }) => {
+    const settings = await openSettings(page, baseURL, undefined, undefined, undefined, withoutAzure);
+    const entry = catalogEntry(settings, kind);
+    const input = partOf(entry, partId).inputs.find((item) => item.id === inputId);
+    expect(input.required, "Rust carries the sentence").toBeTruthy();
+    await addConnection(page, kind);
+    for (const id of picks) await pick(page, id).locator("input").check();
+    if (picks.length) await next(page);
+    await expect(page.locator(`#walk-${inputId}`)).toHaveValue("");
+    if (key) await page.locator("#walk-secret").fill(key);
+    await next(page);
+    await expect(stepHeading(page), "stays on the step").toHaveText(partOf(entry, partId).title);
+    await expect(page.locator(".walk-problem")).toHaveCount(1);
+    await expect(
+      page.locator(".field", { has: page.locator(`#walk-${inputId}`) }).locator(".walk-problem"),
+    ).toHaveText(input.required);
+
+    await page.locator(`#walk-${inputId}`).fill("1");
+    await next(page);
+    await expect(stepHeading(page), "a filled input goes on").not.toHaveText(partOf(entry, partId).title);
+  });
+}
+
+test("a missing key shows that key's own sentence", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const sentences = new Set();
+  for (const [kind, partId] of [["neon", "neon"], ["vercel", "vercel"], ["actionsBilling", "billing"], ["copilot", "personal"]]) {
+    const part = partOf(catalogEntry(settings, kind), partId);
+    expect(part.secret.missing, `${kind} carries its key's sentence`).toBeTruthy();
+    sentences.add(part.secret.missing);
+  }
+  expect(sentences.size, "not one sentence for every kind").toBeGreaterThan(1);
+  await addConnection(page, "neon");
+  await next(page);
+  await expect(page.locator(".walk-problem")).toHaveText(partOf(catalogEntry(settings, "neon"), "neon").secret.missing);
+});
+
+test("a refused Finish is shown in the walk above Finish, unclipped at a 760 px window", async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 760, height: 900 });
+  const settings = await openSettings(page, baseURL);
+  const refusal = "Set up Actions billing first — Copilot's organization figures use its token and organization.";
+  await page.evaluate(
+    ([view, status]) => { window.__SAVE_SOURCE__ = { status, settings: view, saved: false }; },
+    [settings, refusal],
+  );
+  await addConnection(page, "copilot");
+  await pick(page, "org").locator("input").check();
+  await next(page);
+  await next(page);
+  await page.locator(".walk-finish").click();
+
+  const line = page.locator(".walk .walk-problem");
+  await expect(line).toHaveText(refusal);
+  const [problem, finish] = await Promise.all([line.boundingBox(), page.locator(".walk-finish").boundingBox()]);
+  expect(problem.y + problem.height, "above the action row").toBeLessThanOrEqual(finish.y);
+  expect(problem.x + problem.width, "inside the window").toBeLessThanOrEqual(760);
+  expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth), "wraps rather than clips").toBe(true);
+  // Walking on clears it.
+  await page.locator(".walk-back").click();
+  await expect(page.locator(".walk .walk-problem")).toHaveCount(0);
+});
+
+test("Back after a refused advanced input shows Advanced options open", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  await page.evaluate(
+    (view) => {
+      window.__SAVE_SOURCE__ = { status: "Enter a rate as a number.", settings: view, saved: false };
+    },
+    settings,
+  );
+  await addConnection(page, "neon");
+  await page.locator("#walk-secret").fill("napi_secret");
+  await page.locator(".connection-advanced summary").click();
+  await page.locator("#walk-usdPerCuHour").fill("0.1");
+  await next(page);
+  await page.locator(".walk-finish").click();
+  await expect(page.locator(".walk .walk-problem")).toHaveText("Enter a rate as a number.");
+  await page.locator(".walk-back").click();
+  await expect(page.locator(".connection-advanced")).toHaveJSProperty("open", true);
+  await expect(page.locator("#walk-usdPerCuHour")).toHaveValue("0.1");
 });
