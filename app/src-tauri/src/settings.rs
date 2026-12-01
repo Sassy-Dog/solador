@@ -4409,6 +4409,39 @@ mod tests {
         }
     }
 
+    /// A host's Sources row: stored is Configured, a store that would not
+    /// answer is Not read (never "Token needed"), absent is Token needed.
+    #[test]
+    fn a_hosts_sources_row_does_not_call_an_unread_token_missing() {
+        let stored_host = Host::new("lab-a", "100.64.0.1");
+        let unread_host = Host::new("lab-b", "100.64.0.2");
+        let absent_host = Host::new("lab-c", "100.64.0.3");
+        let hosts = [
+            stored_host.clone(),
+            unread_host.clone(),
+            absent_host.clone(),
+        ];
+        let stored = StoredSecrets {
+            hosts: [stored_host.id].into_iter().collect(),
+            hosts_unread: [unread_host.id].into_iter().collect(),
+            ..StoredSecrets::default()
+        };
+        let (settings, _, repos, _) = sample();
+        let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
+        let status = |host: &Host| {
+            vm["connections"]["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == json!(format!("host:{}", host.id)))
+                .unwrap_or_else(|| panic!("{} must be a row", host.name))["status"]
+                .clone()
+        };
+        assert_eq!(status(&stored_host), row_status("Configured", false));
+        assert_eq!(status(&unread_host), row_status_not_read());
+        assert_eq!(status(&absent_host), row_status("Token needed", true));
+    }
+
     /// An unread token paints `unread`, not `stored`, in the OpenClaw token field.
     #[test]
     fn openclaws_token_field_claims_neither_a_token_nor_its_absence_when_unread() {
@@ -5884,7 +5917,8 @@ mod tests {
             "Remove lab-b? It leaves the cockpit and any token it has is deleted from the credential store."
         );
         assert_eq!(prompt(2), "Remove lab-c? It leaves the cockpit.");
-        // The Sources row does not call an unread token missing.
+        // The Hosts badge still reads an unread token as no token; the Sources
+        // row is pinned in `a_hosts_sources_row_does_not_call_an_unread_token_missing`.
         assert_eq!(tab["rows"][1]["tokenStored"], false);
     }
 

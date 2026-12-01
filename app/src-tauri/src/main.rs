@@ -2738,17 +2738,18 @@ fn runners_forget(org: String, name: String, state: tauri::State<'_, Arc<App>>) 
 /// - An account's token does not decide whether its row exists, but it keeps
 ///   `Unread` too, so the account's steps, row and card never read a silent
 ///   store as "no token" (one read, `account_keys`, answers all three).
-/// - The host tokens: the badge and the row's status read a failure as "not
-///   stored", but the Remove confirm must not (`settings_remove_host` deletes
-///   the token regardless), so an unreadable one is also recorded in
-///   `hosts_unread` and the confirm says "any token it has" (#819).
+/// - The host tokens are read once each (#819). The Hosts badge still reads a
+///   failure as "not stored", but an unreadable one is recorded in
+///   `hosts_unread`: the Sources row status then reads `Not read`, and the
+///   Remove confirm says "any token it has" (`settings_remove_host` deletes the
+///   token regardless).
 fn stored_secrets(
     credentials: &dyn CredentialStore,
     hosts: &[Host],
     accounts: &[VendorAccount],
 ) -> StoredSecrets {
-    // Not `present`: these decide whether a source exists, so a failed read
-    // can't pass for an empty store.
+    // Three states: these decide whether a source exists, so a failed read
+    // must stay `Unread` and never pass for an empty store.
     let stored_key = |key: SecretKey| match read_credential(credentials, key) {
         Credential::Present(_) => settings::StoredKey::Stored,
         Credential::Absent => settings::StoredKey::Absent,
@@ -9269,8 +9270,9 @@ mod tests {
     }
 
     /// Every key that decides whether a source exists keeps a failed read as
-    /// `Unread`; the host token is a badge only and reads a failure as "not
-    /// stored".
+    /// `Unread`. A host's token reads a failure as "not stored" for the Hosts
+    /// badge, but lands in `hosts_unread` for the Sources row and the Remove
+    /// confirm.
     #[test]
     fn a_credential_store_that_will_not_answer_leaves_sentry_unread_not_absent() {
         let host = Host::new("a host", "127.0.0.1");
