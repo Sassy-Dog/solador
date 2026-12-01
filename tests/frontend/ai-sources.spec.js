@@ -376,8 +376,9 @@ test("a window whose reset has passed is an empty track: no fill, no tick, no ze
   await render(page, muted);
   for (const plan of muted.plans) await expectPlan(page, plan);
   await expect(page.locator("#aiUsageBody .ai-plans .db-meter-fill")).toHaveCount(0);
-  // The Full view paints a note under every track, and one Rust marks
-  // `noteShown` is the same line: a muted meter says why here as on the tile.
+  // The Full view paints every note under its track whatever `noteShown` says
+  // (`showNote: true`), so this checks that always-on line, not the flag; the
+  // tile's and Detail's specs in dashboard.spec.js cover the flag.
   await expect(page.locator("#aiUsageBody .ai-plans .db-meter-note").first()).toHaveText("reset since read");
 });
 

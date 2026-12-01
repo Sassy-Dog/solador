@@ -903,6 +903,11 @@ test(`the tile's ${view} Detail says why a meter is muted by its reset`, async (
   await expect(note).toHaveCount(1);
   await expect(note).toHaveText(RESET_NOTE);
   await expect(note).toBeVisible();
+  if (view === 'table') {
+    // The cell's hover title is the figure alone, not run into its note.
+    const cell = page.locator('#dashboardInspector tr[data-resource="copilot-plan"] td', { has: page.locator('.db-meter-note') });
+    await expect(cell).toHaveAttribute('title', '$85.00 / $85.00 \u00b7 100%');
+  }
   // A live row's figure carries none.
   await expect(page.locator('#dashboardInspector [data-resource="claude-plan"] .db-meter-note')).toHaveCount(0);
 });

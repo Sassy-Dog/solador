@@ -2086,6 +2086,8 @@
           } else cell.append(colored("span", "", field?.value ?? "—", field?.color));
           const badge = acknowledgementBadge(field, true);
           if (badge) cell.append(" ", badge);
+          // The hover title is the figure, not the figure run into its note.
+          title ??= cell.textContent;
           const why = shownNote(field);
           if (why) cell.append(why);
         }

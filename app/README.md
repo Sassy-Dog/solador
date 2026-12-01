@@ -1693,10 +1693,12 @@ vendor's failure from reading as the other's.
        "note": "resets in 3d 5h · out in ~1d 1h at this pace"}
       //   ^ a `5h` meter only when the reply has a 5-hour window (a verified
       //     Ultra account has none). A window whose reset has passed since the
-      //     read: `fraction` and `pace` null, note "reset since read", and
-      //     `"noteShown": true` (the key is absent on every other meter): the
-      //     tile, Detail and the Full view then paint the note, not only hover
-      //     it, because it is the only reason the track is empty. An
+      //     read: `fraction` and `pace` null, note "reset since read". Any
+      //     meter, window or spend, whose reset has passed since the read also
+      //     carries `"noteShown": true` (the key is absent on all others): the
+      //     tile and Detail then paint the note, not only hover it, because it
+      //     is the only reason the track is empty. (The Full view prints every
+      //     meter's note whatever the key says.) An
       //     Enterprise seat: one {"label": "Budget", "value": "$312 / $500 · 62%",
       //     "span": "full", "pace": null, …}; beside windows it is "Extra usage".
     ]},
@@ -2087,7 +2089,9 @@ a week) as a tick on the track, and hidden once the reading is stale. The row's
 verdict is the tightest: `limit reached` (red), else the earliest run-out (`out
 in ~1d 1h`, amber), else the busiest window's reset (its share when it states
 none). It is never blank: a plan whose every window rolled over after its read
-says `reset since read`. Attention follows the row's colour, which is its worst
+says `reset since read`, and so does a spend-only plan whose reset has passed,
+with the detail `Budget has reset since it was read; last period …` (in practice
+only the Copilot seat: Claude's spend never carries a reset). Attention follows the row's colour, which is its worst
 live meter's, not its verdict: only a red meter (90% or more) raises it. Spend
 above a cap of zero has no share but is over its limit, so it is red and full,
 for Claude's `Budget` and `Extra usage` as for Copilot's. It reads the amounts

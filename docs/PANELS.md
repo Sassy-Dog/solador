@@ -242,8 +242,9 @@
   fill) and the card's verdict says so as a window's does (value `reset since
   read`, muted; detail `Budget has reset since it was read; last period $85.00 /
   $85.00.`) instead of reading last period's share. Rust marks that note
-  `noteShown`, so the tile, Detail's table and list and the Full view all print
-  it under the meter (or the figure), where a live note stays a hover title. That
+  `noteShown`, so the tile and Detail's table and list print it under the meter
+  (or the figure), where a live note stays a hover title; the Full view prints
+  every note regardless. That
   usually lasts minutes, not a cadence: the usage loop reads the
   seat once more five minutes after its reset (`seat_rollover_in`). If that
   one read fails, or GitHub still serves the old period, the meter stays muted
