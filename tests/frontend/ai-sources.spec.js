@@ -370,12 +370,16 @@ test("a window whose reset has passed is an empty track: no fill, no tick, no ze
     ...healthy,
     plans: healthy.plans.map((plan) => ({
       ...plan,
-      metrics: plan.metrics.map((m) => ({ ...m, fraction: null, pace: null, note: "reset since read" })),
+      metrics: plan.metrics.map((m) => ({ ...m, fraction: null, pace: null, note: "reset since read", noteShown: true })),
     })),
   };
   await render(page, muted);
   for (const plan of muted.plans) await expectPlan(page, plan);
   await expect(page.locator("#aiUsageBody .ai-plans .db-meter-fill")).toHaveCount(0);
+  // The Full view paints every note under its track whatever `noteShown` says
+  // (`showNote: true`), so this checks that always-on line, not the flag; the
+  // tile's and Detail's specs in dashboard.spec.js cover the flag.
+  await expect(page.locator("#aiUsageBody .ai-plans .db-meter-note").first()).toHaveText("reset since read");
 });
 
 test("an Enterprise budget is one full-width meter", async ({ page, baseURL }) => {

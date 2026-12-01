@@ -119,7 +119,8 @@
   for Claude's `Budget` and `Extra usage` as for Copilot's, and it reads the
   amounts alone (`$5.00 / $0.00`, no `· N%`, whatever share the service
   stated); on a row whose only limit it is, the headline reads the same amounts
-  in red. A reset that has passed since the read still mutes it. Nothing spent
+  in red. A reset that has passed since the read still mutes it, and its note is
+  painted wherever the meter is (`noteShown`). Nothing spent
   against a zero cap stays muted. A spend cap has no pace: no
   source states when its period began (Claude's reply states no reset for it,
   `no reset date reported`; Copilot's does state one, and the note says
@@ -238,7 +239,13 @@
   could not be read, text that is no date or a value that is not text (the
   figure still shows), or `no reset date reported` when it sent none, and a
   reset that has passed since the read mutes the meter (`reset since read`, no
-  fill). That usually lasts minutes, not a cadence: the usage loop reads the
+  fill) and the card's verdict says so as a window's does (value `reset since
+  read`, muted; detail `Budget has reset since it was read; last period $85.00 /
+  $85.00.`) instead of reading last period's share. Rust marks that note
+  `noteShown`, so the tile and Detail's table and list print it under the meter
+  (or the figure), where a live note stays a hover title; the Full view prints
+  every note regardless. That
+  usually lasts minutes, not a cadence: the usage loop reads the
   seat once more five minutes after its reset (`seat_rollover_in`). If that
   one read fails, or GitHub still serves the old period, the meter stays muted
   until the next providers pass; it is not retried, so a failing read is not

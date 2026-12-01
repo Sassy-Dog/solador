@@ -864,6 +864,55 @@ test(`the tile's ${view} Detail shows the Copilot card's billing halves`, async 
 });
 }
 
+// A meter whose period reset after its read is an empty, grey track beside last
+// period's figure. Rust marks its note `noteShown` (viewmodel's
+// `Metric::note_shown`) so every surface says why, not only a hover title. The
+// frame is the Copilot card's seat meter in that state, in Rust's words
+// (`plan_row`'s spend-only verdict, `spend_metric`'s note).
+const RESET_NOTE = 'reset since read';
+const resetSeat = (view, detailView = null) => {
+  withAiUsageTile(view);
+  const row = view.sources.find(s => s.id === 'aiUsage').rows.find(r => r.id === 'copilot-plan');
+  Object.assign(row, { value: 'reset since read', valueColor: '#9caec5', color: '#9caec5',
+    detail: 'Budget has reset since it was read; last period $85.00 / $85.00.' });
+  Object.assign(row.metrics[0], { value: '$85.00 / $85.00 · 100%', fraction: null, color: '#9caec5',
+    note: RESET_NOTE, noteShown: true });
+  if (detailView) {
+    view.layout.tiles.find(t => t.id === 'overview-aiUsage').detailView = detailView;
+    const t = view.tiles.find(t => t.id === 'overview-aiUsage');
+    if (t) t.detailView = detailView;
+  }
+};
+
+test('the overview tile says why a meter is muted by its reset, and keeps a live note to its hover title', async ({page,baseURL}) => {
+  await openDashboard(page, baseURL, false, resetSeat);
+  const card = tile(page, 'aiUsage').locator('.db-host').nth(2);
+  await expect(card.locator('.db-item-name')).toHaveText('Copilot · Business');
+  await expect(card.locator('.db-meter-fill')).toHaveCount(0);
+  await expect(card.locator('.db-meter-note')).toHaveText(RESET_NOTE);
+  await expect(card.locator('.db-meter-note')).toBeVisible();
+  // A live meter's note is not painted: Claude's and Codex's cards have none.
+  await expect(tile(page, 'aiUsage').locator('.db-host').first().locator('.db-meter-note')).toHaveCount(0);
+});
+
+for (const view of ['table', 'list']) {
+test(`the tile's ${view} Detail says why a meter is muted by its reset`, async ({page,baseURL}) => {
+  await openDashboard(page, baseURL, false, (v) => resetSeat(v, view));
+  await openDetail(page, 'aiUsage');
+  const note = page.locator(`#dashboardInspector [data-resource="copilot-plan"] .db-meter-note`);
+  await expect(note).toHaveCount(1);
+  await expect(note).toHaveText(RESET_NOTE);
+  await expect(note).toBeVisible();
+  if (view === 'table') {
+    // The cell's hover title is the figure alone, not run into its note.
+    const cell = page.locator('#dashboardInspector tr[data-resource="copilot-plan"] td', { has: page.locator('.db-meter-note') });
+    await expect(cell).toHaveAttribute('title', '$85.00 / $85.00 \u00b7 100%');
+  }
+  // A live row's figure carries none.
+  await expect(page.locator('#dashboardInspector [data-resource="claude-plan"] .db-meter-note')).toHaveCount(0);
+});
+}
+
 // While Anthropic refuses the plan read, the Claude card shows Claude Code's
 // status-line figures and Rust says so in the row's `source` (#808).
 // `sample-dashboard-statusline.json` is Rust's own view of that state
