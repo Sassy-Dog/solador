@@ -3884,7 +3884,8 @@ fn read_claude_usage() -> (Option<usage::UsageSummary>, Option<String>) {
 }
 
 /// The usage loop's two clocks: each half's cadence, and how long ago that
-/// half last finished (`None` before its first run).
+/// half last finished (`None` before its first run), plus the one deadline
+/// that is not a cadence: the Copilot seat's period rolling over.
 ///
 /// Pure, so the decision [`usage_loop`] makes every turn — what is due, and
 /// how long to sleep before something is — can be driven through many cycles
@@ -3895,6 +3896,40 @@ struct UsageClocks {
     since_rollups: Option<std::time::Duration>,
     providers_every: std::time::Duration,
     since_providers: Option<std::time::Duration>,
+    /// How long until the providers fall due because the seat's period has
+    /// rolled over since it was read ([`seat_rollover_in`]): `ZERO` once it
+    /// has, `None` when no rollover is pending.
+    providers_rollover_in: Option<std::time::Duration>,
+}
+
+/// How long after the Copilot seat's reset the usage loop reads it again.
+/// GitHub had already rolled the seat over (nothing used, next month's reset
+/// date) when it was read at 00:02:20 UTC on the first day of the month it was
+/// seen; five minutes is past that, and it is the providers' cadence floor.
+const SEAT_ROLLOVER_GRACE_SECS: u64 = 300;
+
+/// How long until a providers pass falls due because the Copilot seat's
+/// period has rolled over. The seat's figure is a share of one period, and
+/// once that period resets the meter is muted (`reset since read`,
+/// `viewmodel::spend_metric`) until the seat is read again, which on the
+/// hourly default left last month's figure greyed out for up to an hour.
+///
+/// Due [`SEAT_ROLLOVER_GRACE_SECS`] after `resets_at`, and only while the last
+/// providers pass *started* before then. A pass that started after it read the
+/// new period or failed to, and forcing another would repeat it on every turn,
+/// so a rollover costs at most one pass whatever that pass returns. `None`
+/// before the first pass (which runs anyway) and while the seat states no
+/// reset (the Personal part off, not read yet, or no date sent).
+fn seat_rollover_in(
+    resets_at: Option<i64>,
+    last_pass_started: Option<u64>,
+    now: u64,
+) -> Option<std::time::Duration> {
+    let due_at = u64::try_from(resets_at?)
+        .ok()?
+        .saturating_add(SEAT_ROLLOVER_GRACE_SECS);
+    (last_pass_started? < due_at)
+        .then(|| std::time::Duration::from_secs(due_at.saturating_sub(now)))
 }
 
 /// What one turn of [`usage_loop`] runs.
@@ -3906,9 +3941,10 @@ struct UsageTurn {
 
 impl UsageClocks {
     /// Each half runs when it never has, when its cadence has elapsed since it
-    /// last finished, or when a wake forced it ([`UsageWake`]). Neither half
-    /// rides on the other's turn: the Claude walk re-reads every session log,
-    /// so running it on the providers' clock would spend that cost more often
+    /// last finished, or when a wake forced it ([`UsageWake`]); the providers
+    /// also run once the seat's period has rolled over. Neither half rides on
+    /// the other's turn: the Claude walk re-reads every session log, so
+    /// running it on the providers' clock would spend that cost more often
     /// than the operator set (#635).
     fn turn(self, force_rollups: bool, force_providers: bool) -> UsageTurn {
         let due = |every: std::time::Duration, since: Option<std::time::Duration>| {
@@ -3916,12 +3952,15 @@ impl UsageClocks {
         };
         UsageTurn {
             rollups: force_rollups || due(self.rollups_every, self.since_rollups),
-            providers: force_providers || due(self.providers_every, self.since_providers),
+            providers: force_providers
+                || self.providers_rollover_in == Some(std::time::Duration::ZERO)
+                || due(self.providers_every, self.since_providers),
         }
     }
 
     /// How long the loop may sleep before either half falls due: the shorter
-    /// of the two remainders, and nothing at all once one is overdue.
+    /// of the two remainders and the seat's rollover, and nothing at all once
+    /// one is overdue.
     fn sleep(self) -> std::time::Duration {
         let remaining = |every: std::time::Duration, since: Option<std::time::Duration>| {
             since.map_or(std::time::Duration::ZERO, |since| {
@@ -3930,6 +3969,33 @@ impl UsageClocks {
         };
         remaining(self.rollups_every, self.since_rollups)
             .min(remaining(self.providers_every, self.since_providers))
+            .min(
+                self.providers_rollover_in
+                    .unwrap_or(std::time::Duration::MAX),
+            )
+    }
+}
+
+/// The usage loop's clocks as they stand now: both cadences re-read from the
+/// store, and the seat's reset from the usage state (each lock taken alone).
+/// `providers_started` is when the last providers pass began, Unix seconds.
+fn usage_clocks_now(
+    app: &App,
+    rollups_last: Option<std::time::Instant>,
+    providers_last: Option<std::time::Instant>,
+    providers_started: Option<u64>,
+) -> UsageClocks {
+    let resets_at = app
+        .usage
+        .lock()
+        .expect("usage state poisoned")
+        .copilot_seat_resets_at();
+    UsageClocks {
+        rollups_every: panel_interval(&app.store, PanelInterval::ClaudeRollups),
+        since_rollups: rollups_last.map(|at| at.elapsed()),
+        providers_every: panel_interval(&app.store, PanelInterval::UsageProviders),
+        since_providers: providers_last.map(|at| at.elapsed()),
+        providers_rollover_in: seat_rollover_in(resets_at, providers_started, panel::now_unix()),
     }
 }
 
@@ -3947,25 +4013,24 @@ impl UsageClocks {
 /// than its cadence.
 ///
 /// Both cadences are re-read every turn, so either can be changed without
-/// waiting out the old value. See [`panel_interval`].
+/// waiting out the old value. See [`panel_interval`]. The providers also run
+/// once, [`SEAT_ROLLOVER_GRACE_SECS`] after the Copilot seat's period resets,
+/// so last month's figure is not left muted until the cadence comes round
+/// ([`seat_rollover_in`]).
 async fn usage_loop(app: Arc<App>) {
     use std::sync::atomic::Ordering;
     use std::time::Instant;
 
     let mut rollups_last = None::<Instant>;
     let mut providers_last = None::<Instant>;
-    let clocks = |rollups_last: Option<Instant>, providers_last: Option<Instant>| UsageClocks {
-        rollups_every: panel_interval(&app.store, PanelInterval::ClaudeRollups),
-        since_rollups: rollups_last.map(|at| at.elapsed()),
-        providers_every: panel_interval(&app.store, PanelInterval::UsageProviders),
-        since_providers: providers_last.map(|at| at.elapsed()),
-    };
+    let mut providers_started = None::<u64>;
     loop {
         // Both flags are taken every turn, never inside a short-circuit: a
         // force left set would fire on some later turn nobody asked for.
         let force_rollups = app.usage_rollups_due.swap(false, Ordering::SeqCst);
         let force_providers = app.usage_providers_due.swap(false, Ordering::SeqCst);
-        let turn = clocks(rollups_last, providers_last).turn(force_rollups, force_providers);
+        let turn = usage_clocks_now(&app, rollups_last, providers_last, providers_started)
+            .turn(force_rollups, force_providers);
         // Told to the state before the pass, so the rollups' footer judges
         // staleness against the cadence this pass runs on.
         sync_app_cadences(&app);
@@ -3974,11 +4039,16 @@ async fn usage_loop(app: Arc<App>) {
             rollups_last = Some(Instant::now());
         }
         if turn.providers {
+            // Taken before the pass, never after it: a pass that starts
+            // inside the seat's grace may read the old period, and only a
+            // start before `due_at` keeps its rollover re-read pending
+            // (`seat_rollover_in`). No test drives this loop body.
+            providers_started = Some(panel::now_unix());
             poll_usage_providers(&app).await;
             providers_last = Some(Instant::now());
         }
 
-        let secs = clocks(rollups_last, providers_last).sleep();
+        let secs = usage_clocks_now(&app, rollups_last, providers_last, providers_started).sleep();
         tokio::select! {
             () = tokio::time::sleep(secs) => {}
             () = app.usage_wake.notified() => {}
@@ -11271,6 +11341,7 @@ mod tests {
             since_rollups: since_r.map(D::from_secs),
             providers_every: D::from_secs(p),
             since_providers: since_p.map(D::from_secs),
+            providers_rollover_in: None,
         }
     }
 
@@ -11295,6 +11366,118 @@ mod tests {
             sleep(60, None, 300, None),
             D::ZERO,
             "never run means due now"
+        );
+    }
+
+    /// The seat's rollover is one deadline: due its grace after the reset
+    /// while the last providers pass started before then, and never again once
+    /// a pass has started after it, whatever that pass returned.
+    #[test]
+    fn the_seat_rollover_is_due_once_after_its_reset() {
+        use std::time::Duration as D;
+        const RESET: i64 = 1_796_083_200; // 2026-12-01T00:00:00Z
+        let reset = RESET.unsigned_abs();
+        let due = reset + SEAT_ROLLOVER_GRACE_SECS;
+        let before = Some(reset - 60);
+        assert_eq!(
+            seat_rollover_in(Some(RESET), before, reset - 600),
+            Some(D::from_secs(600 + SEAT_ROLLOVER_GRACE_SECS)),
+            "read before the reset: the loop wakes for it"
+        );
+        assert_eq!(
+            seat_rollover_in(Some(RESET), before, due),
+            Some(D::ZERO),
+            "due at the grace's end"
+        );
+        assert_eq!(
+            seat_rollover_in(Some(RESET), before, due + 3_000),
+            Some(D::ZERO),
+            "overdue (the machine slept through it) is due now"
+        );
+        assert_eq!(
+            seat_rollover_in(Some(RESET), Some(reset + 60), due),
+            Some(D::ZERO),
+            "a pass inside the grace may have read the old period: one more"
+        );
+        assert_eq!(
+            seat_rollover_in(Some(RESET), Some(due), due + 10),
+            None,
+            "a pass that started after the grace read the new period, or failed to: \
+             not again, or a failing read would repeat every turn"
+        );
+        assert_eq!(seat_rollover_in(None, before, due), None, "no reset stated");
+        assert_eq!(
+            seat_rollover_in(Some(RESET), None, due),
+            None,
+            "no pass yet"
+        );
+        assert_eq!(seat_rollover_in(Some(-1), before, due), None, "not a time");
+    }
+
+    /// A due rollover runs the providers and not the Claude walk, and a
+    /// pending one shortens the sleep to it, never lengthens it.
+    #[test]
+    fn a_seat_rollover_runs_the_providers_and_bounds_the_sleep() {
+        use std::time::Duration as D;
+        let with = |rollover: Option<u64>| UsageClocks {
+            providers_rollover_in: rollover.map(D::from_secs),
+            ..usage_clocks(3_600, Some(10), 3_600, Some(10))
+        };
+        assert_eq!(
+            with(Some(0)).turn(false, false),
+            UsageTurn {
+                rollups: false,
+                providers: true,
+            }
+        );
+        assert!(!with(Some(1)).turn(false, false).providers, "not yet");
+        assert!(!with(None).turn(false, false).providers);
+        assert_eq!(with(Some(120)).sleep(), D::from_secs(120));
+        assert_eq!(
+            with(Some(86_400)).sleep(),
+            D::from_secs(3_590),
+            "a reset weeks away never stretches the cadence"
+        );
+        assert_eq!(with(None).sleep(), D::from_secs(3_590));
+    }
+
+    /// End to end over the loop's own clock read: a seat read last month is
+    /// due once its reset has passed by the grace, through the usage state the
+    /// pass writes, and a pass that started after that clears it.
+    #[test]
+    fn the_usage_loop_reads_the_seat_again_once_its_period_rolls_over() {
+        let (_dir, _rt, app) = test_app();
+        let now = panel::now_unix();
+        let reset = now - SEAT_ROLLOVER_GRACE_SECS - 1;
+        let just_finished = Some(std::time::Instant::now());
+        let providers_due = |started: Option<u64>| {
+            usage_clocks_now(&app, just_finished, just_finished, started)
+                .turn(false, false)
+                .providers
+        };
+        assert!(!providers_due(Some(now - 3_600)), "no seat reading");
+        app.usage.lock().unwrap().copilot_plan_mut().read.succeeded(
+            ::copilotusage::Seat {
+                plan: Some("business".into()),
+                used: ::copilotusage::Credits::from_f64(8_500.0).unwrap(),
+                allowance: ::copilotusage::Allowance::Capped(
+                    ::copilotusage::Credits::from_f64(8_500.0).unwrap(),
+                ),
+                resets_at: i64::try_from(reset).ok(),
+                reset_unreadable: false,
+            },
+            now - 3_600,
+            None,
+        );
+        assert!(
+            providers_due(Some(now - 3_600)),
+            "read before the reset, the hourly cadence not yet due"
+        );
+        assert!(!providers_due(Some(now)), "the pass after the rollover");
+        app.usage.lock().unwrap().copilot_plan_mut().unconfigure();
+        assert!(
+            !providers_due(Some(now - 3_600)),
+            "the Personal part off: nothing to roll over"
         );
     }
 

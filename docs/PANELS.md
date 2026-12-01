@@ -238,8 +238,12 @@
   could not be read, text that is no date or a value that is not text (the
   figure still shows), or `no reset date reported` when it sent none, and a
   reset that has passed since the read mutes the meter (`reset since read`, no
-  fill). **`has_quota` is never read**: it turns `false` once the quota is
-  used up, which is a figure to show. **The endpoint is undocumented**, so it
+  fill). That usually lasts minutes, not a cadence: the usage loop reads the
+  seat once more five minutes after its reset (`seat_rollover_in`). If that
+  one read fails, or GitHub still serves the old period, the meter stays muted
+  until the next providers pass; it is not retried, so a failing read is not
+  repeated every turn. **`has_quota` is never read**: it turns `false` once the
+  quota is used up, which is a figure to show. **The endpoint is undocumented**, so it
   degrades like the Claude and Codex plan readers: anything the row cannot trust
   reads `—` and says why, never a zero, and the figure goes with it. Most say it
   in the `Fault` vocabulary (vendor `GitHub`); three keep the crate's own
@@ -532,7 +536,11 @@
   due (the Claude rollups never ride the providers' turn, so a slow rollups
   cadence is honoured), then sleeps until the next half is, and each provider
   is stamped as its read completes. A saved provider credential forces the
-  providers onto the next turn; a resume from sleep forces both.
+  providers onto the next turn; a resume from sleep forces both. The providers
+  also run once five minutes after the Copilot seat's period resets
+  (`seat_rollover_in`), so the seat's meter does not sit muted until the next
+  cadence; a pass that started after that point clears it, so a failing read
+  is not repeated every turn.
 - **OpenClaw** — an agent farm over a live WebSocket. **Event-driven, on no
   cadence at all**, which is why it is the one panel with no staleness signal of
   any kind (the polling panels carry a `status_footer`; Hosts warns per card,

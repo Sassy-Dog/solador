@@ -727,6 +727,18 @@ impl UsageState {
         &mut self.copilot_plan
     }
 
+    /// When the seat reading's period resets, Unix seconds. `None` with no
+    /// reading (the Personal part off, or not read yet) or one that stated no
+    /// reset. The usage loop reads the seat again once it has passed
+    /// (`seat_rollover_in` in `main.rs`).
+    pub fn copilot_seat_resets_at(&self) -> Option<i64> {
+        self.copilot_plan
+            .read
+            .summary
+            .as_ref()
+            .and_then(|seat| seat.resets_at)
+    }
+
     /// Personal's token is gone (or was never there): both of its readings go,
     /// the billing half and the seat meter, on the same frame.
     pub fn copilot_personal_unconfigure(&mut self) {
