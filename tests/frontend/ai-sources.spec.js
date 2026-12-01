@@ -370,12 +370,15 @@ test("a window whose reset has passed is an empty track: no fill, no tick, no ze
     ...healthy,
     plans: healthy.plans.map((plan) => ({
       ...plan,
-      metrics: plan.metrics.map((m) => ({ ...m, fraction: null, pace: null, note: "reset since read" })),
+      metrics: plan.metrics.map((m) => ({ ...m, fraction: null, pace: null, note: "reset since read", noteShown: true })),
     })),
   };
   await render(page, muted);
   for (const plan of muted.plans) await expectPlan(page, plan);
   await expect(page.locator("#aiUsageBody .ai-plans .db-meter-fill")).toHaveCount(0);
+  // The Full view paints a note under every track, and one Rust marks
+  // `noteShown` is the same line: a muted meter says why here as on the tile.
+  await expect(page.locator("#aiUsageBody .ai-plans .db-meter-note").first()).toHaveText("reset since read");
 });
 
 test("an Enterprise budget is one full-width meter", async ({ page, baseURL }) => {

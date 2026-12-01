@@ -207,6 +207,11 @@
     }
     return badge;
   }
+  // A note Rust marks `noteShown` (a reset emptied the meter, and the note is
+  // the only reason), where Detail paints the figure in place of the meter.
+  function shownNote(metric) {
+    return metric?.noteShown && metric.note ? node("p", "db-meter-note", metric.note) : null;
+  }
   function warningControls(row) {
     const controls = node("div", "db-warning-controls");
     for (const metric of row.metrics || []) {
@@ -1974,6 +1979,8 @@
         pair.append(node("dt", "db-muted", m.header ?? m.label), value);
         const badge = acknowledgementBadge(m, true);
         if (badge) pair.lastElementChild.append(" ", badge);
+        const why = shownNote(m);
+        if (why) pair.lastElementChild.append(why);
         return pair;
       };
       for (const m of [...(row.metrics || []), ...(row.counts || [])]) primary.append(field(m));
@@ -2079,6 +2086,8 @@
           } else cell.append(colored("span", "", field?.value ?? "—", field?.color));
           const badge = acknowledgementBadge(field, true);
           if (badge) cell.append(" ", badge);
+          const why = shownNote(field);
+          if (why) cell.append(why);
         }
         cell.title = title ?? cell.textContent;
         tr.append(cell);

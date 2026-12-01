@@ -135,6 +135,10 @@ pub struct Metric {
     /// The reset and the pace in words, shown under the panel's meter and as
     /// its description: `resets in 3d 4h · out in ~1d 1h at this pace`.
     pub note: String,
+    /// The note must be seen, not only held in a hover title: a reset since the
+    /// read emptied the track while the figure stayed, and the note is the only
+    /// thing saying why. Set exactly when `fraction` is `None` for that reason.
+    pub note_shown: bool,
     /// Spans the whole row rather than one column.
     pub full: bool,
 }
@@ -407,6 +411,7 @@ pub fn spend_metric(spend: &Spend, beside_windows: bool, now: i64) -> Option<Met
         color: live.map_or(color::MUTED, color::usage_color),
         pace: None,
         note,
+        note_shown: reset_passed,
         full: true,
     })
 }
@@ -426,6 +431,7 @@ pub fn window_metric(window: &Window, now: i64, read_at: i64, fresh: bool) -> (M
             color: color::MUTED,
             pace: None,
             note: "reset since read".to_owned(),
+            note_shown: true,
             full: false,
         };
         return (metric, Pace::Unknown);
@@ -466,6 +472,7 @@ pub fn window_metric(window: &Window, now: i64, read_at: i64, fresh: bool) -> (M
         color: color::usage_color(used),
         pace: tick,
         note,
+        note_shown: false,
         full: false,
     };
     (metric, pace)
@@ -584,6 +591,24 @@ pub fn plan_row(provider: &str, plan: &Plan, now: i64, read_at: i64, fresh: bool
                 format!("{}; no reset time was reported.", used(w)),
             ),
         }
+    } else if let Some(metric) = spend
+        .as_ref()
+        .filter(|m| plan.windows.is_empty() && m.note_shown)
+    {
+        // The period rolled over after it was read: the figure is last
+        // period's, and the verdict says so as a window's does.
+        let last = metric
+            .value
+            .rsplit_once(" \u{b7} ")
+            .map_or(metric.value.as_str(), |(amounts, _)| amounts);
+        (
+            "reset since read".to_owned(),
+            color::MUTED,
+            format!(
+                "{} has reset since it was read; last period {last}.",
+                metric.label
+            ),
+        )
     } else if let Some(metric) = spend.as_ref().filter(|_| plan.windows.is_empty()) {
         // With no share to state, the amounts are the verdict: `$312 spent`.
         let value = match metric.fraction {
@@ -940,6 +965,7 @@ mod tests {
         };
         let budget = spend_metric(&spend, false, NOW).expect("budget");
         assert_eq!(budget.note, "resets in 3d 4h");
+        assert!(!budget.note_shown, "a live note stays a hover title");
         assert!((budget.fraction.expect("fill") - 0.6249).abs() < 1e-9);
         let extra = spend_metric(&spend, true, NOW).expect("extra");
         assert_eq!(
@@ -956,6 +982,7 @@ mod tests {
             };
             let m = spend_metric(&gone, false, NOW).expect("metric");
             assert_eq!(m.note, "reset since read");
+            assert!(m.note_shown, "the reason must be seen");
             assert_eq!((m.fraction, m.color), (None, color::MUTED));
             assert_eq!(
                 m.value, "$500 / $500 \u{b7} 100%",
@@ -1266,6 +1293,7 @@ mod tests {
         let row = plan_row("Claude", &rolled, NOW, NOW, true);
         assert_eq!(row.metrics[0].fraction, None);
         assert_eq!(row.metrics[0].color, color::MUTED);
+        assert!(row.metrics[0].note_shown);
         // Nothing spent against a zero cap is muted, amounts only.
         let idle = Plan {
             spend: Some(Spend {
@@ -1293,5 +1321,67 @@ mod tests {
         let none = placeholder_row("Codex · Plus", false);
         assert_eq!(none.value, NO_READING_VALUE);
         assert_eq!(none.value_color, color::MUTED);
+    }
+
+    /// A seat has only a budget. Once its period has reset the card says so, as
+    /// a window's does, instead of reading last period's share as the verdict.
+    #[test]
+    fn a_spend_only_plan_whose_reset_passed_says_reset_since_read() {
+        let seat = |resets_at| Plan {
+            name: Some("Business".into()),
+            windows: Vec::new(),
+            spend: Some(Spend {
+                used: Some(usd(8_500)),
+                limit: Some(usd(8_500)),
+                stated_percent: None,
+                enabled: None,
+                resets_at: Some(resets_at),
+                reset_unreadable: false,
+            }),
+        };
+        let row = plan_row("Copilot", &seat(NOW - 60), NOW, NOW - HOUR, true);
+        assert_eq!(
+            (row.value.as_str(), row.value_color, row.color),
+            ("reset since read", color::MUTED, color::MUTED)
+        );
+        assert_eq!(
+            row.detail,
+            "Budget has reset since it was read; last period $85.00 / $85.00."
+        );
+        let m = &row.metrics[0];
+        assert_eq!((m.fraction, m.note_shown), (None, true));
+        assert_eq!(m.value, "$85.00 / $85.00 \u{b7} 100%");
+
+        // Before the reset the verdict is the share and the note stays a title.
+        let live = plan_row("Copilot", &seat(NOW + DAY), NOW, NOW, true);
+        assert_eq!(live.value, "100% of budget");
+        assert_eq!(live.detail, "Budget: $85.00 / $85.00 \u{b7} 100%.");
+        assert!(!live.metrics[0].note_shown);
+    }
+
+    #[test]
+    fn a_note_is_shown_exactly_when_a_reset_muted_the_meter() {
+        let w = |resets_at| window(Span::Minutes(300), 40.0, resets_at);
+        for (resets_at, shown) in [
+            (Some(NOW - 1), true),
+            (Some(NOW), true),
+            (Some(NOW + HOUR), false),
+            (None, false),
+        ] {
+            let (m, _) = window_metric(&w(resets_at), NOW, NOW, true);
+            assert_eq!(m.note_shown, shown, "{resets_at:?}");
+            assert_eq!(m.fraction.is_none(), shown, "{resets_at:?}");
+        }
+        // A spend with no share is an empty track too, but no reset muted it.
+        let no_share = Spend {
+            used: Some(usd(500)),
+            limit: None,
+            stated_percent: None,
+            enabled: None,
+            resets_at: Some(NOW + HOUR),
+            reset_unreadable: false,
+        };
+        let m = spend_metric(&no_share, false, NOW).expect("metric");
+        assert_eq!((m.fraction, m.note_shown), (None, false));
     }
 }

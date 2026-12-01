@@ -1693,7 +1693,10 @@ vendor's failure from reading as the other's.
        "note": "resets in 3d 5h · out in ~1d 1h at this pace"}
       //   ^ a `5h` meter only when the reply has a 5-hour window (a verified
       //     Ultra account has none). A window whose reset has passed since the
-      //     read: `fraction` and `pace` null, note "reset since read". An
+      //     read: `fraction` and `pace` null, note "reset since read", and
+      //     `"noteShown": true` (the key is absent on every other meter): the
+      //     tile, Detail and the Full view then paint the note, not only hover
+      //     it, because it is the only reason the track is empty. An
       //     Enterprise seat: one {"label": "Budget", "value": "$312 / $500 · 62%",
       //     "span": "full", "pace": null, …}; beside windows it is "Extra usage".
     ]},

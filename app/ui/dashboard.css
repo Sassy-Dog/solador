@@ -538,9 +538,11 @@
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
 }
 /* The reset and the pace in words, under a panel meter. The tile keeps it in
-   the meter's description and hover title instead. It wraps rather than
-   ellipsizes: the projection is its last words, and a cut one hides it. */
-#aiUsagePanel .db-meter-note {
+   the meter's description and hover title instead, except a note Rust marks
+   `noteShown` (a reset emptied the track), which every surface paints. It
+   wraps rather than ellipsizes: the projection is its last words, and a cut
+   one hides it. */
+:is(#aiUsagePanel, #dashboardOverview) .db-meter-note {
   margin: 3px 0 0;
   font-size: 10px;
   color: var(--db-muted);

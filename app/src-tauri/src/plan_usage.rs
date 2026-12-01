@@ -955,6 +955,10 @@ fn metric_json(metric: &vm::Metric) -> Value {
     if metric.full {
         out["span"] = json!("full");
     }
+    // Only when set: an absent key is a note that stays a hover title.
+    if metric.note_shown {
+        out["noteShown"] = json!(true);
+    }
     out
 }
 
@@ -2557,6 +2561,26 @@ mod tests {
         assert_eq!(metric["label"], "Secondary");
         assert_eq!(metric["value"], "5%");
         assert!(metric["pace"].is_null());
+    }
+
+    /// `noteShown` is Rust's decision that a note must be painted, and an absent
+    /// key is a note that stays a hover title.
+    #[test]
+    fn a_meter_muted_by_its_reset_carries_note_shown() {
+        let metric = |note_shown| vm::Metric {
+            label: "Budget".into(),
+            value: "$85.00 / $85.00 \u{b7} 100%".into(),
+            fraction: None,
+            color: color::MUTED,
+            pace: None,
+            note: "reset since read".into(),
+            note_shown,
+            full: true,
+        };
+        let shown = metric_json(&metric(true));
+        assert_eq!(shown["noteShown"], true);
+        assert_eq!(shown["note"], "reset since read");
+        assert!(metric_json(&metric(false)).get("noteShown").is_none());
     }
 
     /// The staleness warning sits at twice the cadence, so a longer cadence

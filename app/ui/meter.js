@@ -7,7 +7,7 @@
 // scripts run in order, and `window.soladorDashboard` does not exist yet when
 // usage.js first renders.
 //
-// Nothing is decided here. `fraction`, `color`, `pace` and `note` arrive from
+// Nothing is decided here. `fraction`, `color`, `pace`, `note` and `noteShown` arrive from
 // Rust; an unknown fraction is an empty, `aria-hidden` track, never a zero.
 // Built with createElement + textContent, never markup.
 (function () {
@@ -29,7 +29,8 @@ function el(tag, cls, text) {
  * `pace` is where the window stood when it was read, 0–1: a tick on the track,
  * so a fill past it is a burn faster than even. Decorative (`aria-hidden`):
  * the same fact is in `note`, which becomes the track's description, and,
- * with `showNote`, a visible line under it.
+ * with `showNote` or Rust's `noteShown` (a reset emptied the track, so the note
+ * is the only reason it is empty), a visible line under it.
  */
 function metricNode(m, rowLabel, { showNote = false } = {}) {
   const metric = el("div", m.span === "full" ? "db-metric db-metric-full" : "db-metric");
@@ -59,7 +60,7 @@ function metricNode(m, rowLabel, { showNote = false } = {}) {
     }
   } else track.setAttribute("aria-hidden", "true");
   metric.append(label, track);
-  if (showNote && m.note) metric.append(el("p", "db-meter-note", m.note));
+  if ((showNote || m.noteShown) && m.note) metric.append(el("p", "db-meter-note", m.note));
   return { metric, label, reading };
 }
 
