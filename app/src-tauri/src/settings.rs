@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 // The probe behind the Services tab's two-step add flow. The logic is the
 // crate's; this module only decides how its findings are painted.
 use servicestatus::discover::{self, Component, ProbeError};
+use store::machine_alerts::MachineAlerts;
 use store::settings::{interval_label, PanelInterval};
 use store::{
     ContainerGroupRule, ContainerRuleAction, Host, HostOverflowMode, SecretKey, Settings,
@@ -81,11 +82,36 @@ const NOT_READ_LABEL: &str = "Not read";
 /// status page's button (#819). Rust's word, so the three cannot drift apart.
 const REMOVE_LABEL: &str = "Remove";
 
-/// The consequence a host's Remove confirm shows before it acts (#819).
-fn host_remove_prompt(host: &Host) -> String {
+/// The consequence a host's Remove confirm shows before it acts (#819): only
+/// what removing THIS host costs. The token is named only when one is stored,
+/// the pinned certificate only for a paired host, and the alert settings only
+/// when it has overrides or an acknowledged warning (`Store::remove_host`
+/// deletes both, and a re-added host gets a new id, so they never come back).
+fn host_remove_prompt(host: &Host, token_stored: bool, alerts: &MachineAlerts) -> String {
+    let key = host.id.to_string();
+    let mut costs = vec!["it leaves the cockpit"];
+    if token_stored {
+        costs.push("its token is deleted from the credential store");
+    }
+    if host.tls_fingerprint.is_some() {
+        costs.push("its pinned certificate is forgotten");
+    }
+    if alerts.overrides.contains_key(&key) || alerts.acknowledged_warnings.contains_key(&key) {
+        costs.push("its alert settings are forgotten");
+    }
+    let last = costs.pop().expect("the first cost is always there");
+    let said = if costs.is_empty() {
+        last.to_owned()
+    } else {
+        format!("{} and {last}", costs.join(", "))
+    };
+    let mut chars = said.chars();
+    let head = chars.next().map(|c| c.to_uppercase().collect::<String>());
     format!(
-        "Remove {}? Its token is deleted from the credential store and its pinned certificate is forgotten.",
-        host.name
+        "Remove {}? {}{}.",
+        host.name,
+        head.unwrap_or_default(),
+        chars.as_str()
     )
 }
 
@@ -925,6 +951,7 @@ pub fn view(
                 versions: agent_versions,
                 latest: agent_release,
             },
+            &settings.machine_alerts,
         ),
         "services": services_tab(vendors),
         "openclaw": openclaw_tab(settings, stored, openclaw),
@@ -2812,6 +2839,7 @@ fn hosts_tab(
     certificate_changed: &[Uuid],
     plain_refused: &[Uuid],
     agent: AgentRelease<'_>,
+    alerts: &MachineAlerts,
 ) -> Value {
     json!({
         "heading": "Remote Hosts",
@@ -2830,7 +2858,7 @@ fn hosts_tab(
                 "address": host.address,
                 "port": host.port,
                 "enabled": host.enabled,
-                "removePrompt": host_remove_prompt(host),
+                "removePrompt": host_remove_prompt(host, stored.hosts.contains(&host.id), alerts),
                 "tokenStored": stored.hosts.contains(&host.id),
                 // The pin is a public certificate's hash, so it is shown in
                 // full: it is what the operator compares against the host.
@@ -3376,6 +3404,7 @@ mod tests {
                 versions: &versions,
                 latest: &latest,
             },
+            &MachineAlerts::default(),
         );
         let line = |i: usize| tab["rows"][i]["agentRelease"].clone();
         assert_eq!(line(0)["state"], "behind");
@@ -3406,6 +3435,7 @@ mod tests {
                 versions: &versions,
                 latest: &viewmodel::agent_release::Latest::NotChecked,
             },
+            &MachineAlerts::default(),
         );
         assert_eq!(tab["rows"][0]["agentRelease"]["state"], "not-checked");
     }
@@ -3434,10 +3464,24 @@ mod tests {
         let (_, mut hosts, _repos, stored) = sample();
         hosts[0].tls_fingerprint = Some("45:39:AF".into());
         let refused = [hosts[0].id, hosts[1].id];
-        let tab = hosts_tab(&hosts, &stored, &[], &refused, no_agent());
+        let tab = hosts_tab(
+            &hosts,
+            &stored,
+            &[],
+            &refused,
+            no_agent(),
+            &MachineAlerts::default(),
+        );
         assert_eq!(tab["rows"][0]["plainRefused"], false);
         assert_eq!(tab["rows"][1]["plainRefused"], true);
-        let calm = hosts_tab(&hosts, &stored, &[], &[], no_agent());
+        let calm = hosts_tab(
+            &hosts,
+            &stored,
+            &[],
+            &[],
+            no_agent(),
+            &MachineAlerts::default(),
+        );
         assert_eq!(calm["rows"][1]["plainRefused"], false);
         assert!(tab["pair"]["unpairedHelp"].is_string());
     }
@@ -3519,14 +3563,28 @@ mod tests {
         let (_, mut hosts, _repos, stored) = sample();
         hosts[0].tls_fingerprint = Some("45:39:AF".into());
         let changed = [hosts[0].id, hosts[1].id];
-        let tab = hosts_tab(&hosts, &stored, &changed, &[], no_agent());
+        let tab = hosts_tab(
+            &hosts,
+            &stored,
+            &changed,
+            &[],
+            no_agent(),
+            &MachineAlerts::default(),
+        );
         assert_eq!(tab["rows"][0]["pinned"], true);
         // Only a *pinned* host can have a changed certificate: the second is
         // in the live set but unpinned, so it must not offer to replace a pin
         // it does not have.
         assert_eq!(tab["rows"][0]["certificateChanged"], true);
         assert_eq!(tab["rows"][1]["certificateChanged"], false);
-        let calm = hosts_tab(&hosts, &stored, &[], &[], no_agent());
+        let calm = hosts_tab(
+            &hosts,
+            &stored,
+            &[],
+            &[],
+            no_agent(),
+            &MachineAlerts::default(),
+        );
         assert_eq!(calm["rows"][0]["certificateChanged"], false);
         assert_eq!(tab["rows"][0]["fingerprint"], "45:39:AF");
         assert_eq!(tab["rows"][1]["pinned"], false);
@@ -5732,13 +5790,17 @@ mod tests {
             CrashFacts::default(),
             no_updates(),
         );
-        let name = &hosts[0].name;
-        assert_eq!(
-            vm["hosts"]["rows"][0]["removePrompt"],
-            json!(format!(
-                "Remove {name}? Its token is deleted from the credential store and its pinned certificate is forgotten."
-            ))
-        );
+        // The row's sentence is the one built for that host's own facts.
+        for (i, host) in hosts.iter().enumerate() {
+            assert_eq!(
+                vm["hosts"]["rows"][i]["removePrompt"],
+                json!(host_remove_prompt(
+                    host,
+                    stored.hosts.contains(&host.id),
+                    &settings.machine_alerts
+                ))
+            );
+        }
         assert_eq!(
             vm["services"]["rows"][0]["removePrompt"],
             "Remove Example Cloud? It leaves the Service Health tile."
@@ -5748,6 +5810,47 @@ mod tests {
         assert_eq!(vm["services"]["removeLabel"], *walk);
         assert!(vm["hosts"]["deleteLabel"].is_null());
         assert!(vm["services"]["deleteLabel"].is_null());
+    }
+
+    /// #819: the host confirm names only what removing THAT host costs.
+    #[test]
+    fn a_hosts_remove_prompt_names_only_what_it_has() {
+        let mut alerts = MachineAlerts::default();
+        let bare = Host::new("lab-edge", "100.64.0.9");
+        assert_eq!(
+            host_remove_prompt(&bare, false, &alerts),
+            "Remove lab-edge? It leaves the cockpit."
+        );
+        // A plain-HTTP host with a token: no pin is mentioned.
+        assert_eq!(
+            host_remove_prompt(&bare, true, &alerts),
+            "Remove lab-edge? It leaves the cockpit and its token is deleted from the credential store."
+        );
+        // A paired host without a token: no token is mentioned.
+        let mut paired = Host::new("ubu-01", "100.64.0.1");
+        paired.tls_fingerprint = Some("45:39:AF".into());
+        assert_eq!(
+            host_remove_prompt(&paired, false, &alerts),
+            "Remove ubu-01? It leaves the cockpit and its pinned certificate is forgotten."
+        );
+        // Alert overrides, or only an acknowledged warning, are a cost too.
+        alerts.overrides.insert(
+            bare.id.to_string(),
+            store::machine_alerts::MachineThresholds::default(),
+        );
+        assert_eq!(
+            host_remove_prompt(&bare, false, &alerts),
+            "Remove lab-edge? It leaves the cockpit and its alert settings are forgotten."
+        );
+        let mut acked = MachineAlerts::default();
+        acked.acknowledged_warnings.insert(
+            paired.id.to_string(),
+            store::machine_alerts::AcknowledgedWarnings::default(),
+        );
+        assert_eq!(
+            host_remove_prompt(&paired, true, &acked),
+            "Remove ubu-01? It leaves the cockpit, its token is deleted from the credential store, its pinned certificate is forgotten and its alert settings are forgotten."
+        );
     }
 
     #[test]
