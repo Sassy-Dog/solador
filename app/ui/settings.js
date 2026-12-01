@@ -640,7 +640,9 @@ function removeControl(label, prompt, onProceed) {
   remove.addEventListener("click", () => {
     confirm.hidden = false;
     remove.disabled = true;
-    proceed.focus();
+    // The safe button, as `navigate()`'s confirm does: Enter twice must not
+    // delete the host.
+    cancel.focus();
   });
   confirm.append(node("p", "confirm", prompt), actionRow(proceed, cancel));
   return { remove, confirm };

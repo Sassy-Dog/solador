@@ -2747,17 +2747,6 @@ fn stored_secrets(
     hosts: &[Host],
     accounts: &[VendorAccount],
 ) -> StoredSecrets {
-    let present = |key: SecretKey| {
-        credentials
-            .secret(key)
-            .unwrap_or_else(|e| {
-                // The account name only — `SecretError` is value-free by
-                // construction and this must stay that way.
-                eprintln!("could not read a stored credential: {e}");
-                None
-            })
-            .is_some_and(|value| !value.is_empty())
-    };
     // Not `present`: these decide whether a source exists, so a failed read
     // can't pass for an empty store.
     let stored_key = |key: SecretKey| match read_credential(credentials, key) {
@@ -2765,6 +2754,17 @@ fn stored_secrets(
         Credential::Absent => settings::StoredKey::Absent,
         Credential::Unreadable => settings::StoredKey::Unread,
     };
+    // One read per host, sorted into `hosts` and `hosts_unread` below, so the
+    // two sets are disjoint by construction and a silent store is asked once.
+    let host_tokens: Vec<(Uuid, Credential)> = hosts
+        .iter()
+        .map(|host| {
+            (
+                host.id,
+                read_credential(credentials, SecretKey::HostToken(host.id)),
+            )
+        })
+        .collect();
     StoredSecrets {
         neon: stored_key(SecretKey::NeonApiKey),
         sentry: stored_key(SecretKey::SentryUsageToken),
@@ -2774,20 +2774,15 @@ fn stored_secrets(
         openai_admin: stored_key(SecretKey::OpenAiAdminKey),
         copilot_personal: stored_key(SecretKey::CopilotPersonalToken),
         openclaw: stored_key(SecretKey::OpenClawBearerToken),
-        hosts: hosts
+        hosts: host_tokens
             .iter()
-            .filter(|host| present(SecretKey::HostToken(host.id)))
-            .map(|host| host.id)
+            .filter(|(_, token)| matches!(token, Credential::Present(_)))
+            .map(|(id, _)| *id)
             .collect(),
-        hosts_unread: hosts
+        hosts_unread: host_tokens
             .iter()
-            .filter(|host| {
-                matches!(
-                    read_credential(credentials, SecretKey::HostToken(host.id)),
-                    Credential::Unreadable
-                )
-            })
-            .map(|host| host.id)
+            .filter(|(_, token)| matches!(token, Credential::Unreadable))
+            .map(|(id, _)| *id)
             .collect(),
         // Through `account_secret_key`, so the read follows the item the
         // account actually names -- the migrated account still points at the v1
@@ -6181,6 +6176,16 @@ fn settings_set_host_enabled(
     settings_response(&state, status)
 }
 
+/// What a host's removal says. The confirm promised its token would be deleted,
+/// so a delete that failed is said, not reported as plain success.
+fn removed_host_status(name: &str, token_kept: bool) -> String {
+    if token_kept {
+        format!("Removed {name}, but its token could not be deleted from the credential store.")
+    } else {
+        format!("Removed {name}.")
+    }
+}
+
 #[tauri::command]
 fn settings_remove_host(id: String, state: tauri::State<'_, Arc<App>>) -> Value {
     let Ok(id) = Uuid::parse_str(&id) else {
@@ -6194,10 +6199,14 @@ fn settings_remove_host(id: String, state: tauri::State<'_, Arc<App>>) -> Value 
                 // so deleting the token is this layer's job -- and it happens
                 // whatever the file write does, or a re-added host would
                 // inherit a stranger's token.
-                if let Err(e) = state.credentials.delete_secret(SecretKey::HostToken(id)) {
-                    eprintln!("could not delete the host's token: {e}");
-                }
-                save_status(&store, format!("Removed {}.", host.name))
+                let token_kept = match state.credentials.delete_secret(SecretKey::HostToken(id)) {
+                    Ok(()) => false,
+                    Err(e) => {
+                        eprintln!("could not delete the host's token: {e}");
+                        true
+                    }
+                };
+                save_status(&store, removed_host_status(&host.name, token_kept))
             }
             None => Some("Skipped — unknown host.".to_owned()),
         }
@@ -8894,6 +8903,31 @@ mod tests {
             .settings()
             .sentry_org_slug
             .is_empty());
+    }
+
+    #[test]
+    fn a_host_removal_says_when_its_token_could_not_be_deleted() {
+        assert_eq!(removed_host_status("ubu-01", false), "Removed ubu-01.");
+        assert_eq!(
+            removed_host_status("ubu-01", true),
+            "Removed ubu-01, but its token could not be deleted from the credential store."
+        );
+    }
+
+    /// A readable store leaves nothing unread, and each host's token is
+    /// sorted into exactly one set.
+    #[test]
+    fn a_readable_store_leaves_no_host_token_unread() {
+        let with = Host::new("with", "127.0.0.1");
+        let without = Host::new("without", "127.0.0.2");
+        let credentials = MemoryCredentialStore::new();
+        credentials
+            .set_secret(SecretKey::HostToken(with.id), "t")
+            .unwrap();
+        let stored = stored_secrets(&credentials, &[with.clone(), without.clone()], &[]);
+        assert!(stored.hosts.contains(&with.id));
+        assert!(!stored.hosts.contains(&without.id));
+        assert!(stored.hosts_unread.is_empty());
     }
 
     /// A credential store that never answers: every pass reads `Unreadable`, so

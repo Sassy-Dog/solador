@@ -83,8 +83,9 @@ const NOT_READ_LABEL: &str = "Not read";
 const REMOVE_LABEL: &str = "Remove";
 
 /// The consequence a host's Remove confirm shows before it acts (#819): only
-/// what removing THIS host costs. The token is named only when one is stored,
-/// the pinned certificate only for a paired host, and the alert settings only
+/// what removing THIS host costs. The token is named when one is stored, named
+/// as "any token it has" when the store would not answer, and left out only when
+/// it is `Absent`; the pinned certificate only for a paired host, and the alert settings only
 /// when it has overrides or an acknowledged warning (`Store::remove_host`
 /// deletes both, and a re-added host gets a new id, so they never come back).
 fn host_remove_prompt(host: &Host, token: StoredKey, alerts: &MachineAlerts) -> String {
@@ -1282,10 +1283,13 @@ fn connections_section(
             "Machines · Containers / VMs",
             if !host.enabled {
                 status("Paused", false)
-            } else if stored.hosts.contains(&host.id) {
-                status("Configured", false)
             } else {
-                status("Token needed", true)
+                match stored.host_token(host.id) {
+                    StoredKey::Stored => status("Configured", false),
+                    // A store that won't answer says nothing about the token.
+                    StoredKey::Unread => row_status_not_read(),
+                    StoredKey::Absent => status("Token needed", true),
+                }
             },
         ));
     }
@@ -5801,7 +5805,12 @@ mod tests {
     /// the act has the one name the walk's removal step uses.
     #[test]
     fn removing_a_host_or_a_status_page_says_what_it_costs_in_rusts_words() {
-        let (settings, hosts, repos, stored) = sample();
+        let (mut settings, hosts, repos, stored) = sample();
+        // One host carries an alert override, keyed the way the store keys it.
+        settings.machine_alerts.overrides.insert(
+            hosts[0].id.to_string(),
+            store::machine_alerts::MachineThresholds::default(),
+        );
         let vendor = StatusVendor::new("Example Cloud", "https://status.example.com", "abc", "API");
         let vm = view(
             StoreSections {
@@ -5824,6 +5833,15 @@ mod tests {
                 ))
             );
         }
+        let first = vm["hosts"]["rows"][0]["removePrompt"].as_str().unwrap();
+        assert!(
+            first.ends_with("its alert settings are forgotten."),
+            "{first}"
+        );
+        for row in &vm["hosts"]["rows"].as_array().unwrap()[1..] {
+            let prompt = row["removePrompt"].as_str().unwrap();
+            assert!(!prompt.contains("alert"), "{prompt}");
+        }
         assert_eq!(
             vm["services"]["rows"][0]["removePrompt"],
             "Remove Example Cloud? It leaves the Service Health tile."
@@ -5833,6 +5851,41 @@ mod tests {
         assert_eq!(vm["services"]["removeLabel"], *walk);
         assert!(vm["hosts"]["deleteLabel"].is_null());
         assert!(vm["services"]["deleteLabel"].is_null());
+    }
+
+    /// #819: a host's token in all three states, through the rendered rows and
+    /// not through the helper production calls.
+    #[test]
+    fn each_host_row_says_its_token_state_in_the_remove_prompt() {
+        let stored_host = Host::new("lab-a", "100.64.0.1");
+        let unread_host = Host::new("lab-b", "100.64.0.2");
+        let bare_host = Host::new("lab-c", "100.64.0.3");
+        let hosts = [stored_host.clone(), unread_host.clone(), bare_host.clone()];
+        let stored = StoredSecrets {
+            hosts: [stored_host.id].into_iter().collect(),
+            hosts_unread: [unread_host.id].into_iter().collect(),
+            ..StoredSecrets::default()
+        };
+        let tab = hosts_tab(
+            &hosts,
+            &stored,
+            &[],
+            &[],
+            no_agent(),
+            &MachineAlerts::default(),
+        );
+        let prompt = |i: usize| tab["rows"][i]["removePrompt"].as_str().unwrap().to_owned();
+        assert_eq!(
+            prompt(0),
+            "Remove lab-a? It leaves the cockpit and its token is deleted from the credential store."
+        );
+        assert_eq!(
+            prompt(1),
+            "Remove lab-b? It leaves the cockpit and any token it has is deleted from the credential store."
+        );
+        assert_eq!(prompt(2), "Remove lab-c? It leaves the cockpit.");
+        // The Sources row does not call an unread token missing.
+        assert_eq!(tab["rows"][1]["tokenStored"], false);
     }
 
     /// #819: the host confirm names only what removing THAT host costs.

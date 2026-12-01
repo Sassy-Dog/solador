@@ -1882,7 +1882,7 @@ test("the card keeps repo tracking and reaches the steps and back", async ({ pag
   const card = page.locator(`.group[data-account="${owning.id}"]`);
   await expect(card).toBeVisible();
   // What the steps own is not editable here.
-  await expect(card.locator(".org-add, .org-remove, .rename, .replace-token, .btn.delete")).toHaveCount(0);
+  await expect(card.locator(".org-add, .org-remove, .rename, .replace-token, .btn.remove-ask")).toHaveCount(0);
   await expect(card.locator(`#account-org-${owning.id}`)).toHaveCount(0);
   await card.locator(".edit-account").click();
   await expect(page.locator("#walk-name")).toHaveValue(owning.label);
@@ -2694,6 +2694,8 @@ test("a host's Remove asks first, sits with Save and not Test, and only the conf
   await expect(confirm).toBeHidden();
   await ask.click();
   await expect(confirm.locator("p")).toHaveText(host.removePrompt);
+  // Focus lands on the safe button, so a double Enter cannot remove the host.
+  await expect(confirm.locator(".btn.remove-cancel")).toBeFocused();
   await confirm.locator(".btn.remove-cancel").click();
   await expect(confirm).toBeHidden();
   expect(await calls(page, "settings_remove_host")).toEqual([]);
