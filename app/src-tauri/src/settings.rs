@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 // The probe behind the Services tab's two-step add flow. The logic is the
 // crate's; this module only decides how its findings are painted.
 use servicestatus::discover::{self, Component, ProbeError};
+use store::machine_alerts::MachineAlerts;
 use store::settings::{interval_label, PanelInterval};
 use store::{
     ContainerGroupRule, ContainerRuleAction, Host, HostOverflowMode, SecretKey, Settings,
@@ -77,6 +78,58 @@ pub const OPEN_LABEL: &str = "Settings";
 /// answer about.
 const NOT_READ_LABEL: &str = "Not read";
 
+/// The one name for taking a thing out: a walk source's Finish, a host's and a
+/// status page's button (#819). Rust's word, so the three cannot drift apart.
+const REMOVE_LABEL: &str = "Remove";
+
+/// The consequence a host's Remove confirm shows before it acts (#819): only
+/// what removing THIS host costs. The token is named when one is stored, named
+/// as "any token it has" when the store would not answer, and left out only when
+/// it is `Absent`; the pinned certificate only for a paired host, and the alert settings only
+/// when it has overrides or an acknowledged warning (`Store::remove_host`
+/// deletes both, and a re-added host gets a new id, so they never come back).
+fn host_remove_prompt(host: &Host, token: StoredKey, alerts: &MachineAlerts) -> String {
+    let key = host.id.to_string();
+    let mut costs = vec!["it leaves the cockpit"];
+    // `settings_remove_host` deletes the token whether or not it could be
+    // read, so a store that would not answer is said, never rounded to none.
+    match token {
+        StoredKey::Stored => costs.push("its token is deleted from the credential store"),
+        StoredKey::Unread => {
+            costs.push("any token it has is deleted from the credential store");
+        }
+        StoredKey::Absent => {}
+    }
+    if host.tls_fingerprint.is_some() {
+        costs.push("its pinned certificate is forgotten");
+    }
+    if alerts.overrides.contains_key(&key) || alerts.acknowledged_warnings.contains_key(&key) {
+        costs.push("its alert settings are forgotten");
+    }
+    let last = costs.pop().expect("the first cost is always there");
+    let said = if costs.is_empty() {
+        last.to_owned()
+    } else {
+        format!("{} and {last}", costs.join(", "))
+    };
+    let mut chars = said.chars();
+    let head = chars.next().map(|c| c.to_uppercase().collect::<String>());
+    format!(
+        "Remove {}? {}{}.",
+        host.name,
+        head.unwrap_or_default(),
+        chars.as_str()
+    )
+}
+
+/// The consequence a status page's Remove confirm shows before it acts (#819).
+fn vendor_remove_prompt(vendor: &StatusVendor) -> String {
+    format!(
+        "Remove {}? It leaves the Service Health tile.",
+        vendor.label
+    )
+}
+
 /// What the credential store said about a source's key.
 ///
 /// Three answers rather than a bool, because this one decides whether a source
@@ -88,6 +141,19 @@ pub enum StoredKey {
     Stored,
     /// The store would not answer: there may be a key and there may not.
     Unread,
+}
+
+impl StoredSecrets {
+    /// One host's token in three states, for the Remove confirm (#819).
+    fn host_token(&self, id: Uuid) -> StoredKey {
+        if self.hosts.contains(&id) {
+            StoredKey::Stored
+        } else if self.hosts_unread.contains(&id) {
+            StoredKey::Unread
+        } else {
+            StoredKey::Absent
+        }
+    }
 }
 
 impl StoredKey {
@@ -126,6 +192,10 @@ pub struct StoredSecrets {
     pub openclaw: StoredKey,
     /// Host ids with a non-empty agent token.
     pub hosts: HashSet<Uuid>,
+    /// Host ids whose token the store would not answer about: there may be one
+    /// and there may not. Disjoint from `hosts`. The row's badge still reads
+    /// these as no token; the Remove confirm does not (#819).
+    pub hosts_unread: HashSet<Uuid>,
     /// Each account's token, read once from the credential item
     /// [`VendorAccount::secret_account`] names, in three states: a store that
     /// would not answer is [`StoredKey::Unread`], not "no token". The account's
@@ -905,6 +975,7 @@ pub fn view(
                 versions: agent_versions,
                 latest: agent_release,
             },
+            &settings.machine_alerts,
         ),
         "services": services_tab(vendors),
         "openclaw": openclaw_tab(settings, stored, openclaw),
@@ -1212,10 +1283,13 @@ fn connections_section(
             "Machines · Containers / VMs",
             if !host.enabled {
                 status("Paused", false)
-            } else if stored.hosts.contains(&host.id) {
-                status("Configured", false)
             } else {
-                status("Token needed", true)
+                match stored.host_token(host.id) {
+                    StoredKey::Stored => status("Configured", false),
+                    // A store that won't answer says nothing about the token.
+                    StoredKey::Unread => row_status_not_read(),
+                    StoredKey::Absent => status("Token needed", true),
+                }
             },
         ));
     }
@@ -1545,7 +1619,7 @@ fn connections_section(
             "readyHeading": "Ready",
             "readyHelp": "This source will show:",
             "removeTitle": "Remove {title}?",
-            "removeFinishLabel": "Remove",
+            "removeFinishLabel": REMOVE_LABEL,
             "removeHelp": "This removes the source. Its tile stays on the overview until you remove it there.",
             "notSetUp": "not set up",
             "turnsOff": "turned off at Finish",
@@ -2792,13 +2866,14 @@ fn hosts_tab(
     certificate_changed: &[Uuid],
     plain_refused: &[Uuid],
     agent: AgentRelease<'_>,
+    alerts: &MachineAlerts,
 ) -> Value {
     json!({
         "heading": "Remote Hosts",
         "empty": "No remote hosts yet. Add one below, then it appears in the cockpit.",
         "testLabel": "Test",
         "testingLabel": "Testing…",
-        "deleteLabel": "Delete",
+        "removeLabel": REMOVE_LABEL,
         "tokenStoredLabel": "Token stored",
         "noTokenLabel": "No token",
         "rows": hosts
@@ -2810,6 +2885,7 @@ fn hosts_tab(
                 "address": host.address,
                 "port": host.port,
                 "enabled": host.enabled,
+                "removePrompt": host_remove_prompt(host, stored.host_token(host.id), alerts),
                 "tokenStored": stored.hosts.contains(&host.id),
                 // The pin is a public certificate's hash, so it is shown in
                 // full: it is what the operator compares against the host.
@@ -2964,7 +3040,7 @@ fn services_tab(vendors: &[StatusVendor]) -> Value {
         // empty list and a list that failed to load look identical otherwise.
         "empty": "No status pages added yet. Add one below by its address.",
         "componentLabel": "Watching",
-        "deleteLabel": "Delete",
+        "removeLabel": REMOVE_LABEL,
         "rows": vendors
             .iter()
             .map(|vendor| json!({
@@ -2976,6 +3052,7 @@ fn services_tab(vendors: &[StatusVendor]) -> Value {
                 // agreeing, the disagreement is what shows.
                 "component": vendor.component_label,
                 "enabled": vendor.enabled,
+                "removePrompt": vendor_remove_prompt(vendor),
             }))
             .collect::<Vec<_>>(),
         "add": {
@@ -3354,6 +3431,7 @@ mod tests {
                 versions: &versions,
                 latest: &latest,
             },
+            &MachineAlerts::default(),
         );
         let line = |i: usize| tab["rows"][i]["agentRelease"].clone();
         assert_eq!(line(0)["state"], "behind");
@@ -3384,6 +3462,7 @@ mod tests {
                 versions: &versions,
                 latest: &viewmodel::agent_release::Latest::NotChecked,
             },
+            &MachineAlerts::default(),
         );
         assert_eq!(tab["rows"][0]["agentRelease"]["state"], "not-checked");
     }
@@ -3412,10 +3491,24 @@ mod tests {
         let (_, mut hosts, _repos, stored) = sample();
         hosts[0].tls_fingerprint = Some("45:39:AF".into());
         let refused = [hosts[0].id, hosts[1].id];
-        let tab = hosts_tab(&hosts, &stored, &[], &refused, no_agent());
+        let tab = hosts_tab(
+            &hosts,
+            &stored,
+            &[],
+            &refused,
+            no_agent(),
+            &MachineAlerts::default(),
+        );
         assert_eq!(tab["rows"][0]["plainRefused"], false);
         assert_eq!(tab["rows"][1]["plainRefused"], true);
-        let calm = hosts_tab(&hosts, &stored, &[], &[], no_agent());
+        let calm = hosts_tab(
+            &hosts,
+            &stored,
+            &[],
+            &[],
+            no_agent(),
+            &MachineAlerts::default(),
+        );
         assert_eq!(calm["rows"][1]["plainRefused"], false);
         assert!(tab["pair"]["unpairedHelp"].is_string());
     }
@@ -3497,14 +3590,28 @@ mod tests {
         let (_, mut hosts, _repos, stored) = sample();
         hosts[0].tls_fingerprint = Some("45:39:AF".into());
         let changed = [hosts[0].id, hosts[1].id];
-        let tab = hosts_tab(&hosts, &stored, &changed, &[], no_agent());
+        let tab = hosts_tab(
+            &hosts,
+            &stored,
+            &changed,
+            &[],
+            no_agent(),
+            &MachineAlerts::default(),
+        );
         assert_eq!(tab["rows"][0]["pinned"], true);
         // Only a *pinned* host can have a changed certificate: the second is
         // in the live set but unpinned, so it must not offer to replace a pin
         // it does not have.
         assert_eq!(tab["rows"][0]["certificateChanged"], true);
         assert_eq!(tab["rows"][1]["certificateChanged"], false);
-        let calm = hosts_tab(&hosts, &stored, &[], &[], no_agent());
+        let calm = hosts_tab(
+            &hosts,
+            &stored,
+            &[],
+            &[],
+            no_agent(),
+            &MachineAlerts::default(),
+        );
         assert_eq!(calm["rows"][0]["certificateChanged"], false);
         assert_eq!(tab["rows"][0]["fingerprint"], "45:39:AF");
         assert_eq!(tab["rows"][1]["pinned"], false);
@@ -4300,6 +4407,39 @@ mod tests {
                 .unwrap_or_else(|| panic!("{kind} must stay a row"));
             assert_eq!(row["status"], row_status_not_read(), "{kind}");
         }
+    }
+
+    /// A host's Sources row: stored is Configured, a store that would not
+    /// answer is Not read (never "Token needed"), absent is Token needed.
+    #[test]
+    fn a_hosts_sources_row_does_not_call_an_unread_token_missing() {
+        let stored_host = Host::new("lab-a", "100.64.0.1");
+        let unread_host = Host::new("lab-b", "100.64.0.2");
+        let absent_host = Host::new("lab-c", "100.64.0.3");
+        let hosts = [
+            stored_host.clone(),
+            unread_host.clone(),
+            absent_host.clone(),
+        ];
+        let stored = StoredSecrets {
+            hosts: [stored_host.id].into_iter().collect(),
+            hosts_unread: [unread_host.id].into_iter().collect(),
+            ..StoredSecrets::default()
+        };
+        let (settings, _, repos, _) = sample();
+        let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
+        let status = |host: &Host| {
+            vm["connections"]["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == json!(format!("host:{}", host.id)))
+                .unwrap_or_else(|| panic!("{} must be a row", host.name))["status"]
+                .clone()
+        };
+        assert_eq!(status(&stored_host), row_status("Configured", false));
+        assert_eq!(status(&unread_host), row_status_not_read());
+        assert_eq!(status(&absent_host), row_status("Token needed", true));
     }
 
     /// An unread token paints `unread`, not `stored`, in the OpenClaw token field.
@@ -5691,6 +5831,141 @@ mod tests {
                 "Skipped — {}.",
                 ProbeError::Malformed.user_message()
             ))
+        );
+    }
+
+    /// #819: removing a host or a status page asks first, in Rust's words, and
+    /// the act has the one name the walk's removal step uses.
+    #[test]
+    fn removing_a_host_or_a_status_page_says_what_it_costs_in_rusts_words() {
+        let (mut settings, hosts, repos, stored) = sample();
+        // One host carries an alert override, keyed the way the store keys it.
+        settings.machine_alerts.overrides.insert(
+            hosts[0].id.to_string(),
+            store::machine_alerts::MachineThresholds::default(),
+        );
+        let vendor = StatusVendor::new("Example Cloud", "https://status.example.com", "abc", "API");
+        let vm = view(
+            StoreSections {
+                vendors: std::slice::from_ref(&vendor),
+                ..sections(&settings, &hosts, &repos)
+            },
+            &stored,
+            &facts(),
+            CrashFacts::default(),
+            no_updates(),
+        );
+        // The row's sentence is the one built for that host's own facts.
+        for (i, host) in hosts.iter().enumerate() {
+            assert_eq!(
+                vm["hosts"]["rows"][i]["removePrompt"],
+                json!(host_remove_prompt(
+                    host,
+                    stored.host_token(host.id),
+                    &settings.machine_alerts
+                ))
+            );
+        }
+        let first = vm["hosts"]["rows"][0]["removePrompt"].as_str().unwrap();
+        assert!(
+            first.ends_with("its alert settings are forgotten."),
+            "{first}"
+        );
+        for row in &vm["hosts"]["rows"].as_array().unwrap()[1..] {
+            let prompt = row["removePrompt"].as_str().unwrap();
+            assert!(!prompt.contains("alert"), "{prompt}");
+        }
+        assert_eq!(
+            vm["services"]["rows"][0]["removePrompt"],
+            "Remove Example Cloud? It leaves the Service Health tile."
+        );
+        let walk = &vm["connections"]["walkLabels"]["removeFinishLabel"];
+        assert_eq!(vm["hosts"]["removeLabel"], *walk);
+        assert_eq!(vm["services"]["removeLabel"], *walk);
+        assert!(vm["hosts"]["deleteLabel"].is_null());
+        assert!(vm["services"]["deleteLabel"].is_null());
+    }
+
+    /// #819: a host's token in all three states, through the rendered rows and
+    /// not through the helper production calls.
+    #[test]
+    fn each_host_row_says_its_token_state_in_the_remove_prompt() {
+        let stored_host = Host::new("lab-a", "100.64.0.1");
+        let unread_host = Host::new("lab-b", "100.64.0.2");
+        let bare_host = Host::new("lab-c", "100.64.0.3");
+        let hosts = [stored_host.clone(), unread_host.clone(), bare_host.clone()];
+        let stored = StoredSecrets {
+            hosts: [stored_host.id].into_iter().collect(),
+            hosts_unread: [unread_host.id].into_iter().collect(),
+            ..StoredSecrets::default()
+        };
+        let tab = hosts_tab(
+            &hosts,
+            &stored,
+            &[],
+            &[],
+            no_agent(),
+            &MachineAlerts::default(),
+        );
+        let prompt = |i: usize| tab["rows"][i]["removePrompt"].as_str().unwrap().to_owned();
+        assert_eq!(
+            prompt(0),
+            "Remove lab-a? It leaves the cockpit and its token is deleted from the credential store."
+        );
+        assert_eq!(
+            prompt(1),
+            "Remove lab-b? It leaves the cockpit and any token it has is deleted from the credential store."
+        );
+        assert_eq!(prompt(2), "Remove lab-c? It leaves the cockpit.");
+        // The Hosts badge still reads an unread token as no token; the Sources
+        // row is pinned in `a_hosts_sources_row_does_not_call_an_unread_token_missing`.
+        assert_eq!(tab["rows"][1]["tokenStored"], false);
+    }
+
+    /// #819: the host confirm names only what removing THAT host costs.
+    #[test]
+    fn a_hosts_remove_prompt_names_only_what_it_has() {
+        let mut alerts = MachineAlerts::default();
+        let bare = Host::new("lab-edge", "100.64.0.9");
+        assert_eq!(
+            host_remove_prompt(&bare, StoredKey::Absent, &alerts),
+            "Remove lab-edge? It leaves the cockpit."
+        );
+        // A plain-HTTP host with a token: no pin is mentioned.
+        assert_eq!(
+            host_remove_prompt(&bare, StoredKey::Stored, &alerts),
+            "Remove lab-edge? It leaves the cockpit and its token is deleted from the credential store."
+        );
+        // A paired host without a token: no token is mentioned.
+        let mut paired = Host::new("ubu-01", "100.64.0.1");
+        paired.tls_fingerprint = Some("45:39:AF".into());
+        assert_eq!(
+            host_remove_prompt(&paired, StoredKey::Absent, &alerts),
+            "Remove ubu-01? It leaves the cockpit and its pinned certificate is forgotten."
+        );
+        // A store that would not answer is not "no token": removal deletes
+        // whatever is there.
+        assert_eq!(
+            host_remove_prompt(&bare, StoredKey::Unread, &alerts),
+            "Remove lab-edge? It leaves the cockpit and any token it has is deleted from the credential store."
+        );
+        // Alert overrides, or only an acknowledged warning, are a cost too.
+        alerts.overrides.insert(
+            bare.id.to_string(),
+            store::machine_alerts::MachineThresholds::default(),
+        );
+        assert_eq!(
+            host_remove_prompt(&bare, StoredKey::Absent, &alerts),
+            "Remove lab-edge? It leaves the cockpit and its alert settings are forgotten."
+        );
+        let mut acked = MachineAlerts::default();
+        acked.acknowledged_warnings.insert(
+            paired.id.to_string(),
+            store::machine_alerts::AcknowledgedWarnings::default(),
+        );
+        assert_eq!(
+            host_remove_prompt(&paired, StoredKey::Stored, &acked),
+            "Remove ubu-01? It leaves the cockpit, its token is deleted from the credential store, its pinned certificate is forgotten and its alert settings are forgotten."
         );
     }
 
