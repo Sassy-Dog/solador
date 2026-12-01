@@ -8,8 +8,9 @@ new layout, an added tile and a new tile's Full view start with: a saved tile
 keeps the title it was saved with (an existing "Runners" or "Scheduled Jobs"
 tile stays that until you rename it in Configure; there is no migration). **Add tile** also offers Containers/VMs, Usage, Azure Cost, Actions billing
 and OpenClaw. Each tile opens its readings in Detail, and Detail opens the tile's own
-**Full view** (see [Dashboard tiles](#dashboard-tiles)); **Escape**
-returns from a Full view to the overview. Sources and credentials remain
+**Full view** (see [Dashboard tiles](#dashboard-tiles)); the toolbar's
+**Overview** button (`labels.back`) or **Escape** returns from a Full view to the
+overview. Sources and credentials remain
 in **Settings**, backed by the OS credential store. Both views share a compact
 toolbar with the logo, app name and actions, without a background frame or
 divider. **Fit window to tiles**, **Edit dashboard** and
@@ -32,7 +33,7 @@ visible tile. The default source order remains stable as readings change.
 Summary rows use automatic caps, with an `N more` link for remaining
 resources; omitted problems are named in that count. Each tile's footer ends in
 a **View** button, which opens a small menu of the views Rust names for that tile
-(`views` in the tile's JSON: **Detail**, **Full view**). The frontend paints only
+(`views` in the tile's JSON: **Detail**, **Full view**, **Configure**; Configure turns on editing and opens that tile's Configure, as its button does, so it is one pick from the overview). The frontend paints only
 the ids it can open, the menu survives the 1s repaint, ArrowDown/ArrowUp move
 (wrapping), **Escape** closes it with focus back on **View**, Tab closes it and
 moves on past **View** exactly as Tab from **View** would, and a click outside or
@@ -113,7 +114,7 @@ source's loading line and its own message, are left to the body so the Full
 view never says one twice (#656); every other sentence is carried, the scope's
 own and the stock `No readings are available yet.`, which no panel paints for
 a source with no message. A runner group selected in Detail
-carries in as the panel's filter. **Escape** returns to the overview with focus on that tile's **View** button, and the
+carries in as the panel's filter. The toolbar's **Overview** button (first in the toolbar, Full view only, with Rust's `labels.back`) and **Escape** both return to the overview with focus on that tile's **View** button, and the
 panel gets its own title back. A tile hidden or removed while its Full view is
 open sends the overview back within a second, with `That tile is no longer on the
 overview.`, and closes the Detail opened from it; it never leaves the source-wide

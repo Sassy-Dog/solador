@@ -1593,8 +1593,14 @@ pub(crate) const OWN_PAGE: &str = "tile";
 /// The view whose Configure page Edit opens from inside a tile's Full view.
 pub(crate) const FULL_VIEW: &str = "full";
 
-/// The views a tile can open, in the order they are offered.
+/// The views a tile can open, in the order they are offered. These are also
+/// the pages of its Configure switch, so Configure itself is not one of them.
 pub(crate) const TILE_VIEWS: [(&str, &str); 2] = [("detail", "Detail"), (FULL_VIEW, "Full view")];
+
+/// What the tile's View menu offers after its views: Configure, so a setting is
+/// one pick from the overview, with no Edit mode first (#820). Not a view of
+/// the readings, so it is not a page of Configure's own switch.
+pub(crate) const CONFIGURE_ACTION: (&str, &str) = ("configure", "Configure");
 
 /// The source rows a tile keeps: its scope and repository selection, applied
 /// before sorting, grouping and the row limit.
@@ -1892,7 +1898,7 @@ fn tile_view(tile: &DashboardTile, source: &Value) -> Value {
         "id":tile.id,"source":tile.source,"title":title_case(&tile.title),"width":tile.width,"presentation":tile.presentation,"scopeLabel":scope_label,"rows":shown,"empty":empty,"emptyAction":empty_action,"warnings":tile_warnings(tile, source),"moreLabel":more,"moreCount":hidden,"footer":footer,
         "rowLimit":tile.row_limit,"runnerView":tile.runner_view,"showDisk":tile.show_disk,"sortBy":tile.sort_by,"sortDescending":tile.sort_descending,"selectedRepos":tile.selected_repos,
         "coreRowSpan":tile.core_row_span,"hostOverflow":tile.host_overflow.as_str(),"rowGapPx":tile.row_gap_px,"detailView":tile.detail_view,"runnerFullView":tile.runner_full_view,"repoLayout":tile.repo_layout,
-        "fullLoading":FULL_LOADING,"views":TILE_VIEWS.iter().map(|(id, label)| json!({"id":id,"label":label})).collect::<Vec<_>>(),"fullNote":full_note,
+        "fullLoading":FULL_LOADING,"views":TILE_VIEWS.iter().chain(std::iter::once(&CONFIGURE_ACTION)).map(|(id, label)| json!({"id":id,"label":label})).collect::<Vec<_>>(),"fullNote":full_note,
         "sortColumns":if tile.source == "ghWorkflows" { json!([
             {"key":"name","label":"Repo","header":null},{"key":"issues","label":"Issues","header":crate::github::COL_ISSUES},
             {"key":"ready","label":"Ready","header":crate::github::COL_READY},{"key":"prs","label":"PRs","header":crate::github::COL_PRS},
@@ -5002,7 +5008,11 @@ mod tile_scope_ids_tests {
         );
         assert_eq!(
             v["views"],
-            json!([{"id":"detail","label":"Detail"},{"id":"full","label":"Full view"}])
+            json!([
+                {"id":"detail","label":"Detail"},
+                {"id":"full","label":"Full view"},
+                {"id":"configure","label":"Configure"}
+            ])
         );
     }
 

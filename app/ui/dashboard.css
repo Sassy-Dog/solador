@@ -1224,3 +1224,6 @@
   font-weight: 600;
   text-align: left;
 }
+.db-chrome .db-back {
+  flex: none;
+}
