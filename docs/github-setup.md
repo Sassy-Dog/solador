@@ -110,9 +110,10 @@ An organization admin creates it:
 4. Generate the token and copy it; it is shown only once.
 
 Then in Solador: **Settings → Sources → Add source → Actions billing**. Type the
-organization's login (not a URL) and paste the token into **Billing token**, then
-choose **Finish**. Nothing is saved before that, and an empty organization or
-token is refused in its own words. The token is stored in your OS credential
+organization's login (not a URL) and paste the token into **Billing token**,
+choose **Next**, then **Finish** on Ready. An empty organization or token is
+refused at **Next**, under its field, in its own words, and nothing is saved
+before Finish. The token is stored in your OS credential
 store under its own item, and Remove source forgets it.
 
 ## GitHub Copilot token
@@ -157,7 +158,9 @@ The token, for both personal parts:
 
 Then in Solador: **Settings → Sources → Add source → GitHub Copilot**, tick the
 parts you want, paste the token into the first personal part's step and type
-your GitHub username, then choose **Finish**. Nothing is saved before that. The
+your GitHub username, then choose **Next** and **Finish** on Ready. A missing
+token or username is refused at **Next**, under its field, and nothing is saved
+before Finish. The
 token is stored in your OS credential store under its own item; it is kept while
 either personal part is ticked, and unticking both, or Remove source, forgets
 it.

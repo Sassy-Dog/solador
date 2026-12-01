@@ -1903,7 +1903,9 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
     let there = key != StoredKey::Absent || !s.sentry_org_slug.is_empty();
     let shared = "The token is kept in your OS credential store; the organization slug is not a secret and is stored as a normal preference. One token and one slug serve both Usage and Scheduled jobs.";
     // Both parts name the token and the slug, and the steps ask for them once,
-    // on the first picked part that has them.
+    // on the first picked part that has them. The paragraph about where they
+    // are kept is the part's `inputsHelp`, which a step shows once, under the
+    // fields, so a step that carries both parts does not say it twice.
     let part = |id: &str, title: &str, summary: &str, on: bool, ready: &str, help: &str| {
         let mut part = with_secret(
             walk_part(id, title, summary, on && there, ready, help),
@@ -1912,6 +1914,7 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
             "sntrys_\u{2026}",
             "token",
         );
+        part["inputsHelp"] = json!(shared);
         part["inputs"] = json!([walk_input(
             "orgSlug",
             "Organization slug",
@@ -1928,7 +1931,7 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
         "Accepted error events",
         s.sentry_usage_enabled,
         "Accepted error events",
-        &format!("Powers the Sentry row on the Usage tile (accepted error events over the last 30 days). Create a personal token under User settings \u{2192} Auth Tokens, or an internal-integration token, with the read-only org:read scope \u{2014} organization auth tokens carry a fixed CI-oriented scope set that doesn\u{2019}t include it. {shared}"),
+        "Powers the Sentry row on the Usage tile (accepted error events over the last 30 days). Create a personal token under User settings \u{2192} Auth Tokens, or an internal-integration token, with the read-only org:read scope \u{2014} organization auth tokens carry a fixed CI-oriented scope set that doesn\u{2019}t include it.",
     );
     usage["inputs"] = json!([
         walk_input(
@@ -1954,7 +1957,7 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
         "Cron monitors that are not ok",
         s.sentry_crons_enabled,
         "Cron monitors that are not ok",
-        &format!("Powers the Sentry Crons tile: every cron monitor environment that is not ok, read with the same org:read token. {shared}"),
+        "Powers the Sentry Crons tile: every cron monitor environment that is not ok, read with the same org:read token.",
     );
     // Each part has its own tile, so the Ready step offers one for each part
     // picked that has none.
@@ -4244,6 +4247,32 @@ mod tests {
                     part.id
                 );
             }
+        }
+    }
+
+    /// An existing account's steps are built apart from the catalog's, so the
+    /// sentences Next refuses with are pinned on them too: without
+    /// `secret.missing` a blank key passes Next, and without the name's
+    /// `required` the early Finish is offered with a blank name.
+    #[test]
+    fn an_existing_accounts_walk_carries_the_save_tables_sentences() {
+        let spec = store::source_save::spec("account").expect("the account source");
+        for key in [StoredKey::Absent, StoredKey::Stored] {
+            let walk = account_walk(Some(&account("work")), key, None, &[]);
+            let token = &walk["parts"][0];
+            assert_eq!(
+                token["secret"]["missing"].as_str(),
+                spec.parts[0].key.as_ref().map(|key| key.missing)
+            );
+            assert_eq!(
+                token["inputs"][0]["required"].as_str(),
+                Some(store::accounts::NAME_REQUIRED)
+            );
+            assert_eq!(
+                token["inputs"][0]["required"].as_str(),
+                spec.parts[0].inputs[0].required
+            );
+            assert!(walk["parts"][1]["inputs"][0]["required"].is_null());
         }
     }
 

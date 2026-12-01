@@ -1838,7 +1838,8 @@ async function finishWalk(entry, control) {
   const walk = S.walk;
   const { parts } = entry.walk;
   control.disabled = true;
-  walk.refusal = "";
+  // What Next or an earlier Finish refused is stale once Finish is tried again.
+  clearWalkProblems(walk);
   let result;
   const picked = pickedParts(parts, walk);
   const previous = new Set(S.view.connections.rows.map(row => row.id));
@@ -1861,7 +1862,8 @@ async function finishWalk(entry, control) {
   } catch {
     control.disabled = false;
     S.status = S.view.connections.saveFailed;
-    $s("settingsStatus").textContent = S.status;
+    // Repaint so the walk shows no refusal beside the failure.
+    render();
     return;
   }
   if (result && !result.saved) walk.refusal = result.status || "";

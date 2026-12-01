@@ -67,6 +67,7 @@ async function stubIpc(page, cockpit, settings, probe, updates, discover, search
             // A whole source at once, and the one answer that says whether it
             // was applied. A test that wants a refusal sets this.
             if (command === "settings_save_source") {
+              if (window.__SAVE_SOURCE_THROWS__) throw new Error("IPC unavailable");
               return window.__SAVE_SOURCE__ || { status: `${args.kind === "anthropic" ? "Anthropic" : "Source"} saved.`, settings, saved: true };
             }
             // The discovery probe likewise — ephemeral, never persisted —
@@ -2020,19 +2021,25 @@ test("a refusal from Rust leaves the Azure steps open with what was typed", asyn
   const settings = await openSettings(page, baseURL, undefined, undefined, undefined, withoutAzure);
   await page.evaluate((view) => {
     window.__SAVE_SOURCE__ = {
-      status: "Enter the storage account that holds the cost export.", settings: view, saved: false,
+      status: "Enter a monthly budget above zero.", settings: view, saved: false,
     };
   }, settings);
   await addConnection(page, "azure");
   await pick(page, "export").locator("input").check();
+  await pick(page, "budget").locator("input").check();
   await next(page);
   await page.locator("#walk-account").fill("stacmecost");
   await page.locator("#walk-container").fill("cost-exports");
   await next(page);
+  // Zero is not blank, so Next lets it through and Rust refuses it at Finish.
+  await page.locator("#walk-budgetUsd").fill("0");
+  await next(page);
   await page.locator(".walk-finish").click();
-  await expect(page.locator("#settingsStatus")).toHaveText("Enter the storage account that holds the cost export.");
-  await expect(page.locator(".walk .walk-problem")).toHaveText("Enter the storage account that holds the cost export.");
+  await expect(page.locator("#settingsStatus")).toHaveText("Enter a monthly budget above zero.");
+  await expect(page.locator(".walk .walk-problem")).toHaveText("Enter a monthly budget above zero.");
   await expect(page.locator(".walk")).toBeVisible();
+  await page.locator(".walk-back").click();
+  await expect(page.locator("#walk-budgetUsd")).toHaveValue("0");
   await page.locator(".walk-back").click();
   await expect(page.locator("#walk-container")).toHaveValue("cost-exports");
 });
@@ -3426,8 +3433,10 @@ test("Personal's step also shows Billed to you's requirement, in Rust's words, w
 });
 
 // Each input Rust requires: Next stays, and the sentence is Rust's, under the field.
-for (const [kind, partId, inputId, key, picks] of [
+for (const [kind, partId, inputId, key, picks, others] of [
   ["copilot", "personal", "username", "github_pat_secret", ["personal"]],
+  ["azure", "export", "account", null, ["export"], { container: "cost-exports" }],
+  ["azure", "export", "container", null, ["export"], { account: "stacmecost" }],
   ["azure", "budget", "budgetUsd", null, ["budget"]],
   ["actionsBilling", "billing", "org", "github_pat_secret", []],
   ["account", "token", "name", "ghp_x", []],
@@ -3442,6 +3451,8 @@ for (const [kind, partId, inputId, key, picks] of [
     if (picks.length) await next(page);
     await expect(page.locator(`#walk-${inputId}`)).toHaveValue("");
     if (key) await page.locator("#walk-secret").fill(key);
+    // The step's other required inputs are filled, so only this one is refused.
+    for (const [other, value] of Object.entries(others || {})) await page.locator(`#walk-${other}`).fill(value);
     await next(page);
     await expect(stepHeading(page), "stays on the step").toHaveText(partOf(entry, partId).title);
     await expect(page.locator(".walk-problem")).toHaveCount(1);
@@ -3515,4 +3526,69 @@ test("Back after a refused advanced input shows Advanced options open", async ({
   await page.locator(".walk-back").click();
   await expect(page.locator(".connection-advanced")).toHaveJSProperty("open", true);
   await expect(page.locator("#walk-usdPerCuHour")).toHaveValue("0.1");
+});
+
+test("Sentry's shared paragraph is said once on a step that carries both parts", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const entry = catalogEntry(settings, "sentry");
+  const labels = settings.connections.walkLabels;
+  await addConnection(page, "sentry");
+  await pick(page, "usage").locator("input").check();
+  await pick(page, "crons").locator("input").check();
+  await next(page);
+  await expect(page.locator(".walk-also")).toHaveText(labels.alsoFor.replace("{title}", partOf(entry, "crons").title));
+  await expect(page.locator(".walk .help", { hasText: partOf(entry, "usage").inputsHelp })).toHaveCount(1);
+  await expect(page.locator(".walk .help", { hasText: partOf(entry, "crons").help })).toHaveCount(1);
+
+  // Scheduled jobs alone still says where the token is kept.
+  await page.locator(".walk-back").click();
+  await pick(page, "usage").locator("input").uncheck();
+  await next(page);
+  await expect(page.locator(".walk-also")).toHaveCount(0);
+  await expect(page.locator(".walk .help", { hasText: partOf(entry, "crons").inputsHelp })).toHaveCount(1);
+});
+
+/** Azure Cost added, with its tile already on the overview, so Finish is offered early. */
+function withAzureTile(settings) {
+  const entry = catalogEntry(settings, "azure");
+  entry.walk.tile.present = true;
+  for (const part of entry.walk.parts) if (part.tile) part.tile.present = true;
+}
+
+test("an early Finish forgets what Next refused, and a refusal from Rust is the only line left", async ({
+  page,
+  baseURL,
+}) => {
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, withAzureTile);
+  const refusal = "Enter a monthly budget above zero.";
+  await page.evaluate(
+    ([view, status]) => { window.__SAVE_SOURCE__ = { status, settings: view, saved: false }; },
+    [settings, refusal],
+  );
+  await page.locator('.tab[data-tab="connections"]').click();
+  await page.locator('.connection-row[data-kind="azure"]').click();
+  await next(page);
+  const saved = await page.locator("#walk-account").inputValue();
+  await page.locator("#walk-account").fill("");
+  await next(page);
+  await expect(page.locator(".walk-problem")).toHaveCount(1);
+  await page.locator("#walk-account").fill(saved);
+  await page.locator(".walk-finish-early").click();
+  await expect(page.locator(".walk .walk-problem")).toHaveCount(1);
+  await expect(page.locator(".walk .walk-problem")).toHaveText(refusal);
+});
+
+test("a Finish whose call fails leaves no refusal line beside the failure", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, withAzureTile);
+  await page.locator('.tab[data-tab="connections"]').click();
+  await page.locator('.connection-row[data-kind="azure"]').click();
+  await next(page);
+  await page.locator("#walk-account").fill("");
+  await next(page);
+  await expect(page.locator(".walk-problem")).toHaveCount(1);
+  await page.locator("#walk-account").fill("stacmecost");
+  await page.evaluate(() => { window.__SAVE_SOURCE_THROWS__ = true; });
+  await page.locator(".walk-finish-early").click();
+  await expect(page.locator("#settingsStatus")).toHaveText(settings.connections.saveFailed);
+  await expect(page.locator(".walk-problem")).toHaveCount(0);
 });
