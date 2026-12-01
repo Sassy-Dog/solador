@@ -233,6 +233,12 @@
     mark.src = "mark.svg";
     mark.alt = "";
     brand.append(mark, node("h1", "", L("title")));
+    // The way back from a tile's Full view; shown only there.
+    const back = button("", "overview", null, "db-back");
+    const arrow = node("span", "", "←");
+    arrow.setAttribute("aria-hidden", "true");
+    back.append(arrow, node("span", "", L("back")));
+    back.hidden = true;
     const actions = node("div", "db-actions");
     if (!window.__TAURI__)
       actions.append(node("span", "db-sample", L("preview")));
@@ -243,7 +249,7 @@
       iconButton(L("edit"), "edit", "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M16 3a2.12 2.12 0 0 1 3 3l-9 9-4 1 1-4ZM14 5l3 3"),
       iconButton(L("settings"), "settings", "m9 3-.5 2-2 1L4.5 5.5l-2 3.5L4 10.5v3L2.5 15l2 3.5 2-.5 2 1 .5 2h4l.5-2 2-1 2 .5 2-3.5-1.5-1.5v-3L19.5 9l-2-3.5-2 .5-2-1-.5-2ZM14.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z"),
     );
-    chrome.append(brand, actions);
+    chrome.append(back, brand, actions);
     const attention = node("section", "db-attention");
     attention.setAttribute("aria-label", L("attention"));
     // One line: title, the chips, the note. The chip row is a fixed height
@@ -700,7 +706,17 @@
   const VIEW_ACTIONS = {
     detail: (id) => openTileDetail(id),
     full: (id) => tileFull(id),
+    // Enters editing and opens the tile's inspector, as its Configure button does.
+    configure: (id) => configureTile(id),
   };
+  function configureTile(id) {
+    // The guard Edit and the Configure button carry: no editing in the sample
+    // preview (nothing saves there), none during a save.
+    if (busy || !window.__TAURI__) return;
+    editing = true;
+    render(true);
+    openInspector({ kind: "configure", id });
+  }
   function render(force = false) {
     // First, before any early return: the readout floats over the Full view
     // too, and an unforced render there is the only read it gets.
@@ -762,6 +778,7 @@
     text(edit.querySelector(".db-tooltip"), editLabel);
     q('[data-action="edit"]').disabled = busy || !window.__TAURI__;
     q('[data-action="fitHeight"]').disabled = !window.__TAURI__;
+    q('[data-action="overview"]').hidden = mode !== "full";
     q('[data-action="catalog"]').hidden = !editing || mode !== "overview";
     q('[data-action="undo"]').hidden = !editing || mode !== "overview";
     q('[data-action="catalog"]').disabled = busy;
@@ -2726,9 +2743,11 @@
       return;
     }
     if (action === "configure") {
-      editing = true;
-      render(true);
-      openInspector({ kind: "configure", id });
+      configureTile(id);
+      return;
+    }
+    if (action === "overview") {
+      await showOverview();
       return;
     }
     if (action === "apply") {

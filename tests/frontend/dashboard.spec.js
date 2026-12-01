@@ -3836,7 +3836,7 @@ test("the View button lists the tile's views and opens each", async ({ page, bas
   await expect(page.locator("#dashboardOverview .db-tile-footer").first()).not.toContainText("Detail →");
   await button.click();
   await expect(button).toHaveAttribute("aria-expanded", "true");
-  await expect(viewItems(page, "ghWorkflows")).toHaveText(["Detail", "Full view"]);
+  await expect(viewItems(page, "ghWorkflows")).toHaveText(["Detail", "Full view", "Configure"]);
   await page.getByRole("menuitem", { name: "Detail", exact: true }).click();
   await expect(page.locator("#dashboardInspector")).toBeVisible();
   await expect(page.locator(".db-detail-resource")).toHaveCount(2);
@@ -3857,7 +3857,7 @@ test("the View menu survives a live repaint", async ({ page, baseURL }) => {
   const polls = await callCount(page, "dashboard_view");
   await expect.poll(() => callCount(page, "dashboard_view"), { timeout: 5000 }).toBeGreaterThan(polls);
   await page.waitForTimeout(1200);
-  await expect(viewItems(page, "ghWorkflows")).toHaveCount(2);
+  await expect(viewItems(page, "ghWorkflows")).toHaveCount(3);
   await expect(page.evaluate(() => document.activeElement.textContent)).resolves.toBe("Full view");
 });
 
@@ -3869,7 +3869,7 @@ test("the View menu is keyboard operable: arrows wrap, Escape returns to View, T
   await page.keyboard.press("Enter");
   await expect(items.first()).toBeFocused();
   await page.keyboard.press("ArrowUp");
-  await expect(items.nth(1)).toBeFocused();
+  await expect(items.nth(2)).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(items.first()).toBeFocused();
   await page.keyboard.press("Escape");
@@ -3878,11 +3878,11 @@ test("the View menu is keyboard operable: arrows wrap, Escape returns to View, T
   await expect(button).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator("#dashboardOverview")).toBeVisible();
   await button.click();
-  await expect(items).toHaveCount(2);
+  await expect(items).toHaveCount(3);
   await page.keyboard.press("Tab");
   await expect(items).toHaveCount(0);
   await button.click();
-  await expect(items).toHaveCount(2);
+  await expect(items).toHaveCount(3);
   await page.locator(".db-chrome").click({ position: { x: 2, y: 2 } });
   await expect(items).toHaveCount(0);
 });
@@ -3927,7 +3927,7 @@ test("the View menu follows the menu button pattern: controls, labelledby, rovin
   // Closed: nothing to control, and no dangling reference to a menu that is not there.
   await expect(button).not.toHaveAttribute("aria-controls", /.*/);
   await button.click();
-  await expect(items).toHaveCount(2);
+  await expect(items).toHaveCount(3);
   const controls = await button.getAttribute("aria-controls");
   expect(controls).toBeTruthy();
   await expect(menu).toHaveAttribute("id", controls);
@@ -3940,9 +3940,9 @@ test("the View menu follows the menu button pattern: controls, labelledby, rovin
   await expect(items.nth(1)).toHaveAttribute("tabindex", "-1");
   await expect(items.first()).toBeFocused();
   await page.keyboard.press("End");
-  await expect(items.nth(1)).toBeFocused();
+  await expect(items.nth(2)).toBeFocused();
   await page.keyboard.press("End");
-  await expect(items.nth(1)).toBeFocused();
+  await expect(items.nth(2)).toBeFocused();
   await page.keyboard.press("Home");
   await expect(items.first()).toBeFocused();
   await page.keyboard.press("Home");
@@ -3953,7 +3953,7 @@ test("the View menu follows the menu button pattern: controls, labelledby, rovin
 test("a tile removed while its View menu is open leaves no open menu behind", async ({ page, baseURL }) => {
   const view = await openDashboard(page, baseURL, false, healthyRepos);
   await viewButton(page, "ghWorkflows").click();
-  await expect(viewItems(page, "ghWorkflows")).toHaveCount(2);
+  await expect(viewItems(page, "ghWorkflows")).toHaveCount(3);
   await page.evaluate((layout) => {
     window.__SET_LAYOUT__({ ...layout, tiles: layout.tiles.filter((t) => t.id !== "overview-ghWorkflows") });
   }, view.layout);
@@ -3971,8 +3971,50 @@ test("a view the frontend cannot open is not painted", async ({ page, baseURL })
     for (const t of view.tiles) t.views = [...t.views, { id: "chart", label: "Chart" }];
   });
   await viewButton(page, "hosts").click();
-  await expect(viewItems(page, "hosts")).toHaveText(["Detail", "Full view"]);
+  await expect(viewItems(page, "hosts")).toHaveText(["Detail", "Full view", "Configure"]);
   await expect(page.getByRole("menuitem", { name: "Chart" })).toHaveCount(0);
+});
+
+test("View → Configure opens that tile's Configure from the overview in one pick", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL, false, healthyRepos);
+  const configure = model.tiles[0].views.find((v) => v.id === "configure");
+  expect(configure?.label).toBeTruthy();
+  await expect(page.locator("#dashboardInspector")).toBeHidden();
+  await viewButton(page, "ghWorkflows").click();
+  await page.getByRole("menuitem", { name: configure.label, exact: true }).click();
+  await expect(page.locator("#dashboardInspector")).toBeVisible();
+  await expect(page.locator("#dashboardInspector").getByLabel("Tile name")).toHaveValue(HEALTHY.title);
+  await expect(viewItems(page, "ghWorkflows")).toHaveCount(0);
+  await expect(tile(page, "ghWorkflows").locator('[data-action="configure"]')).toBeVisible();
+});
+
+test("View → Configure does not turn editing on in the sample preview", async ({ page }) => {
+  // No `window.__TAURI__` stub: the page loads Rust's sample dump, where Edit is disabled.
+  await page.goto("/index.html");
+  await expect(page.locator("#dashboardOverview")).toBeVisible();
+  await expect(action(page, "edit")).toBeDisabled();
+  await viewButton(page, "ghWorkflows").click();
+  await page.getByRole("menuitem", { name: "Configure", exact: true }).click();
+  await expect(page.locator("#dashboardInspector")).toBeHidden();
+  await expect(page.locator(".db-editbar")).toBeHidden();
+});
+
+test("a tile's Full view has an Overview control that returns, and Escape still does", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL, false, healthyRepos);
+  const back = page.locator('#fullView [data-action="overview"]');
+  await expect(page.locator('[data-action="overview"]')).toBeHidden();
+  await openFull(page, "ghWorkflows");
+  await expect(back).toBeVisible();
+  await expect(back).toHaveText(new RegExp(model.labels.back));
+  await expect(back).toHaveAccessibleName(/Overview/);
+  await back.click();
+  await expect(page.locator("#dashboardOverview")).toBeVisible();
+  await expect(page.locator("#fullView")).toBeHidden();
+  await expect(viewButton(page, "ghWorkflows")).toBeFocused();
+  await expect(page.locator('[data-action="overview"]')).toBeHidden();
+  await openFull(page, "ghWorkflows");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#dashboardOverview")).toBeVisible();
 });
 
 test("no tile footer reads Detail →", async ({ page, baseURL }) => {
@@ -4007,7 +4049,7 @@ test("the View menu of a bottom-row tile stays inside a fitted window and adds n
   });
   await page.locator(`[data-tile="${bottom}"]`).getByRole("button", { name: "View", exact: true }).click();
   const items = page.locator(`[data-tile="${bottom}"]`).getByRole("menuitem");
-  await expect(items).toHaveCount(2);
+  await expect(items).toHaveCount(3);
   const viewport = page.viewportSize();
   for (const box of await items.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()))) {
     expect(box.top).toBeGreaterThanOrEqual(0);

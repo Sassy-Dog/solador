@@ -927,8 +927,9 @@
   group identity each runner row carries (`groupId`, label split included);
   membership and counts refresh together.
   A tile's footer ends in a **View** button (`views` in the tile JSON,
-  authored in `dashboard.rs`'s `TILE_VIEWS`) whose menu opens Detail or Full
-  view; the frontend paints only the view ids its `VIEW_ACTIONS` can open, and
+  authored in `dashboard.rs`'s `TILE_VIEWS` plus `CONFIGURE_ACTION`, which is not a Configure page) whose menu opens Detail, Full
+  view or the tile's Configure (`VIEW_ACTIONS.configure` enters editing and
+  opens the inspector exactly as the Configure button does, #820); the frontend paints only the view ids its `VIEW_ACTIONS` can open, and
   an open menu is rebuilt with the footer on each repaint. The menu follows
   the WAI-ARIA menu button pattern: the button carries `aria-controls` (only
   while the menu exists) and the menu `aria-labelledby`, items hold a roving
@@ -959,7 +960,8 @@
   the sentences that are the source's (its loading line, its own message) are
   left to the panel body (#656).
   It keeps the selected group, and Full's
-  All runners clears that filter. Escape or the toolbar toggle returns to the
+  All runners clears that filter. Escape, the toolbar's Overview button (`labels.back`, painted first in the
+  toolbar only in a Full view, #820) or the toolbar toggle returns to the
   overview, focused on that tile's View button; a tile hidden or removed meanwhile sends the
   overview back with `tileGone` and closes the Detail opened from it. The
   overview's 1s read keeps running in a tile's Full view only to notice that,
