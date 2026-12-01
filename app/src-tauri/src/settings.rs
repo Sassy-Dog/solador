@@ -1542,7 +1542,7 @@ fn connections_section(
             "readyHelp": "This source will show:",
             "removeTitle": "Remove {title}?",
             "removeFinishLabel": "Remove",
-            "removeHelp": "Finish removes this source. Its tile stays on the overview until you remove it there.",
+            "removeHelp": "This removes the source. Its tile stays on the overview until you remove it there.",
             "notSetUp": "not set up",
             "turnsOff": "turned off at Finish",
             "removeLabel": "Remove source",

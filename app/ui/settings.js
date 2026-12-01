@@ -1671,12 +1671,15 @@ const pickedParts = (parts, walk) => parts.filter(part => walk.picked.has(part.i
 
 /** Whether Finish may be offered before Ready: the source is already added,
  *  something is picked (a removal goes through its Ready step, which names it),
- *  and every picked part has what it needs. A key is stored or typed, every
+ *  no tile is on offer (Ready is where the operator accepts or declines one,
+ *  and Finish would otherwise add it unasked), and every picked part has what
+ *  it needs. A key is stored or typed, every
  *  non-advanced input is filled, and a part that asks for nothing (a plan
  *  opt-in) was already on, because its step is the consent. Rust's Finish is
  *  still the only validation; a refusal keeps the steps open. */
-function walkCanFinish(parts, walk) {
+function walkCanFinish(parts, tile, walk) {
   if (!walk.added || !walk.picked.size) return false;
+  if (walkTileOffers(parts, tile, walk).length) return false;
   return pickedParts(parts, walk).every(part => {
     const inputs = part.inputs || [];
     if (!part.secret && !inputs.length) return part.on;
@@ -1887,7 +1890,7 @@ function walkEditor(entry) {
   // everything they need; it sends what Ready's Finish would.
   const early = button(labels.finishLabel, "walk-finish-early");
   early.addEventListener("click", () => finishWalk(entry, early));
-  const allowEarly = () => { early.hidden = step === "ready" || !walkCanFinish(parts, walk); };
+  const allowEarly = () => { early.hidden = step === "ready" || !walkCanFinish(parts, tile, walk); };
   allowEarly();
 
   const heading = step === "pick" ? labels.pickHeading

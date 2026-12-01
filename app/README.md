@@ -719,8 +719,9 @@ and `removeFinishLabel`); the save it sends is the same one. Removing a
 source leaves its tile for the operator to remove.
 
 Steps opened on a source that is already added show **Finish** beside Next on
-the pick step and on each part's step, once something is picked and every picked
-part has what it needs: its key stored or typed, every non-advanced input
+the pick step and on each part's step, once something is picked, no tile is on
+offer (Ready is where an offered tile is accepted or declined, so it is never
+skipped) and every picked part has what it needs: its key stored or typed, every non-advanced input
 filled, and a part that asks for nothing (a plan opt-in) already on. It sends
 the same `settings_save_source` call as Ready's Finish, so Rust stays the only
 validation and a refusal keeps the steps open. It is never offered on a source
@@ -3524,7 +3525,7 @@ and that immediacy is itself the check on the corresponding wake:
 | Touched | Do | Expect |
 |---|---|---|
 | `github_wake` / Repos / Runners | Settings → Sources → Add source → GitHub: name it, paste a fine-grained PAT, **Next**, **Next**, **Finish** (`settings_save_source` with `kind: account`). Then open the account's row, **Back**/**Cancel** out of a changed name or token, and reopen it | both panels fill within seconds of Finish. Back and Cancel changed nothing: the reopened steps show the saved name, and the token field is empty with "A token is stored". A second account added the same way starts from empty fields, and its Finish leaves the first account's token and organizations alone. `—` (not `0`) under LOCAL/WT for a repo absent from `~/Repos`. |
-| `settings_save_source` (`kind: account`) / Remove source | open an account's row, **Remove source**, read the last step, **Finish** | removes only that account and its token; the last step named the repos that become unattributed, and the status line repeats them. The other account is untouched |
+| `settings_save_source` (`kind: account`) / Remove source | open an account's row, **Remove source**, read the last step (`Remove <account>?`), **Remove** | removes only that account and its token; the last step named the repos that become unattributed, and the status line repeats them. The other account is untouched |
 | `settings_save_source` org input / `settings_set_account_org` / Runners | on an account's second step, type an org into **Organizations** and **Finish**; then edit it out and **Finish** again. On the card, **Watch** an offered org | the Runners panel fills within seconds, and empties just as fast — dropping to "no organizations selected — choose them in Settings → Sources → GitHub". Watching the same org from a second account is refused at Finish with the owner named, and nothing is saved |
 | **the ACL** (`capabilities/`), `github::actions_url`, github.js | with the Repos panel populated, **click any repo row** — then **Tab** to one and press **Enter** | your default browser opens `https://github.com/{owner}/{repo}/actions`. For a repo that is `Waiting`, click its **dashboard** row too: it opens `.../actions/runs/{id}` (or the Actions page when several runs wait). Nothing happens ⇒ the grant or the scope is wrong; the webview console names the rejected URL. **This is the only check on the granted scope at the boundary** — step 11 |
 | the needs-approval notifier | with a PAT saved and the panel already populated, add a repo that has a run **parked at a deployment-protection gate** under Settings → Sources → GitHub (type its name into **Add a repo** on its account's card and tick it, or type its full `owner/name` and choose **Add … by name**) | one banner, `{repo} · needs approval`, within seconds. It must **not** repeat on later passes, and adding a repo with no gate must produce nothing — step 11 |
@@ -3673,7 +3674,7 @@ and that immediacy is itself the check on the corresponding wake:
    relaunch — Finish (`settings_save_source`) wakes the loop — so the panels should fill
    within a few seconds rather than on the next GitHub poll, and that
    immediacy is itself the check on `github_wake`. Then remove the account (its row,
-   **Remove source**, **Finish**) and watch
+   **Remove source**, then **Remove** on the `Remove <account>?` step) and watch
    both panels drop back to the connect line just as fast.
 
    The Repos table is where the "—"-vs-`0` rule is visible: a repo not checked

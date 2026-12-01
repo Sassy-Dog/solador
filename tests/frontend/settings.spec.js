@@ -2168,6 +2168,10 @@ test("unticking Billed to you keeps Personal's token and username and sends no k
 function withCopilotRow(settings) {
   withCopilotPersonal(settings);
   const entry = catalogEntry(settings, "copilot");
+  // The tile is already on the overview, so Ready would offer nothing and its
+  // Finish sends the default `addTile`, exactly what the early Finish sends.
+  entry.walk.tile.present = true;
+  for (const part of entry.walk.parts) if (part.tile) part.tile.present = true;
   if (!settings.connections.rows.some((row) => row.kind === "copilot")) {
     settings.connections.rows.push({
       id: "copilot",
@@ -2256,6 +2260,51 @@ test("Ready says Rust's words for a part that turns off, and nothing new for one
   await expect(page.locator(".walk-summary li").filter({ hasText: partOf(entry, "org").ready })).toHaveText(
     `— ${partOf(entry, "org").ready}: ${labels.notSetUp}`,
   );
+});
+
+test("Finish is not offered early while a tile is on offer, and Ready shows the offer", async ({
+  page,
+  baseURL,
+}) => {
+  const noTile = (settings) => {
+    withCopilotRow(settings);
+    const entry = catalogEntry(settings, "copilot");
+    entry.walk.tile.present = false;
+    for (const part of entry.walk.parts) if (part.tile) part.tile.present = false;
+  };
+  await openSettings(page, baseURL, undefined, undefined, undefined, noTile);
+  await page.locator('.connection-row[data-kind="copilot"]').click();
+  await expect(page.locator(".walk-finish-early"), "Ready is where a tile is accepted or declined").toBeHidden();
+  await next(page);
+  await expect(page.locator(".walk-finish-early")).toBeHidden();
+  await next(page);
+  await expect(page.locator(".walk-tile")).toHaveCount(1);
+  expect(await saves(page)).toEqual([]);
+});
+
+/** Anthropic added with its Admin key stored; `subscription` as given. */
+const anthropicWith = (subscription) => (settings) => {
+  withAnthropic(settings);
+  const entry = catalogEntry(settings, "anthropic");
+  partOf(entry, "subscription").on = subscription;
+};
+
+test("a Subscription part that is off is never turned on by the early Finish", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, anthropicWith(false));
+  await page.locator('.connection-row[data-kind="anthropic"]').click();
+  await expect(page.locator(".walk-finish-early"), "api alone is covered").toBeVisible();
+  await pick(page, "subscription").locator("input").check();
+  await expect(page.locator(".walk-finish-early"), "its consent step has not been seen").toBeHidden();
+  await next(page);
+  await expect(page.locator(".walk-finish-early"), "nor on the api step").toBeHidden();
+});
+
+test("a Subscription part that is already on can finish early", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, anthropicWith(true));
+  await page.locator('.connection-row[data-kind="anthropic"]').click();
+  await expect(page.locator(".walk-finish-early")).toBeVisible();
+  await next(page);
+  await expect(page.locator(".walk-finish-early")).toBeVisible();
 });
 
 test("a removal reads Remove <title>? with a Remove button, and sends the save it always did", async ({

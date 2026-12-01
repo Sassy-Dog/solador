@@ -734,7 +734,8 @@
 - **Source steps (the walk)**: every sentence is Rust's (`walkLabels`, and each
   part's `help` / `ready`). On a source already added (`walk.added`) the walk
   offers Finish before Ready (`walkCanFinish` in `app/ui/settings.js`) once
-  something is picked and every picked part has its key (stored or typed), its
+  something is picked, no tile is on offer (Ready is where it is accepted or
+  declined, so Finish never adds one unasked) and every picked part has its key (stored or typed), its
   non-advanced inputs filled (a part asking for neither must already be on). It is the
   same `settings_save_source` call; a refusal from Rust keeps the walk open.
   Removal is Ready with nothing picked and is never offered early. Ready names
