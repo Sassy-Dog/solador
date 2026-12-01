@@ -804,6 +804,7 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .walk .help { font-size:11px; }
 .walk .walk-status { color:var(--ink); }
 .walk .walk-problem { color:var(--amber); }
+.walk .walk-also { font-weight:600; }
 .walk-summary { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:7px;
   font-size:12px; }
 .walk-off { color:var(--muted); }

@@ -1502,18 +1502,7 @@ fn connections_section(
         .filter(|r| r["status"]["attention"] == true)
         .count();
     let count = rows.len();
-    json!({
-        "heading": SOURCES_LABEL,
-        "summary": connections_summary(count, attention),
-        "attentionCount": if attention == 0 { String::new() } else { attention.to_string() },
-        "rows": rows,
-        "empty": "Add a source to start monitoring.",
-        "addLabel": ADD_SOURCE_LABEL,
-        "backLabel": "← Sources",
-        "allLabel": "All sources",
-        "catalogHeading": ADD_SOURCE_LABEL,
-        "catalogHelp": "One source can feed several tiles.",
-        "catalog": [
+    let mut catalog = json!([
             {"kind":"account", "title":"GitHub", "feeds":"Repositories and self-hosted runners",
                 "walk": account_walk(None, StoredKey::Absent, None, store.tile_sources)},
             {"kind":"host", "title":"Remote host", "feeds":"Machines, containers and virtual machines"},
@@ -1529,7 +1518,26 @@ fn connections_section(
             {"kind":"openclaw", "title":"OpenClaw", "feeds":"Gateway activity and device pairing"},
             services_entry(s, store.tile_sources),
             {"kind":"vendor", "title":"Status page", "feeds":"A custom service and its component"},
-        ],
+    ]);
+    // Each source's steps carry the sentences its save table refuses with.
+    for entry in catalog.as_array_mut().into_iter().flatten() {
+        let kind = entry["kind"].as_str().unwrap_or_default().to_owned();
+        if !entry["walk"].is_null() {
+            stamp_from_save_table(&kind, &mut entry["walk"]);
+        }
+    }
+    json!({
+        "heading": SOURCES_LABEL,
+        "summary": connections_summary(count, attention),
+        "attentionCount": if attention == 0 { String::new() } else { attention.to_string() },
+        "rows": rows,
+        "empty": "Add a source to start monitoring.",
+        "addLabel": ADD_SOURCE_LABEL,
+        "backLabel": "← Sources",
+        "allLabel": "All sources",
+        "catalogHeading": ADD_SOURCE_LABEL,
+        "catalogHelp": "One source can feed several tiles.",
+        "catalog": catalog,
         "walkLabels": {
             "step": "{title} \u{b7} step {n} of {total}",
             "pickHeading": "What do you want to set up?",
@@ -1542,7 +1550,7 @@ fn connections_section(
             "notSetUp": "not set up",
             "turnsOff": "turned off at Finish",
             "removeLabel": "Remove source",
-            "keyRequired": "Enter a key to continue.",
+            "alsoFor": "Also for {title}:",
         },
         "unattributedLabel": "Repositories needing an account",
         "layoutHelp": "Tile names, scope, placement and views are in each tile\u{2019}s Configure.",
@@ -1709,18 +1717,52 @@ fn with_secret(
 
 /// A non-secret value a part asks for, written at Finish with the rest. `id`
 /// is the input's name in `store::source_save`; `rate` makes it a number.
-fn walk_input(
-    id: &str,
-    label: &str,
-    value: &str,
-    rate: bool,
-    advanced: bool,
-    required: bool,
-) -> Value {
+/// `required` is left null here: [`stamp_from_save_table`] fills it, and each
+/// key's own refusal, from the table that applies the save.
+fn walk_input(id: &str, label: &str, value: &str, rate: bool, advanced: bool) -> Value {
     json!({
         "id": id, "label": label, "value": value, "number": rate,
-        "advanced": advanced, "required": required,
+        "advanced": advanced, "required": null,
     })
+}
+
+/// Puts on a source's steps the sentences its save table refuses with: each
+/// input's `required` (the sentence, or null when an empty value is fine) and
+/// each key's `secret.missing`. They are the table's own words, so the step
+/// that asks and the Finish that refuses cannot say different things, and
+/// none is authored in the frontend. A part or input the table does not name
+/// is left as drawn.
+fn stamp_from_save_table(kind: &str, walk: &mut Value) {
+    let Some(spec) = store::source_save::spec(kind) else {
+        return;
+    };
+    let Some(parts) = walk["parts"].as_array_mut() else {
+        return;
+    };
+    for part in parts {
+        let Some(saved) = spec
+            .parts
+            .iter()
+            .find(|saved| Some(saved.id) == part["id"].as_str())
+        else {
+            continue;
+        };
+        if let (Some(key), true) = (&saved.key, part["secret"].is_object()) {
+            part["secret"]["missing"] = json!(key.missing);
+        }
+        let Some(inputs) = part["inputs"].as_array_mut() else {
+            continue;
+        };
+        for input in inputs {
+            if let Some(saved) = saved
+                .inputs
+                .iter()
+                .find(|saved| Some(saved.id) == input["id"].as_str())
+            {
+                input["required"] = json!(saved.required);
+            }
+        }
+    }
 }
 
 /// A quota as its field shows it: nothing for the zero that hides the bar.
@@ -1778,14 +1820,7 @@ fn account_walk(
         "github_pat_\u{2026}",
         "token",
     );
-    token["inputs"] = json!([walk_input(
-        "name",
-        "Name (e.g. work)",
-        label,
-        false,
-        false,
-        true
-    )]);
+    token["inputs"] = json!([walk_input("name", "Name (e.g. work)", label, false, false)]);
     token["tile"] = tile_offer("ghWorkflows", tile_sources);
     let mut watched = walk_part(
         "orgs",
@@ -1800,11 +1835,10 @@ fn account_walk(
         "Organizations (e.g. acme, globex)",
         &orgs,
         false,
-        false,
         false
     )]);
     watched["tile"] = tile_offer("ghRunners", tile_sources);
-    json!({
+    let mut walk = json!({
         "parts": [token, watched],
         "tile": tile_offer("ghWorkflows", tile_sources),
         "pick": false,
@@ -1815,7 +1849,9 @@ fn account_walk(
         // since every account row's title is "GitHub".
         "removeName": account.map(|a| a.label.as_str()),
         "cardLabel": account.map(|_| "Watched repos\u{2026}"),
-    })
+    });
+    stamp_from_save_table("account", &mut walk);
+    walk
 }
 
 fn neon_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -> Value {
@@ -1836,29 +1872,20 @@ fn neon_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -> 
         "key",
     );
     part["inputs"] = json!([
-        walk_input(
-            "orgId",
-            "Organization ID",
-            &s.neon_org_id,
-            false,
-            false,
-            false
-        ),
+        walk_input("orgId", "Organization ID", &s.neon_org_id, false, false),
         walk_input(
             "usdPerCuHour",
             "$ per CU-hour",
             &rate_text(s.neon_usd_per_cu_hour),
             true,
-            true,
-            false
+            true
         ),
         walk_input(
             "usdPerGibMonth",
             "$ per GiB-month storage",
             &rate_text(s.neon_usd_per_gib_month),
             true,
-            true,
-            false
+            true
         ),
     ]);
     part["advancedHelp"] = json!("Your plan\u{2019}s usage-based rates from the Neon console\u{2019}s Billing page. Both empty hides the estimated-charges row; the app ships no price table, so the estimate can never silently rot when Neon reprices.");
@@ -1876,7 +1903,9 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
     let there = key != StoredKey::Absent || !s.sentry_org_slug.is_empty();
     let shared = "The token is kept in your OS credential store; the organization slug is not a secret and is stored as a normal preference. One token and one slug serve both Usage and Scheduled jobs.";
     // Both parts name the token and the slug, and the steps ask for them once,
-    // on the first picked part that has them.
+    // on the first picked part that has them. The paragraph about where they
+    // are kept is the part's `inputsHelp`, which a step shows once, under the
+    // fields, so a step that carries both parts does not say it twice.
     let part = |id: &str, title: &str, summary: &str, on: bool, ready: &str, help: &str| {
         let mut part = with_secret(
             walk_part(id, title, summary, on && there, ready, help),
@@ -1885,11 +1914,11 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
             "sntrys_\u{2026}",
             "token",
         );
+        part["inputsHelp"] = json!(shared);
         part["inputs"] = json!([walk_input(
             "orgSlug",
             "Organization slug",
             &s.sentry_org_slug,
-            false,
             false,
             false
         )]);
@@ -1902,14 +1931,13 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
         "Accepted error events",
         s.sentry_usage_enabled,
         "Accepted error events",
-        &format!("Powers the Sentry row on the Usage tile (accepted error events over the last 30 days). Create a personal token under User settings \u{2192} Auth Tokens, or an internal-integration token, with the read-only org:read scope \u{2014} organization auth tokens carry a fixed CI-oriented scope set that doesn\u{2019}t include it. {shared}"),
+        "Powers the Sentry row on the Usage tile (accepted error events over the last 30 days). Create a personal token under User settings \u{2192} Auth Tokens, or an internal-integration token, with the read-only org:read scope \u{2014} organization auth tokens carry a fixed CI-oriented scope set that doesn\u{2019}t include it.",
     );
     usage["inputs"] = json!([
         walk_input(
             "orgSlug",
             "Organization slug",
             &s.sentry_org_slug,
-            false,
             false,
             false
         ),
@@ -1918,8 +1946,7 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
             "Monthly error quota (events)",
             &quota_text(s.sentry_monthly_event_quota),
             true,
-            true,
-            false
+            true
         ),
     ]);
     usage["advancedHelp"] = json!("Leave the quota empty to hide the quota bar.");
@@ -1930,7 +1957,7 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
         "Cron monitors that are not ok",
         s.sentry_crons_enabled,
         "Cron monitors that are not ok",
-        &format!("Powers the Sentry Crons tile: every cron monitor environment that is not ok, read with the same org:read token. {shared}"),
+        "Powers the Sentry Crons tile: every cron monitor environment that is not ok, read with the same org:read token.",
     );
     // Each part has its own tile, so the Ready step offers one for each part
     // picked that has none.
@@ -1957,8 +1984,8 @@ fn azure_budget_there(s: &Settings) -> bool {
 /// Azure Cost: two parts and no key, because each read is signed by the `az`
 /// CLI session and nothing is stored. A part is on when its values are saved,
 /// which is all there is to say about whether it exists. Every input is
-/// required of a ticked part (`store::source_save`), so none is marked here:
-/// Rust refuses it at Finish, with the sentence the table carries.
+/// required of a ticked part (`store::source_save`): the steps carry the table's
+/// sentence, so Next and Finish refuse a blank one in the same words.
 fn azure_entry(s: &Settings, tile_sources: &[String]) -> Value {
     let mut export = walk_part(
         "export",
@@ -1974,16 +2001,14 @@ fn azure_entry(s: &Settings, tile_sources: &[String]) -> Value {
             "Storage account",
             &s.azure_storage_account,
             false,
-            false,
-            true
+            false
         ),
         walk_input(
             "container",
             "Container (e.g. cost-exports)",
             &s.azure_cost_container,
             false,
-            false,
-            true
+            false
         ),
     ]);
     let mut budget = walk_part(
@@ -1999,8 +2024,7 @@ fn azure_entry(s: &Settings, tile_sources: &[String]) -> Value {
         "Monthly budget (USD)",
         &rate_text(s.azure_monthly_budget_usd),
         true,
-        false,
-        true
+        false
     )]);
     json!({
         "kind": "azure", "title": AZURE_TITLE,
@@ -2030,7 +2054,6 @@ fn vercel_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
         "Team ID",
         &s.vercel_team_id,
         false,
-        false,
         false
     )]);
     part["inputsHelp"] = json!("Leave the team ID blank for a personal account.");
@@ -2046,8 +2069,9 @@ fn vercel_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
 /// The token is **not** the GitHub account's, and the help says so in the words
 /// a person creating it needs: which resource owner, which one permission, and
 /// that an org admin must create it, because the endpoints require one. The
-/// organization is required of a ticked part (`store::source_save`), so Rust
-/// refuses it at Finish with the sentence the table carries.
+/// organization is required of a ticked part (`store::source_save`): the steps
+/// carry the table's sentence, so Next and Finish refuse a blank one in the
+/// same words.
 fn actions_billing_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -> Value {
     let key = stored.actions_billing;
     let mut part = with_secret(
@@ -2069,8 +2093,7 @@ fn actions_billing_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[S
         "Organization (login)",
         &s.actions_billing_org,
         false,
-        false,
-        true
+        false
     )]);
     json!({
         "kind": "actionsBilling", "title": ACTIONS_BILLING_TITLE,
@@ -2218,8 +2241,7 @@ fn copilot_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) 
                 "GitHub username",
                 &s.copilot_username,
                 false,
-                false,
-                true
+                false
             )]);
             part
         };
@@ -4196,7 +4218,7 @@ mod tests {
                                     i["id"].as_str().unwrap(),
                                     i["number"].as_bool().unwrap(),
                                     i["advanced"].as_bool().unwrap(),
-                                    i["required"].as_bool().unwrap(),
+                                    i["required"].as_str(),
                                 )
                             })
                             .collect()
@@ -4205,16 +4227,18 @@ mod tests {
                 let saved: Vec<_> = part
                     .inputs
                     .iter()
-                    .map(|input| {
-                        (
-                            input.id,
-                            input.number,
-                            input.advanced,
-                            input.required.is_some(),
-                        )
-                    })
+                    .map(|input| (input.id, input.number, input.advanced, input.required))
                     .collect();
                 assert_eq!(inputs, saved, "{} {}", spec.kind, part.id);
+                if let Some(key) = &part.key {
+                    assert_eq!(
+                        drawn["secret"]["missing"].as_str(),
+                        Some(key.missing),
+                        "{} {}",
+                        spec.kind,
+                        part.id
+                    );
+                }
                 assert_eq!(
                     !drawn["secret"].is_null(),
                     part.key.is_some(),
@@ -4223,6 +4247,32 @@ mod tests {
                     part.id
                 );
             }
+        }
+    }
+
+    /// An existing account's steps are built apart from the catalog's, so the
+    /// sentences Next refuses with are pinned on them too: without
+    /// `secret.missing` a blank key passes Next, and without the name's
+    /// `required` the early Finish is offered with a blank name.
+    #[test]
+    fn an_existing_accounts_walk_carries_the_save_tables_sentences() {
+        let spec = store::source_save::spec("account").expect("the account source");
+        for key in [StoredKey::Absent, StoredKey::Stored] {
+            let walk = account_walk(Some(&account("work")), key, None, &[]);
+            let token = &walk["parts"][0];
+            assert_eq!(
+                token["secret"]["missing"].as_str(),
+                spec.parts[0].key.as_ref().map(|key| key.missing)
+            );
+            assert_eq!(
+                token["inputs"][0]["required"].as_str(),
+                Some(store::accounts::NAME_REQUIRED)
+            );
+            assert_eq!(
+                token["inputs"][0]["required"].as_str(),
+                spec.parts[0].inputs[0].required
+            );
+            assert!(walk["parts"][1]["inputs"][0]["required"].is_null());
         }
     }
 
@@ -5176,7 +5226,7 @@ mod tests {
         }
 
         // …and structurally: a step's credential is a label, a placeholder, a
-        // boolean and the sentence about it. The moment one grows a field that
+        // boolean and the sentences about it. The moment one grows a field that
         // could *hold* a value, this fails — which a substring search over the
         // rendered payload could not do, because it cannot know what the value
         // would have been.
@@ -5193,7 +5243,11 @@ mod tests {
                 .map(String::as_str)
                 .collect();
             keys.sort_unstable();
-            assert_eq!(keys, ["label", "placeholder", "stored", "storedLabel"]);
+            assert_eq!(
+                keys,
+                ["label", "missing", "placeholder", "stored", "storedLabel"]
+            );
+            assert!(secret["missing"].as_str().is_some_and(|s| !s.is_empty()));
             assert!(secret["stored"].is_boolean());
         }
         // …and OpenClaw's, which keeps its own form.

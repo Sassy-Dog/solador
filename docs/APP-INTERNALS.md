@@ -736,8 +736,15 @@
   offers Finish before Ready (`walkCanFinish` in `app/ui/settings.js`) once
   something is picked, no tile is on offer (Ready is where it is accepted or
   declined, so Finish never adds one unasked) and every picked part has its key (stored or typed), its
-  required inputs filled (`required` on the walk input, matching `SourceInput::required`; a part asking for neither must already be on). It is the
-  same `settings_save_source` call; a refusal from Rust keeps the walk open.
+  required inputs filled (`required` on the walk input: `SourceInput::required`'s sentence, or null; a part asking for neither must already be on). It is the
+  same `settings_save_source` call; a refusal from Rust keeps the walk open and
+  is drawn above the action row (`walk.refusal`) as well as in the top bar.
+  Next refuses a missing key and a blank required input at the step that asks,
+  in the save table's own sentences: `stamp_from_save_table` puts `secret.missing`
+  and each input's `required` on the payload (the catalog test pins them), so no
+  sentence is authored in `app/ui`. A part `walkCovered` folds into an earlier
+  step has its `help` shown on that step under `walkLabels.alsoFor`
+  (`walkFolded`). Advanced options open when an advanced input was edited.
   Removal is Ready with nothing picked and is never offered early. Ready names
   a part that was on and is now unticked with `turnsOff`. Cancel goes through
   `navigate`, the guard Done uses, so a typed key is not discarded unasked.
