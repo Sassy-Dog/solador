@@ -1197,11 +1197,7 @@ fn connections_section(
         entry["walk"] = account_walk(
             Some(account),
             stored.account_key(account.id),
-            account_removal_prompt(
-                &account.label,
-                &orphaned,
-                &account.orgs.clone().unwrap_or_default(),
-            ),
+            account_removal_prompt(&orphaned, &account.orgs.clone().unwrap_or_default()),
             store.tile_sources,
         );
         rows.push(entry);
@@ -1713,8 +1709,18 @@ fn with_secret(
 
 /// A non-secret value a part asks for, written at Finish with the rest. `id`
 /// is the input's name in `store::source_save`; `rate` makes it a number.
-fn walk_input(id: &str, label: &str, value: &str, rate: bool, advanced: bool) -> Value {
-    json!({"id": id, "label": label, "value": value, "number": rate, "advanced": advanced})
+fn walk_input(
+    id: &str,
+    label: &str,
+    value: &str,
+    rate: bool,
+    advanced: bool,
+    required: bool,
+) -> Value {
+    json!({
+        "id": id, "label": label, "value": value, "number": rate,
+        "advanced": advanced, "required": required,
+    })
 }
 
 /// A quota as its field shows it: nothing for the zero that hides the bar.
@@ -1772,7 +1778,14 @@ fn account_walk(
         "github_pat_\u{2026}",
         "token",
     );
-    token["inputs"] = json!([walk_input("name", "Name (e.g. work)", label, false, false)]);
+    token["inputs"] = json!([walk_input(
+        "name",
+        "Name (e.g. work)",
+        label,
+        false,
+        false,
+        true
+    )]);
     token["tile"] = tile_offer("ghWorkflows", tile_sources);
     let mut watched = walk_part(
         "orgs",
@@ -1787,6 +1800,7 @@ fn account_walk(
         "Organizations (e.g. acme, globex)",
         &orgs,
         false,
+        false,
         false
     )]);
     watched["tile"] = tile_offer("ghRunners", tile_sources);
@@ -1797,6 +1811,9 @@ fn account_walk(
         "added": account.is_some(),
         "row": account.map(|a| a.id.to_string()),
         "removeHelp": removal_prompt,
+        // The name the removal heading puts in `{title}`: the account's own,
+        // since every account row's title is "GitHub".
+        "removeName": account.map(|a| a.label.as_str()),
         "cardLabel": account.map(|_| "Watched repos\u{2026}"),
     })
 }
@@ -1819,20 +1836,29 @@ fn neon_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -> 
         "key",
     );
     part["inputs"] = json!([
-        walk_input("orgId", "Organization ID", &s.neon_org_id, false, false),
+        walk_input(
+            "orgId",
+            "Organization ID",
+            &s.neon_org_id,
+            false,
+            false,
+            false
+        ),
         walk_input(
             "usdPerCuHour",
             "$ per CU-hour",
             &rate_text(s.neon_usd_per_cu_hour),
             true,
-            true
+            true,
+            false
         ),
         walk_input(
             "usdPerGibMonth",
             "$ per GiB-month storage",
             &rate_text(s.neon_usd_per_gib_month),
             true,
-            true
+            true,
+            false
         ),
     ]);
     part["advancedHelp"] = json!("Your plan\u{2019}s usage-based rates from the Neon console\u{2019}s Billing page. Both empty hides the estimated-charges row; the app ships no price table, so the estimate can never silently rot when Neon reprices.");
@@ -1864,6 +1890,7 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
             "Organization slug",
             &s.sentry_org_slug,
             false,
+            false,
             false
         )]);
         part
@@ -1883,6 +1910,7 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
             "Organization slug",
             &s.sentry_org_slug,
             false,
+            false,
             false
         ),
         walk_input(
@@ -1890,7 +1918,8 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
             "Monthly error quota (events)",
             &quota_text(s.sentry_monthly_event_quota),
             true,
-            true
+            true,
+            false
         ),
     ]);
     usage["advancedHelp"] = json!("Leave the quota empty to hide the quota bar.");
@@ -1945,14 +1974,16 @@ fn azure_entry(s: &Settings, tile_sources: &[String]) -> Value {
             "Storage account",
             &s.azure_storage_account,
             false,
-            false
+            false,
+            true
         ),
         walk_input(
             "container",
             "Container (e.g. cost-exports)",
             &s.azure_cost_container,
             false,
-            false
+            false,
+            true
         ),
     ]);
     let mut budget = walk_part(
@@ -1968,7 +1999,8 @@ fn azure_entry(s: &Settings, tile_sources: &[String]) -> Value {
         "Monthly budget (USD)",
         &rate_text(s.azure_monthly_budget_usd),
         true,
-        false
+        false,
+        true
     )]);
     json!({
         "kind": "azure", "title": AZURE_TITLE,
@@ -1997,6 +2029,7 @@ fn vercel_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
         "teamId",
         "Team ID",
         &s.vercel_team_id,
+        false,
         false,
         false
     )]);
@@ -2036,7 +2069,8 @@ fn actions_billing_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[S
         "Organization (login)",
         &s.actions_billing_org,
         false,
-        false
+        false,
+        true
     )]);
     json!({
         "kind": "actionsBilling", "title": ACTIONS_BILLING_TITLE,
@@ -2184,7 +2218,8 @@ fn copilot_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) 
                 "GitHub username",
                 &s.copilot_username,
                 false,
-                false
+                false,
+                true
             )]);
             part
         };
@@ -2385,14 +2420,16 @@ fn stopped_orgs_clause(orgs: &[String]) -> Option<String> {
     Some(format!("Runner watching stops for: {}.", orgs.join(", ")))
 }
 
-/// What the Delete button turns into, or `None` when nothing depends on this
-/// account.
+/// What a removal step says is lost, or `None` when nothing depends on this
+/// account. The question itself, `Remove {name}?`, is the step's heading
+/// (`walkLabels.removeTitle`, with the account's name from `removeName`), so
+/// this is only its consequence.
 ///
 /// `None` is not an empty warning: an account no repo names and no org rides
 /// is removed the way a host is, in one click. A confirmation step over no
 /// consequence is what teaches an operator to click through the one that has
 /// a consequence.
-fn account_removal_prompt(label: &str, orphaned: &[String], orgs: &[String]) -> Option<String> {
+fn account_removal_prompt(orphaned: &[String], orgs: &[String]) -> Option<String> {
     let clauses: Vec<String> = [orphaned_repos_clause(orphaned), stopped_orgs_clause(orgs)]
         .into_iter()
         .flatten()
@@ -2400,7 +2437,7 @@ fn account_removal_prompt(label: &str, orphaned: &[String], orgs: &[String]) -> 
     if clauses.is_empty() {
         return None;
     }
-    Some(format!("Remove {label}? {}", clauses.join(" ")))
+    Some(clauses.join(" "))
 }
 
 /// The receipt a completed removal leaves in the status line.
@@ -4159,6 +4196,7 @@ mod tests {
                                     i["id"].as_str().unwrap(),
                                     i["number"].as_bool().unwrap(),
                                     i["advanced"].as_bool().unwrap(),
+                                    i["required"].as_bool().unwrap(),
                                 )
                             })
                             .collect()
@@ -4167,7 +4205,14 @@ mod tests {
                 let saved: Vec<_> = part
                     .inputs
                     .iter()
-                    .map(|input| (input.id, input.number, input.advanced))
+                    .map(|input| {
+                        (
+                            input.id,
+                            input.number,
+                            input.advanced,
+                            input.required.is_some(),
+                        )
+                    })
                     .collect();
                 assert_eq!(inputs, saved, "{} {}", spec.kind, part.id);
                 assert_eq!(

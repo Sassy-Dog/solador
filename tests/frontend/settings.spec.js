@@ -1678,12 +1678,12 @@ const walkWrites = async (page) =>
  * sits on the account's own steps, and its Ready step carries Rust's sentence;
  * nothing is sent until Finish.
  */
-test("removing an account that repos depend on names them and waits for Finish", async ({ page, baseURL }) => {
+test("removing an account that repos depend on names them and waits for Remove", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   const { owning, spare } = accountsOf(settings);
   await openConnection(page, `account:${owning.id}`);
   await page.locator(".walk-remove").click();
-  await expect(stepHeading(page)).toHaveText(removeHeading(settings.connections.walkLabels, accountRow(settings, owning.id).title));
+  await expect(stepHeading(page)).toHaveText(removeHeading(settings.connections.walkLabels, accountRow(settings, owning.id).walk.removeName));
   // Rust's sentence, verbatim — this file writes none of it.
   await expect(page.locator(".walk")).toContainText(accountRow(settings, owning.id).walk.removeHelp);
   expect(await walkWrites(page), "nothing may be removed before Finish").toEqual([]);
@@ -2257,6 +2257,7 @@ test("Ready says Rust's words for a part that turns off, and nothing new for one
     `— ${partOf(entry, "billed").ready}: ${labels.turnsOff}`,
   );
   await expect(page.locator(".walk-turns-off")).toHaveCount(1);
+  await expect(page.locator(".walk-finish-early"), "Ready has its own Finish").toBeHidden();
   await expect(page.locator(".walk-summary li").filter({ hasText: partOf(entry, "org").ready })).toHaveText(
     `— ${partOf(entry, "org").ready}: ${labels.notSetUp}`,
   );
@@ -2305,6 +2306,32 @@ test("a Subscription part that is already on can finish early", async ({ page, b
   await expect(page.locator(".walk-finish-early")).toBeVisible();
   await next(page);
   await expect(page.locator(".walk-finish-early")).toBeVisible();
+});
+
+test("an optional input left empty does not withhold the early Finish", async ({ page, baseURL }) => {
+  // Vercel's team ID is blank for a personal account; its key is stored.
+  const personal = (settings) => {
+    withProvider({ kind: "vercel", id: "teamId" }, "")(settings);
+    const entry = catalogEntry(settings, "vercel");
+    entry.walk.tile.present = true;
+    for (const part of entry.walk.parts) if (part.tile) part.tile.present = true;
+  };
+  await openSettings(page, baseURL, undefined, undefined, undefined, personal);
+  await page.locator('.connection-row[data-kind="vercel"]').click();
+  await expect(page.locator("#walk-teamId")).toHaveValue("");
+  await expect(page.locator(".walk-finish-early")).toBeVisible();
+});
+
+test("ticking nothing on the pick step offers no early Finish, so a removal still reads its step", async ({
+  page,
+  baseURL,
+}) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, withCopilotRow);
+  await page.locator('.connection-row[data-kind="copilot"]').click();
+  await expect(page.locator(".walk-finish-early")).toBeVisible();
+  for (const id of ["org", "personal", "billed"]) await pick(page, id).locator("input").uncheck();
+  await expect(page.locator(".walk-pick input:checked")).toHaveCount(0);
+  await expect(page.locator(".walk-finish-early")).toBeHidden();
 });
 
 test("a removal reads Remove <title>? with a Remove button, and sends the save it always did", async ({

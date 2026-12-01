@@ -721,15 +721,17 @@ source leaves its tile for the operator to remove.
 Steps opened on a source that is already added show **Finish** beside Next on
 the pick step and on each part's step, once something is picked, no tile is on
 offer (Ready is where an offered tile is accepted or declined, so it is never
-skipped) and every picked part has what it needs: its key stored or typed, every non-advanced input
-filled, and a part that asks for nothing (a plan opt-in) already on. It sends
+skipped) and every picked part has what it needs: its key stored or typed, every required input
+(`required` on the walk input, from the save table's `SourceInput::required`) filled, and a part that asks for nothing (a plan opt-in) already on. It sends
 the same `settings_save_source` call as Ready's Finish, so Rust stays the only
 validation and a refusal keeps the steps open. It is never offered on a source
 being added for the first time, and a removal always goes through its Ready
 step. Ready words each part that was on and is now unticked as
 `walkLabels.turnsOff` (`turned off at Finish`), emphasized; a part that was
 never on still reads `not set up`. Cancel on the steps asks `Keep your changes?`
-when a key or a value was typed, like Done and the Sources tab do. The entry's line says what is
+when a key or a value was typed, like Done and the Sources tab do.
+
+The entry's line says what is
 set up, as `API key · Subscription`. While the credential store won't answer,
 the line says `API key not read` and the source stays a row, because that says
 nothing about whether there is a key. Its **API key** step stays ticked, so a walk
@@ -2831,8 +2833,9 @@ Rewriting them onto whichever account happened to survive would invent an owner.
 What the removal costs is read **before** it happens and shown twice, worded
 from one place so the two cannot disagree:
 
-- the account's Remove source step shows the prompt — *"Remove `<label>`? 2 tracked repos become
-  unattributed: `owner/a`, `owner/b`."*
+- the account's Remove source step is headed *"Remove `<label>`?"* (`removeName`, the
+  account's own name, since every account row's title is "GitHub") and shows the
+  prompt beneath it — *"2 tracked repos become unattributed: `owner/a`, `owner/b`."*
 - the status line afterwards is the receipt — *"Removed `<label>`. 2 tracked repos
   are now unattributed: `owner/a`, `owner/b`."*
 

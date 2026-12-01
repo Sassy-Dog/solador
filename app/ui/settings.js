@@ -1674,7 +1674,7 @@ const pickedParts = (parts, walk) => parts.filter(part => walk.picked.has(part.i
  *  no tile is on offer (Ready is where the operator accepts or declines one,
  *  and Finish would otherwise add it unasked), and every picked part has what
  *  it needs. A key is stored or typed, every
- *  non-advanced input is filled, and a part that asks for nothing (a plan
+ *  required input is filled, and a part that asks for nothing (a plan
  *  opt-in) was already on, because its step is the consent. Rust's Finish is
  *  still the only validation; a refusal keeps the steps open. */
 function walkCanFinish(parts, tile, walk) {
@@ -1684,7 +1684,7 @@ function walkCanFinish(parts, tile, walk) {
     const inputs = part.inputs || [];
     if (!part.secret && !inputs.length) return part.on;
     const keyed = !part.secret || part.secret.stored || walk.secret.trim() !== "";
-    return keyed && inputs.filter(input => !input.advanced)
+    return keyed && inputs.filter(input => input.required)
       .every(input => String(walk.inputs[input.id] ?? "").trim() !== "");
   });
 }
@@ -1895,7 +1895,7 @@ function walkEditor(entry) {
 
   const heading = step === "pick" ? labels.pickHeading
     : step !== "ready" ? part.title
-    : walk.picked.size ? labels.readyHeading : labels.removeTitle.replace("{title}", entry.title);
+    : walk.picked.size ? labels.readyHeading : labels.removeTitle.replace("{title}", entry.walk.removeName ?? entry.title);
   const content = step === "pick"
     ? walkPickStep(parts, walk, () => { paintProgress(); allowForward(); allowEarly(); })
     : step === "ready" ? walkReadyStep(parts, tile, walk, labels, entry.walk.removeHelp)

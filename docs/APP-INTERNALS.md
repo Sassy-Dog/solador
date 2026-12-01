@@ -736,7 +736,7 @@
   offers Finish before Ready (`walkCanFinish` in `app/ui/settings.js`) once
   something is picked, no tile is on offer (Ready is where it is accepted or
   declined, so Finish never adds one unasked) and every picked part has its key (stored or typed), its
-  non-advanced inputs filled (a part asking for neither must already be on). It is the
+  required inputs filled (`required` on the walk input, matching `SourceInput::required`; a part asking for neither must already be on). It is the
   same `settings_save_source` call; a refusal from Rust keeps the walk open.
   Removal is Ready with nothing picked and is never offered early. Ready names
   a part that was on and is now unticked with `turnsOff`. Cancel goes through
