@@ -2738,7 +2738,10 @@ fn runners_forget(org: String, name: String, state: tauri::State<'_, Arc<App>>) 
 /// - An account's token does not decide whether its row exists, but it keeps
 ///   `Unread` too, so the account's steps, row and card never read a silent
 ///   store as "no token" (one read, `account_keys`, answers all three).
-/// - The host tokens are badges only, and read a failure as "not stored".
+/// - The host tokens: the badge and the row's status read a failure as "not
+///   stored", but the Remove confirm must not (`settings_remove_host` deletes
+///   the token regardless), so an unreadable one is also recorded in
+///   `hosts_unread` and the confirm says "any token it has" (#819).
 fn stored_secrets(
     credentials: &dyn CredentialStore,
     hosts: &[Host],
@@ -2774,6 +2777,16 @@ fn stored_secrets(
         hosts: hosts
             .iter()
             .filter(|host| present(SecretKey::HostToken(host.id)))
+            .map(|host| host.id)
+            .collect(),
+        hosts_unread: hosts
+            .iter()
+            .filter(|host| {
+                matches!(
+                    read_credential(credentials, SecretKey::HostToken(host.id)),
+                    Credential::Unreadable
+                )
+            })
             .map(|host| host.id)
             .collect(),
         // Through `account_secret_key`, so the read follows the item the
@@ -7424,6 +7437,7 @@ fn dump_settings() -> Value {
         copilot_personal: settings::StoredKey::Absent,
         openclaw: settings::StoredKey::Absent,
         hosts: [live.id].into_iter().collect(),
+        hosts_unread: Default::default(),
         account_keys: [(accounts[0].id, settings::StoredKey::Stored)]
             .into_iter()
             .collect(),
@@ -9227,7 +9241,11 @@ mod tests {
     fn a_credential_store_that_will_not_answer_leaves_sentry_unread_not_absent() {
         let host = Host::new("a host", "127.0.0.1");
         let stored = stored_secrets(&Silent, std::slice::from_ref(&host), &[]);
-        assert!(stored.hosts.is_empty(), "a badge-only read fails to none");
+        assert!(stored.hosts.is_empty(), "the badge reads a failure as none");
+        assert!(
+            stored.hosts_unread.contains(&host.id),
+            "but the host's token stays unread for the Remove confirm"
+        );
         for key in [
             stored.neon,
             stored.sentry,

@@ -87,11 +87,17 @@ const REMOVE_LABEL: &str = "Remove";
 /// the pinned certificate only for a paired host, and the alert settings only
 /// when it has overrides or an acknowledged warning (`Store::remove_host`
 /// deletes both, and a re-added host gets a new id, so they never come back).
-fn host_remove_prompt(host: &Host, token_stored: bool, alerts: &MachineAlerts) -> String {
+fn host_remove_prompt(host: &Host, token: StoredKey, alerts: &MachineAlerts) -> String {
     let key = host.id.to_string();
     let mut costs = vec!["it leaves the cockpit"];
-    if token_stored {
-        costs.push("its token is deleted from the credential store");
+    // `settings_remove_host` deletes the token whether or not it could be
+    // read, so a store that would not answer is said, never rounded to none.
+    match token {
+        StoredKey::Stored => costs.push("its token is deleted from the credential store"),
+        StoredKey::Unread => {
+            costs.push("any token it has is deleted from the credential store");
+        }
+        StoredKey::Absent => {}
     }
     if host.tls_fingerprint.is_some() {
         costs.push("its pinned certificate is forgotten");
@@ -136,6 +142,19 @@ pub enum StoredKey {
     Unread,
 }
 
+impl StoredSecrets {
+    /// One host's token in three states, for the Remove confirm (#819).
+    fn host_token(&self, id: Uuid) -> StoredKey {
+        if self.hosts.contains(&id) {
+            StoredKey::Stored
+        } else if self.hosts_unread.contains(&id) {
+            StoredKey::Unread
+        } else {
+            StoredKey::Absent
+        }
+    }
+}
+
 impl StoredKey {
     /// This part on its source's row: whether to name it, and by what.
     fn row_part(self) -> (bool, &'static str) {
@@ -172,6 +191,10 @@ pub struct StoredSecrets {
     pub openclaw: StoredKey,
     /// Host ids with a non-empty agent token.
     pub hosts: HashSet<Uuid>,
+    /// Host ids whose token the store would not answer about: there may be one
+    /// and there may not. Disjoint from `hosts`. The row's badge still reads
+    /// these as no token; the Remove confirm does not (#819).
+    pub hosts_unread: HashSet<Uuid>,
     /// Each account's token, read once from the credential item
     /// [`VendorAccount::secret_account`] names, in three states: a store that
     /// would not answer is [`StoredKey::Unread`], not "no token". The account's
@@ -2858,7 +2881,7 @@ fn hosts_tab(
                 "address": host.address,
                 "port": host.port,
                 "enabled": host.enabled,
-                "removePrompt": host_remove_prompt(host, stored.hosts.contains(&host.id), alerts),
+                "removePrompt": host_remove_prompt(host, stored.host_token(host.id), alerts),
                 "tokenStored": stored.hosts.contains(&host.id),
                 // The pin is a public certificate's hash, so it is shown in
                 // full: it is what the operator compares against the host.
@@ -5796,7 +5819,7 @@ mod tests {
                 vm["hosts"]["rows"][i]["removePrompt"],
                 json!(host_remove_prompt(
                     host,
-                    stored.hosts.contains(&host.id),
+                    stored.host_token(host.id),
                     &settings.machine_alerts
                 ))
             );
@@ -5818,20 +5841,26 @@ mod tests {
         let mut alerts = MachineAlerts::default();
         let bare = Host::new("lab-edge", "100.64.0.9");
         assert_eq!(
-            host_remove_prompt(&bare, false, &alerts),
+            host_remove_prompt(&bare, StoredKey::Absent, &alerts),
             "Remove lab-edge? It leaves the cockpit."
         );
         // A plain-HTTP host with a token: no pin is mentioned.
         assert_eq!(
-            host_remove_prompt(&bare, true, &alerts),
+            host_remove_prompt(&bare, StoredKey::Stored, &alerts),
             "Remove lab-edge? It leaves the cockpit and its token is deleted from the credential store."
         );
         // A paired host without a token: no token is mentioned.
         let mut paired = Host::new("ubu-01", "100.64.0.1");
         paired.tls_fingerprint = Some("45:39:AF".into());
         assert_eq!(
-            host_remove_prompt(&paired, false, &alerts),
+            host_remove_prompt(&paired, StoredKey::Absent, &alerts),
             "Remove ubu-01? It leaves the cockpit and its pinned certificate is forgotten."
+        );
+        // A store that would not answer is not "no token": removal deletes
+        // whatever is there.
+        assert_eq!(
+            host_remove_prompt(&bare, StoredKey::Unread, &alerts),
+            "Remove lab-edge? It leaves the cockpit and any token it has is deleted from the credential store."
         );
         // Alert overrides, or only an acknowledged warning, are a cost too.
         alerts.overrides.insert(
@@ -5839,7 +5868,7 @@ mod tests {
             store::machine_alerts::MachineThresholds::default(),
         );
         assert_eq!(
-            host_remove_prompt(&bare, false, &alerts),
+            host_remove_prompt(&bare, StoredKey::Absent, &alerts),
             "Remove lab-edge? It leaves the cockpit and its alert settings are forgotten."
         );
         let mut acked = MachineAlerts::default();
@@ -5848,7 +5877,7 @@ mod tests {
             store::machine_alerts::AcknowledgedWarnings::default(),
         );
         assert_eq!(
-            host_remove_prompt(&paired, true, &acked),
+            host_remove_prompt(&paired, StoredKey::Stored, &acked),
             "Remove ubu-01? It leaves the cockpit, its token is deleted from the credential store, its pinned certificate is forgotten and its alert settings are forgotten."
         );
     }
