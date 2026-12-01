@@ -713,8 +713,22 @@ so unticking Usage keeps what Scheduled jobs still reads. Each ticked part
 sets its own flag (`sentry_usage_enabled`, `sentry_crons_enabled`), and a part
 may name its own tile source (Scheduled jobs adds a Sentry Crons tile). A refusal leaves the steps open. **Remove source**, on a
 source already added, unticks everything and jumps to Ready, and a stored key
-and a part's typed IDs are cleared by it (or by unticking the part). Removing a
-source leaves its tile for the operator to remove. The entry's line says what is
+and a part's typed IDs are cleared by it (or by unticking the part). Ready then
+reads `Remove {title}?` and its button says `Remove` (`walkLabels.removeTitle`
+and `removeFinishLabel`); the save it sends is the same one. Removing a
+source leaves its tile for the operator to remove.
+
+Steps opened on a source that is already added show **Finish** beside Next on
+the pick step and on each part's step, once something is picked and every picked
+part has what it needs: its key stored or typed, every non-advanced input
+filled, and a part that asks for nothing (a plan opt-in) already on. It sends
+the same `settings_save_source` call as Ready's Finish, so Rust stays the only
+validation and a refusal keeps the steps open. It is never offered on a source
+being added for the first time, and a removal always goes through its Ready
+step. Ready words each part that was on and is now unticked as
+`walkLabels.turnsOff` (`turned off at Finish`), emphasized; a part that was
+never on still reads `not set up`. Cancel on the steps asks `Keep your changes?`
+when a key or a value was typed, like Done and the Sources tab do. The entry's line says what is
 set up, as `API key · Subscription`. While the credential store won't answer,
 the line says `API key not read` and the source stays a row, because that says
 nothing about whether there is a key. Its **API key** step stays ticked, so a walk

@@ -807,6 +807,7 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .walk-summary { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:7px;
   font-size:12px; }
 .walk-off { color:var(--muted); }
+.walk-turns-off { font-weight:600; }
 .walk-tile { display:flex; align-items:center; gap:8px; font-size:12px; cursor:pointer; }
 .walk-tile input { margin-left:0; }
 .walk-actions { margin-top:8px; }

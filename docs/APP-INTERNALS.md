@@ -731,6 +731,15 @@
   before the first write. Back and Cancel write nothing,
   and a token minted for a row whose save then failed is deleted again. Repos
   stay tracked on the account's card (`settings_set_repo_tracked`), after Finish.
+- **Source steps (the walk)**: every sentence is Rust's (`walkLabels`, and each
+  part's `help` / `ready`). On a source already added (`walk.added`) the walk
+  offers Finish before Ready (`walkCanFinish` in `app/ui/settings.js`) once
+  something is picked and every picked part has its key (stored or typed), its
+  non-advanced inputs filled (a part asking for neither must already be on). It is the
+  same `settings_save_source` call; a refusal from Rust keeps the walk open.
+  Removal is Ready with nothing picked and is never offered early. Ready names
+  a part that was on and is now unticked with `turnsOff`. Cancel goes through
+  `navigate`, the guard Done uses, so a typed key is not discarded unasked.
 - **Usage → Neon**: an *organization* API key. The non-secret `org_id` is a
   normal preference, not a credential-store item. Neon and Vercel (a token and
   a team id) are added through the source steps, so the key and the id are

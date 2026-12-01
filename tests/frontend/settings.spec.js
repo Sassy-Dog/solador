@@ -593,6 +593,8 @@ const saves = (page) => calls(page, "settings_save_source");
 const pick = (page, part) => page.locator(`.walk-pick[data-part="${part}"]`);
 const next = (page) => page.locator(".walk-next").click();
 const stepHeading = (page) => page.locator(".walk h2");
+/** Rust's removal heading, `Remove {title}?`, for the source being removed. */
+const removeHeading = (labels, title) => labels.removeTitle.replace("{title}", title);
 const stepLine = (page) => page.locator(".walk-step");
 
 /** A store where Anthropic is added: the row the operator clicks, and the
@@ -802,7 +804,7 @@ test("Remove source unticks everything and jumps to a Ready step that says so", 
   await page.locator('.connection-row[data-kind="anthropic"]').click();
   await page.locator(".walk-remove").click();
 
-  await expect(stepHeading(page)).toHaveText(labels.removeHeading);
+  await expect(stepHeading(page)).toHaveText(removeHeading(labels, catalogEntry(settings, "anthropic").title));
   await expect(page.locator(".walk .help")).toHaveText(labels.removeHelp);
   await expect(page.locator(".walk-tile")).toHaveCount(0);
   expect(await saves(page), "and it is still a draft").toEqual([]);
@@ -826,7 +828,7 @@ test("Remove source does not come back on the Ready step of a one-part source", 
   const settings = await openSettings(page, baseURL, undefined, undefined, undefined, addedServices);
   await page.locator('.connection-row[data-kind="services"]').click();
   await page.locator(".walk-remove").click();
-  await expect(stepHeading(page)).toHaveText(settings.connections.walkLabels.removeHeading);
+  await expect(stepHeading(page)).toHaveText(removeHeading(settings.connections.walkLabels, catalogEntry(settings, "services").title));
   await expect(page.locator(".walk-remove"), "the steps are only Ready now, which is index 0 again").toHaveCount(0);
 });
 
@@ -913,6 +915,8 @@ for (const provider of PROVIDERS) {
     await expect(page.locator(field)).toHaveValue(typed);
 
     await page.locator(".walk-cancel").click();
+    // Typed values are not thrown away unasked.
+    await page.locator("#settingsConfirm .discard").click();
     await expect(page.locator(".connection-list")).toBeVisible();
     expect(await saves(page)).toEqual([]);
     expect(await calls(page, "settings_save_secret")).toEqual([]);
@@ -944,7 +948,7 @@ for (const provider of PROVIDERS) {
     const settings = await openSettings(page, baseURL, undefined, undefined, undefined, withProvider(provider, "saved-id"));
     await page.locator(`.connection-row[data-kind="${kind}"]`).click();
     await page.locator(".walk-remove").click();
-    await expect(stepHeading(page)).toHaveText(settings.connections.walkLabels.removeHeading);
+    await expect(stepHeading(page)).toHaveText(removeHeading(settings.connections.walkLabels, catalogEntry(settings, kind).title));
     expect(await saves(page), "and it is still a draft").toEqual([]);
     await page.locator(".walk-finish").click();
     const [save] = await saves(page);
@@ -1679,7 +1683,7 @@ test("removing an account that repos depend on names them and waits for Finish",
   const { owning, spare } = accountsOf(settings);
   await openConnection(page, `account:${owning.id}`);
   await page.locator(".walk-remove").click();
-  await expect(stepHeading(page)).toHaveText(settings.connections.walkLabels.removeHeading);
+  await expect(stepHeading(page)).toHaveText(removeHeading(settings.connections.walkLabels, accountRow(settings, owning.id).title));
   // Rust's sentence, verbatim — this file writes none of it.
   await expect(page.locator(".walk")).toContainText(accountRow(settings, owning.id).walk.removeHelp);
   expect(await walkWrites(page), "nothing may be removed before Finish").toEqual([]);
@@ -1758,6 +1762,8 @@ test("Back and Cancel leave nothing written for a new account or an existing one
   await next(page);
   await page.locator(".walk-back").click();
   await page.locator(".walk-cancel").click();
+  // Typed values are not thrown away unasked.
+  await page.locator("#settingsConfirm .discard").click();
   await expect(page.locator(".walk")).toHaveCount(0);
 
   await openConnection(page, `account:${owning.id}`);
@@ -1766,6 +1772,8 @@ test("Back and Cancel leave nothing written for a new account or an existing one
   await page.locator("#walk-orgs").fill("someone-elses");
   await page.locator(".walk-back").click();
   await page.locator(".walk-cancel").click();
+  // Typed values are not thrown away unasked.
+  await page.locator("#settingsConfirm .discard").click();
 
   expect(await walkWrites(page), "no account, token or organization change").toEqual([]);
   expect(await calls(page, "settings_set_account_org")).toEqual([]);
@@ -1988,6 +1996,8 @@ for (const [name, picks, fields] of [
     await expect(page.locator(`#walk-${last}`), "Back keeps what was typed").toHaveValue(typed[last]);
 
     await page.locator(".walk-cancel").click();
+    // Typed values are not thrown away unasked.
+    await page.locator("#settingsConfirm .discard").click();
     await expect(page.locator(".connection-list")).toBeVisible();
     expect(await saves(page)).toEqual([]);
     expect(await calls(page, "settings_save_secret")).toEqual([]);
@@ -2153,6 +2163,139 @@ test("unticking Billed to you keeps Personal's token and username and sends no k
   expect(await calls(page, "settings_save_secret")).toEqual([]);
 });
 
+/** Copilot added with Personal and Billed to you on, and its token stored, with
+ *  a row on the Sources list to open it from. */
+function withCopilotRow(settings) {
+  withCopilotPersonal(settings);
+  const entry = catalogEntry(settings, "copilot");
+  if (!settings.connections.rows.some((row) => row.kind === "copilot")) {
+    settings.connections.rows.push({
+      id: "copilot",
+      kind: "copilot",
+      title: entry.title,
+      feeds: entry.feeds,
+      status: { text: "Configured", attention: false, color: "#8090ac" },
+    });
+  }
+}
+
+test("an added source finishes from the pick step: unticking Billed to you is three clicks", async ({
+  page,
+  baseURL,
+}) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, withCopilotRow);
+  await page.locator('.connection-row[data-kind="copilot"]').click();
+  await expect(page.locator(".walk-finish-early"), "everything picked is already covered").toBeVisible();
+  await pick(page, "billed").locator("input").uncheck();
+  await page.locator(".walk-finish-early").click();
+  expect(await saves(page)).toEqual([
+    {
+      command: "settings_save_source",
+      args: { kind: "copilot", parts: ["personal"], secret: null, inputs: { username: "example-user" }, addTile: true },
+    },
+  ]);
+});
+
+test("Finish is offered on a part step too, and follows what is typed", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, withCopilotRow);
+  await page.locator('.connection-row[data-kind="copilot"]').click();
+  await next(page);
+  await expect(page.locator(".walk-finish-early")).toBeVisible();
+  await page.locator("#walk-username").fill("");
+  await expect(page.locator(".walk-finish-early"), "a required input is empty").toBeHidden();
+  await page.locator("#walk-username").fill("example-user");
+  await expect(page.locator(".walk-finish-early")).toBeVisible();
+});
+
+test("Finish is not offered early while a picked part lacks its key", async ({ page, baseURL }) => {
+  const noKey = (settings) => {
+    withCopilotRow(settings);
+    for (const id of ["personal", "billed"]) partOf(catalogEntry(settings, "copilot"), id).secret.stored = false;
+  };
+  await openSettings(page, baseURL, undefined, undefined, undefined, noKey);
+  await page.locator('.connection-row[data-kind="copilot"]').click();
+  await expect(page.locator(".walk-finish-early")).toBeHidden();
+  await next(page);
+  await expect(page.locator(".walk-finish-early")).toBeHidden();
+  await page.locator("#walk-secret").fill("github_pat_secret");
+  await expect(page.locator(".walk-finish-early"), "a typed key covers it").toBeVisible();
+  await page.locator("#walk-secret").fill("");
+  await expect(page.locator(".walk-finish-early")).toBeHidden();
+});
+
+test("Finish is not offered early on a source being added for the first time", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await addConnection(page, "copilot");
+  await pick(page, "personal").locator("input").check();
+  await expect(page.locator(".walk-finish-early")).toBeHidden();
+  await next(page);
+  await page.locator("#walk-secret").fill("github_pat_secret");
+  await page.locator("#walk-username").fill("example-user");
+  await expect(page.locator(".walk-finish-early")).toBeHidden();
+});
+
+test("Ready says Rust's words for a part that turns off, and nothing new for one that never was on", async ({
+  page,
+  baseURL,
+}) => {
+  const org = (settings) => {
+    withCopilotRow(settings);
+    partOf(catalogEntry(settings, "copilot"), "org").on = false;
+  };
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, org);
+  const entry = catalogEntry(settings, "copilot");
+  const labels = settings.connections.walkLabels;
+  await page.locator('.connection-row[data-kind="copilot"]').click();
+  await pick(page, "billed").locator("input").uncheck();
+  await next(page);
+  await next(page);
+  await expect(page.locator(".walk-summary li").filter({ hasText: partOf(entry, "billed").ready })).toHaveText(
+    `— ${partOf(entry, "billed").ready}: ${labels.turnsOff}`,
+  );
+  await expect(page.locator(".walk-turns-off")).toHaveCount(1);
+  await expect(page.locator(".walk-summary li").filter({ hasText: partOf(entry, "org").ready })).toHaveText(
+    `— ${partOf(entry, "org").ready}: ${labels.notSetUp}`,
+  );
+});
+
+test("a removal reads Remove <title>? with a Remove button, and sends the save it always did", async ({
+  page,
+  baseURL,
+}) => {
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, withCopilotRow);
+  const labels = settings.connections.walkLabels;
+  await page.locator('.connection-row[data-kind="copilot"]').click();
+  await page.locator(".walk-remove").click();
+  await expect(stepHeading(page)).toHaveText(removeHeading(labels, catalogEntry(settings, "copilot").title));
+  await expect(page.locator(".walk-finish")).toHaveText(labels.removeFinishLabel);
+  await expect(page.locator(".walk-finish-early")).toBeHidden();
+  await page.locator(".walk-finish").click();
+  expect((await saves(page))[0].args).toMatchObject({ kind: "copilot", parts: [], secret: null });
+});
+
+test("a walk's Cancel asks before throwing away a typed key", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  await addConnection(page, "copilot");
+  await pick(page, "personal").locator("input").check();
+  await next(page);
+  await page.locator("#walk-secret").fill("github_pat_secret");
+  await page.locator(".walk-cancel").click();
+  await expect(page.locator("#settingsConfirm h2")).toHaveText(settings.connections.unsavedHeading);
+  await page.locator("#settingsConfirm .primary").click();
+  await expect(page.locator("#walk-secret")).toHaveValue("github_pat_secret");
+  await page.locator(".walk-cancel").click();
+  await page.locator("#settingsConfirm .discard").click();
+  await expect(page.locator(".walk")).toHaveCount(0);
+});
+
+test("a walk's Cancel with nothing typed leaves at once", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await addConnection(page, "copilot");
+  await page.locator(".walk-cancel").click();
+  await expect(page.locator(".walk")).toHaveCount(0);
+  await expect(page.locator("#settingsConfirm")).toBeHidden();
+});
+
 test("GitHub Copilot's organization half alone sends no key and no values", async ({ page, baseURL }) => {
   await openSettings(page, baseURL);
   await addConnection(page, "copilot");
@@ -2217,7 +2360,7 @@ test("Azure Cost: Remove source sends no parts, and only settings_save_source wr
   const settings = await openSettings(page, baseURL);
   await page.locator('.connection-row[data-kind="azure"]').click();
   await page.locator(".walk-remove").click();
-  await expect(stepHeading(page)).toHaveText(settings.connections.walkLabels.removeHeading);
+  await expect(stepHeading(page)).toHaveText(removeHeading(settings.connections.walkLabels, catalogEntry(settings, "azure").title));
   await page.locator(".walk-finish").click();
   expect((await saves(page))[0].args).toEqual({ kind: "azure", parts: [], secret: null, addTile: true });
   expect(await writesOf(page)).toEqual(["settings_save_source"]);
@@ -2337,6 +2480,8 @@ test("Sentry: Back and Cancel write nothing, and Cancel forgets the draft", asyn
   await expect(page.locator("#walk-orgSlug")).toHaveValue("acme");
 
   await page.locator(".walk-cancel").click();
+  // Typed values are not thrown away unasked.
+  await page.locator("#settingsConfirm .discard").click();
   await expect(page.locator(".connection-list")).toBeVisible();
   expect(await saves(page)).toEqual([]);
   expect(await calls(page, "settings_save_secret")).toEqual([]);
@@ -2375,7 +2520,7 @@ test("Sentry: Remove source sends no parts, so Finish turns both parts off and c
   const settings = await openSettings(page, baseURL);
   await page.locator('.connection-row[data-kind="sentry"]').click();
   await page.locator(".walk-remove").click();
-  await expect(stepHeading(page)).toHaveText(settings.connections.walkLabels.removeHeading);
+  await expect(stepHeading(page)).toHaveText(removeHeading(settings.connections.walkLabels, catalogEntry(settings, "sentry").title));
   expect(await saves(page), "and it is still a draft").toEqual([]);
   await page.locator(".walk-finish").click();
   const [save] = await saves(page);
