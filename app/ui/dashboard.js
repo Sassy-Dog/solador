@@ -710,6 +710,9 @@
     configure: (id) => configureTile(id),
   };
   function configureTile(id) {
+    // The guard Edit and the Configure button carry: no editing in the sample
+    // preview (nothing saves there), none during a save.
+    if (busy || !window.__TAURI__) return;
     editing = true;
     render(true);
     openInspector({ kind: "configure", id });

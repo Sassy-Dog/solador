@@ -1505,8 +1505,9 @@ mod detail_table_tests {
         assert_eq!(tile["hostOverflow"], "stack");
     }
 
-    /// The Configure switch is the View menu's list behind **This tile**, so a
-    /// view added to `TILE_VIEWS` is in both without touching either control.
+    /// The Configure switch is the View menu's views (`TILE_VIEWS`, not
+    /// `CONFIGURE_ACTION`) behind **This tile**, so a view added to `TILE_VIEWS`
+    /// is in both without touching either control.
     #[test]
     fn configure_pages_are_this_tile_then_every_tile_view() {
         let configure = configure();

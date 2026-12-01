@@ -3988,6 +3988,17 @@ test("View → Configure opens that tile's Configure from the overview in one pi
   await expect(tile(page, "ghWorkflows").locator('[data-action="configure"]')).toBeVisible();
 });
 
+test("View → Configure does not turn editing on in the sample preview", async ({ page }) => {
+  // No `window.__TAURI__` stub: the page loads Rust's sample dump, where Edit is disabled.
+  await page.goto("/index.html");
+  await expect(page.locator("#dashboardOverview")).toBeVisible();
+  await expect(action(page, "edit")).toBeDisabled();
+  await viewButton(page, "ghWorkflows").click();
+  await page.getByRole("menuitem", { name: "Configure", exact: true }).click();
+  await expect(page.locator("#dashboardInspector")).toBeHidden();
+  await expect(page.locator(".db-editbar")).toBeHidden();
+});
+
 test("a tile's Full view has an Overview control that returns, and Escape still does", async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, false, healthyRepos);
   const back = page.locator('#fullView [data-action="overview"]');
