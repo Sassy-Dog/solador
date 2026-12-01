@@ -1669,17 +1669,37 @@ function walkSteps(parts, walk) {
 
 const pickedParts = (parts, walk) => parts.filter(part => walk.picked.has(part.id));
 
+/** Whether Finish may be offered before Ready: the source is already added,
+ *  something is picked (a removal goes through its Ready step, which names it),
+ *  no tile is on offer (Ready is where the operator accepts or declines one,
+ *  and Finish would otherwise add it unasked), and every picked part has what
+ *  it needs. A key is stored or typed, every
+ *  required input is filled, and a part that asks for nothing (a plan
+ *  opt-in) was already on, because its step is the consent. Rust's Finish is
+ *  still the only validation; a refusal keeps the steps open. */
+function walkCanFinish(parts, tile, walk) {
+  if (!walk.added || !walk.picked.size) return false;
+  if (walkTileOffers(parts, tile, walk).length) return false;
+  return pickedParts(parts, walk).every(part => {
+    const inputs = part.inputs || [];
+    if (!part.secret && !inputs.length) return part.on;
+    const keyed = !part.secret || part.secret.stored || walk.secret.trim() !== "";
+    return keyed && inputs.filter(input => input.required)
+      .every(input => String(walk.inputs[input.id] ?? "").trim() !== "");
+  });
+}
+
 /** Whether a typed value differs from what the steps opened with. */
 const walkInputsEdited = walk =>
   Boolean(walk) && Object.keys(walk.inputs).some(id => walk.inputs[id] !== walk.inputsStart[id]);
 
 /** One typed, non-secret value. It lives in the draft, so it survives Back and
  *  Next, and goes to Rust only at Finish. */
-function walkInput(item, walk, onEnter) {
+function walkInput(item, walk, onEnter, onEdit = () => {}) {
   const input = item.number ? numberInput(walk.inputs[item.id], 0) : textInput(walk.inputs[item.id]);
   // Rates are fractional; the default step of 1 would flag 0.106 invalid.
   if (item.number) input.step = "any";
-  input.addEventListener("input", () => { walk.inputs[item.id] = input.value; });
+  input.addEventListener("input", () => { walk.inputs[item.id] = input.value; onEdit(); });
   input.addEventListener("keydown", event => { if (event.key === "Enter") onEnter(); });
   return field(`walk-${item.id}`, item.label, input);
 }
@@ -1705,7 +1725,7 @@ function walkPickStep(parts, walk, onChange) {
 
 /** One part. Its status only ever comes from a source that is already on: a
  *  first walk has read nothing, because reading is what Finish consents to. */
-function walkPartStep(part, walk, labels, onEnter) {
+function walkPartStep(part, walk, labels, onEnter, onEdit = () => {}) {
   const content = [help(part.help)];
   if (part.on && part.status) content.push(node("p", "help walk-status", part.status));
   if (part.secret) {
@@ -1713,19 +1733,19 @@ function walkPartStep(part, walk, labels, onEnter) {
     input.value = walk.secret;
     input.placeholder = part.secret.placeholder;
     input.dataset.walkFocus = "true";
-    input.addEventListener("input", () => { walk.secret = input.value; });
+    input.addEventListener("input", () => { walk.secret = input.value; onEdit(); });
     input.addEventListener("keydown", event => { if (event.key === "Enter") onEnter(); });
     content.push(field("walk-secret", part.secret.label, input));
     if (part.secret.stored) content.push(node("p", "help walk-stored", part.secret.storedLabel));
     if (walk.problem) content.push(node("p", "help walk-problem", labels.keyRequired));
   }
   const inputs = part.inputs || [];
-  for (const item of inputs.filter(item => !item.advanced)) content.push(walkInput(item, walk, onEnter));
+  for (const item of inputs.filter(item => !item.advanced)) content.push(walkInput(item, walk, onEnter, onEdit));
   if (part.inputsHelp) content.push(help(part.inputsHelp));
   const extra = inputs.filter(item => item.advanced);
   if (extra.length) {
     content.push(advanced(
-      ...extra.map(item => walkInput(item, walk, onEnter)),
+      ...extra.map(item => walkInput(item, walk, onEnter, onEdit)),
       ...(part.advancedHelp ? [help(part.advancedHelp)] : []),
     ));
   }
@@ -1748,8 +1768,12 @@ function walkReadyStep(parts, tile, walk, labels, removeHelp) {
   const summary = node("ul", "walk-summary");
   for (const part of parts) {
     const on = walk.picked.has(part.id);
-    summary.appendChild(node("li", on ? null : "walk-off",
-      on ? `\u2713 ${part.ready}` : `\u2014 ${part.ready}: ${labels.notSetUp}`));
+    // A part that was on and is now unticked is turned off by Finish; one that
+    // never was has nothing to say beyond "not set up".
+    const turnsOff = !on && part.on;
+    summary.appendChild(node("li", on ? null : turnsOff ? "walk-off walk-turns-off" : "walk-off",
+      on ? `\u2713 ${part.ready}`
+        : `\u2014 ${part.ready}: ${turnsOff ? labels.turnsOff : labels.notSetUp}`));
   }
   const content = [help(labels.readyHelp), summary];
   const offers = walkTileOffers(parts, tile, walk);
@@ -1850,8 +1874,10 @@ function walkEditor(entry) {
     render();
   };
 
+  // A removal is the Ready step of an added source with nothing picked.
+  const removing = step === "ready" && !walk.picked.size;
   const forward = step === "ready"
-    ? button(labels.finishLabel, "primary walk-finish")
+    ? button(removing ? labels.removeFinishLabel : labels.finishLabel, "primary walk-finish")
     : button(labels.nextLabel, "primary walk-next");
   forward.dataset.walkFocus = "true";
   if (step === "ready") forward.addEventListener("click", () => finishWalk(entry, forward));
@@ -1860,16 +1886,23 @@ function walkEditor(entry) {
   const allowForward = () => { forward.disabled = step === "pick" && !walk.picked.size && !walk.added; };
   allowForward();
 
+  // Finish beside Next, once an added source's picked parts already have
+  // everything they need; it sends what Ready's Finish would.
+  const early = button(labels.finishLabel, "walk-finish-early");
+  early.addEventListener("click", () => finishWalk(entry, early));
+  const allowEarly = () => { early.hidden = step === "ready" || !walkCanFinish(parts, tile, walk); };
+  allowEarly();
+
   const heading = step === "pick" ? labels.pickHeading
     : step !== "ready" ? part.title
-    : walk.picked.size ? labels.readyHeading : labels.removeHeading;
+    : walk.picked.size ? labels.readyHeading : labels.removeTitle.replace("{title}", entry.walk.removeName ?? entry.title);
   const content = step === "pick"
-    ? walkPickStep(parts, walk, () => { paintProgress(); allowForward(); })
+    ? walkPickStep(parts, walk, () => { paintProgress(); allowForward(); allowEarly(); })
     : step === "ready" ? walkReadyStep(parts, tile, walk, labels, entry.walk.removeHelp)
-    : walkPartStep(part, walk, labels, advance);
+    : walkPartStep(part, walk, labels, advance, allowEarly);
 
   const cancel = button(labels.cancelLabel, "walk-cancel");
-  cancel.addEventListener("click", showConnections);
+  cancel.addEventListener("click", () => navigate(showConnections));
   const actions = node("div", "row walk-actions");
   actions.appendChild(cancel);
   // A one-part source's steps are just Ready once Remove clears the picks.
@@ -1900,7 +1933,7 @@ function walkEditor(entry) {
     });
     actions.appendChild(back);
   }
-  actions.appendChild(forward);
+  actions.append(early, forward);
 
   const page = node("div", "walk");
   page.dataset.step = step;
