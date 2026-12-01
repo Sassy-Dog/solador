@@ -2659,9 +2659,49 @@ test("Services lists every watched status page with the component it watches", a
   await expect(first).toContainText(t.rows[0].component);
   await expect(first.locator(".toggle")).toBeChecked({ checked: t.rows[0].enabled });
 
-  await first.locator(".btn.delete").click();
+  // Remove asks first (#819): the sentence is Rust's, Cancel sends nothing, and
+  // only the confirm's Remove sends the call, exactly once.
+  const confirm = first.locator('[data-confirm="remove"]');
+  await expect(confirm).toBeHidden();
+  await expect(first.locator(".btn.remove-ask")).toHaveText(t.removeLabel);
+  await first.locator(".btn.remove-ask").click();
+  await expect(confirm.locator("p")).toHaveText(t.rows[0].removePrompt);
+  await confirm.locator(".btn.remove-cancel").click();
+  await expect(confirm).toBeHidden();
+  expect(await calls(page, "settings_remove_status_vendor")).toEqual([]);
+
+  await first.locator(".btn.remove-ask").click();
+  await confirm.locator(".btn.remove-proceed").click();
   expect(await calls(page, "settings_remove_status_vendor")).toEqual([
     { command: "settings_remove_status_vendor", args: { id: t.rows[0].id } },
+  ]);
+});
+
+test("a host's Remove asks first, sits with Save and not Test, and only the confirm removes it", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const t = settings.hosts;
+  const host = t.rows[0];
+  await openConnection(page, `host:${host.id}`);
+  const row = page.locator(`.host-row[data-host="${host.id}"]`);
+  const ask = row.locator(".btn.remove-ask");
+  await expect(ask).toHaveText(t.removeLabel);
+  // Not in the row beside Test: it is in the editor, with Save changes.
+  await expect(row.locator(".row").first().locator(".btn.remove-ask")).toHaveCount(0);
+  await expect(row.locator(".host-details .host-save")).toBeVisible();
+  await expect(row.locator(".host-details .btn.remove-ask")).toHaveCount(1);
+
+  const confirm = row.locator('[data-confirm="remove"]');
+  await expect(confirm).toBeHidden();
+  await ask.click();
+  await expect(confirm.locator("p")).toHaveText(host.removePrompt);
+  await confirm.locator(".btn.remove-cancel").click();
+  await expect(confirm).toBeHidden();
+  expect(await calls(page, "settings_remove_host")).toEqual([]);
+
+  await ask.click();
+  await confirm.locator(".btn.remove-proceed").click();
+  expect(await calls(page, "settings_remove_host")).toEqual([
+    { command: "settings_remove_host", args: { id: host.id } },
   ]);
 });
 

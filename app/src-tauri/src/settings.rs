@@ -77,6 +77,26 @@ pub const OPEN_LABEL: &str = "Settings";
 /// answer about.
 const NOT_READ_LABEL: &str = "Not read";
 
+/// The one name for taking a thing out: a walk source's Finish, a host's and a
+/// status page's button (#819). Rust's word, so the three cannot drift apart.
+const REMOVE_LABEL: &str = "Remove";
+
+/// The consequence a host's Remove confirm shows before it acts (#819).
+fn host_remove_prompt(host: &Host) -> String {
+    format!(
+        "Remove {}? Its token is deleted from the credential store and its pinned certificate is forgotten.",
+        host.name
+    )
+}
+
+/// The consequence a status page's Remove confirm shows before it acts (#819).
+fn vendor_remove_prompt(vendor: &StatusVendor) -> String {
+    format!(
+        "Remove {}? It leaves the Service Health tile.",
+        vendor.label
+    )
+}
+
 /// What the credential store said about a source's key.
 ///
 /// Three answers rather than a bool, because this one decides whether a source
@@ -1545,7 +1565,7 @@ fn connections_section(
             "readyHeading": "Ready",
             "readyHelp": "This source will show:",
             "removeTitle": "Remove {title}?",
-            "removeFinishLabel": "Remove",
+            "removeFinishLabel": REMOVE_LABEL,
             "removeHelp": "This removes the source. Its tile stays on the overview until you remove it there.",
             "notSetUp": "not set up",
             "turnsOff": "turned off at Finish",
@@ -2798,7 +2818,7 @@ fn hosts_tab(
         "empty": "No remote hosts yet. Add one below, then it appears in the cockpit.",
         "testLabel": "Test",
         "testingLabel": "Testing…",
-        "deleteLabel": "Delete",
+        "removeLabel": REMOVE_LABEL,
         "tokenStoredLabel": "Token stored",
         "noTokenLabel": "No token",
         "rows": hosts
@@ -2810,6 +2830,7 @@ fn hosts_tab(
                 "address": host.address,
                 "port": host.port,
                 "enabled": host.enabled,
+                "removePrompt": host_remove_prompt(host),
                 "tokenStored": stored.hosts.contains(&host.id),
                 // The pin is a public certificate's hash, so it is shown in
                 // full: it is what the operator compares against the host.
@@ -2964,7 +2985,7 @@ fn services_tab(vendors: &[StatusVendor]) -> Value {
         // empty list and a list that failed to load look identical otherwise.
         "empty": "No status pages added yet. Add one below by its address.",
         "componentLabel": "Watching",
-        "deleteLabel": "Delete",
+        "removeLabel": REMOVE_LABEL,
         "rows": vendors
             .iter()
             .map(|vendor| json!({
@@ -2976,6 +2997,7 @@ fn services_tab(vendors: &[StatusVendor]) -> Value {
                 // agreeing, the disagreement is what shows.
                 "component": vendor.component_label,
                 "enabled": vendor.enabled,
+                "removePrompt": vendor_remove_prompt(vendor),
             }))
             .collect::<Vec<_>>(),
         "add": {
@@ -5692,6 +5714,40 @@ mod tests {
                 ProbeError::Malformed.user_message()
             ))
         );
+    }
+
+    /// #819: removing a host or a status page asks first, in Rust's words, and
+    /// the act has the one name the walk's removal step uses.
+    #[test]
+    fn removing_a_host_or_a_status_page_says_what_it_costs_in_rusts_words() {
+        let (settings, hosts, repos, stored) = sample();
+        let vendor = StatusVendor::new("Example Cloud", "https://status.example.com", "abc", "API");
+        let vm = view(
+            StoreSections {
+                vendors: std::slice::from_ref(&vendor),
+                ..sections(&settings, &hosts, &repos)
+            },
+            &stored,
+            &facts(),
+            CrashFacts::default(),
+            no_updates(),
+        );
+        let name = &hosts[0].name;
+        assert_eq!(
+            vm["hosts"]["rows"][0]["removePrompt"],
+            json!(format!(
+                "Remove {name}? Its token is deleted from the credential store and its pinned certificate is forgotten."
+            ))
+        );
+        assert_eq!(
+            vm["services"]["rows"][0]["removePrompt"],
+            "Remove Example Cloud? It leaves the Service Health tile."
+        );
+        let walk = &vm["connections"]["walkLabels"]["removeFinishLabel"];
+        assert_eq!(vm["hosts"]["removeLabel"], *walk);
+        assert_eq!(vm["services"]["removeLabel"], *walk);
+        assert!(vm["hosts"]["deleteLabel"].is_null());
+        assert!(vm["services"]["deleteLabel"].is_null());
     }
 
     #[test]

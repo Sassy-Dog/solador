@@ -555,15 +555,9 @@ function hostsTab(t, options = {}) {
       mutate("settings_set_host_enabled", { id: host.id, enabled: enabled.checked })
     );
 
-    const remove = button(t.deleteLabel, "delete");
-    remove.addEventListener("click", () => {
-      S.tests.delete(host.id);
-      mutate("settings_remove_host", { id: host.id });
-    });
-
     const monitor = node("label", "connection-toggle");
     monitor.append(enabled, node("span", null, S.view.connections.monitorLabel));
-    head.append(test, remove);
+    head.append(test);
     row.prepend(head, result);
     row.appendChild(monitor);
     list.appendChild(row);
@@ -627,6 +621,31 @@ function hostsTab(t, options = {}) {
   return boxes;
 }
 
+/** A Remove that asks first (#819): the button, and the hidden confirm that
+ *  carries Rust's consequence sentence. Only the confirm's Remove calls
+ *  `onProceed`; Cancel shuts the box and sends nothing. The untrack confirm's
+ *  shape, since both sit in a row rather than over the page. */
+function removeControl(label, prompt, onProceed) {
+  const remove = button(label, "remove-ask");
+  const confirm = node("div", "stack");
+  confirm.dataset.confirm = "remove";
+  confirm.hidden = true;
+  const proceed = button(label, "remove-proceed");
+  proceed.addEventListener("click", onProceed);
+  const cancel = button(S.view.connections.cancelLabel, "remove-cancel");
+  cancel.addEventListener("click", () => {
+    confirm.hidden = true;
+    remove.disabled = false;
+  });
+  remove.addEventListener("click", () => {
+    confirm.hidden = false;
+    remove.disabled = true;
+    proceed.focus();
+  });
+  confirm.append(node("p", "confirm", prompt), actionRow(proceed, cancel));
+  return { remove, confirm };
+}
+
 function hostDetails(t, host) {
   const labels = S.view.connections;
   const box = node("div", "host-details stack");
@@ -684,7 +703,13 @@ function hostDetails(t, host) {
     }
     box.appendChild(pair.node);
   }
-  box.append(caption, credential, actionRow(save));
+  // Remove sits with Save, not beside Test: the destructive button is not
+  // next to the diagnostic one (#819).
+  const { remove, confirm } = removeControl(t.removeLabel, host.removePrompt, () => {
+    S.tests.delete(host.id);
+    mutate("settings_remove_host", { id: host.id });
+  });
+  box.append(caption, credential, actionRow(save, remove), confirm);
   return box;
 }
 
@@ -1123,15 +1148,14 @@ function vendorRow(t, vendor) {
   enabled.addEventListener("change", () =>
     mutate("settings_set_status_vendor_enabled", { id: vendor.id, enabled: enabled.checked })
   );
-  const remove = button(t.deleteLabel, "delete");
-  remove.addEventListener("click", () =>
+  const { remove, confirm } = removeControl(t.removeLabel, vendor.removePrompt, () =>
     mutate("settings_remove_status_vendor", { id: vendor.id })
   );
   const monitor = node("label", "connection-toggle");
   monitor.append(enabled, node("span", null, S.view.connections.monitorLabel));
   head.append(remove);
 
-  row.append(head, monitor);
+  row.append(head, confirm, monitor);
   return row;
 }
 
