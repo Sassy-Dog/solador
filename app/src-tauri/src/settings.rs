@@ -1008,9 +1008,11 @@ pub fn panel_reads(
 ///
 /// `None` until the part has a success or an error recorded (never read, or
 /// its first read still in flight; a re-read keeps the previous record, so its
-/// last line stays. Copilot's halves drop it on the next pass after the login
-/// changes, and Actions billing's after the organization changes; other parts
-/// keep it until the next read lands. A credential-store refusal is cleared
+/// last line stays. Copilot's Organization part, like Actions billing's, drops
+/// it on the next pass after the Actions billing organization changes;
+/// Personal and Billed to you drop theirs after the Copilot username changes,
+/// on the first pass that can read their token; every other part keeps it
+/// until the next read lands. A credential-store refusal is cleared
 /// when the next read begins, except on Sentry Crons, which keeps it until
 /// that read lands): the part then has no `lastRead` key at all, so "not read
 /// yet" can never paint as "OK". An error's text is the

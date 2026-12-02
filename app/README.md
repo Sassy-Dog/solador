@@ -731,9 +731,11 @@ reply, and a plain repaint (a walk step) reuses the cached payload, so the age i
 as old as that payload and nothing refreshes it on a timer. A part with no
 success or error recorded yet (never read, its first read still in flight, off,
 or no credential) has **no** `lastRead` key. A re-read keeps the previous
-record, so its last line stays. Copilot's halves drop it on the next pass after
-the login changes, and Actions billing's after the organization changes; other
-parts keep it until the next read lands. A credential-store refusal is cleared
+record, so its last line stays. Copilot's Organization part, like Actions
+billing's, drops it on the next pass after the Actions billing organization
+changes; Personal and Billed to you drop theirs after the Copilot username
+changes, on the first pass that can read their token; every other part keeps it
+until the next read lands. A credential-store refusal is cleared
 when the next read begins, except on Sentry Crons, which keeps it until that
 read lands. A part with no key says nothing: unread is never painted as
 OK. A part whose module keeps no
