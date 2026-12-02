@@ -729,7 +729,7 @@ its token; a row takes all of its parts or none, and anything between is refused
 before the first write (unticking the token would delete it). An input
 may be **required**: it carries the sentence refusing a ticked part that sends
 it empty or not at all (Azure's export location and budget, Actions billing's organization, Sentry's
-organization slug), checked with every
+organization slug, Copilot's GitHub username, and a GitHub account's name), checked with every
 other refusal and so before the first write. An unticked part is never refused
 for it, because sending nothing is how a part is removed. Parts may share a key (Sentry's two parts name one
 token) or an input id (its slug): a shared key is kept while any part that
