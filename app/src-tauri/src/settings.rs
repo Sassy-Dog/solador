@@ -1007,11 +1007,13 @@ pub fn panel_reads(
 /// The line a part's last read shows, worded here and painted as it is.
 ///
 /// `None` until the part has a success or an error recorded (never read, or
-/// its first read still in flight; a re-read of the same account or
-/// organization keeps the previous record, so its last line stays, but a
-/// changed login or organization drops it, and a credential-store refusal is
-/// cleared when the next read begins): the part then has no `lastRead` key at
-/// all, so "not read yet" can never paint as "OK". An error's text is the
+/// its first read still in flight; a re-read keeps the previous record, so its
+/// last line stays. Copilot's halves drop it on the next pass after the login
+/// changes, and Actions billing's after the organization changes; other parts
+/// keep it until the next read lands. A credential-store refusal is cleared
+/// when the next read begins, except on Sentry Crons, which keeps it until
+/// that read lands): the part then has no `lastRead` key at all, so "not read
+/// yet" can never paint as "OK". An error's text is the
 /// stored sentence exactly, never re-worded, with
 /// `detail` saying how long ago the part last read fine when it has. A success
 /// is a short line with its age, frozen at the payload's `now`: the payload is

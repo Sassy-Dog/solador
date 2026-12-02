@@ -730,10 +730,12 @@ opens and on navigation to a route, the payload comes back with a mutation's
 reply, and a plain repaint (a walk step) reuses the cached payload, so the age is
 as old as that payload and nothing refreshes it on a timer. A part with no
 success or error recorded yet (never read, its first read still in flight, off,
-or no credential) has **no** `lastRead` key. A re-read of the same account or
-organization keeps the previous record, so its last line stays; a changed login
-or organization drops it, and a credential-store refusal is cleared when the
-next read begins. A part with no key says nothing: unread is never painted as
+or no credential) has **no** `lastRead` key. A re-read keeps the previous
+record, so its last line stays. Copilot's halves drop it on the next pass after
+the login changes, and Actions billing's after the organization changes; other
+parts keep it until the next read lands. A credential-store refusal is cleared
+when the next read begins, except on Sentry Crons, which keeps it until that
+read lands. A part with no key says nothing: unread is never painted as
 OK. A part whose module keeps no
 last read gets none either: GitHub's Token and Organizations, Azure's Monthly
 budget, This machine and Service health. Neon's line reports a failure of its
