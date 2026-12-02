@@ -1780,6 +1780,21 @@ function walkPickStep(parts, walk, onChange) {
     });
     const copy = node("span", "walk-pick-copy");
     copy.append(node("span", "walk-pick-title", part.title), node("span", "walk-pick-summary", part.summary));
+    // Rust says a part cannot be picked until another source is set up. A part
+    // that is already on can still be unticked, and the button leads to the
+    // source it names, with Rust's words.
+    const blocker = part.blockedBy
+      && S.view.connections.catalog.find(item => item.kind === part.blockedBy.kind && item.walk);
+    if (blocker) {
+      box.disabled = !walk.picked.has(part.id);
+      const go = button(part.blockedBy.label, "walk-pick-blocked");
+      go.dataset.blockedBy = part.blockedBy.kind;
+      go.addEventListener("click", event => {
+        event.preventDefault();
+        openConnection(blocker);
+      });
+      copy.appendChild(go);
+    }
     row.append(box, copy);
     list.appendChild(row);
   }

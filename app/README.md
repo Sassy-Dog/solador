@@ -747,7 +747,17 @@ share a key and inputs (Copilot's Personal and Billed to you) the walk asks once
 on the first, and that step also shows each folded part's `need` under
 `Also for {title}:` (`walkLabels.alsoFor`), because the folded part may need
 something the first does not: Billed to you needs a token the account itself
-owns. **A step leads with its requirement.** A part that asks for a credential
+owns. **A part can be blocked by another source.** Copilot's Organization part
+reads Actions billing's token and organization, so while Actions billing is
+known not to be set up Rust sends `blockedBy: {kind, label}` on it (`label` is
+Rust's button text, "Set up Actions billing"; the part's summary says why).
+The pick step disables that part's checkbox unless it is already ticked, so a
+part that is on can still be unticked, and shows the button, which opens that
+source's steps. A credential store that did not answer (`StoredKey::Unread`) is
+unknown rather than missing and does not block. `store::source_save`'s
+`Requires` still refuses the part at Finish as the guard. Ticks made before
+the button is pressed are dropped, and the walk does not return to Copilot
+after Actions billing's Finish. **A step leads with its requirement.** A part that asks for a credential
 or has a prerequisite carries a `need` from Rust: one sentence naming the token
 type, its resource owner and the one permission, or the one prerequisite. The
 step paints it first (`p.walk-need`), above the first field, and the rest of the
