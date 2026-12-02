@@ -669,9 +669,10 @@ read one `org:read` token and one organization slug, so the steps ask for them
 once, on the first part picked, and the monthly error quota (Usage's alone) sits
 behind **Advanced options**. The slug is required of a ticked part: a blank one
 is refused at **Next** and at Finish with `Enter your Sentry organization slug.`
-(unticking both parts removes the source and is never refused). A store that
-already holds a token and no slug keeps working as it did, and its row reads
-`Organization slug needed`. Picking one part leaves the other tile's feed off,
+(unticking both parts removes the source and is never refused for a missing
+slug). A store that already holds a token and no slug is neither refused nor
+migrated: its panels still cannot read Sentry, and its row reads
+`Organization slug needed` until a slug is entered. Picking one part leaves the other tile's feed off,
 and Ready offers a tile for each part picked that has none (one tick covers
 both).
 
@@ -727,7 +728,8 @@ than the settings. A save with no parts and a row is that account removed, with
 its token; a row takes all of its parts or none, and anything between is refused
 before the first write (unticking the token would delete it). An input
 may be **required**: it carries the sentence refusing a ticked part that sends
-it empty or not at all (Azure's export location and budget, Actions billing's organization), checked with every
+it empty or not at all (Azure's export location and budget, Actions billing's organization, Sentry's
+organization slug), checked with every
 other refusal and so before the first write. An unticked part is never refused
 for it, because sending nothing is how a part is removed. Parts may share a key (Sentry's two parts name one
 token) or an input id (its slug): a shared key is kept while any part that
