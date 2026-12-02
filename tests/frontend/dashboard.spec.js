@@ -4459,6 +4459,58 @@ test("Edit inside a tile's Full view opens that tile's Configure on its Full vie
   await expect(configPage(page, "tile")).toBeHidden();
 });
 
+const openFullThenEdit = async (page, id) => {
+  await tile(page, id).getByRole("button", { name: "View", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Full view", exact: true }).click();
+  await expect(page.locator("#fullView")).toBeVisible();
+  await page.locator('.db-chrome [data-action="edit"]').click();
+  await expect(page.locator("#dashboardForm")).toBeVisible();
+};
+
+test("Apply from a Configure opened in a tile's Full view returns to that Full view (#851)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await openFullThenEdit(page, "hosts");
+  await configPage(page, "full").getByLabel(model.configure.rowGapPx.label).fill("6");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => savedTile(page, "overview-hosts")).toMatchObject({ rowGapPx: 6 });
+  await expect(page.locator("#fullView")).toBeVisible();
+  await expect(page.locator("#fullView")).toHaveAttribute("data-full-tile", "overview-hosts");
+  await expect(page.locator("#dashboardOverview")).toBeHidden();
+  await expect(page.locator("#dashboardForm")).toHaveCount(0);
+  // Not left in edit mode: the Full view had none.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#dashboardOverview")).toBeVisible();
+  await expect(action(page, "edit")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("Apply from a Configure opened on the overview stays on the overview (#851)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await editTile(page, "overview-hosts");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.locator("#dashboardForm")).toHaveCount(0);
+  await expect(page.locator("#dashboardOverview")).toBeVisible();
+  await expect(page.locator("#fullView")).toBeHidden();
+});
+
+test("a rejected save from a Configure opened in a Full view keeps it open and does not navigate (#851)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await openFullThenEdit(page, "hosts");
+  await page.evaluate(() => { window.__FAIL_SAVE__ = true; });
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.locator("#dashboardForm")).toBeVisible();
+  await expect(page.locator("#dashboardOverview")).toBeVisible();
+  await expect(page.locator("#fullView")).toBeHidden();
+});
+
+test("Close on a Configure opened in a Full view stays on the overview (#851)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await openFullThenEdit(page, "hosts");
+  await page.locator('#dashboardOverview [data-action="close"]').click();
+  await expect(page.locator("#dashboardForm")).toHaveCount(0);
+  await expect(page.locator("#dashboardOverview")).toBeVisible();
+  await expect(page.locator("#fullView")).toBeHidden();
+});
+
 test("Edit on the overview still opens Configure on This tile", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   await editTile(page, "overview-ghRunners");

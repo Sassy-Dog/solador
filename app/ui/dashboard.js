@@ -2528,7 +2528,15 @@
     let next;
     try { next = placedLayout(draft); }
     catch (e) { status(e.message, true); return; }
+    // save() closes the inspector, so what it remembers is read first.
+    const fromFull = active?.kind === "configure" ? active.fromFull : null;
     if (await save(next)) {
+      if (fromFull) {
+        // Back on the Full view Edit came from, which has no edit mode.
+        editing = fromFull.editing;
+        await tileFull(draft.id);
+        return;
+      }
       const savedTile = tiles.get(draft.id);
       savedTile?.scrollIntoView({ block: "nearest" });
       savedTile?.querySelector('[data-action="configure"]')?.focus({ preventScroll: true });
@@ -2797,12 +2805,14 @@
       if (mode === "full") {
         // Edit in a tile's Full view opens that tile's Configure on its Full
         // view page; the tile and its Configure live on the overview.
-        const opened = fullTile?.id;
+        const opened = fullTile?.id, wasEditing = editing;
         await showOverview();
         editing = true;
         if (opened && tile(opened)) {
           render(true);
-          openInspector({ kind: "configure", id: opened, page: model.configure?.editFromFullPage });
+          // Remembered so Apply can go back: the Full view this Configure
+          // was opened from, and the editing state to put back with it.
+          openInspector({ kind: "configure", id: opened, page: model.configure?.editFromFullPage, fromFull: { editing: wasEditing } });
           return;
         }
       }
