@@ -1776,6 +1776,8 @@ function walkPickStep(parts, walk, onChange) {
     box.addEventListener("change", () => {
       if (box.checked) walk.picked.add(part.id);
       else walk.picked.delete(part.id);
+      // A blocked part is tickable only while it is ticked: unticking it blocks it at once.
+      if (part.blockedBy) box.disabled = !box.checked;
       onChange();
     });
     const copy = node("span", "walk-pick-copy");

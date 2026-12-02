@@ -2451,6 +2451,7 @@ test("a blocked Organization that is already on can be unticked", async ({
   await expect(box).toBeEnabled();
   await box.uncheck();
   await expect(box).not.toBeChecked();
+  await expect(box, "unticked, a blocked part cannot be ticked again").toBeDisabled();
 });
 
 test("a refusal from Rust leaves the Copilot steps open when Actions billing is not set up", async ({

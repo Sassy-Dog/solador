@@ -751,8 +751,8 @@ owns. **A part can be blocked by another source.** Copilot's Organization part
 reads Actions billing's token and organization, so while Actions billing is
 known not to be set up Rust sends `blockedBy: {kind, label}` on it (`label` is
 Rust's button text, "Set up Actions billing"; the part's summary says why).
-The pick step disables that part's checkbox unless it is already ticked, so a
-part that is on can still be unticked, and shows the button, which opens that
+The pick step disables that part's checkbox unless it is ticked, so a part that
+is on can still be unticked and is disabled the moment it is, and shows the button, which opens that
 source's steps. A credential store that did not answer (`StoredKey::Unread`) is
 unknown rather than missing and does not block. `store::source_save`'s
 `Requires` still refuses the part at Finish as the guard. Ticks made before
