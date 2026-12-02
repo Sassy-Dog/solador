@@ -916,7 +916,8 @@
 #dashboardOverview .db-preview-grid[aria-busy="true"] { opacity: .65; }
 #dashboardOverview .db-empty-action { margin-top: 8px; font-size: 11px; }
 #dashboardOverview .db-detail-resource > button { margin: 8px 6px 0 0; font-size: 11px; }
-/* Announce successful actions without adding a visible dashboard footer. */
+/* The screen-reader announcement of every outcome. A success is also painted
+   as .db-action-note, which is not a live region, so nothing is read twice. */
 #dashboardOverview .db-live-note {
   position:absolute; width:1px; height:1px; min-height:0;
   padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%);
@@ -926,6 +927,11 @@
   color:var(--db-red); font-size:11px; margin:10px 0 0; overflow-wrap:anywhere;
 }
 #fullView > .db-action-error { margin:-6px 0 16px; }
+#dashboardOverview .db-action-note, #fullView > .db-action-note {
+  color:var(--db-green); font-size:11px; margin:10px 0 0; overflow-wrap:anywhere;
+}
+#fullView > .db-action-note { margin:-6px 0 16px; }
+#dashboardOverview .db-inspector > .db-action-note { padding:0 16px 16px; }
 #dashboardOverview .db-inspector > .db-action-error { padding:0 16px 16px; }
 #fullView > .db-chrome { margin-bottom:16px; }
 #dashboardOverview .db-empty {

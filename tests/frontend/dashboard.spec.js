@@ -4859,3 +4859,50 @@ test("below the narrowest breakpoint the Configure sheet is full width", async (
   const box = await sheet(page).boundingBox();
   expect(box).toMatchObject({ x: 0, width: 560 });
 });
+
+test("a successful save, hide and remove paint their message visibly and the next action clears it", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const note = page.locator(".db-action-note");
+  const live = page.locator(".db-live-note");
+  await action(page, "edit").click();
+  await tile(page, "hosts").locator('[data-action="hide"]').click();
+  await expect(note).toHaveText(model.labels.hideSaved);
+  await expect(note).toBeInViewport({ ratio: 1 });
+  expect((await note.boundingBox()).height).toBeGreaterThan(8);
+  await expect(page.locator(".db-action-error")).toHaveCount(0);
+  // The announcement stays with the screen reader and is the only live region.
+  await expect(live).toHaveText(model.labels.hideSaved);
+  await expect(live).toHaveAttribute("aria-live", "polite");
+  await expect(note.locator("xpath=ancestor-or-self::*[@aria-live or @role='status' or @role='alert']")).toHaveCount(0);
+
+  await tile(page, "ghWorkflows").locator('[data-action="configure"]').click();
+  await action(page, "remove").click();
+  await expect(note).toHaveText(model.labels.removed);
+  await expect(live).toHaveText(model.labels.removed);
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".db-action-error")).toHaveCount(0);
+
+  await action(page, "undo").click();
+  await expect(note).toHaveText(model.labels.saved);
+  await action(page, "catalog").click();
+  await expect(note).toHaveCount(0);
+  await expect(live).toHaveText("");
+  await page.locator('[data-action="preset"][data-id="linux-runners"]').click();
+  await action(page, "apply").click();
+  await expect(note).toHaveText(model.labels.saved);
+  await expect(live).toHaveText(model.labels.saved);
+  expect(page.dashboardErrors).toEqual([]);
+});
+
+test("a visible success notice does not suppress the cockpit failure line", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  await tile(page, "hosts").locator('[data-action="hide"]').click();
+  await expect(page.locator(".db-action-note")).toHaveText(model.labels.hideSaved);
+  await page.evaluate(() => {
+    cockpitFailed = true;
+    document.dispatchEvent(new Event("solador:cockpit"));
+  });
+  await expect(page.locator(".db-action-error")).toHaveText(model.labels.cockpitFailed);
+  await expect(page.locator(".db-action-note")).toHaveCount(0);
+});

@@ -41,6 +41,9 @@
   let previewTimer = null, previewVersion = 0;
   let acknowledgementVersion = 0;
   let appChrome = null, feedback = null, feedbackNotice = null;
+  // A success message, painted for sighted users. Deliberately not `feedback`:
+  // that is an error, and paintCockpitFailure yields to it.
+  let note = null, noteNotice = null;
   const tiles = new Map();
   const q = (selector) => root.querySelector(selector) ||
     (appChrome?.matches(selector) ? appChrome : appChrome?.querySelector(selector));
@@ -97,6 +100,19 @@
       if (target.nextElementSibling !== feedbackNotice) target.after(feedbackNotice);
     } else if (feedbackNotice.parentElement !== target) target.append(feedbackNotice);
   }
+  // A success sits where an unanchored failure does (the open inspector, else
+  // under Needs Attention; under the toolbar in a Full view). It is not a live
+  // region: status() already announces it through .db-live-note.
+  function paintNote() {
+    const target = note && (mode !== "overview" ? appChrome
+      : active ? q(".db-inspector") : q(".db-attention"));
+    if (!target) { noteNotice?.remove(); return; }
+    noteNotice ||= node("p", "db-action-note");
+    if (noteNotice.textContent !== note.message) text(noteNotice, note.message);
+    if (target === appChrome || target.matches(".db-attention")) {
+      if (target.nextElementSibling !== noteNotice) target.after(noteNotice);
+    } else if (noteNotice.parentElement !== target) target.append(noteNotice);
+  }
   // `scope` names a shared section whose notice belongs to the section itself,
   // whichever control inside it failed (never inside a button, input or select).
   function status(message, error = false, anchor = null, scope = null) {
@@ -104,7 +120,9 @@
     if (!el) return;
     if (el.textContent !== message) text(el, message);
     feedback = error && message ? {message, anchor, scope} : null;
+    note = !error && message ? {message} : null;
     paintFeedback();
+    paintNote();
   }
   function source(id) {
     return model.sources.find((s) => s.id === id);
@@ -824,6 +842,7 @@
     if (active?.kind === "details") fillDetails();
     if (active?.kind === "hidden") fillHidden();
     paintFeedback();
+    paintNote();
     if (mode !== "overview") window.soladorGitHub?.updateView();
     paintTileHeading();
     if (focused && !focused.isConnected && focusData && document.activeElement === document.body) {
