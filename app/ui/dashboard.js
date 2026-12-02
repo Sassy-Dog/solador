@@ -100,14 +100,16 @@
       if (target.nextElementSibling !== feedbackNotice) target.after(feedbackNotice);
     } else if (feedbackNotice.parentElement !== target) target.append(feedbackNotice);
   }
-  // A success sits where an unanchored failure does (the open inspector, else
-  // under Needs Attention; under the toolbar in a Full view). It is not a live
-  // region: status() already announces it through .db-live-note.
+  // A success sits in the open inspector (a fixed sheet), else directly under
+  // the toolbar, which is sticky: a note after Needs Attention scrolled away
+  // when Apply scrolled to the saved tile. It is not a live region: status()
+  // already announces it through .db-live-note.
   function paintNote() {
-    const target = note && (mode !== "overview" ? appChrome
-      : active ? q(".db-inspector") : q(".db-attention"));
+    const target = note && (mode === "overview" && active ? q(".db-inspector") : appChrome);
     if (!target) { noteNotice?.remove(); return; }
     noteNotice ||= node("p", "db-action-note");
+    // The toolbar's own height, which grows when its actions wrap.
+    if (target === appChrome) noteNotice.style.setProperty("--note-top", `${appChrome.offsetHeight}px`);
     if (noteNotice.textContent !== note.message) text(noteNotice, note.message);
     if (target === appChrome || target.matches(".db-attention")) {
       if (target.nextElementSibling !== noteNotice) target.after(noteNotice);
@@ -2554,6 +2556,8 @@
         // Back on the Full view Edit came from, which has no edit mode.
         editing = fromFull.editing;
         await tileFull(draft.id);
+        // tileFull starts like any action, by clearing the status.
+        status(L("saved"));
         return;
       }
       const savedTile = tiles.get(draft.id);
@@ -2903,8 +2907,11 @@
       const fromLibrary = active?.kind === "hidden";
       next.tiles = next.tiles.filter(t => t.id !== id);
       if (await save(next, L("removed"))) {
-        if (fromLibrary) openInspector({ kind: "hidden" });
-        else {
+        if (fromLibrary) {
+          openInspector({ kind: "hidden" });
+          // Opening an inspector clears the status; the removal still happened.
+          status(L("removed"));
+        } else {
           q(".db-chrome").scrollIntoView({ block: "start" });
           q('[data-action="undo"]').focus({ preventScroll: true });
         }

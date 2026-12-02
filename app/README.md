@@ -501,8 +501,9 @@ headings, bullet/numbered lists, emphasis and code as DOM elements. HTML remains
 literal text, and link destinations remain selectable text alongside their labels,
 like About's other URLs. Dashboard action successes
 are announced to assistive technology and also painted, as a non-live
-`.db-action-note`, in the open inspector (else under Needs Attention, or under
-the toolbar in a Full view) until the next action clears it; failures appear
+`.db-action-note`, in the open inspector (else directly under the sticky
+toolbar, so a scroll to the saved tile cannot hide it) until the next action
+clears it; failures appear
 beside the relevant control or inspector, and reading failures beside Needs Attention.
 Browser regressions measure both status stability and fully visible
 content at narrow, medium and wide window sizes.

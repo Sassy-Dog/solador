@@ -4890,6 +4890,8 @@ test("a successful save, hide and remove paint their message visibly and the nex
   await page.locator('[data-action="preset"][data-id="linux-runners"]').click();
   await action(page, "apply").click();
   await expect(note).toHaveText(model.labels.saved);
+  // Apply scrolls to the saved tile; the note must still be on screen.
+  await expect(note).toBeInViewport({ ratio: 1 });
   await expect(live).toHaveText(model.labels.saved);
   expect(page.dashboardErrors).toEqual([]);
 });
@@ -4905,4 +4907,27 @@ test("a visible success notice does not suppress the cockpit failure line", asyn
   });
   await expect(page.locator(".db-action-error")).toHaveText(model.labels.cockpitFailed);
   await expect(page.locator(".db-action-note")).toHaveCount(0);
+});
+
+test("Apply from a Configure opened in a Full view still shows the saved note", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await openFullThenEdit(page, "hosts");
+  await configPage(page, "full").getByLabel(model.configure.rowGapPx.label).fill("6");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.locator("#fullView")).toBeVisible();
+  await expect(page.locator(".db-action-note")).toHaveText(model.labels.saved);
+  await expect(page.locator(".db-action-note")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".db-live-note")).toHaveText(model.labels.saved);
+});
+
+test("Remove from Hidden tiles still shows the removed note", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  await tile(page, "hosts").locator('[data-action="hide"]').click();
+  await page.locator(".db-hidden-count").click();
+  await action(page, "remove").click();
+  await expect(page.locator(".db-hidden-preview")).toContainText("No hidden tiles.");
+  await expect(page.locator(".db-action-note")).toHaveText(model.labels.removed);
+  await expect(page.locator(".db-action-note")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".db-live-note")).toHaveText(model.labels.removed);
 });

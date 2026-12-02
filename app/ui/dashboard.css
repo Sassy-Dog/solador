@@ -930,7 +930,12 @@
 #dashboardOverview .db-action-note, #fullView > .db-action-note {
   color:var(--db-green); font-size:11px; margin:10px 0 0; overflow-wrap:anywhere;
 }
-#fullView > .db-action-note { margin:-6px 0 16px; }
+/* Under the sticky toolbar it sticks below it, so it stays on screen when a save
+   scrolls the page to the saved tile. */
+.db-chrome + .db-action-note {
+  position:sticky; top:var(--note-top, 40px); z-index:7; margin:0;
+  padding:6px 0; background:var(--db-bg);
+}
 #dashboardOverview .db-inspector > .db-action-note { padding:0 16px 16px; }
 #dashboardOverview .db-inspector > .db-action-error { padding:0 16px 16px; }
 #fullView > .db-chrome { margin-bottom:16px; }

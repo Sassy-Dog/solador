@@ -1021,7 +1021,7 @@
   itself.
   Tooltips appear on hover or keyboard focus. Dashboard action successes are
   announced and also painted as a non-live `.db-action-note` in the open
-  inspector (else under Needs Attention, or the toolbar in a Full view) until
+  inspector (else directly under the sticky toolbar) until
   the next action clears it; failures stay beside their controls, and reading failures
   beside Needs Attention. About puts update controls above naturally flowing
   status/help/notes without nested scrolling. Notes format headings, lists,
