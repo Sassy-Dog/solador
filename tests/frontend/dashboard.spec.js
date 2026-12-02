@@ -4948,4 +4948,8 @@ test("the success note does not cover the tile Apply scrolls to", async ({ page,
   const box = await note.boundingBox();
   expect((await focused.boundingBox()).y).toBeGreaterThanOrEqual(box.y + box.height - 0.5);
   expect((await focused.locator("xpath=ancestor::*[@data-tile][1]").boundingBox()).y).toBeGreaterThanOrEqual(box.y + box.height - 0.5);
+  // Settings hides the note and nothing repaints it there, so it must not keep padding the page.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.locator("#settings")).toBeVisible();
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--note-height").trim())).toBe("");
 });

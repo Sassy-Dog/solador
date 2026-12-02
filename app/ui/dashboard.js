@@ -3086,6 +3086,9 @@
       beforeSettings = { root: root.hidden, fullView: fullView.hidden };
       root.hidden = true;
       fullView.hidden = true;
+      // The note is hidden with the page, and nothing repaints it while Settings
+      // is open; closing Settings repaints it (and this) through render.
+      document.documentElement.style.removeProperty("--note-height");
     } else {
       if (beforeSettings) {
         root.hidden = beforeSettings.root;
