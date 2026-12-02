@@ -4931,3 +4931,21 @@ test("Remove from Hidden tiles still shows the removed note", async ({ page, bas
   await expect(page.locator(".db-action-note")).toBeInViewport({ ratio: 1 });
   await expect(page.locator(".db-live-note")).toHaveText(model.labels.removed);
 });
+
+test("the success note does not cover the tile Apply scrolls to", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1024, height: 820 });
+  const model = await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  await action(page, "catalog").click();
+  await page.locator('[data-action="preset"][data-id="linux-runners"]').click();
+  await page.locator("#dashboard-position").selectOption("start");
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await action(page, "apply").click();
+  const note = page.locator(".db-action-note");
+  await expect(note).toHaveText(model.labels.saved);
+  const focused = page.locator('.db-grid [data-action="configure"]:focus');
+  await expect(focused).toHaveCount(1);
+  const box = await note.boundingBox();
+  expect((await focused.boundingBox()).y).toBeGreaterThanOrEqual(box.y + box.height - 0.5);
+  expect((await focused.locator("xpath=ancestor::*[@data-tile][1]").boundingBox()).y).toBeGreaterThanOrEqual(box.y + box.height - 0.5);
+});

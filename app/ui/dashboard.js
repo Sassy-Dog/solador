@@ -106,7 +106,8 @@
   // already announces it through .db-live-note.
   function paintNote() {
     const target = note && (mode === "overview" && active ? q(".db-inspector") : appChrome);
-    if (!target) { noteNotice?.remove(); return; }
+    const pad = document.documentElement.style;
+    if (!target) { noteNotice?.remove(); pad.removeProperty("--note-height"); return; }
     noteNotice ||= node("p", "db-action-note");
     // The toolbar's own height, which grows when its actions wrap.
     if (target === appChrome) noteNotice.style.setProperty("--note-top", `${appChrome.offsetHeight}px`);
@@ -114,6 +115,10 @@
     if (target === appChrome || target.matches(".db-attention")) {
       if (target.nextElementSibling !== noteNotice) target.after(noteNotice);
     } else if (noteNotice.parentElement !== target) target.append(noteNotice);
+    // Under the toolbar the note covers the band below it, so scrolled-into-view
+    // content stops below the note too (app.css `scroll-padding-top`).
+    if (target === appChrome) pad.setProperty("--note-height", `${noteNotice.offsetHeight}px`);
+    else pad.removeProperty("--note-height");
   }
   // `scope` names a shared section whose notice belongs to the section itself,
   // whichever control inside it failed (never inside a button, input or select).

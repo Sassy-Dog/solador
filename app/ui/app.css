@@ -64,8 +64,10 @@ html, body {
    over it (`titleBarStyle: "Overlay"`, `title_bar.rs`). */
 body { padding:0 var(--cockpit-gap, 16px) var(--cockpit-gap, 16px); }
 /* The pinned bar covers the page's top band, so anything scrolled into view
-   (a saved tile, a focused control) stops below it rather than under it. */
-html { scroll-padding-top:var(--titlebar-height, 40px); }
+   (a saved tile, a focused control) stops below it rather than under it, and
+   below the dashboard's success note while that sits under the bar
+   (`--note-height`, set by `paintNote`, absent otherwise). */
+html { scroll-padding-top:calc(var(--titlebar-height, 40px) + var(--note-height, 0px)); }
 /* The Hosts panel's own heading. Text comes from Rust's panel table. */
 .panel-title { font-size:13px; font-weight:700; margin:0; }
 /* Hosts title and tabs share a row below the app toolbar. The tab strip
