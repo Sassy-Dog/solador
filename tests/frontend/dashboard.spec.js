@@ -3200,6 +3200,61 @@ test("a chip for a source with no tile opens the trouble panel with Add tile", a
   await expect(page.locator("#fullView")).toBeHidden();
 });
 
+test("a trouble panel's Manage source opens the Settings route for that source", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL, "chips");
+  const { trouble } = chipTarget(model, "containers");
+  expect(trouble.manage).toEqual({ source: "containers", label: model.labels.manage });
+  await chip(page, "Containers").click();
+  await inspector(page).getByRole("button", { name: trouble.manage.label, exact: true }).click();
+  await expect(page.locator("#settings")).toBeVisible();
+  const route = await page.evaluate(() => window.__CALLS__.filter((c) => c.command === "settings_view").at(-1).args.route);
+  expect(route).toEqual({ source: "containers", scope: "all" });
+});
+
+test("the chip row paints in the order Rust sent", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL, "chips");
+  const reversed = structuredClone(model.attention).reverse();
+  await page.evaluate((attention) => window.__SET_DASHBOARD__({ attention }), reversed);
+  await expect(page.locator(".db-attention-items [data-action=\"attention\"]").first()).toHaveAttribute("data-id", reversed[0].source);
+  const ids = await page.locator(".db-attention-items [data-action=\"attention\"]").evaluateAll((els) => els.map((e) => e.dataset.id));
+  expect(ids).toEqual(reversed.map((a) => a.source));
+});
+
+test("a clipped chip row ends with a +N more button that lists every chip", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL, "chips");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const more = action(page, "attentionAll");
+  await expect(more).toBeVisible();
+  const clipped = await page.evaluate(() => {
+    const edge = document.querySelector(".db-attention-items").getBoundingClientRect().right;
+    return [...document.querySelectorAll(".db-attention-items > button")].filter((b) => b.getBoundingClientRect().right > edge + 0.5).length;
+  });
+  expect(clipped).toBeGreaterThan(0);
+  await expect(more).toHaveText(model.labels.attentionMore.replace("{count}", String(clipped)));
+  await more.click();
+  await expect(inspector(page)).toHaveAttribute("data-kind", "attentionAll");
+  await expect(inspector(page).locator("h3")).toHaveText(model.attentionAll.title);
+  const entries = inspector(page).locator('[data-action="attention"]');
+  await expect(entries).toHaveText(model.attentionAll.items.map((i) => i.label));
+  // Each entry opens its own chip's target.
+  await entries.filter({ hasText: "Containers" }).click();
+  await expect(inspector(page)).toHaveAttribute("data-kind", "trouble");
+  await expect(inspector(page).locator("h3")).toHaveText(chipTarget(model, "containers").trouble.title);
+  // At a width where the row fits, there is no button.
+  await action(page, "close").click();
+  await page.setViewportSize({ width: 2600, height: 900 });
+  await expect(more).toHaveCount(1);
+  await expect(more).toBeHidden();
+});
+
+test("no chip label is ellipsized", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "chips");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const widths = await page.locator(".db-attention-label").evaluateAll((els) => els.map((e) => [e.scrollWidth, e.clientWidth]));
+  expect(widths.length).toBeGreaterThan(0);
+  for (const [scroll, client] of widths) expect(scroll).toBeLessThanOrEqual(client);
+});
+
 test("a chip for a source with two tiles links to each tile's Detail", async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   const { trouble } = chipTarget(model, "hosts");
@@ -3335,7 +3390,7 @@ test("a trouble panel with no action left puts focus on Close", async ({ page, b
   await readingKeepsFocusInPanel(page, model, {
     chipText: "Containers", source: "containers",
     focus: (i) => i.locator('[data-action="add"]'),
-    reshape: (t) => { t.add = null; t.tiles = []; },
+    reshape: (t) => { t.add = null; t.tiles = []; t.manage = null; },
     expected: (i) => i.locator('[data-action="close"]'),
   });
 });

@@ -2053,7 +2053,7 @@ pub fn view(layout: &DashboardLayout, payloads: &[Value]) -> Value {
         .partition(|(hidden, _)| *hidden);
     let tiles: Vec<_> = tiles.into_iter().map(|(_, tile)| tile).collect();
     let hidden_tiles: Vec<_> = hidden_tiles.into_iter().map(|(_, tile)| tile).collect();
-    let attention: Vec<_> = sources
+    let mut attention: Vec<_> = sources
         .iter()
         .filter(|s| {
             s["attentionCount"].as_u64().unwrap_or(0) > 0 || !list(s, "warnings").is_empty()
@@ -2067,11 +2067,36 @@ pub fn view(layout: &DashboardLayout, payloads: &[Value]) -> Value {
             json!({"source":s["id"],"label":s["attentionLabel"],"color":s["attentionColor"],"target":chip_target(s, &tiles)})
         })
         .collect();
-    json!({"layout":layout,"tiles":tiles,"hiddenTiles":hidden_tiles,"presets":presets(),"sources":sources,"attention":attention,"labels":labels(),"configure":configure(),
+    // Severity first: red, then amber, then the rest; a stable sort keeps the
+    // source order within a colour.
+    attention.sort_by_key(|a| {
+        if red(&a["color"]) {
+            0
+        } else if amber(&a["color"]) {
+            1
+        } else {
+            2
+        }
+    });
+    let attention_all = attention_all(&attention);
+    json!({"layout":layout,"tiles":tiles,"hiddenTiles":hidden_tiles,"presets":presets(),"sources":sources,"attention":attention,"attentionAll":attention_all,"labels":labels(),"configure":configure(),
         // The gap between host cards, which a Machines tile's Full view needs
         // before any `cockpit` answer. (The gap between rows of a list is each
         // tile's own `rowGapPx`.)
         "spacing":SPACING})
+}
+
+/// The sentence on every Manage source button.
+const MANAGE_LABEL: &str = "Manage source";
+
+/// The panel behind the chip row's `+N more` button: every chip, in the order
+/// the row paints them. Each entry opens its own chip's target.
+fn attention_all(attention: &[Value]) -> Value {
+    let items: Vec<Value> = attention
+        .iter()
+        .map(|a| json!({"source":a["source"],"label":a["label"],"color":a["color"]}))
+        .collect();
+    json!({"title":"Needs Attention","intro":"Every source that needs attention, most severe first. Choose one to see why.","items":items})
 }
 
 /// Where an attention chip leads: `{"tile": id}` when exactly one visible tile
@@ -2136,7 +2161,8 @@ fn chip_target(source: &Value, tiles: &[&DashboardTile]) -> Value {
         .iter()
         .map(|t| json!({"id":t.id,"label":format!("Open {} Detail", title_case(&t.title))}))
         .collect();
-    json!({"trouble":{"title":format!("{title} needs attention"),"intro":intro,"items":items,"tiles":links,"add":add}})
+    json!({"trouble":{"title":format!("{title} needs attention"),"intro":intro,"items":items,"tiles":links,"add":add,
+        "manage":{"source":source["id"],"label":MANAGE_LABEL}}})
 }
 
 #[cfg(test)]
@@ -2334,7 +2360,8 @@ fn labels() -> Value {
         // tile says what they would.
         ("tileGone", crate::tile_scope::TILE_GONE),
         ("back", "Overview"),
-        ("manage", "Manage source"),
+        ("manage", MANAGE_LABEL),
+        ("attentionMore", "+{count} more"),
         ("editScope", "Choose scope"),
         ("tilePreview", "Tile preview"),
         (

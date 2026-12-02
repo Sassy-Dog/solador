@@ -58,6 +58,10 @@ fn a_source_with_no_tile_gets_the_panel_with_add_tile_and_its_items() {
     assert_eq!(trouble["title"], "GitHub Repos needs attention");
     assert_eq!(trouble["add"]["source"], "ghWorkflows");
     assert_eq!(trouble["add"]["label"], "Add tile");
+    assert_eq!(
+        trouble["manage"],
+        json!({"source":"ghWorkflows","label":labels()["manage"]})
+    );
     assert!(list(trouble, "tiles").is_empty());
     let items = list(trouble, "items");
     assert_eq!(items.len(), 1);
@@ -75,6 +79,70 @@ fn several_tiles_that_all_keep_the_trouble_are_each_linked() {
         .collect();
     assert_eq!(ids, ["one", "two"]);
     assert!(t["trouble"]["add"].is_null());
+    assert_eq!(t["trouble"]["manage"]["source"], "ghWorkflows");
+    assert_eq!(t["trouble"]["manage"]["label"], labels()["manage"]);
+}
+
+#[test]
+fn a_one_tile_trouble_panel_still_carries_manage_source() {
+    let healthy = tile("healthy", "ghWorkflows", "healthy");
+    let t = chip_target(&repos(), &[&healthy]);
+    assert_eq!(t["trouble"]["manage"]["source"], "ghWorkflows");
+    assert_eq!(t["trouble"]["manage"]["label"], labels()["manage"]);
+}
+
+#[test]
+fn attention_is_red_then_amber_then_muted_stable_by_source_order() {
+    let red = color::hex(color::RED);
+    let amber = color::hex(color::AMBER);
+    let warn =
+        |id: &str, hex: &str| json!({"id":id,"rows":[],"footer":{"text":"late","color":hex}});
+    let muted = color::hex(color::MUTED);
+    // SOURCES order is ghWorkflows, ... ; feed amber sources before red ones in
+    // that order and check red leads.
+    let payloads = [
+        warn("ghWorkflows", &amber),
+        warn("hosts", &red),
+        warn("containers", &amber),
+        warn("services", &red),
+        warn("sentryCrons", &muted),
+    ];
+    let mut layout = default_layout();
+    layout.tiles.clear();
+    let v = view(&layout, &payloads);
+    let seen: Vec<(&str, &str)> = list(&v, "attention")
+        .iter()
+        .map(|a| (string(a, "source"), string(a, "color")))
+        .collect();
+    let rank = |c: &str| {
+        if c == red {
+            0
+        } else if c == amber {
+            1
+        } else {
+            2
+        }
+    };
+    assert!(seen.len() >= 4, "{seen:?}");
+    assert!(
+        seen.windows(2).all(|w| rank(w[0].1) <= rank(w[1].1)),
+        "{seen:?}"
+    );
+    let all = list(&v["attentionAll"], "items");
+    assert_eq!(all.len(), seen.len());
+    for (a, (source, _)) in all.iter().zip(&seen) {
+        assert_eq!(string(a, "source"), *source);
+    }
+    // Within one colour, SOURCES order.
+    let order: Vec<&str> = SOURCES.iter().map(|(id, _)| *id).collect();
+    for c in [&red, &amber] {
+        let idx: Vec<usize> = seen
+            .iter()
+            .filter(|(_, col)| col == c)
+            .map(|(s, _)| order.iter().position(|o| o == s).unwrap())
+            .collect();
+        assert!(idx.windows(2).all(|w| w[0] < w[1]), "{seen:?}");
+    }
 }
 
 #[test]

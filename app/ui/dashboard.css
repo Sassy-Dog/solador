@@ -208,9 +208,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* One row, packed from the left, sized to its content. The height is fixed
-   whether it holds nothing or every source, so tiles below never move;
-   overflow scrolls sideways (the row is focusable) instead of wrapping. */
+/* One row, packed from the left, sized to its content; a chip is never
+   ellipsized. The height is fixed whether it holds nothing or every source, so
+   tiles below never move; overflow scrolls sideways (the row is focusable)
+   instead of wrapping, and a `+N more` button after the row says so. */
 #dashboardOverview .db-attention-items {
   display: flex;
   flex: 1;
@@ -223,15 +224,21 @@
   scrollbar-width: none;
 }
 #dashboardOverview .db-attention-items::-webkit-scrollbar { display:none; }
-#dashboardOverview .db-attention-items > button { flex:none; max-width:24ch; height:100%; }
+#dashboardOverview .db-attention-items > button { flex:none; height:100%; }
+#dashboardOverview .db-attention-more { flex:none; font-size:11px; min-height:26px; padding:4px 8px; white-space:nowrap; }
+#dashboardOverview .db-attention-more[hidden] { display:none; }
+#dashboardOverview .db-attention-all { display:flex; flex-direction:column; align-items:flex-start; gap:7px; }
 #dashboardOverview .db-attention-quiet { white-space:nowrap; font-size:11px; }
-#dashboardOverview .db-attention-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#dashboardOverview .db-attention-label { white-space:nowrap; }
 @media (max-width:600px) {
   #dashboardOverview .db-attention { flex-wrap:wrap; }
   #dashboardOverview .db-attention-note { flex:1; text-align:right; }
   #dashboardOverview .db-attention-items { order:3; flex-basis:100%; }
+  #dashboardOverview .db-attention:has(.db-attention-more:not([hidden])) .db-attention-items { flex-basis:calc(100% - 84px); }
+  #dashboardOverview .db-attention-more { order:3; }
 }
-#dashboardOverview .db-attention-items button {
+#dashboardOverview .db-attention-items button,
+#dashboardOverview .db-attention-all button {
   background: var(--db-panel);
   font-size: 11px;
   padding: 4px 8px;

@@ -934,7 +934,11 @@
   Detail when exactly one visible tile keeps every row needing attention (the
   `in_scope` / `matching_rows` row ids), otherwise `{trouble}` is a panel not
   tied to a tile (items, links to each tile's Detail, **Add tile** with no
-  visible tile). A hidden tile is never a target and no chip opens Solador's Full
+  visible tile, and `manage`, the source id and label behind **Manage source**
+  on every trouble panel). `attention` is ordered by Rust (red, amber, muted,
+  stable by source order) and the frontend paints it as sent; `attentionAll`
+  and the `attentionMore` label (`{count}` placeholder) back the **+N more**
+  button, where JS only measures how many chips are clipped. A hidden tile is never a target and no chip opens Solador's Full
   view. Detail defaults to compact
   tables, with a Table/List choice persisted per tile (`detailView`, and
   `runnerFullView` for a GitHub Runners tile's Full view); a Repos tile's
