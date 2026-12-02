@@ -4709,8 +4709,8 @@ test(`the Actions billing spike row's value is not truncated at the tile's min_w
 });
 }
 
-// Configure is a fixed side sheet (#850): the page under it neither scrolls nor
-// moves, the tile stays visible, and the sheet is headed with the tile's title.
+// Configure is a fixed side sheet (#850): the page does not jump (a tile already
+// in view leaves scrollY alone), the tile stays in view vertically, and the sheet is headed with the tile's title.
 const sheet = (page) => page.locator('#dashboardInspector[data-kind="configure"]');
 const inView = (locator) =>
   locator.evaluate((el) => {
