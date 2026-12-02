@@ -1625,6 +1625,7 @@ fn connections_section(
             "turnsOff": "turned off at Finish",
             "removeLabel": "Remove source",
             "alsoFor": "Also for {title}:",
+            "moreLabel": "More about this step",
         },
         "unattributedLabel": "Repositories needing an account",
         "layoutHelp": "Tile names, scope, placement and views are in each tile\u{2019}s Configure.",
@@ -1749,10 +1750,19 @@ fn walk_part(id: &str, title: &str, summary: &str, on: bool, ready: &str, help: 
     json!({"id": id, "title": title, "summary": summary, "on": on, "ready": ready, "help": help})
 }
 
+/// `part` with the one-line requirement a step leads with: the token type, its
+/// resource owner and the one permission, or the one prerequisite. `help` keeps
+/// the rest and does not say it again. A part with neither has no `need` key at
+/// all, so the step paints its whole help as it always did.
+fn with_need(mut part: Value, need: &str) -> Value {
+    part["need"] = json!(need);
+    part
+}
+
 /// The API key step. `stored` says a key exists and never what it is, and the
 /// help names the kind of key, because an ordinary API key is the mistake this
 /// step invites.
-fn api_part(key: StoredKey, help: &str, placeholder: &str) -> Value {
+fn api_part(key: StoredKey, need: &str, help: &str, placeholder: &str) -> Value {
     // Ticked unless the store said there is none: an unticked key is removed at
     // Finish, and a store that won't answer can't remove anything.
     let on = key != StoredKey::Absent;
@@ -1764,7 +1774,13 @@ fn api_part(key: StoredKey, help: &str, placeholder: &str) -> Value {
         "API spend",
         help,
     );
-    with_secret(part, key, "Admin API key", placeholder, "key")
+    with_secret(
+        with_need(part, need),
+        key,
+        "Admin API key",
+        placeholder,
+        "key",
+    )
 }
 
 /// `part` with the credential it asks for. `stored` says a credential exists
@@ -1881,13 +1897,16 @@ fn account_walk(
         .map(|orgs| orgs.join(", "))
         .unwrap_or_default();
     let mut token = with_secret(
-        walk_part(
-            "token",
-            GITHUB_TOKEN_PART_TITLE,
-            "A fine-grained token and the account\u{2019}s name",
-            true,
-            "Repositories",
-            "The token is stored in your OS credential store under this account\u{2019}s own item, never in the settings file. Grant the fine-grained PAT read access to Actions, Contents, Issues and Pull requests, plus the organization permission Projects (read) for the READY column. The name labels this account\u{2019}s lines on the Repos panel.",
+        with_need(
+            walk_part(
+                "token",
+                GITHUB_TOKEN_PART_TITLE,
+                "A fine-grained token and the account\u{2019}s name",
+                true,
+                "Repositories",
+                "The token is stored in your OS credential store under this account\u{2019}s own item, never in the settings file. The name labels this account\u{2019}s lines on the Repos panel.",
+            ),
+            "A fine-grained personal access token with read access to Actions, Contents, Issues and Pull requests, plus the organization permission Projects (read) for the READY column.",
         ),
         key,
         "Fine-grained PAT",
@@ -1896,13 +1915,16 @@ fn account_walk(
     );
     token["inputs"] = json!([walk_input("name", "Name (e.g. work)", label, false, false)]);
     token["tile"] = tile_offer("ghWorkflows", tile_sources);
-    let mut watched = walk_part(
-        "orgs",
-        GITHUB_ORGS_PART_TITLE,
-        "Organizations whose self-hosted runners are watched",
-        true,
-        "Runner organizations",
-        "The GitHub Runners panel lists each watched organization\u{2019}s self-hosted runners, polled with this account\u{2019}s token \u{2014} grant it organization read access to Self-hosted runners. Separate names with commas; leave it empty to watch none. An organization can be watched by one account.",
+    let mut watched = with_need(
+        walk_part(
+            "orgs",
+            GITHUB_ORGS_PART_TITLE,
+            "Organizations whose self-hosted runners are watched",
+            true,
+            "Runner organizations",
+            "The GitHub Runners panel lists each watched organization\u{2019}s self-hosted runners, polled with this account\u{2019}s token. Separate names with commas; leave it empty to watch none. An organization can be watched by one account.",
+        ),
+        "This account\u{2019}s token needs organization read access to Self-hosted runners.",
     );
     watched["inputs"] = json!([walk_input(
         "orgs",
@@ -1931,14 +1953,17 @@ fn account_walk(
 fn neon_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -> Value {
     let key = stored.neon;
     let mut part = with_secret(
-        walk_part(
-            "neon",
-            NEON_TITLE,
-            "Compute and storage usage",
-            // The same test as the row: an org id with no key is a half-made source.
-            key != StoredKey::Absent || !s.neon_org_id.is_empty(),
-            "Compute and storage usage",
-            "Powers the Neon rows on the Usage tile (month-to-date compute and branch storage). Create an organization API key in the Neon console; it is scoped to the organization\u{2019}s projects and, unlike a personal key, isn\u{2019}t tied to one user account. The key is kept in your OS credential store; the organization ID is not a secret and is stored as a normal preference.",
+        with_need(
+            walk_part(
+                "neon",
+                NEON_TITLE,
+                "Compute and storage usage",
+                // The same test as the row: an org id with no key is a half-made source.
+                key != StoredKey::Absent || !s.neon_org_id.is_empty(),
+                "Compute and storage usage",
+                "Powers the Neon rows on the Usage tile (month-to-date compute and branch storage). The key is kept in your OS credential store; the organization ID is not a secret and is stored as a normal preference.",
+            ),
+            "Create an organization API key in the Neon console: it is scoped to the organization\u{2019}s projects and, unlike a personal key, isn\u{2019}t tied to one user account.",
         ),
         key,
         "Organization API key",
@@ -1980,24 +2005,28 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
     // on the first picked part that has them. The paragraph about where they
     // are kept is the part's `inputsHelp`, which a step shows once, under the
     // fields, so a step that carries both parts does not say it twice.
-    let part = |id: &str, title: &str, summary: &str, on: bool, ready: &str, help: &str| {
-        let mut part = with_secret(
-            walk_part(id, title, summary, on && there, ready, help),
-            key,
-            "API token",
-            "sntrys_\u{2026}",
-            "token",
-        );
-        part["inputsHelp"] = json!(shared);
-        part["inputs"] = json!([walk_input(
-            "orgSlug",
-            "Organization slug",
-            &s.sentry_org_slug,
-            false,
-            false
-        )]);
-        part
-    };
+    let part =
+        |id: &str, title: &str, summary: &str, on: bool, ready: &str, need: &str, help: &str| {
+            let mut part = with_secret(
+                with_need(
+                    walk_part(id, title, summary, on && there, ready, help),
+                    need,
+                ),
+                key,
+                "API token",
+                "sntrys_\u{2026}",
+                "token",
+            );
+            part["inputsHelp"] = json!(shared);
+            part["inputs"] = json!([walk_input(
+                "orgSlug",
+                "Organization slug",
+                &s.sentry_org_slug,
+                false,
+                false
+            )]);
+            part
+        };
     let tile = |source: &str| tile_offer(source, tile_sources);
     let mut usage = part(
         "usage",
@@ -2005,7 +2034,8 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
         "Accepted error events",
         s.sentry_usage_enabled,
         "Accepted error events",
-        "Powers the Sentry row on the Usage tile (accepted error events over the last 30 days). Create a personal token under User settings \u{2192} Auth Tokens, or an internal-integration token, with the read-only org:read scope \u{2014} organization auth tokens carry a fixed CI-oriented scope set that doesn\u{2019}t include it.",
+        "A personal token (User settings \u{2192} Auth Tokens) or an internal-integration token with the read-only org:read scope; organization auth tokens don\u{2019}t include it.",
+        "Powers the Sentry row on the Usage tile (accepted error events over the last 30 days). Organization auth tokens carry a fixed CI-oriented scope set that doesn\u{2019}t include org:read.",
     );
     usage["inputs"] = json!([
         walk_input(
@@ -2031,7 +2061,8 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
         "Cron monitors that are not ok",
         s.sentry_crons_enabled,
         "Cron monitors that are not ok",
-        "Powers the Sentry Crons tile: every cron monitor environment that is not ok, read with the same org:read token.",
+        "Reads with the same read-only org:read token and organization slug as Usage.",
+        "Powers the Sentry Crons tile: every cron monitor environment that is not ok.",
     );
     // Each part has its own tile, so the Ready step offers one for each part
     // picked that has none.
@@ -2061,13 +2092,16 @@ fn azure_budget_there(s: &Settings) -> bool {
 /// required of a ticked part (`store::source_save`): the steps carry the table's
 /// sentence, so Next and Finish refuse a blank one in the same words.
 fn azure_entry(s: &Settings, tile_sources: &[String]) -> Value {
-    let mut export = walk_part(
-        "export",
-        AZURE_EXPORT_PART_TITLE,
-        "Daily cost export in a storage account",
-        azure_export_there(s),
-        "Cost export",
-        "The panel signs its own read-only request using the Azure CLI, so `az` must be installed and signed in (`az login`). Nothing is stored: the signature is minted per refresh and lives only as long as one read. Name the storage account and the container the daily cost export is written to.",
+    let mut export = with_need(
+        walk_part(
+            "export",
+            AZURE_EXPORT_PART_TITLE,
+            "Daily cost export in a storage account",
+            azure_export_there(s),
+            "Cost export",
+            "The panel signs its own read-only request using the Azure CLI. Nothing is stored: the signature is minted per refresh and lives only as long as one read. Name the storage account and the container the daily cost export is written to.",
+        ),
+        "The Azure CLI (`az`) must be installed and signed in with `az login`.",
     );
     export["inputs"] = json!([
         walk_input(
@@ -2110,13 +2144,16 @@ fn azure_entry(s: &Settings, tile_sources: &[String]) -> Value {
 fn vercel_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -> Value {
     let key = stored.vercel;
     let mut part = with_secret(
-        walk_part(
-            "vercel",
-            VERCEL_TITLE,
-            "Billing usage",
-            key != StoredKey::Absent || !s.vercel_team_id.is_empty(),
-            "Billing usage",
-            "Powers the Vercel rows on the Usage tile (month-to-date spend, and what falls beyond the plan). Create a token under Account settings \u{2192} Tokens with read access to the team whose billing you want. The token is kept in your OS credential store; the team ID is not a secret and is stored as a normal preference.",
+        with_need(
+            walk_part(
+                "vercel",
+                VERCEL_TITLE,
+                "Billing usage",
+                key != StoredKey::Absent || !s.vercel_team_id.is_empty(),
+                "Billing usage",
+                "Powers the Vercel rows on the Usage tile (month-to-date spend, and what falls beyond the plan). The token is kept in your OS credential store; the team ID is not a secret and is stored as a normal preference.",
+            ),
+            "Create a token under Account settings \u{2192} Tokens with read access to the team whose billing you want.",
         ),
         key,
         "API token",
@@ -2149,13 +2186,16 @@ fn vercel_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
 fn actions_billing_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -> Value {
     let key = stored.actions_billing;
     let mut part = with_secret(
-        walk_part(
-            "billing",
-            ACTIONS_BILLING_TITLE,
-            "Hosted minutes, net spend and the Actions budget",
-            key != StoredKey::Absent || !s.actions_billing_org.is_empty(),
-            "Actions billing",
-            "Powers the Actions billing tile: this month\u{2019}s hosted Actions minutes and net spend by repo and by SKU, and a bar for the organization\u{2019}s Actions budget. This needs its own fine-grained personal access token, separate from your GitHub account\u{2019}s: resource owner is the organization, and Organization permissions \u{2192} Administration: Read, with nothing else (no permission named for billing or for Copilot reads these reports; this is the one that does, and the Copilot source\u{2019}s Organization part reuses this token and organization). It must be created by an organization admin, because GitHub\u{2019}s billing endpoints require one, and the organization needs GitHub\u{2019}s enhanced billing platform. The token is kept in your OS credential store; the organization\u{2019}s login is not a secret and is stored as a normal preference.",
+        with_need(
+            walk_part(
+                "billing",
+                ACTIONS_BILLING_TITLE,
+                "Hosted minutes, net spend and the Actions budget",
+                key != StoredKey::Absent || !s.actions_billing_org.is_empty(),
+                "Actions billing",
+                "Powers the Actions billing tile: this month\u{2019}s hosted Actions minutes and net spend by repo and by SKU, and a bar for the organization\u{2019}s Actions budget. No permission named for billing or for Copilot reads these reports; Administration: Read is the one that does, and the Copilot source\u{2019}s Organization part reuses this token and organization. An organization admin must create the token, because GitHub\u{2019}s billing endpoints require one, and the organization needs GitHub\u{2019}s enhanced billing platform. The token is kept in your OS credential store; the organization\u{2019}s login is not a secret and is stored as a normal preference.",
+            ),
+            "A fine-grained personal access token separate from your GitHub account\u{2019}s, with the organization as resource owner and Organization permissions \u{2192} Administration: Read, nothing else.",
         ),
         key,
         "Billing token",
@@ -2176,14 +2216,21 @@ fn actions_billing_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[S
     })
 }
 
-fn subscription_part(plan: &Value, on: bool, summary: &str) -> Value {
-    let mut part = walk_part(
-        "subscription",
-        SUBSCRIPTION_PART_TITLE,
-        summary,
-        on,
-        "Plan limits",
-        plan["help"].as_str().unwrap_or_default(),
+/// The plan opt-in's step. `need` is what the operator consents to, said before
+/// anything else: it is another program\u{2019}s credential. `help` is the rest of
+/// the toggle\u{2019}s text (which file, which keychain item), shown behind a
+/// details; the Settings toggle keeps its own whole help.
+fn subscription_part(plan: &Value, on: bool, summary: &str, need: &str, help: &str) -> Value {
+    let mut part = with_need(
+        walk_part(
+            "subscription",
+            SUBSCRIPTION_PART_TITLE,
+            summary,
+            on,
+            "Plan limits",
+            help,
+        ),
+        need,
     );
     part["status"] = plan["status"].clone();
     part
@@ -2197,13 +2244,16 @@ fn anthropic_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]
             "parts": [
                 api_part(
                     stored.anthropic_admin,
-                    "Month-to-date spend for your organization, read from Anthropic\u{2019}s Admin API. This needs an Admin API key, which starts with sk-ant-admin and which only a Console organization can create. An ordinary API key is refused. Figures lag by hours. The key is kept in your OS credential store.",
+                    "An Admin API key, which starts with sk-ant-admin and which only a Console organization can create; an ordinary API key is refused.",
+                    "Month-to-date spend for your organization, read from Anthropic\u{2019}s Admin API. Figures lag by hours. The key is kept in your OS credential store.",
                     "sk-ant-admin01-…",
                 ),
                 subscription_part(
                     &plan_usage_section(s)["claude"],
                     s.claude_plan_usage_enabled,
                     "Your plan\u{2019}s limits",
+                    "Reads Claude Code\u{2019}s saved sign-in on each poll, sends one read-only request for your plan\u{2019}s limits to Anthropic, and never stores, refreshes or changes it.",
+                    "Off by default. The sign-in is read from the keychain item \u{201c}Claude Code-credentials\u{201d} on a Mac, otherwise (or if the keychain has none) from ~/.claude/.credentials.json, and the token is dropped after the request. The plan\u{2019}s name comes from Claude Code\u{2019}s ~/.claude.json, keeping that one field and nothing else from the file. On a Mac, macOS may ask once whether to allow the read; if it is refused, the AI Usage panel says so and nothing is asked again until you turn this off and on, or restart Solador. The endpoint is undocumented and may change.",
                 ),
                 walk_part(
                     "local",
@@ -2227,13 +2277,16 @@ fn openai_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
             "parts": [
                 api_part(
                     stored.openai_admin,
-                    "Month-to-date spend for your organization, read from OpenAI\u{2019}s costs API. This needs an Admin API key from your organization\u{2019}s settings. An ordinary API key is refused. The key is kept in your OS credential store.",
+                    "An Admin API key from your organization\u{2019}s settings; an ordinary API key is refused.",
+                    "Month-to-date spend for your organization, read from OpenAI\u{2019}s costs API. The key is kept in your OS credential store.",
                     "sk-admin-…",
                 ),
                 subscription_part(
                     &plan_usage_section(s)["codex"],
                     s.codex_plan_usage_enabled,
                     "Your Codex plan\u{2019}s limits",
+                    "Reads Codex\u{2019}s saved ChatGPT sign-in on each poll, sends one read-only request for your plan\u{2019}s limits to ChatGPT, and never stores, refreshes or changes it.",
+                    "Off by default. The sign-in is read from $CODEX_HOME/auth.json, else ~/.codex/auth.json, and the token is dropped after the request. Solador never starts Codex. A Codex set to keep its sign-in in the OS keyring has no file, and reads as not signed in. The endpoint is undocumented and may change.",
                 ),
             ],
             "tile": tile_offer("aiUsage", tile_sources),
@@ -2250,7 +2303,11 @@ const COPILOT_NEEDS_BILLING_LABEL: &str = "Needs Actions billing";
 /// operator **administers**, not their own usage, and it says which permission
 /// reads it: it is Administration, and no permission named for billing or for
 /// Copilot does this.
-const COPILOT_ORG_HELP: &str = "Month-to-date additional usage for the whole pool of an organization you administer, not your own usage, shown on the Copilot card as an Additional usage line with the organization\u{2019}s login beneath it. It counts every GitHub product billed in AI credits, Copilot among them, and lists them by product; you need to administer that organization. This reads with the Actions billing source\u{2019}s token and organization, so set Actions billing up first. That token\u{2019}s permission is Organization permissions \u{2192} Administration: Read: no permission named for billing or for Copilot does this. Nothing new is stored, and removing this part leaves that token alone.";
+const COPILOT_ORG_HELP: &str = "Month-to-date additional usage for the whole pool of an organization you administer, not your own usage, shown on the Copilot card as an Additional usage line with the organization\u{2019}s login beneath it. It counts every GitHub product billed in AI credits, Copilot among them, and lists them by product. Set Actions billing up first: no permission named for billing or for Copilot does this. Nothing new is stored, and removing this part leaves that token alone.";
+
+/// The organization part's requirement: whose token it reads, the one
+/// permission, and that the operator must administer the organization.
+const COPILOT_ORG_NEED: &str = "Reads with the Actions billing source\u{2019}s token and organization, whose Organization permissions \u{2192} Administration: Read is the one permission, and you must administer that organization.";
 
 /// The personal part's summary, which no longer says only "your own plan": an
 /// employer's seat is read here too.
@@ -2260,13 +2317,21 @@ const COPILOT_PERSONAL_SUMMARY: &str = "Your plan or employer seat";
 /// seat figure degrades to an em dash rather than to a wrong number. It names
 /// no permission for the seat: a token with none for Copilot or billing has
 /// been read, and that is all that is known.
-const COPILOT_PERSONAL_HELP: &str = "Your own Copilot plan, or a seat an employer assigns you: its limit and what you\u{2019}ve used of it this period, as a budget meter on the Copilot card. This needs a fine-grained personal access token and your GitHub username; the seat needs no permission named for Copilot or for billing. The token is kept in your OS credential store; the username is not a secret and is stored as a normal preference. The plan and seat figure comes from an endpoint GitHub doesn\u{2019}t document, so if GitHub changes it the budget shows \u{2014} rather than a wrong figure.";
+const COPILOT_PERSONAL_HELP: &str = "Your own Copilot plan, or a seat an employer assigns you: its limit and what you\u{2019}ve used of it this period, as a budget meter on the Copilot card. The token is kept in your OS credential store; the username is not a secret and is stored as a normal preference. The plan and seat figure comes from an endpoint GitHub doesn\u{2019}t document, so if GitHub changes it the budget shows \u{2014} rather than a wrong figure.";
+
+/// The personal part's requirement: the token and the username, and that the
+/// seat names no permission.
+const COPILOT_PERSONAL_NEED: &str = "A fine-grained personal access token and your GitHub username; the seat needs no permission named for Copilot or for billing.";
 
 /// The Billed to you part's help: what is billed to the token owner, the one
 /// permission that reads it, and why an employer's seat has nothing here. A
 /// token whose resource owner is an organization offers no account
 /// permissions, so it can feed the seat but never this.
-const COPILOT_BILLED_HELP: &str = "Month-to-date additional usage GitHub billed to your own account, shown on the Copilot card as an Additional usage line billed to your username. It counts every GitHub product billed in AI credits, Copilot among them, and lists them by product. It reads with the same token and username as Personal, asked once, and that token must be owned by your own account with User permissions \u{2192} Plan: Read: a token whose resource owner is an organization can\u{2019}t be given that permission. A seat an employer assigns you is billed to the employer, not to you, so leave this off unless something is billed to your own account.";
+const COPILOT_BILLED_HELP: &str = "Month-to-date additional usage GitHub billed to your own account, shown on the Copilot card as an Additional usage line billed to your username. It counts every GitHub product billed in AI credits, Copilot among them, and lists them by product. It reads with the same token and username as Personal, asked once. A seat an employer assigns you is billed to the employer, not to you, so leave this off unless something is billed to your own account.";
+
+/// The Billed to you part's requirement: the one permission, and whose token
+/// can hold it. It stays visible on Personal\u{2019}s step, where the token is asked.
+const COPILOT_BILLED_NEED: &str = "A token your own account owns, with User permissions \u{2192} Plan: Read; a token whose resource owner is an organization can\u{2019}t be given that permission.";
 
 /// Whether the Copilot source exists: its organization part is on, or a
 /// personal token is stored (or may be). Sent rather than derived from the
@@ -2290,21 +2355,27 @@ fn copilot_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) 
     } else {
         "Needs Actions billing \u{2014} set it up first".to_owned()
     };
-    let org = walk_part(
-        "org",
-        COPILOT_ORG_PART_TITLE,
-        &org_summary,
-        s.copilot_org_enabled,
-        "Organization usage",
-        COPILOT_ORG_HELP,
+    let org = with_need(
+        walk_part(
+            "org",
+            COPILOT_ORG_PART_TITLE,
+            &org_summary,
+            s.copilot_org_enabled,
+            "Organization usage",
+            COPILOT_ORG_HELP,
+        ),
+        COPILOT_ORG_NEED,
     );
     // Both personal parts carry the token and the username: the steps ask them
     // once, on whichever part is picked first.
     let keyed = stored.copilot_personal != StoredKey::Absent;
     let personal_part =
-        |id: &str, title: &str, summary: &str, on: bool, ready: &str, help: &str| {
+        |id: &str, title: &str, summary: &str, on: bool, ready: &str, need: &str, help: &str| {
             let mut part = with_secret(
-                walk_part(id, title, summary, keyed && on, ready, help),
+                with_need(
+                    walk_part(id, title, summary, keyed && on, ready, help),
+                    need,
+                ),
                 stored.copilot_personal,
                 "Fine-grained PAT",
                 "github_pat_\u{2026}",
@@ -2325,6 +2396,7 @@ fn copilot_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) 
         COPILOT_PERSONAL_SUMMARY,
         s.copilot_seat_enabled,
         "Plan or seat limit",
+        COPILOT_PERSONAL_NEED,
         COPILOT_PERSONAL_HELP,
     );
     let billed_summary = if s.copilot_username.is_empty() {
@@ -2338,6 +2410,7 @@ fn copilot_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) 
         &billed_summary,
         s.copilot_personal_billing_enabled,
         "Usage billed to you",
+        COPILOT_BILLED_NEED,
         COPILOT_BILLED_HELP,
     );
     json!({
@@ -4017,7 +4090,18 @@ mod tests {
         // permission that does not exist: the organization is the whole pool of
         // one you administer, read with Administration: Read; personal covers an
         // employer's seat and says its plan figure is from an undocumented endpoint.
-        let org_help = parts[0]["help"].as_str().unwrap();
+        let said = |part: &Value| {
+            format!(
+                "{} {}",
+                part["need"].as_str().unwrap(),
+                part["help"].as_str().unwrap()
+            )
+        };
+        let org_help = said(&parts[0]);
+        assert!(parts[0]["need"]
+            .as_str()
+            .unwrap()
+            .contains("Administration: Read"));
         assert!(org_help.contains("Administration: Read"));
         assert!(org_help.contains("administer"));
         assert!(org_help.contains("no permission named for billing or for Copilot"));
@@ -4029,15 +4113,20 @@ mod tests {
         // whose owner is the employer, with none for Copilot or billing, reads
         // it. Plan: Read is Billed to you's alone, and that part says an
         // employer's seat has nothing billed to the person.
-        let personal_help = parts[1]["help"].as_str().unwrap();
+        let personal_help = said(&parts[1]);
         assert!(personal_help.contains("a seat an employer assigns you"));
         assert!(personal_help.contains("no permission named for Copilot"));
         assert!(!personal_help.contains("Plan: Read"));
         assert!(personal_help.contains("doesn\u{2019}t document"));
         assert_eq!(parts[1]["summary"], "Your plan or employer seat");
-        let billed_help = parts[2]["help"].as_str().unwrap();
+        let billed_help = said(&parts[2]);
+        // The one permission leads Billed to you's step: it is what #839 keeps visible.
+        assert!(parts[2]["need"]
+            .as_str()
+            .unwrap()
+            .contains("User permissions \u{2192} Plan: Read"));
         assert!(billed_help.contains("User permissions \u{2192} Plan: Read"));
-        assert!(billed_help.contains("owned by your own account"));
+        assert!(billed_help.contains("your own account owns"));
         assert!(billed_help.contains("billed to the employer"));
         assert!(billed_help.contains("leave this off"));
         assert_eq!(parts[2]["title"], "Billed to you");
@@ -4047,10 +4136,12 @@ mod tests {
         );
         assert_eq!(entry["walk"]["added"], false);
         // Actions billing's walk says its token's permission feeds Copilot too.
-        let billing = catalog_entry(&fresh, "actionsBilling")["walk"]["parts"][0]["help"]
+        let billing_part = catalog_entry(&fresh, "actionsBilling")["walk"]["parts"][0].clone();
+        let billing = said(&billing_part);
+        assert!(billing_part["need"]
             .as_str()
             .unwrap()
-            .to_owned();
+            .contains("Administration: Read"));
         assert!(billing.contains("Administration: Read"));
         assert!(billing.contains("Copilot"));
 
@@ -4684,10 +4775,65 @@ mod tests {
         let vm = empty_view();
         for kind in ["anthropic", "openai"] {
             let entry = catalog_entry(&vm, kind);
-            let help = entry["walk"]["parts"][0]["help"].as_str().unwrap();
+            let part = &entry["walk"]["parts"][0];
+            let help = format!(
+                "{} {}",
+                part["need"].as_str().unwrap(),
+                part["help"].as_str().unwrap()
+            );
+            assert!(
+                part["need"].as_str().unwrap().contains("Admin API key"),
+                "{kind}"
+            );
             assert!(help.contains("Admin API key"), "{kind}: {help}");
             assert!(help.contains("ordinary API key"), "{kind}: {help}");
         }
+    }
+
+    /// Each step leads with one line, its requirement (#826): a part that asks
+    /// for a credential or has a prerequisite carries a `need` of one short
+    /// sentence, `help` does not say it again, and a part with neither has no
+    /// `need` key at all.
+    #[test]
+    fn every_step_with_a_credential_or_prerequisite_leads_with_one_line() {
+        let vm = empty_view();
+        // The parts that ask for nothing and need nothing: absent, not empty.
+        let needless = [
+            ("local", "local"),
+            ("services", "services"),
+            ("anthropic", "local"),
+            ("azure", "budget"),
+        ];
+        let mut seen = 0;
+        for entry in vm["connections"]["catalog"].as_array().unwrap() {
+            let kind = entry["kind"].as_str().unwrap();
+            for part in entry["walk"]["parts"].as_array().into_iter().flatten() {
+                let id = part["id"].as_str().unwrap();
+                let at = format!("{kind}/{id}");
+                if needless.contains(&(kind, id)) {
+                    assert!(part.get("need").is_none(), "{at} has a need");
+                    assert!(part["secret"].is_null(), "{at}");
+                    continue;
+                }
+                let need = part["need"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{at} has no need"));
+                assert!(!need.is_empty(), "{at}");
+                assert!(need.ends_with('.'), "{at}: {need}");
+                assert!(
+                    !need.contains(". "),
+                    "{at} is more than one sentence: {need}"
+                );
+                assert!(need.split_whitespace().count() <= 30, "{at}: {need}");
+                assert!(
+                    !part["help"].as_str().unwrap().contains(need),
+                    "{at} says its need twice"
+                );
+                seen += 1;
+            }
+        }
+        // Every part but the four above, so a new part cannot skip the rule.
+        assert_eq!(seen, 15);
     }
 
     /// Ready offers a tile only for a source that has none on the overview.
@@ -4740,10 +4886,17 @@ mod tests {
             &facts(),
         );
         let help = |kind: &str| -> String {
-            catalog_entry(&vm, kind)["walk"]["parts"][1]["help"]
-                .as_str()
-                .unwrap()
-                .to_owned()
+            let part = &catalog_entry(&vm, kind)["walk"]["parts"][1];
+            // The consent leads the step, so it is in `need`, never behind the details.
+            let need = part["need"].as_str().unwrap();
+            for needle in [
+                "on each poll",
+                "one read-only request",
+                "never stores, refreshes or changes",
+            ] {
+                assert!(need.contains(needle), "{kind}: {needle}: {need}");
+            }
+            format!("{need} {}", part["help"].as_str().unwrap())
         };
         let claude = help("anthropic");
         for needle in [

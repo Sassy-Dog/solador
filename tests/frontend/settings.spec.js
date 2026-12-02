@@ -643,7 +643,11 @@ test("Add source walks through only what was picked, and only Finish applies it"
   const subscription = partOf(entry, "subscription");
   await expect(stepHeading(page)).toHaveText(subscription.title);
   await expect(stepLine(page)).toHaveText("Anthropic · step 2 of 3");
+  // The consent is said before anything else and is not behind the details.
+  await expect(page.locator(".walk-need")).toHaveText(subscription.need);
+  await expect(page.locator(".walk-need")).toBeVisible();
   await expect(page.locator(".walk .help")).toHaveText(subscription.help);
+  await expect(page.locator(".walk details .help")).toBeHidden();
   await expect(page.locator(".walk-status"), "no sign-in has been read, so none is reported").toHaveCount(0);
   await next(page);
 
@@ -707,6 +711,7 @@ test("the key step stops on an empty key, and the key leaves only at Finish", as
   await next(page);
 
   await expect(stepHeading(page)).toHaveText(api.title);
+  await expect(page.locator(".walk-need")).toHaveText(api.need);
   await expect(page.locator(".walk .help").first()).toHaveText(api.help);
   const key = page.locator("#walk-secret");
   await expect(key).toHaveAttribute("type", "password");
@@ -718,7 +723,7 @@ test("the key step stops on an empty key, and the key leaves only at Finish", as
   await expect(page.locator(".walk-problem")).toHaveText(api.secret.missing);
   await expect(page.locator(".walk-problem"), "it reads as a problem, not as help").not.toHaveCSS(
     "color",
-    await page.locator(".walk .help").first().evaluate((el) => getComputedStyle(el).color),
+    await page.locator(".walk details .help").evaluate((el) => getComputedStyle(el).color),
   );
 
   await key.fill("sk-admin-x");
@@ -3468,12 +3473,55 @@ test("Personal's step also shows Billed to you's requirement, in Rust's words, w
   await next(page);
 
   await expect(stepHeading(page)).toHaveText(partOf(entry, "personal").title);
-  await expect(page.locator(".walk .help").nth(0)).toHaveText(partOf(entry, "personal").help);
+  await expect(page.locator(".walk-need").nth(0)).toHaveText(partOf(entry, "personal").need);
   await expect(page.locator(".walk-also")).toHaveText(
     labels.alsoFor.replace("{title}", partOf(entry, "billed").title),
   );
-  await expect(page.locator(".walk .help").nth(2)).toHaveText(partOf(entry, "billed").help);
-  await expect(page.locator(".walk")).toContainText("Plan: Read");
+  // Billed to you's requirement is visible under its `Also for` line, with nothing opened.
+  await expect(page.locator(".walk-need").nth(1)).toHaveText(partOf(entry, "billed").need);
+  await expect(page.locator(".walk-need").nth(1)).toBeVisible();
+  await expect(page.locator(".walk-need").nth(1)).toContainText("Plan: Read");
+  // The rest of both is one closed details, in order.
+  await expect(page.locator(".walk details.walk-more")).toHaveJSProperty("open", false);
+  await expect(page.locator(".walk details .help")).toHaveText([
+    partOf(entry, "personal").help,
+    partOf(entry, "billed").help,
+  ]);
+});
+
+test("a step leads with its one-line requirement and keeps the rest behind a closed details", async ({
+  page,
+  baseURL,
+}) => {
+  const settings = await openSettings(page, baseURL);
+  const entry = catalogEntry(settings, "actionsBilling");
+  const part = partOf(entry, "billing");
+  const labels = settings.connections.walkLabels;
+  expect(part.need).toBeTruthy();
+  await addConnection(page, "actionsBilling");
+  await expect(stepHeading(page)).toHaveText(part.title);
+  const walk = page.locator(".walk");
+  const afterHeading = walk.locator("h2 + *");
+  await expect(afterHeading).toHaveText(part.need);
+  await expect(afterHeading).toHaveClass(/walk-need/);
+  await expect(afterHeading).toBeVisible();
+  // The requirement sits above the first field.
+  const order = await walk.evaluate((el) => {
+    const children = Array.from(el.children);
+    return [
+      children.findIndex((child) => child.classList.contains("walk-need")),
+      children.findIndex((child) => child.querySelector("#walk-secret")),
+    ];
+  });
+  expect(order[0]).toBeLessThan(order[1]);
+
+  const more = walk.locator("details.walk-more");
+  await expect(more.locator("summary")).toHaveText(labels.moreLabel);
+  await expect(more).toHaveJSProperty("open", false);
+  await expect(more.locator(".help")).toBeHidden();
+  await more.locator("summary").click();
+  await expect(more.locator(".help")).toBeVisible();
+  await expect(more.locator(".help")).toHaveText(part.help);
 });
 
 // Each input Rust requires: Next stays, and the sentence is Rust's, under the field.
@@ -3583,6 +3631,7 @@ test("Sentry's shared paragraph is said once on a step that carries both parts",
   await expect(page.locator(".walk-also")).toHaveText(labels.alsoFor.replace("{title}", partOf(entry, "crons").title));
   await expect(page.locator(".walk .help", { hasText: partOf(entry, "usage").inputsHelp })).toHaveCount(1);
   await expect(page.locator(".walk .help", { hasText: partOf(entry, "crons").help })).toHaveCount(1);
+  await expect(page.locator(".walk-need")).toHaveText([partOf(entry, "usage").need, partOf(entry, "crons").need]);
 
   // Scheduled jobs alone still says where the token is kept.
   await page.locator(".walk-back").click();
