@@ -234,10 +234,14 @@
     const chrome = node("header", "db-chrome"),
       brand = node("div", "db-brand");
     appChrome = chrome;
+    // The logo alone: the window is already Solador's, so a wordmark beside
+    // the window controls said it twice. Rust's name stays as the logo's
+    // accessible name.
     const mark = node("img", "brandmark");
     mark.src = "mark.svg";
-    mark.alt = "";
-    brand.append(mark, node("h1", "", L("title")));
+    mark.alt = L("title");
+    brand.append(mark);
+    markTitleBar(chrome);
     // The way back from a tile's Full view; shown only there.
     const back = button("", "overview", null, "db-back");
     const arrow = node("span", "", "←");
@@ -882,6 +886,7 @@
       }
       const error = document.getElementById("dashboardLoadError");
       if (error) error.remove();
+      document.getElementById("dashboardLoadBar")?.remove();
       paintCockpitFailure();
     } catch (error) {
       // Once per transition into failure, as `cockpit`'s is (app.js).
@@ -904,6 +909,16 @@
           notice.id = "dashboardLoadError";
           notice.setAttribute("role", "alert");
           fullView.prepend(notice);
+          // The window's top bar, which the toolbar would have been: with no
+          // model there is no toolbar, and on macOS the traffic lights would
+          // sit over this sentence with nothing left to drag the window by.
+          // Empty, because every word on the real bar comes from the model
+          // that failed to arrive.
+          const bar = node("div", "db-chrome");
+          bar.id = "dashboardLoadBar";
+          bar.setAttribute("aria-hidden", "true");
+          markTitleBar(bar);
+          fullView.prepend(bar);
         }
         if (notice.textContent !== words) text(notice, words);
       }
@@ -2872,6 +2887,14 @@
       const from = at < 0 ? (step > 0 ? -1 : 0) : at;
       items[(from + step + items.length) % items.length].focus({ preventScroll: true });
     }
+  });
+  // On macOS the toolbar is the window's drag region, and Tauri's drag script
+  // swallows the mousedown there, so pressing the bar's empty space never
+  // becomes a click. Pressing it still closes the menu, as a click would.
+  document.addEventListener("pointerdown", (e) => {
+    if (!viewMenu || !e.target.closest?.("[data-tauri-drag-region]")) return;
+    if (e.target.closest("button, a, input, select, textarea")) return;
+    closeViewMenu();
   });
   // A click anywhere but the open menu or its button closes it.
   document.addEventListener("click", (e) => {

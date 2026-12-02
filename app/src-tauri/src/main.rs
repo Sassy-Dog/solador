@@ -36,6 +36,7 @@ mod runner_groups;
 mod services;
 mod settings;
 mod tile_scope;
+mod title_bar;
 mod update;
 mod usage;
 mod volumes;
@@ -8575,6 +8576,7 @@ fn main() {
             settings_save_secret,
             settings_clear_secret,
             window_fit::window_fit_height,
+            title_bar::window_chrome,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start");

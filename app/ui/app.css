@@ -57,7 +57,13 @@ html, body {
   font-variant-numeric: tabular-nums; font-size:12px; line-height:1.45;
   -webkit-font-smoothing: antialiased;
 }
-body { padding:var(--cockpit-gap, 16px); }
+/* No top padding: the toolbar (`.db-chrome`, and Settings' `.topbar`) is the
+   window's top bar and starts at the very top. On macOS the traffic lights sit
+   over it (`titleBarStyle: "Overlay"`, `title_bar.rs`). */
+body { padding:0 var(--cockpit-gap, 16px) var(--cockpit-gap, 16px); }
+/* The pinned bar covers the page's top band, so anything scrolled into view
+   (a saved tile, a focused control) stops below it rather than under it. */
+html { scroll-padding-top:var(--titlebar-height, 40px); }
 /* The Hosts panel's own heading. Text comes from Rust's panel table. */
 .panel-title { font-size:13px; font-weight:700; margin:0; }
 /* Hosts title and tabs share a row below the app toolbar. The tab strip
@@ -481,8 +487,12 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
   flex:none; text-align:right; overflow:hidden; }
 /* The runner list's right-click menu — one "Forget" item over an absent row.
    Fixed at the pointer (coordinates via CSSOM, from github.js). The stack it
-   joins: this and the toolbar tooltips (`.db-tooltip`) at 10, the window-size
-   readout below at 9, a tile's View menu (`.db-view-menu`) at 5. */
+   joins: this at 10, the window-size readout below at 9, the toolbar and
+   Settings' heading row (`.db-chrome`, `#settings > .topbar`, pinned to the top
+   as the window's title bar) at 8, a tile's View menu (`.db-view-menu`) at 5.
+   The toolbar tooltips (`.db-tooltip`, 10) sit inside the pinned bar, so
+   against the rest of the page they rise only to its 8: under the readout.
+   They do not meet it today, since they open below the bar's band. */
 .ctx-menu { position:fixed; z-index:10; background:var(--panelAlt);
   border:1px solid var(--line); border-radius:6px; padding:3px; }
 .ctx-item { display:block; font:inherit; font-size:11px; color:var(--ink);
@@ -491,9 +501,11 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .ctx-item:hover, .ctx-item:focus-visible { background:var(--line); }
 /* Preferences → Show the window size (app.js). Fixed and out of the flow, so it
    cannot move or resize anything it measures, and click-through, so the toolbar
-   under it still answers. Under the context menu and the toolbar tooltips (10);
-   over the page and a tile's View menu (5). */
-.window-size { position:fixed; top:6px; left:50%; transform:translateX(-50%);
+   under it still answers, and on macOS still drags the window. Centred in the
+   toolbar's band. Under the context menu (10); over the toolbar (8) and the
+   tooltips inside it, the page and a tile's View menu (5). */
+.window-size { position:fixed; top:calc((var(--titlebar-height, 40px) - 22px) / 2);
+  left:50%; transform:translateX(-50%);
   z-index:9; pointer-events:none; padding:2px 8px; border:1px solid var(--line);
   border-radius:999px; background:var(--panelAlt); color:var(--ink);
   font:11px/1.4 var(--mono); font-variant-numeric:tabular-nums;
@@ -759,7 +771,7 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
   border-top:1px solid var(--line); }
 .settings-nav { flex-direction:column; flex-wrap:nowrap; align-items:stretch; gap:5px;
   padding:20px 12px 20px 0; border-right:1px solid var(--line); position:sticky;
-  top:12px; align-self:start; height:calc(100vh - 110px); min-height:280px; }
+  top:12px; align-self:start; height:calc(100vh - var(--titlebar-height, 40px) - 34px); min-height:280px; }
 .settings-nav .btn { display:flex; align-items:center; text-align:left; gap:8px;
   min-height:36px; background:transparent; border-color:transparent; color:var(--muted); }
 .settings-nav .tab[data-active] { background:var(--panelAlt); color:var(--ink); border-color:transparent; }

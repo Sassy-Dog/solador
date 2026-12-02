@@ -2,8 +2,10 @@
 //! webview shows exactly its content, keeping the width.
 //!
 //! An app-defined command rather than the JS window API on purpose: the
-//! capability file grants the frontend no `core:window:*` permission, and
-//! widening that ACL for one resize is not worth the argument. The fitted size
+//! frontend is granted no `core:window:*` permission to resize with (the only
+//! window grants are macOS's two drag-region ones, `capabilities/
+//! macos-titlebar.json`), and widening that ACL for one resize is not worth the
+//! argument. The fitted size
 //! is persisted like any other resize, because the window-state module
 //! captures every `Resized` event.
 //!

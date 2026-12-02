@@ -18,6 +18,37 @@ use serde_json::{json, Value};
 /// Gap between cockpit cards, matching the grid spacing the shell applies.
 pub const SPACING: f64 = 16.0;
 
+/// The toolbar's height when it is the window's title bar. macOS paints its
+/// traffic lights over this band, so the bar is the window's drag area as well
+/// as its toolbar.
+pub const TITLE_BAR_HEIGHT: f64 = 40.0;
+
+/// How far from the window's left edge the title bar's own content starts on
+/// macOS: clear of the three traffic lights (`tauri.conf.json`'s
+/// `trafficLightPosition.x` plus the buttons' width, which a test in
+/// `app/src-tauri/src/title_bar.rs` holds below this) with a 16pt gap.
+pub const TRAFFIC_LIGHT_INSET: f64 = 92.0;
+
+/// The window's top bar when the app draws it under the system's window
+/// controls: its height and the left inset that keeps the toolbar clear of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TitleBar {
+    pub height: f64,
+    pub inset: f64,
+}
+
+/// The title bar the window has. macOS overlays its traffic lights on the
+/// app's own toolbar (`titleBarStyle: "Overlay"`), so the toolbar becomes the
+/// title bar. Elsewhere the native title bar stays, and there is nothing for
+/// the page to clear, so the answer is `None`.
+#[must_use]
+pub fn title_bar(macos: bool) -> Option<TitleBar> {
+    macos.then_some(TitleBar {
+        height: TITLE_BAR_HEIGHT,
+        inset: TRAFFIC_LIGHT_INSET,
+    })
+}
+
 /// Minimum comfortable width for one host card. Below this the per-core grid
 /// loses its `Core N  xx%` labels and volume mounts truncate, so cards stack
 /// instead of squeezing. Two cards therefore need >= 1816pt, three >= 2732pt.
@@ -334,6 +365,18 @@ mod tests {
 
     fn cols(available: f64, host_count: usize) -> usize {
         host_columns(available, host_count, HOST_CARD_MIN_WIDTH, SPACING)
+    }
+
+    #[test]
+    fn only_macos_draws_its_title_bar_over_the_toolbar() {
+        assert_eq!(
+            title_bar(true),
+            Some(TitleBar {
+                height: 40.0,
+                inset: 92.0,
+            })
+        );
+        assert_eq!(title_bar(false), None);
     }
 
     /// The bug this math fixes: two cards at 1528pt would be ~752pt each.

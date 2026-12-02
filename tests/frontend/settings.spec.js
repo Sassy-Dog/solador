@@ -1908,6 +1908,8 @@ function withoutAzure(settings) {
  *  `["settings_save_source"]`, and Back and Cancel `[]`. */
 const READS = new Set([
   "cockpit", "dashboard_view", "settings_view", "settings_test_host",
+  // Asked once at boot for the window's title bar (app.js, `title_bar.rs`).
+  "window_chrome",
   // The panels' own reads, which the overview polls under Settings.
   "containers", "repos", "runners", "ai_usage", "usage", "azure_cost", "actions_billing",
   "services", "crons", "openclaw",
