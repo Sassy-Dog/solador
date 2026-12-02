@@ -1284,3 +1284,29 @@ test("each GitHub panel asks for its own tile's reading, not the source's", asyn
   await switchPanel(page, "runners");
   expect(await lastArgs(page, "runners")).toEqual({ tile: tileIdFor("ghRunners") });
 });
+
+// MARK: - why a repo is Unreadable
+
+test("an unreadable repo says why, in its row's hover title and in Detail", async ({ page, baseURL }) => {
+  const dashboard = await fixture(baseURL, "sample-dashboard.json");
+  const toolkit = dashboard.sources.find((s) => s.id === "ghWorkflows").rows.find((r) => r.id === "acme/toolkit");
+  // Rust's sentence, carried on the repos payload and folded into the row's detail.
+  const { rows } = await fixture(baseURL, "sample-repos.json");
+  const reason = rows.find((r) => r.repo === "acme/toolkit").unreadableReason;
+  expect(reason, "the fixture's unreadable repo carries Rust's reason").toBeTruthy();
+  expect(toolkit.detail).toBe(`acme/toolkit · ${reason}`);
+  expect(toolkit.detail).not.toContain("longest running");
+  expect(rows.filter((r) => r.status !== "unreadable").every((r) => !("unreadableReason" in r))).toBe(true);
+
+  const id = tileIdFor("ghWorkflows");
+  await stubTileIpc(page, baseURL, {
+    source: "ghWorkflows",
+    cockpit: await fixture(baseURL, "sample-cockpit.json"),
+    answers: {},
+    tileKeys: { [id]: { rows: [toolkit], presentation: "detailed" } },
+  });
+  await page.goto("/index.html");
+  const row = page.locator(`[data-tile="${id}"] .db-item`, { hasText: "toolkit" });
+  await expect(row).toHaveAttribute("title", `toolkit · Unreadable · ${toolkit.detail}`);
+  await expect(page.locator(`[data-tile="${id}"] .db-row-description`)).toHaveText(toolkit.detail);
+});

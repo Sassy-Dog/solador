@@ -228,9 +228,15 @@ pub struct RepoWorkflowHealth {
     /// failed.
     pub ready_issues: Option<u32>,
     /// The reason `ready_issues` is `None`, for the panel footer; `None`
-    /// when the count is known, and for an unreachable repo, whose row
-    /// already says everything.
+    /// when the count is known, and for an unreachable repo, whose
+    /// `unreadable_reason` already says everything.
     pub ready_error: Option<String>,
+    /// Why the repo is unreachable, as the operator should read it: a
+    /// classified failure's words (`GitHubError::user_message`, an account's
+    /// reason, or the sentence for a repo no account owns), never a raw error
+    /// string. `None` for a readable repo, and for an unreachable one built
+    /// without a cause; never an empty string.
+    pub unreadable_reason: Option<String>,
 }
 
 impl RepoWorkflowHealth {
@@ -252,6 +258,17 @@ impl RepoWorkflowHealth {
             dependabot_prs: None,
             ready_issues: None,
             ready_error: None,
+            unreadable_reason: None,
+        }
+    }
+
+    /// [`Self::unreachable`], carrying why. `reason` must already be a
+    /// classified message (`GitHubError::user_message`), never a raw error.
+    #[must_use]
+    pub fn unreachable_because(repo: impl Into<String>, reason: impl Into<String>) -> Self {
+        RepoWorkflowHealth {
+            unreadable_reason: Some(reason.into()),
+            ..Self::unreachable(repo)
         }
     }
 
@@ -358,6 +375,7 @@ pub fn health(
         dependabot_prs: counts.open_dependabot_prs,
         ready_issues: counts.ready_issues,
         ready_error: counts.ready_error,
+        unreadable_reason: None,
     }
 }
 
