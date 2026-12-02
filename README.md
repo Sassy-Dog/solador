@@ -67,7 +67,7 @@ duplicate and scope them, or add a view of any of the eleven sources below.
 **Needs attention** includes hidden sources. A tile's **View** menu opens its
 **Detail**, or its own **Full view**: the source's full panel holding only that
 tile's scope, under the tile's name; **Escape** returns to the overview. Both
-views keep the logo and the same **Fit window to tiles**,
+views keep the Solador logo and name and the same **Fit window to tiles**,
 **Edit dashboard** and **Settings** icons at the top right. **Fit window to tiles** shrinks or grows the
 window's height to the tiles, so no empty space is left below them. Editing also offers **Add tile** and **Undo** icons; every icon has a
 tooltip on hover or keyboard focus.

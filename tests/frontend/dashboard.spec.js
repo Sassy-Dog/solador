@@ -506,9 +506,11 @@ test("dashboard toolbar icons keep accessible labels and keyboard tooltips throu
   await expect(edit).toHaveAccessibleName("Edit dashboard");
   await expect(edit).toHaveAttribute("aria-pressed", "false");
   await openFull(page, "hosts");
-  // The window is already Solador's: the toolbar names it by its logo alone.
-  await expect(toolbar.getByRole("heading")).toHaveCount(0);
-  await expect(toolbar.getByRole("img", {name:"Solador", exact:true})).toBeVisible();
+  // The toolbar names the app beside its logo, in Rust's words; the logo is
+  // decorative, so the name is read once.
+  await expect(toolbar.getByRole("heading", {name:"Solador", exact:true})).toBeVisible();
+  await expect(toolbar.locator(".brandmark")).toHaveAttribute("alt", "");
+  await expect(toolbar.getByRole("img")).toHaveCount(0);
   await expect(toolbar.getByRole("button", {name:"Settings", exact:true}).locator("svg")).toHaveCount(1);
   await toolbar.getByRole("button", {name:"Settings", exact:true}).click();
   await page.locator('#settingsClose').click();
@@ -1125,8 +1127,18 @@ test('on macOS the toolbar is the window title bar: pinned, clear of the traffic
   }, first);
   await expect(overview).toHaveAttribute('data-tauri-drag-region', 'deep');
   await expect(overview).toHaveCSS('user-select', 'none');
-  await expect(overview.getByRole('heading')).toHaveCount(0);
   expect(await at(overview, '.brandmark')).toEqual({ top: 0, height: 40, left: 0, first: 92 });
+  // The app's name follows the logo on one line, inside the 40px band: with the
+  // native title hidden, it is what names the window.
+  await expect(overview.getByRole('heading', { name: 'Solador', exact: true })).toBeVisible();
+  const name = await overview.evaluate((el) => {
+    const bar = el.getBoundingClientRect(), logo = el.querySelector('.brandmark').getBoundingClientRect();
+    const title = el.querySelector('h1').getBoundingClientRect();
+    return { gap: title.left - logo.right, above: title.top - bar.top, below: bar.bottom - title.bottom, oneLine: title.height < 30 };
+  });
+  expect(name.gap).toBeGreaterThan(0);
+  expect(Math.min(name.above, name.below)).toBeGreaterThan(0);
+  expect(name.oneLine).toBe(true);
   // Scrolled, it stays: a bar that scrolled away would leave the window
   // nothing to drag by and the page under the lights.
   await page.evaluate(() => window.scrollTo(0, 400));

@@ -1000,8 +1000,9 @@
   Machine Detail volumes sort by mount and align used/total/percentage, each
   with Hide, and hidden mounts listed beneath with Unhide; Full
   host cards retain their fullest-first order. Overview and Full view share one
-  compact wrapping toolbar without a background frame or divider: the logo
-  (named by Rust's `labels.title`, with no heading beside it) and the actions in
+  compact wrapping toolbar without a background frame or divider: the logo, the
+  app's name beside it (a heading in Rust's `labels.title`; the logo itself is
+  decorative) and the actions in
   a 40px band pinned to the top of the window. It is the window's top bar. On
   macOS it is the title bar itself: `titleBarStyle: "Overlay"` puts the traffic
   lights over its left end, the bar clears them by Rust's inset

@@ -31,6 +31,7 @@
 .db-chrome [hidden] {
   display: none !important;
 }
+.db-chrome h1,
 #dashboardOverview h2,
 #dashboardOverview h3,
 #dashboardOverview p {
@@ -108,6 +109,18 @@
   display: flex;
   gap: 11px;
   align-items: center;
+}
+/* The app's name beside the logo, the same face and size as Settings' heading
+   (`#settingsTitle`), which sits in the same place in the same bar. One line:
+   the actions wrap before the name does. */
+.db-chrome h1 {
+  font:
+    500 18px/1.3 -apple-system,
+    BlinkMacSystemFont,
+    Segoe UI,
+    sans-serif;
+  letter-spacing: -0.3px;
+  white-space: nowrap;
 }
 #dashboardOverview .db-sub {
   font-size: 11px;
