@@ -2890,6 +2890,9 @@ fn settings_payload(app: &App) -> Value {
     let certificate_changed = certificate_changed_hosts(app);
     let plain_refused = plain_refused_hosts(app);
     let versions = agent_versions(app);
+    // Each part's last read: four locks, one at a time and each released before
+    // the next, and all of them before the store's, like the reads above.
+    let part_reads = part_reads(app);
     let agent_release = app
         .agent_release
         .lock()
@@ -2917,12 +2920,42 @@ fn settings_payload(app: &App) -> Value {
             tile_sources: &tile_sources,
             certificate_changed: &certificate_changed,
             plain_refused: &plain_refused,
+            part_reads: &part_reads,
         },
         &stored,
         &facts,
         crash_facts(app),
         updates,
     )
+}
+
+/// What every part last read, from the states the polling loops already keep:
+/// a recorded fact, never a new read, so opening Settings makes no request and
+/// touches no other program's sign-in. The ages in the lines built from it are
+/// measured at `now`, frozen for this payload.
+///
+/// The locks are taken one at a time, each dropped before the next, and never
+/// while the store's is held (see [`settings_payload`]).
+fn part_reads(app: &App) -> settings::PartReads {
+    let mut reads = app.usage.lock().expect("usage state poisoned").part_reads();
+    let crons = app.crons.lock().expect("crons state poisoned").last_read();
+    let azure = app.azure.lock().expect("azure state poisoned").last_read();
+    let billing = app
+        .actions_billing
+        .lock()
+        .expect("actions billing state poisoned")
+        .last_read();
+    for (kind, part, read) in [
+        ("sentry", "crons", crons),
+        ("azure", "export", azure),
+        ("actionsBilling", "billing", billing),
+    ] {
+        reads.extend(read.map(|read| (kind, part, read)));
+    }
+    settings::PartReads {
+        now: panel::now_unix(),
+        reads,
+    }
 }
 
 /// The live half of the crash-reporting section: the store holds the toggle,
@@ -7498,6 +7531,9 @@ fn dump_settings() -> Value {
             hosts: &[live, spare, silent],
             agent_versions: &agent_versions,
             agent_release: &agent_release,
+            // The dumped fixture has read nothing, so no part carries a
+            // `lastRead`; specs add one through the stub's `edit` hook.
+            part_reads: &settings::PartReads::default(),
             // Explicit, not `seeded_repos()`: nothing is seeded any more, and
             // this fixture is what the Playwright suite renders the Portfolio
             // tab from — an empty list would silently stop covering it.

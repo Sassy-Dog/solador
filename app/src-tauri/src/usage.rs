@@ -90,6 +90,7 @@ use crate::panel::{
     progress_bar, Configured,
 };
 use crate::plan_usage::{PlanInputs, PlanSource};
+use crate::settings::PartRead;
 use subscription::Provider;
 
 // Re-exported so `main.rs` — where this module's name shadows the data crate's
@@ -678,6 +679,56 @@ impl UsageState {
         }
         self.claude_error = error;
         self.claude_loading = false;
+    }
+
+    /// What each Usage and AI Usage part last read, for Settings' walks, keyed
+    /// by the walk's `(source kind, part id)`. Read-only: a part appears only
+    /// when a pass found it configured, and the plan parts only while their
+    /// opt-in holds a state at all, so this never touches Claude Code's or
+    /// Codex's sign-in.
+    ///
+    /// Local usage is the log walk's own pair, success and error kept apart
+    /// (`claude_succeeded` is the last walk without an error): nothing before
+    /// the first walk settles.
+    #[must_use]
+    pub fn part_reads(&self) -> Vec<(&'static str, &'static str, PartRead)> {
+        let local = if self.claude_loading {
+            None
+        } else {
+            PartRead::recorded(self.claude_succeeded, self.claude_error.clone())
+        };
+        [
+            ("anthropic", "api", PartRead::of(&self.anthropic_api)),
+            (
+                "anthropic",
+                "subscription",
+                PartRead::of(&self.claude_plan.state),
+            ),
+            ("anthropic", "local", local),
+            ("openai", "api", PartRead::of(&self.openai_api)),
+            (
+                "openai",
+                "subscription",
+                PartRead::of(&self.codex_plan.state),
+            ),
+            ("copilot", "org", PartRead::of(&self.copilot_org.read)),
+            ("copilot", "personal", PartRead::of(&self.copilot_plan.read)),
+            (
+                "copilot",
+                "billed",
+                PartRead::of(&self.copilot_personal.read),
+            ),
+            (
+                "neon",
+                "neon",
+                PartRead::both(PartRead::of(&self.neon), PartRead::of(&self.neon_invoice)),
+            ),
+            ("sentry", "usage", PartRead::of(&self.sentry)),
+            ("vercel", "vercel", PartRead::of(&self.vercel)),
+        ]
+        .into_iter()
+        .filter_map(|(kind, part, read)| read.map(|read| (kind, part, read)))
+        .collect()
     }
 
     pub fn neon_mut(&mut self) -> &mut ProviderState<NeonUsageSummary> {

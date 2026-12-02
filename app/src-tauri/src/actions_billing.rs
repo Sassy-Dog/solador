@@ -298,6 +298,16 @@ impl ActionsBillingState {
         }
     }
 
+    /// What the last reads left, for Settings: the usage report and the budget
+    /// are one part, so a failure of either is the part's.
+    #[must_use]
+    pub fn last_read(&self) -> Option<crate::settings::PartRead> {
+        crate::settings::PartRead::both(
+            crate::settings::PartRead::of(&self.usage),
+            crate::settings::PartRead::of(&self.budget),
+        )
+    }
+
     /// A token and `org` are configured and a read is in flight.
     pub fn begin(&mut self, org: &str) {
         self.note_org(org);

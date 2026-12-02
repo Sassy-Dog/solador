@@ -716,6 +716,26 @@ empty), and removing the source forgets both. The row reads `Organization needed
 `Token needed` with only the organization saved. Ready offers the
 one Actions billing tile. The walk is in [docs/github-setup.md](../docs/github-setup.md).
 
+**Each part's last read** is a `lastRead` line on that part of a source's steps,
+painted under the part's summary on the pick step and above its field on its own
+step (a part folded into another's step is named). A row's status stays
+configuration only (`Configured`, `Token needed`): the line is what the polling
+loops last recorded, never a new request, so opening Settings reads nothing and
+a subscription part's line stays behind its opt-in. Rust builds it
+(`settings::last_read_line`) and the page only paints it: an error is the stored
+`crates/fault` sentence as it is, in the problem colour, with the age of the last
+good read beside it when there was one; a success is `Read OK` and its age. The
+age is frozen when the payload is built, and Settings rebuilds it each time it
+repaints, so the page runs no timer. A part with neither a success nor an error
+(never read, still loading, off, or no credential) has **no** `lastRead` key,
+and so says nothing: unread is never painted as OK. A part whose module keeps no
+last read gets none either: GitHub's Token and Organizations, Azure's Monthly
+budget, This machine and Service health. Neon's line reports a failure of its
+consumption or its invoice read, and Actions billing's a failure of its usage or
+its budget read. A read that answered but measured nothing shares its explanation
+with a failure (`ProviderState::succeeded`'s `error`), so it paints as that
+sentence beside the age of its last good read.
+
 No key is saved by a button on its step: keys and IDs are written at
 **Finish**, so Back and Cancel leave no key, no ID and no tile. Nothing is applied until **Finish**, which
 sends everything in one `settings_save_source` call, so Cancel has nothing to

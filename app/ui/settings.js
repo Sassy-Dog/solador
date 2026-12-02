@@ -1767,6 +1767,17 @@ function walkInput(item, walk, onEnter, onEdit = () => {}) {
   return wrap;
 }
 
+/** A part's last read, as Rust worded it: `{text, attention, detail?}`. A part
+ *  that has not been read has no `lastRead` at all, and nothing is painted. */
+function lastReadNode(item, className) {
+  if (!item.lastRead) return null;
+  const line = node("span", `${className}${item.lastRead.attention ? " walk-problem" : ""}`);
+  line.dataset.lastRead = item.id;
+  line.append(node("span", "walk-lastread-text", item.lastRead.text));
+  if (item.lastRead.detail) line.append(" ", node("span", "walk-lastread-detail", item.lastRead.detail));
+  return line;
+}
+
 function walkPickStep(parts, walk, onChange) {
   const list = node("div", "walk-picks");
   for (const part of parts) {
@@ -1782,6 +1793,8 @@ function walkPickStep(parts, walk, onChange) {
     });
     const copy = node("span", "walk-pick-copy");
     copy.append(node("span", "walk-pick-title", part.title), node("span", "walk-pick-summary", part.summary));
+    const lastRead = lastReadNode(part, "walk-pick-lastread");
+    if (lastRead) copy.appendChild(lastRead);
     // Rust says a part cannot be picked until another source is set up. A part
     // that is already on can still be unticked, and the button leads to the
     // source it names, with Rust's words.
@@ -1823,6 +1836,16 @@ function walkPartStep(part, walk, labels, onEnter, onEdit = () => {}, folded = [
     lead(other);
   }
   if (part.on && part.status) content.push(node("p", "help walk-status", part.status));
+  // The same line the pick row shows, for each part this step carries; a part
+  // folded in is named, since the step is not about it alone.
+  for (const item of [part, ...folded]) {
+    const lastRead = lastReadNode(item, "walk-lastread");
+    if (!lastRead) continue;
+    const line = node("p", "help walk-lastread-row");
+    if (item !== part) line.append(node("strong", "walk-lastread-title", `${item.title}: `));
+    line.appendChild(lastRead);
+    content.push(line);
+  }
   if (part.secret) {
     const input = textInput("", "password");
     input.value = walk.secret;

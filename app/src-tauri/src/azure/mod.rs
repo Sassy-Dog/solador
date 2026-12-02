@@ -211,6 +211,16 @@ impl AzureState {
         };
     }
 
+    /// What the last read left, for Settings: `None` unless a pass found the
+    /// export's address configured.
+    #[must_use]
+    pub fn last_read(&self) -> Option<crate::settings::PartRead> {
+        if !self.sas.is_present() {
+            return None;
+        }
+        crate::settings::PartRead::recorded(self.last_updated, self.last_error.clone())
+    }
+
     /// A SAS is configured and a read is in flight.
     pub fn begin(&mut self) {
         self.sas = Configured::Present;

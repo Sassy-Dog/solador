@@ -145,6 +145,16 @@ impl CronsState {
         }
     }
 
+    /// What the last read left, for Settings: `None` unless a token is read for
+    /// this part (not set up, off, or not looked at yet).
+    #[must_use]
+    pub fn last_read(&self) -> Option<crate::settings::PartRead> {
+        if !self.token.is_present() {
+            return None;
+        }
+        crate::settings::PartRead::recorded(self.last_updated, self.last_error.clone())
+    }
+
     /// A token is configured and a read is in flight.
     ///
     /// Called **before** the request, not after it: the panel is what tells the

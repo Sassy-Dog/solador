@@ -28,6 +28,7 @@ use store::{
 };
 use uuid::Uuid;
 use viewmodel::color;
+use viewmodel::format::relative_age;
 
 use crate::openclaw;
 
@@ -908,6 +909,131 @@ pub struct StoreSections<'a> {
     /// (#489). `NotChecked` until the first check settles — a state of its own,
     /// never a verdict.
     pub agent_release: &'a viewmodel::agent_release::Latest,
+    /// Each part's last read (see [`PartReads`]). Live, like the lists above,
+    /// and only ever shown on a source's walk: a Sources row's status stays
+    /// configuration alone.
+    pub part_reads: &'a PartReads,
+}
+
+/// What the loop last recorded about one part's read: the two facts
+/// [`ProviderState`](crate::usage::ProviderState) and its siblings keep, and
+/// nothing derived from them.
+///
+/// `last_updated` is the last **success** (Unix seconds), never the last
+/// attempt; `last_error` is the stored sentence (`error.user_message()`, the
+/// `crates/fault` vocabulary), which rides through unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PartRead {
+    pub last_updated: Option<u64>,
+    pub last_error: Option<String>,
+}
+
+impl PartRead {
+    /// The read a [`ProviderState`](crate::usage::ProviderState) recorded.
+    /// `None` for a provider a pass found no credential for: nothing is read
+    /// for a part that is not set up, and a state that was cleared with it has
+    /// nothing to say.
+    #[must_use]
+    pub fn of<S>(state: &crate::usage::ProviderState<S>) -> Option<Self> {
+        if state.configured.is_absent() {
+            return None;
+        }
+        Self::recorded(state.last_updated, state.last_error.clone())
+    }
+
+    /// The two facts as a read, or `None` when there is neither: a part still
+    /// loading, or never looked at, has recorded nothing to say.
+    #[must_use]
+    pub fn recorded(last_updated: Option<u64>, last_error: Option<String>) -> Option<Self> {
+        (last_updated.is_some() || last_error.is_some()).then_some(PartRead {
+            last_updated,
+            last_error,
+        })
+    }
+
+    /// Two readings that make one part (Neon's consumption and invoice; Actions
+    /// billing's usage and budget): a failure of either is the part's, and the
+    /// success is as old as the older one. A half not read yet contributes
+    /// nothing, so it can neither hide the other's failure nor invent a time.
+    #[must_use]
+    pub fn both(first: Option<Self>, second: Option<Self>) -> Option<Self> {
+        match (first, second) {
+            (Some(a), Some(b)) => Some(PartRead {
+                last_updated: match (a.last_updated, b.last_updated) {
+                    (Some(x), Some(y)) => Some(x.min(y)),
+                    (x, y) => x.or(y),
+                },
+                last_error: a.last_error.or(b.last_error),
+            }),
+            (a, b) => a.or(b),
+        }
+    }
+}
+
+/// The live half of every part's last read, keyed by `(source kind, part id)`
+/// as the walk names them, and the instant the ages are measured against.
+///
+/// Live state like `certificate_changed`: read from the polling states before
+/// the store's lock is taken (`settings_payload`), never from a file. A part
+/// absent from `reads` is one nobody has read, or one whose module keeps no
+/// last read (GitHub's Token and Organizations, Azure's Monthly budget, This
+/// machine, Service health): it gets no `lastRead`, and the walk says nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PartReads {
+    pub now: u64,
+    pub reads: Vec<(&'static str, &'static str, PartRead)>,
+}
+
+/// The line a part's last read shows, worded here and painted as it is.
+///
+/// `None` with neither a success nor an error (never read, or loading): the
+/// part then has no `lastRead` key at all, so "not read yet" can never paint as
+/// "OK". An error's text is the stored sentence exactly, never re-worded, with
+/// `detail` saying how long ago the part last read fine when it has. A success
+/// is a short line with its age, frozen at the payload's `now`: the payload is
+/// rebuilt each time Settings repaints, and the page runs no timer.
+///
+/// A read that succeeded but measured nothing keeps its explanation in the same
+/// field a failure does (`ProviderState::succeeded`'s `error`), so it reads as
+/// that sentence plus the age of its last good read, which is true of both.
+#[must_use]
+pub fn last_read_line(read: &PartRead, now: u64) -> Option<Value> {
+    let ok = |at: u64| relative_age(now.saturating_sub(at));
+    match (read.last_error.as_deref(), read.last_updated) {
+        (None, None) => None,
+        (None, Some(at)) => {
+            Some(json!({"text": format!("Read OK {}", ok(at)), "attention": false}))
+        }
+        (Some(error), None) => Some(json!({"text": error, "attention": true})),
+        (Some(error), Some(at)) => Some(json!({
+            "text": error, "attention": true,
+            "detail": format!("Last read OK {}", ok(at)),
+        })),
+    }
+}
+
+/// Puts each part's `lastRead` on the walk's parts. Only a part that is **on**
+/// gets one: a part that is off has nothing read, and a subscription part stays
+/// behind its opt-in, because this builds from what the loop already recorded
+/// and never reads another program's sign-in.
+fn attach_last_reads(kind: &str, walk: &mut Value, reads: &PartReads) {
+    let Some(parts) = walk["parts"].as_array_mut() else {
+        return;
+    };
+    for part in parts {
+        if part["on"] != true {
+            continue;
+        }
+        let id = part["id"].as_str().unwrap_or_default();
+        let line = reads
+            .reads
+            .iter()
+            .find(|(k, p, _)| *k == kind && *p == id)
+            .and_then(|(_, _, read)| last_read_line(read, reads.now));
+        if let Some(line) = line {
+            part["lastRead"] = line;
+        }
+    }
 }
 
 /// What the crash-reporting section needs to say beyond the stored toggle.
@@ -953,6 +1079,7 @@ pub fn view(
         plain_refused,
         agent_versions,
         agent_release,
+        part_reads: _,
     } = store;
     json!({
         "title": OPEN_LABEL,
@@ -1225,6 +1352,11 @@ fn connections_summary(count: usize, attention: usize) -> String {
 /// Configuration status is deliberately distinct from liveness. A saved token
 /// proves that setup exists, not that its provider accepted the last request.
 /// OpenClaw has live facts here; other sources say only what this snapshot knows.
+///
+/// What each part's last read returned is not here either: it is a `lastRead`
+/// line on that part of the source's walk ([`attach_last_reads`]), under the
+/// part's summary on the pick step and above its field on its own step. A row's
+/// status never carries it.
 fn connections_section(
     store: StoreSections<'_>,
     stored: &StoredSecrets,
@@ -1596,6 +1728,7 @@ fn connections_section(
         let kind = entry["kind"].as_str().unwrap_or_default().to_owned();
         if !entry["walk"].is_null() {
             stamp_from_save_table(&kind, &mut entry["walk"]);
+            attach_last_reads(&kind, &mut entry["walk"], store.part_reads);
         }
     }
     json!({
@@ -3884,8 +4017,16 @@ mod tests {
             plain_refused: &[],
             agent_versions: &[],
             agent_release: &viewmodel::agent_release::Latest::NotChecked,
+            part_reads: &NO_READS,
         }
     }
+
+    /// No part has been read: the payload every test that is not about last
+    /// reads is built from.
+    static NO_READS: PartReads = PartReads {
+        now: 0,
+        reads: Vec::new(),
+    };
 
     /// [`rules_section`] over one container-rule list -- every rules test's
     /// shape. The editor is the dashboard's now (#613), so it is read from the
@@ -6980,6 +7121,278 @@ mod tests {
         assert_eq!(
             serde_json::to_value(VendorKind::GitHub).expect("serialize"),
             json!(vendor_id(VendorKind::GitHub))
+        );
+    }
+
+    // MARK: each part's last read (#855)
+
+    /// The part each source's walk can say a last read for, as `(kind, id)`:
+    /// every one of the parts whose module keeps a last read. GitHub's Token
+    /// and Organizations, Azure's Monthly budget, This machine and Service
+    /// health are not here, because nothing records one.
+    const READ_PARTS: [(&str, &str); 14] = [
+        ("anthropic", "api"),
+        ("anthropic", "subscription"),
+        ("anthropic", "local"),
+        ("openai", "api"),
+        ("openai", "subscription"),
+        ("copilot", "org"),
+        ("copilot", "personal"),
+        ("copilot", "billed"),
+        ("neon", "neon"),
+        ("sentry", "usage"),
+        ("sentry", "crons"),
+        ("vercel", "vercel"),
+        ("azure", "export"),
+        ("actionsBilling", "billing"),
+    ];
+
+    /// A store with every source set up and every part on.
+    fn everything_on() -> (Settings, StoredSecrets) {
+        let settings = Settings {
+            neon_org_id: "org-abc".into(),
+            sentry_org_slug: "acme".into(),
+            sentry_usage_enabled: true,
+            sentry_crons_enabled: true,
+            vercel_team_id: "team-abc".into(),
+            azure_storage_account: "acmestorage".into(),
+            azure_cost_container: "cost-exports".into(),
+            actions_billing_org: "acme".into(),
+            claude_plan_usage_enabled: true,
+            claude_local_logs_enabled: true,
+            codex_plan_usage_enabled: true,
+            copilot_org_enabled: true,
+            copilot_seat_enabled: true,
+            copilot_personal_billing_enabled: true,
+            copilot_username: "octocat".into(),
+            ..Settings::default()
+        };
+        let stored = StoredSecrets {
+            neon: StoredKey::Stored,
+            sentry: StoredKey::Stored,
+            vercel: StoredKey::Stored,
+            actions_billing: StoredKey::Stored,
+            anthropic_admin: StoredKey::Stored,
+            openai_admin: StoredKey::Stored,
+            copilot_personal: StoredKey::Stored,
+            ..StoredSecrets::default()
+        };
+        (settings, stored)
+    }
+
+    fn view_with_reads(settings: &Settings, stored: &StoredSecrets, reads: &PartReads) -> Value {
+        view(
+            StoreSections {
+                part_reads: reads,
+                ..sections(settings, &[], &[])
+            },
+            stored,
+            &facts(),
+            CrashFacts::default(),
+            no_updates(),
+        )
+    }
+
+    fn walk_part_of(vm: &Value, kind: &str, id: &str) -> Value {
+        catalog_entry(vm, kind)["walk"]["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("{kind} has no part {id}"))
+    }
+
+    fn failed(text: &str) -> PartRead {
+        PartRead {
+            last_updated: None,
+            last_error: Some(text.into()),
+        }
+    }
+
+    #[test]
+    fn a_part_never_read_has_no_line_and_so_never_says_ok() {
+        assert_eq!(last_read_line(&PartRead::default(), 1_000), None);
+    }
+
+    #[test]
+    fn an_error_is_the_stored_sentence_exactly() {
+        let line = last_read_line(&failed("GitHub refused the token."), 1_000).unwrap();
+        assert_eq!(
+            line,
+            json!({"text": "GitHub refused the token.", "attention": true})
+        );
+    }
+
+    #[test]
+    fn a_success_is_a_short_line_with_its_age_frozen_at_the_payload() {
+        let read = PartRead {
+            last_updated: Some(700),
+            last_error: None,
+        };
+        assert_eq!(
+            last_read_line(&read, 1_000).unwrap(),
+            json!({"text": "Read OK 5m ago", "attention": false})
+        );
+    }
+
+    #[test]
+    fn a_success_that_carries_an_explanation_keeps_it_beside_its_age() {
+        let read = PartRead {
+            last_updated: Some(2_800),
+            last_error: Some("Answered, but nothing was measured.".into()),
+        };
+        let line = last_read_line(&read, 10_000).unwrap();
+        assert_eq!(line["text"], "Answered, but nothing was measured.");
+        assert_eq!(line["detail"], "Last read OK 2h ago");
+    }
+
+    #[test]
+    fn a_clock_behind_the_read_is_zero_seconds_and_not_a_wrap() {
+        let read = PartRead {
+            last_updated: Some(2_000),
+            last_error: None,
+        };
+        assert_eq!(
+            last_read_line(&read, 1_000).unwrap()["text"],
+            "Read OK 0s ago"
+        );
+    }
+
+    /// Neon's consumption and invoice, and Actions billing's usage and budget,
+    /// are one part each: a failure of either is the part's, and a half that
+    /// has not read cannot hide the other's.
+    #[test]
+    fn two_reads_that_make_one_part_report_a_failure_of_either() {
+        let ok = |at| PartRead {
+            last_updated: Some(at),
+            last_error: None,
+        };
+        let both = PartRead::both(Some(ok(900)), Some(failed("Invoice refused."))).unwrap();
+        assert_eq!(both.last_error.as_deref(), Some("Invoice refused."));
+        assert_eq!(both.last_updated, Some(900));
+        let older = PartRead::both(Some(ok(900)), Some(ok(500))).unwrap();
+        assert_eq!(older.last_updated, Some(500));
+        assert_eq!(PartRead::both(None, None), None);
+        assert_eq!(PartRead::both(Some(ok(1)), None), Some(ok(1)));
+    }
+
+    /// For every part whose module records a last read, a recorded error
+    /// reaches that part of the walk, in the stored words.
+    #[test]
+    fn every_read_part_carries_its_recorded_error_on_the_walk() {
+        let (settings, stored) = everything_on();
+        let reads = PartReads {
+            now: 1_000,
+            reads: READ_PARTS
+                .iter()
+                .map(|(kind, id)| (*kind, *id, failed(&format!("error for {kind}/{id}"))))
+                .collect(),
+        };
+        let vm = view_with_reads(&settings, &stored, &reads);
+        for (kind, id) in READ_PARTS {
+            let part = walk_part_of(&vm, kind, id);
+            assert_eq!(part["on"], true, "{kind}/{id} is on in this store");
+            assert_eq!(
+                part["lastRead"]["text"],
+                json!(format!("error for {kind}/{id}")),
+                "{kind}/{id}"
+            );
+        }
+        // Nothing else carries one: the parts whose module keeps no last read.
+        let carrying: usize = vm["connections"]["catalog"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|e| e["walk"]["parts"].as_array().cloned().unwrap_or_default())
+            .filter(|p| !p["lastRead"].is_null())
+            .count();
+        assert_eq!(carrying, READ_PARTS.len());
+    }
+
+    /// The Sources row's status is configuration alone: the same with and
+    /// without a recorded read.
+    #[test]
+    fn a_last_read_never_changes_a_sources_row() {
+        let (settings, stored) = everything_on();
+        let reads = PartReads {
+            now: 1_000,
+            reads: READ_PARTS
+                .iter()
+                .map(|(kind, id)| (*kind, *id, failed("failed")))
+                .collect(),
+        };
+        let without = view_with_reads(&settings, &stored, &PartReads::default());
+        let with = view_with_reads(&settings, &stored, &reads);
+        assert_eq!(
+            with["connections"]["rows"], without["connections"]["rows"],
+            "the rows are unchanged"
+        );
+    }
+
+    /// A part that is off has nothing read, even if a state is still held for
+    /// it, and a part that is on with nothing recorded carries no key at all.
+    #[test]
+    fn no_line_is_built_for_a_part_that_is_off_or_not_read() {
+        let reads = PartReads {
+            now: 1_000,
+            reads: READ_PARTS
+                .iter()
+                .map(|(kind, id)| (*kind, *id, failed("stale")))
+                .collect(),
+        };
+        let vm = view_with_reads(&Settings::default(), &StoredSecrets::default(), &reads);
+        for (kind, id) in READ_PARTS {
+            let part = walk_part_of(&vm, kind, id);
+            assert!(
+                part.get("lastRead").is_none(),
+                "{kind}/{id} is off, so nothing was read"
+            );
+        }
+        let (settings, stored) = everything_on();
+        let vm = view_with_reads(&settings, &stored, &PartReads::default());
+        for (kind, id) in READ_PARTS {
+            assert!(walk_part_of(&vm, kind, id).get("lastRead").is_none());
+        }
+    }
+
+    /// The states the loops keep become reads only for a part a pass found
+    /// configured and has settled: a fresh state, a provider with no key and a
+    /// read still in flight all say nothing.
+    #[test]
+    fn the_polling_states_give_a_read_only_to_a_part_that_was_read() {
+        use crate::usage::UsageState;
+        let mut state = UsageState::new();
+        assert!(state.part_reads().is_empty(), "nothing has been looked at");
+
+        state.sentry_mut().unconfigure();
+        assert!(
+            state.part_reads().is_empty(),
+            "no credential, so nothing was read"
+        );
+
+        state.sentry_mut().begin();
+        assert!(
+            state.part_reads().is_empty(),
+            "loading has neither a success nor an error, so there is nothing to say"
+        );
+
+        state
+            .sentry_mut()
+            .failed("Sentry refused the token.".into());
+        let reads = state.part_reads();
+        assert_eq!(
+            reads[0],
+            ("sentry", "usage", failed("Sentry refused the token."))
+        );
+
+        state.apply_claude(None, 900, Some("No Claude Code logs here.".into()));
+        let reads = state.part_reads();
+        let local = reads.iter().find(|(_, id, _)| *id == "local").unwrap();
+        assert_eq!(local.2.last_updated, None, "an error is not a success");
+        assert_eq!(
+            local.2.last_error.as_deref(),
+            Some("No Claude Code logs here.")
         );
     }
 }
