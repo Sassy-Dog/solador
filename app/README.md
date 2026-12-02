@@ -11,18 +11,24 @@ and OpenClaw. Each tile opens its readings in Detail, and Detail opens the tile'
 **Full view** (see [Dashboard tiles](#dashboard-tiles)); the toolbar's
 **Overview** button (`labels.back`) or **Escape** returns from a Full view to the
 overview. Sources and credentials remain
-in **Settings**, backed by the OS credential store. Both views share a compact
-toolbar with the logo, app name and actions, without a background frame or
-divider. **Fit window to tiles**, **Edit dashboard** and
-**Settings** are outline icon buttons at the top right, with labels on hover or
+in **Settings**, backed by the OS credential store. Both views share one compact
+toolbar, the window's top bar: the logo and the actions in a 40px band, pinned
+to the top of the window, without a background frame or divider. It carries no
+app name: the window is already Solador's, so the logo stands alone and its
+accessible name is Rust's `labels.title`. On macOS the bar *is* the title bar
+(see [The title bar](#the-title-bar)): the traffic lights sit over its left end
+and the window is dragged by it. On Windows the native title bar stays above
+it. **Fit window to tiles**, **Edit dashboard** and
+**Settings** are 28px outline icon buttons at the top right, with labels on hover or
 keyboard focus. **Fit window to tiles** sets the window's height to the current
 view's content and keeps its width (see Remembered window size and position). Edit
 dashboard stays highlighted while editing and its label becomes **Done editing**;
 **Add tile** and **Undo** also appear as icons with tooltips. Editing from a
 tile's Full view returns to the overview with that tile's Configure open on its
 **Full view** page.
-Actions wrap when space is tight. Settings keeps space around its logo,
-heading and Done button.
+Actions wrap when space is tight, and the bar grows rather than clips. Settings'
+heading row is the same bar: its logo where the overview's is, its heading, and
+**Done**, centred in the band with the overview's side gap on either edge.
 
 ### Dashboard tiles
 
@@ -909,7 +915,10 @@ app/
 │   ├── src/openclaw.rs   # the OpenClaw panel: the device-key store, the live
 │   │                     #   session, and every string the panel paints
 │   ├── capabilities/     # default.json — the webview's ACL (one grant; see
-│   │                     #   "The one granted capability")
+│   │                     #   "The one granted capability"); macos-titlebar.json
+│   │                     #   — macOS only, the title bar's two drag grants (see
+│   │                     #   "The title bar")
+│   ├── src/title_bar.rs  # `window_chrome`: the title bar the page clears
 │   └── tauri.conf.json   # window, CSP, `frontendDist: ../ui`
 └── ui/                   # frontend: plain HTML/CSS/JS, no bundler
     ├── app.js            # the cockpit (host grid, host tabs, panel columns)
@@ -2936,7 +2945,10 @@ to clean up beside it.
 
 `src-tauri/capabilities/default.json` grants the cockpit window **one** plugin
 command. Everything else it calls is app-defined, which Tauri's ACL permits
-without a grant. Here is the whole `permissions` list, line by line:
+without a grant. On macOS alone a second file, `macos-titlebar.json`, adds the
+two window commands Tauri's drag-region script needs and nothing else;
+[The title bar](#the-title-bar) accounts for those two lines. Here is
+`default.json`'s whole `permissions` list, line by line:
 
 ```jsonc
 "permissions": [
@@ -2973,7 +2985,9 @@ without a grant. Here is the whole `permissions` list, line by line:
 
 - **`core:default`.** Never granted, and this is not an oversight: it hands the
   webview every core-plugin default — window, webview, app, event, menu, tray,
-  image, path, resources — none of which this frontend calls.
+  image, path, resources — none of which this frontend calls. The title bar's
+  two window commands are granted by name, on macOS only, rather than through
+  any default set.
 - **Anything for `tauri-plugin-notification`.** It is a dependency and is
   registered with `.plugin(...)`, but the ACL grants it *nothing*. Needs-approval
   banners are built and shown in Rust (`deliver_approval_notices` →
@@ -3012,6 +3026,65 @@ and nothing is planned to:
 [#123](https://github.com/Sassy-Dog/solador/issues/123) closed on the checklist
 below rather than on automation, which is why that checklist grew a tap-to-open
 line.
+
+## The title bar
+
+On macOS the toolbar is the window's title bar: the
+traffic lights sit over its left end, the window has no title text, and the
+page starts at the very top. On Windows the native title bar stays, and the
+toolbar is the same compact bar under it with no inset and no drag region.
+
+- **The window** (`tauri.conf.json`, window `main`): `"titleBarStyle":
+  "Overlay"`, `"hiddenTitle": true` and `"trafficLightPosition": { "x": 16,
+  "y": 22 }`. Tauri applies all three on macOS only. `title` stays `Solador`: it
+  still names the window in Mission Control, the Window menu and on Windows.
+  `y` is not the lights' top edge. AppKit keeps the buttons' own offset inside
+  their container, and on macOS 27.2 a `y` of 22 put the 14pt lights at 13pt
+  from the top, centred in the 40px bar. That was measured from a screenshot of
+  the window; no test can, so the smoke row below re-checks it.
+- **What the page is told** (`src/title_bar.rs`): the app-defined
+  `window_chrome` command answers `{ titleBar: { height, inset } }` on macOS and
+  `{ titleBar: null }` elsewhere, from `viewmodel::cockpit::title_bar`
+  (`TITLE_BAR_HEIGHT` 40, `TRAFFIC_LIGHT_INSET` 92: the lights end at 76pt,
+  which `the_traffic_lights_end_inside_the_inset` holds below the inset). The
+  page cannot tell macOS from Windows, and layout is decided in Rust. It is its
+  own command rather than a field on `dashboard_view`, because it takes no lock
+  and cannot fail, so a first `dashboard_view` that fails still knows the bar.
+  With no model there is no toolbar: that failure's notice sits under an empty
+  bar of its own (`dashboardLoadBar`) that clears the lights and drags the
+  window. `app.js` asks once at boot, only inside Tauri, and
+  `applyTitleBar` sets `--titlebar-height`, `--titlebar-inset` and
+  `data-titlebar="overlay"` on `<html>`. A plain browser never asks, so the
+  Playwright harness and the site's screenshots get the plain bar.
+- **The bar** (`dashboard.css`): `.db-chrome` and Settings' `.topbar` are
+  `position: sticky; top: 0`, full width, unselectable, with their left padding
+  clearing `--titlebar-inset`. Sticky is required, not cosmetic: a bar that
+  scrolled away would leave the window nothing to drag by and the page under
+  the lights. Unselectable because double-clicking it zooms the window, and the
+  same double-click used to select the logo and a band of the page.
+- **Dragging** is Tauri's own `data-tauri-drag-region="deep"` handling, set on
+  both bars by `markTitleBar`: the whole bar drags, while its buttons, links and
+  inputs stay clickable with no markup of their own. Tauri's drag script calls
+  two window commands, and `src-tauri/capabilities/macos-titlebar.json` grants
+  exactly those, with `"platforms": ["macOS"]` and `"windows": ["main"]`:
+
+  ```jsonc
+  "permissions": [
+    "core:window:allow-start-dragging",           // 1
+    "core:window:allow-internal-toggle-maximize"  // 2
+  ]
+  ```
+
+  1. **`allow-start-dragging`**: a mouse-down on the bar starts a native window
+     drag. It moves the window and does nothing else.
+  2. **`allow-internal-toggle-maximize`**: a double-click on the bar zooms or
+     restores the window, as a double-click on any macOS title bar does. It
+     carries no size of its own: AppKit decides the zoomed frame.
+
+  Neither is scoped, because neither takes an argument to scope.
+  `the_title_bar_capability_grants_only_dragging_on_macos` pins the file
+  exactly (platform, window and both identifiers). As with `default.json`, the
+  test reads the file and does not exercise the IPC boundary; the smoke rows do.
 
 ## Build & run
 
@@ -3150,7 +3223,8 @@ sides (the body's padding). It keeps the width and clamps the height between
 work area. The resize is relative because Tauri on macOS reports
 `inner_size` and `outer_size` both as the frame, title bar included, so an
 absolute content height cut 28pt off the bottom. It does not use the JS window API,
-because the capability file grants no `core:window:*` permission. A maximized
+because the frontend is granted no window command that resizes (its only window
+grants are macOS's two title-bar ones; see [The title bar](#the-title-bar)). A maximized
 window is unmaximized first; a fullscreen one is refused with a sentence under
 the toolbar. The fitted size is saved like any other resize.
 
@@ -3444,8 +3518,11 @@ it.
 Until then the ACL's `permissions` list was empty, so "an ACL break" could only
 mean *losing* access to app-defined commands — a failure that blanks a panel and
 is therefore loud. There is now [one granted
-capability](#the-one-granted-capability), and a break in *its* direction is the
-quiet kind: a scope that admits more than it should changes nothing on screen.
+capability](#the-one-granted-capability) with a scope, and a break in *its*
+direction is the quiet kind: a scope that admits more than it should changes
+nothing on screen. (On macOS a second file grants the two window commands
+Tauri's drag region calls; they take no scope, and losing them is loud: the
+window stops dragging. See [The title bar](#the-title-bar).)
 The unit test named there is what covers the file; step 11 below is what covers
 the boundary, and it is a human clicking a row.
 
@@ -3585,6 +3662,8 @@ and that immediacy is itself the check on the corresponding wake:
 | a tile's Full view: no previous rows when switching from tile to tile (#640, #656) | open one Repos tile's **Full view**, **Escape**, then open a second Repos tile's (a different scope) | the second view shows its own rows, never the first tile's. A real tile read answers within one round trip, so the loading line and a reading that arrives after the switch cannot be seen by hand; `dashboard.spec.js` covers both with a held read |
 | a tile's Full view: the panel commands' `tile` argument (`cockpit` here; the other ten take it the same way) | with the seeded host from step 2: **Edit dashboard** → **Add tile** → **Machines**, set **Show** to *This machine*, **Add tile**, **Done editing**; open that tile's **View** → **Full view** (or **View** → **Detail**, then **Full view**), then **Escape** | the host grid holds only this machine's card, titled with the tile's name, with `Scope: This machine.` under the title row and no `No hosts configured` line. Escape returns to the overview with focus on the tile's **View** button. The seeded host's card in that view, or a refusal sentence on screen, is the defect this row exists to catch |
 | `settings_set_show_window_size` | Settings → **Preferences** → tick **Show the window size**; resize the window; **Done**; open a tile's **Full view**; untick it; tick it again and relaunch | a pill reading `width × height` appears at the top centre the moment the box is ticked, follows every resize, and stays over the overview, the Full view and Settings; the toolbar icons under it still take clicks and nothing on the page moves when it appears. Unticking takes it away at once, and after the relaunch it is back. A pill that only appears after **Done**, or a toolbar that shifts when it does, is the defect this row exists to catch |
+| `window_chrome` / `capabilities/macos-titlebar.json` (macOS; see [The title bar](#the-title-bar)) | look at the overview, a tile's **Full view** and Settings. Drag the window by the empty bar, then by the logo, then by Settings' heading. Double-click the empty bar, then double-click it again. Click **Fit window to tiles**, **Edit dashboard**, **Settings** and **Done**. Scroll a page that is taller than the window and drag by the bar again | the three traffic lights sit in the 40px bar, level with the logo, with a clear gap before the logo (or the Full view's **Overview** button), and there is no window title. Each drag moves the window by the distance dragged. The first double-click maximizes the window and the second restores it. Tauri's drag script does this itself, whatever System Settings' *Double-click a window's title bar to* says. Neither double-click selects the logo or any page text. Each button does its own job, and the window does not move. **Fit window to tiles** leaves the same gap under the tiles as at the sides. Scrolled, the bar stays at the top and still drags. A refused drag (a missing grant) shows as a bar that does nothing; the webview's console names the refused command. Checked on macOS 27.2 on 2026-12-02 in a credential-free scratch build. The scrolled drag was checked only in Chromium, because a fresh store's pages are not taller than the window |
+| the title bar on Windows (`window_chrome` answers `titleBar: null`) | launch on Windows and look at the overview and Settings | the native title bar reads **Solador** above the page, unchanged. The toolbar under it has the logo and the actions in its 40px band, with no app name beside the logo and no gap left for traffic lights. Not yet run: Windows is unverified |
 | `openclaw_wake` | put a gateway URL under Settings → Sources → OpenClaw, **Save** | `connecting…` (amber) within a second or two; then the pairing banner or green AGENTS/CRON/CHANNELS rows |
 | a live agent | re-run step 2 with `\|$TOKEN` appended to `SOLADOR_SEED_HOST` | the host card fills with live figures and a green dot |
 

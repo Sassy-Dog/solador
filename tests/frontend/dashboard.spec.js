@@ -264,6 +264,9 @@ async function openDashboard(page, baseURL, expanded = false, prepare = null) {
               return project();
             }
             if (command === "window_fit_height" && window.__FAIL_FIT__) throw "Couldn't fit the window: exit full screen first";
+            // `title_bar.rs`'s answer: null where the native title bar stays,
+            // which is every test but the ones that set the macOS one.
+            if (command === "window_chrome") return window.__WINDOW_CHROME__ ?? null;
             if (command === "plugin:opener|open_url") return null;
             // A panel command asked for a tile refuses as tile_scope::find_tile
             // does. The payload itself is the unscoped fixture: Rust's tests
@@ -503,7 +506,9 @@ test("dashboard toolbar icons keep accessible labels and keyboard tooltips throu
   await expect(edit).toHaveAccessibleName("Edit dashboard");
   await expect(edit).toHaveAttribute("aria-pressed", "false");
   await openFull(page, "hosts");
-  await expect(toolbar.getByRole("heading", {name:"Solador", exact:true})).toBeVisible();
+  // The window is already Solador's: the toolbar names it by its logo alone.
+  await expect(toolbar.getByRole("heading")).toHaveCount(0);
+  await expect(toolbar.getByRole("img", {name:"Solador", exact:true})).toBeVisible();
   await expect(toolbar.getByRole("button", {name:"Settings", exact:true}).locator("svg")).toHaveCount(1);
   await toolbar.getByRole("button", {name:"Settings", exact:true}).click();
   await page.locator('#settingsClose').click();
@@ -1083,15 +1088,106 @@ test('the window-size readout floats over the top without moving the page, and l
   await expect(pill).toBeHidden();
 });
 
+// Settings' heading row is the window's top bar, so Done sits in its 40px band:
+// centred, with the side gap the overview's toolbar has on either edge.
 test('Settings header keeps space around the logo and Done button', async ({page,baseURL}) => {
   await openDashboard(page,baseURL);
   for (const width of [375,1200]) {
     await page.setViewportSize({width,height:900});
     await action(page,'settings').click();
-    const settings = await page.locator('#settings > .topbar').evaluate(el=>({left:el.querySelector('img').getBoundingClientRect().left-el.getBoundingClientRect().left,top:el.querySelector('button').getBoundingClientRect().top-el.getBoundingClientRect().top,right:el.getBoundingClientRect().right-el.querySelector('button').getBoundingClientRect().right}));
-    expect(Math.min(settings.left,settings.top,settings.right)).toBeGreaterThanOrEqual(12);
+    const settings = await page.locator('#settings > .topbar').evaluate(el=>{
+      const bar=el.getBoundingClientRect(), logo=el.querySelector('img').getBoundingClientRect(), done=el.querySelector('#settingsClose').getBoundingClientRect();
+      return {left:logo.left-bar.left,right:bar.right-done.right,above:done.top-bar.top,below:bar.bottom-done.bottom};
+    });
+    expect(Math.min(settings.left,settings.right)).toBeGreaterThanOrEqual(16);
+    expect(Math.min(settings.above,settings.below)).toBeGreaterThanOrEqual(4);
+    expect(Math.abs(settings.above-settings.below)).toBeLessThanOrEqual(1);
     await page.locator('#settingsClose').click();
   }
+});
+
+/**
+ * macOS draws its traffic lights over the toolbar (`titleBarStyle: "Overlay"`),
+ * so the toolbar is the window's title bar there: pinned to the top, clear of
+ * the lights by Rust's inset, and Tauri's drag region with its buttons still
+ * buttons. The numbers are `window_chrome`'s answer on macOS; Rust's tests in
+ * `title_bar.rs` hold them. Whether a drag moves the window is the IPC boundary
+ * and is the smoke checklist's, not this test's.
+ */
+test('on macOS the toolbar is the window title bar: pinned, clear of the traffic lights, and a drag region', async ({page,baseURL}) => {
+  await page.addInitScript(() => { window.__WINDOW_CHROME__ = { titleBar: { height: 40, inset: 92 } }; });
+  await page.setViewportSize({width:1024,height:600});
+  await openDashboard(page,baseURL);
+  const overview = page.locator('#dashboardOverview > .db-chrome');
+  const at = (bar, first) => bar.evaluate((el, first) => {
+    const box = el.getBoundingClientRect();
+    return { top: box.top, height: box.height, left: box.left, first: el.querySelector(first).getBoundingClientRect().left };
+  }, first);
+  await expect(overview).toHaveAttribute('data-tauri-drag-region', 'deep');
+  await expect(overview).toHaveCSS('user-select', 'none');
+  await expect(overview.getByRole('heading')).toHaveCount(0);
+  expect(await at(overview, '.brandmark')).toEqual({ top: 0, height: 40, left: 0, first: 92 });
+  // Scrolled, it stays: a bar that scrolled away would leave the window
+  // nothing to drag by and the page under the lights.
+  await page.evaluate(() => window.scrollTo(0, 400));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  expect(await at(overview, '.brandmark')).toEqual({ top: 0, height: 40, left: 0, first: 92 });
+  // A Full view's way back takes the logo's place clear of the lights.
+  await openFull(page, 'hosts');
+  const full = page.locator('#fullView > .db-chrome');
+  await expect(full).toHaveAttribute('data-tauri-drag-region', 'deep');
+  expect(await at(full, '.db-back')).toEqual({ top: 0, height: 40, left: 0, first: 92 });
+  await page.keyboard.press('Escape');
+  // Settings' heading row is the same bar.
+  await action(page, 'settings').click();
+  const settings = page.locator('#settings > .topbar');
+  await expect(settings).toHaveAttribute('data-tauri-drag-region', 'deep');
+  await expect(settings).toHaveCSS('user-select', 'none');
+  expect(await at(settings, '.brandmark')).toEqual({ top: 0, height: 40, left: 0, first: 92 });
+});
+
+test('where the native title bar stays, the toolbar is the same bar with no inset and no drag region', async ({page,baseURL}) => {
+  await page.setViewportSize({width:1024,height:600});
+  await openDashboard(page,baseURL);
+  // Asked once, at boot; the double answers null, as Windows does.
+  expect(await page.evaluate(() => window.__CALLS__.filter((call) => call.command === 'window_chrome').length)).toBe(1);
+  const overview = page.locator('#dashboardOverview > .db-chrome');
+  await expect(overview).not.toHaveAttribute('data-tauri-drag-region');
+  await expect(page.locator('#settings > .topbar')).not.toHaveAttribute('data-tauri-drag-region');
+  expect(await overview.evaluate((el) => ({ top: el.getBoundingClientRect().top, logo: el.querySelector('.brandmark').getBoundingClientRect().left }))).toEqual({ top: 0, logo: 16 });
+});
+
+/**
+ * `window_chrome` can answer after dashboard.js has built the toolbar. The bar
+ * already on the page is marked then (`applyTitleBar`), not only a bar built
+ * afterwards (`makeChrome`).
+ */
+test('a window_chrome answer that arrives after the toolbar is built still makes it the title bar', async ({page,baseURL}) => {
+  await page.addInitScript(() => {
+    window.__WINDOW_CHROME__ = new Promise((resolve) => { window.__answerChrome = resolve; });
+  });
+  await page.setViewportSize({width:1024,height:600});
+  await openDashboard(page,baseURL);
+  const overview = page.locator('#dashboardOverview > .db-chrome');
+  await expect(overview).not.toHaveAttribute('data-tauri-drag-region');
+  await page.evaluate(() => window.__answerChrome({ titleBar: { height: 40, inset: 92 } }));
+  await expect(overview).toHaveAttribute('data-tauri-drag-region', 'deep');
+  expect(await overview.evaluate((el) => el.querySelector('.brandmark').getBoundingClientRect().left)).toBe(92);
+});
+
+test('a refused window_chrome leaves the plain bar and names the command in the console', async ({page,baseURL}) => {
+  const errors = [];
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  // A getter, so the rejection exists only once the command is asked.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, '__WINDOW_CHROME__', { get: () => Promise.reject('window_chrome refused') });
+  });
+  await page.setViewportSize({width:1024,height:600});
+  await openDashboard(page,baseURL);
+  const overview = page.locator('#dashboardOverview > .db-chrome');
+  await expect.poll(() => errors.some((text) => text.includes('window_chrome'))).toBe(true);
+  await expect(overview).not.toHaveAttribute('data-tauri-drag-region');
+  expect(await overview.evaluate((el) => el.querySelector('.brandmark').getBoundingClientRect().left)).toBe(16);
 });
 
 test('Detail column positions stay fixed as readings and expanded content change', async ({page,baseURL}) => {
@@ -3933,6 +4029,20 @@ test("the View menu is keyboard operable: arrows wrap, Escape returns to View, T
   await button.click();
   await expect(items).toHaveCount(3);
   await page.locator(".db-chrome").click({ position: { x: 2, y: 2 } });
+  await expect(items).toHaveCount(0);
+});
+
+// On macOS Tauri's drag script swallows the mousedown on the title bar's empty
+// space, so no click follows it there. Pressing the bar closes the menu anyway.
+test("on macOS pressing the empty title bar closes an open View menu", async ({ page, baseURL }) => {
+  await page.addInitScript(() => { window.__WINDOW_CHROME__ = { titleBar: { height: 40, inset: 92 } }; });
+  await openDashboard(page, baseURL, false, healthyRepos);
+  const bar = page.locator("#dashboardOverview > .db-chrome");
+  await expect(bar).toHaveAttribute("data-tauri-drag-region", "deep");
+  const items = viewItems(page, "ghWorkflows");
+  await viewButton(page, "ghWorkflows").click();
+  await expect(items).toHaveCount(3);
+  await bar.dispatchEvent("pointerdown");
   await expect(items).toHaveCount(0);
 });
 

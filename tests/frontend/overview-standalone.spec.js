@@ -124,6 +124,38 @@ test("an overview that cannot load says so in the sentence the cockpit payload c
   await expect(notice).not.toContainText(/below|full view|panel/i);
 });
 
+// With no model there is no toolbar. On macOS the window's buttons would sit
+// over the notice and nothing would drag the window, so it gets a bar of its
+// own until the overview arrives with the real one.
+test("on macOS an overview that cannot load keeps a bar clear of the window's buttons to drag by", async ({ page, baseURL }) => {
+  const cockpit = await fixture(baseURL, "sample-cockpit.json");
+  await stubTileIpc(page, baseURL, {
+    source: "ghRunners", cockpit,
+    answers: { window_chrome: { titleBar: { height: 40, inset: 92 } } },
+  });
+  await page.addInitScript(() => {
+    window.__LOADED__ = window.__ANSWERS__.dashboard_view;
+    window.__ANSWERS__.dashboard_view = { __throw: "ipc down" };
+  });
+  await page.goto("/index.html");
+  const notice = page.locator("#dashboardLoadError");
+  await expect(notice).toHaveText(cockpit.overviewLoadFailed);
+  const bar = page.locator("#dashboardLoadBar");
+  await expect(bar).toHaveAttribute("data-tauri-drag-region", "deep");
+  await expect(bar).toHaveAttribute("aria-hidden", "true");
+  expect(await bar.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return { top: box.top, height: box.height, left: box.left };
+  })).toEqual({ top: 0, height: 40, left: 0 });
+  expect(await notice.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(40);
+  // The overview arriving takes the bar away with the notice: its own toolbar
+  // is the title bar from then on.
+  await page.evaluate(() => { window.__ANSWERS__.dashboard_view = window.__LOADED__; });
+  await expect(page.locator("#dashboardOverview > .db-chrome")).toHaveAttribute("data-tauri-drag-region", "deep");
+  await expect(bar).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+});
+
 /**
  * Lets a spec hold a command's answer. The answer is read when the command is
  * called (so it can be an old one) and handed back only when `release` runs;

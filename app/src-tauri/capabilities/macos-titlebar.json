@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "macos-titlebar",
+  "description": "macOS only: the toolbar is the window's title bar (titleBarStyle Overlay), so the page may start a window drag from it and zoom the window on a double-click. These are exactly the two window commands Tauri's data-tauri-drag-region script calls. Windows keeps its native title bar and gets neither. See app/README.md, 'The title bar'.",
+  "platforms": ["macOS"],
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
+  ]
+}

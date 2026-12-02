@@ -31,7 +31,6 @@
 .db-chrome [hidden] {
   display: none !important;
 }
-.db-chrome h1,
 #dashboardOverview h2,
 #dashboardOverview h3,
 #dashboardOverview p {
@@ -82,18 +81,33 @@
   gap: 12px;
   flex-wrap: wrap;
 }
+/* The toolbar is the window's top bar, overview and Settings alike: pinned to
+   the top, across the full width, and clear of macOS's traffic lights by
+   `--titlebar-inset` (Rust's `cockpit::title_bar`, applied by app.js; 0 where
+   the native title bar stays). Pinned, not merely first: a bar that scrolled
+   away would leave the window nothing to drag by and the page under the
+   lights. `min-height`, so actions that wrap at a narrow width grow it.
+   Unselectable, as a title bar is: double-clicking it zooms the window on
+   macOS, and without this the same double-click also selected the logo and a
+   band of the page under the bar. */
+.db-chrome, #settings > .topbar {
+  /* 40px where no title bar is reported (Windows, a plain browser): the bar's
+     own minimum, the same number as Rust's `cockpit::TITLE_BAR_HEIGHT`. */
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  -webkit-user-select: none;
+  user-select: none;
+  min-height: var(--titlebar-height, 40px);
+  margin: 0 calc(-1 * var(--cockpit-gap, 16px));
+  padding: 0 var(--cockpit-gap, 16px) 0 max(var(--cockpit-gap, 16px), var(--titlebar-inset, 0px));
+  /* The body's own black (app.css): the page scrolls under an opaque bar. */
+  background: #000;
+}
 .db-chrome .db-brand {
   display: flex;
   gap: 11px;
   align-items: center;
-}
-.db-chrome h1 {
-  font:
-    500 18px/1.3 -apple-system,
-    BlinkMacSystemFont,
-    Segoe UI,
-    sans-serif;
-  letter-spacing: -0.3px;
 }
 #dashboardOverview .db-sub {
   font-size: 11px;
@@ -127,9 +141,16 @@
   outline: 2px solid var(--db-blue);
   outline-offset: 2px;
 }
+/* Compact in the bar: the window's top band, not a toolbar row under it. */
+:is(#dashboardOverview, #fullView) > .db-chrome button.db-icon {
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  border-radius: 6px;
+}
 .db-chrome .db-icon svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   flex: none;
   fill: none;
   stroke: currentColor;
@@ -1067,11 +1088,12 @@
 }
 
 
-/* Settings keeps an inset within its frame; Overview uses a plain toolbar. */
-#settings > .topbar {
-  padding:12px 16px; margin:0; min-height:60px; gap:11px;
-}
-#settings { gap:0; border-radius:12px; overflow:hidden; }
+/* Settings' heading row is the window's top bar too (the `.db-chrome` rule
+   above): the logo where the overview's is, the title, and Done
+   (`#settingsClose`). The framed panel is what sits under it. */
+#settings > .topbar { gap:11px; }
+#settings { gap:0; background:transparent; }
+#settings > .settings-shell { margin-top:12px; background:var(--panel); border:0; border-radius:12px; overflow:hidden; }
 #settingsTitle { font:500 18px/1.3 -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif; }
 #settingsClose, #fullView .btn { font-size:13px; font-weight:400; min-height:32px; padding:7px 10px; }
 /* Focus lands on the view itself when a tile's Full view opens; it is a place to
@@ -1228,4 +1250,19 @@
 }
 .db-chrome .db-back {
   flex: none;
+}
+/* The bar's text buttons (the Full view's way back, Settings' Done) sit in the
+   40px band the icons do, so they take the icons' 28px rather than a toolbar
+   row's 34. On a touch screen both keep the 44px floor the bar's other buttons
+   have; restated here because this rule is more specific than that one. */
+:is(#fullView, #dashboardOverview) > .db-chrome .db-back,
+#settings > .topbar #settingsClose {
+  min-height: 28px;
+  padding: 3px 10px;
+}
+@media (pointer: coarse) {
+  :is(#fullView, #dashboardOverview) > .db-chrome .db-back,
+  #settings > .topbar #settingsClose {
+    min-height: 44px;
+  }
 }

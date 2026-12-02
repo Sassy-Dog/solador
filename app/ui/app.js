@@ -588,6 +588,40 @@ function applySpacing(spacing, rowGapPx) {
 }
 
 /**
+ * The window's title bar, from Rust's `window_chrome` (`title_bar.rs`):
+ * `{height, inset}` where macOS draws its traffic lights over the toolbar, or
+ * null where the native title bar stays. Asked once at boot, and only inside
+ * Tauri: a plain browser has no window controls to clear.
+ *
+ * Where there is one, the toolbar and Settings' heading row clear the lights
+ * by `--titlebar-inset` and become the window's drag region. `"deep"` is
+ * Tauri's own drag-region mode: the whole bar drags, while its buttons stay
+ * buttons. The header is built by dashboard.js, possibly after this answers,
+ * so it calls `markTitleBar` itself when it builds one.
+ */
+function applyTitleBar(bar) {
+  if (!bar || !Number.isFinite(bar.height) || !Number.isFinite(bar.inset)) return;
+  const root = document.documentElement;
+  root.style.setProperty("--titlebar-height", bar.height + "px");
+  root.style.setProperty("--titlebar-inset", bar.inset + "px");
+  root.dataset.titlebar = "overlay";
+  document.querySelectorAll(".db-chrome, #settings > .topbar").forEach(markTitleBar);
+}
+
+function markTitleBar(el) {
+  if (document.documentElement.dataset.titlebar === "overlay")
+    el.setAttribute("data-tauri-drag-region", "deep");
+}
+
+if (window.__TAURI__)
+  window.__TAURI__.core.invoke("window_chrome").then(
+    (chrome) => applyTitleBar(chrome?.titleBar),
+    // Not expected: the command takes no lock and cannot fail. Should it, the
+    // toolbar keeps the plain layout rather than guessing a platform.
+    (error) => console.error("window_chrome", error),
+  );
+
+/**
  * The whole page, from one `cockpit` payload.
  *
  * The grid's column count is applied, never computed: `hostColumns` is
