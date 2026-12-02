@@ -667,7 +667,11 @@ Usage tile is what Ready offers for both. **Sentry** asks which parts: **Usage**
 (the Usage tile's Sentry section) and **Scheduled jobs** (Sentry Crons). Both
 read one `org:read` token and one organization slug, so the steps ask for them
 once, on the first part picked, and the monthly error quota (Usage's alone) sits
-behind **Advanced options**. Picking one part leaves the other tile's feed off,
+behind **Advanced options**. The slug is required of a ticked part: a blank one
+is refused at **Next** and at Finish with `Enter your Sentry organization slug.`
+(unticking both parts removes the source and is never refused). A store that
+already holds a token and no slug keeps working as it did, and its row reads
+`Organization slug needed`. Picking one part leaves the other tile's feed off,
 and Ready offers a tile for each part picked that has none (one tick covers
 both).
 
@@ -680,7 +684,7 @@ is two names rather than a credential, so both are plain preferences in
 it has one. Every field is required of a ticked part: an empty storage account,
 container or budget is refused with its own sentence before anything is written,
 and a budget must be above zero. Unticking a part forgets its values. The row
-reads `Setup incomplete` in two cases, a budget with no export and half an export
+reads `Cost export needed` in two cases, a budget with no export and half an export
 (a storage account without a container, or the reverse), because either leaves
 nothing to read.
 
@@ -693,7 +697,7 @@ under its own credential-store item (`actions_billing_token`); the organization 
 plain preference (`actions_billing_org`). An empty organization or token is refused at
 **Next**, under its field, with its own sentence (Finish validates the same
 sentences before anything is written, but the steps cannot reach it with either
-empty), and removing the source forgets both. The row reads `Setup incomplete` with only the token saved and
+empty), and removing the source forgets both. The row reads `Organization needed` with only the token saved and
 `Token needed` with only the organization saved. Ready offers the
 one Actions billing tile. The walk is in [docs/github-setup.md](../docs/github-setup.md).
 

@@ -1207,8 +1207,8 @@ fn row_status(text: &str, attention: bool) -> Value {
 }
 
 /// What a source's row says when the credential store would not answer about its
-/// key. Not "Setup incomplete" or "Token needed", which name a piece known to be
-/// missing: a store that won't answer says nothing about that.
+/// key. Not "Token needed" or a missing-input status ("Organization slug needed"
+/// and its kin), which name a piece known to be missing: a store that won't answer says nothing about that.
 fn row_status_not_read() -> Value {
     row_status(NOT_READ_LABEL, true)
 }
@@ -1312,7 +1312,9 @@ fn connections_section(
     } else {
         sentry_feeds.as_str()
     };
-    for (kind, title, identity, feeds, credential, configured, complete, unread) in [
+    // The words for a row whose token is stored and whose other input is not: what
+    // is empty, named. Neon and Vercel need only a token, so theirs never shows.
+    for (kind, title, identity, feeds, credential, configured, complete, unread, lacks) in [
         (
             "neon",
             "Neon",
@@ -1322,6 +1324,7 @@ fn connections_section(
             !s.neon_org_id.is_empty() || neon_there,
             stored.neon == StoredKey::Stored,
             stored.neon == StoredKey::Unread,
+            "Token needed",
         ),
         (
             "sentry",
@@ -1332,6 +1335,7 @@ fn connections_section(
             !s.sentry_org_slug.is_empty() || sentry_there,
             stored.sentry == StoredKey::Stored && !s.sentry_org_slug.is_empty(),
             stored.sentry == StoredKey::Unread,
+            "Organization slug needed",
         ),
         (
             "vercel",
@@ -1342,6 +1346,7 @@ fn connections_section(
             !s.vercel_team_id.is_empty() || vercel_there,
             stored.vercel == StoredKey::Stored,
             stored.vercel == StoredKey::Unread,
+            "Token needed",
         ),
     ] {
         if configured {
@@ -1357,14 +1362,7 @@ fn connections_section(
                 } else if complete {
                     status("Configured", false)
                 } else {
-                    status(
-                        if credential {
-                            "Setup incomplete"
-                        } else {
-                            "Token needed"
-                        },
-                        true,
-                    )
+                    status(if credential { lacks } else { "Token needed" }, true)
                 },
             ));
         }
@@ -1389,7 +1387,7 @@ fn connections_section(
             } else {
                 status(
                     if billing_token_there {
-                        "Setup incomplete"
+                        "Organization needed"
                     } else {
                         "Token needed"
                     },
@@ -1412,7 +1410,7 @@ fn connections_section(
                 if complete {
                     "Uses Azure CLI"
                 } else {
-                    "Setup incomplete"
+                    "Cost export needed"
                 },
                 !complete,
             ),
@@ -4317,6 +4315,29 @@ mod tests {
         assert_eq!(row["status"]["attention"], false);
     }
 
+    /// A token stored with the input beside it still empty is a row that names the
+    /// empty input, in Rust's words, and still needs attention.
+    #[test]
+    fn a_token_without_its_org_slug_or_org_says_which_input_is_missing() {
+        let sentry = StoredSecrets {
+            sentry: StoredKey::Stored,
+            ..StoredSecrets::default()
+        };
+        let vm = view_of(&Settings::default(), &[], &[], &sentry, &facts());
+        let row = row_of(&vm, "sentry").expect("a stored token is a source");
+        assert_eq!(row["status"]["text"], "Organization slug needed");
+        assert_eq!(row["status"]["attention"], true);
+
+        let billing = StoredSecrets {
+            actions_billing: StoredKey::Stored,
+            ..StoredSecrets::default()
+        };
+        let vm = view_of(&Settings::default(), &[], &[], &billing, &facts());
+        let row = row_of(&vm, "actionsBilling").expect("a stored token is a source");
+        assert_eq!(row["status"]["text"], "Organization needed");
+        assert_eq!(row["status"]["attention"], true);
+    }
+
     /// A budget with no export to read, or half an export, is a source that
     /// exists and is not finished: its row says so.
     #[test]
@@ -4333,7 +4354,7 @@ mod tests {
         ] {
             let vm = azure_view(&settings);
             let row = row_of(&vm, "azure").expect("saved values are a source");
-            assert_eq!(row["status"]["text"], "Setup incomplete");
+            assert_eq!(row["status"]["text"], "Cost export needed");
             assert_eq!(row["status"]["attention"], true);
         }
         let budget_only = catalog_entry(

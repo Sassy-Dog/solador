@@ -7406,6 +7406,9 @@ fn dump_crons(kind: crons::Fixture, stale: bool) -> Value {
 fn dump_settings() -> Value {
     let settings = store::Settings {
         local_hidden_volume_mounts: vec!["/Volumes/Time Machine".into()],
+        // Sentry's token is stored below, and a token without its slug is a row
+        // that needs attention, which this fixture's Sentry row is not.
+        sentry_org_slug: "sample-org".into(),
         ..store::Settings::default()
     };
 
@@ -8879,7 +8882,9 @@ mod tests {
             .collect::<String>();
         assert!(on_disk.contains("acme") && !on_disk.contains(secret));
 
-        save_source_in(&app, "sentry", &parts(&["crons"]), None, false).unwrap();
+        // The slug is required of a ticked part; the walk sends the saved one back.
+        let slug = vec![("orgSlug".to_owned(), "acme".to_owned())];
+        save_source_with_in(&app, "sentry", None, &parts(&["crons"]), None, &slug, false).unwrap();
         assert!(
             app.credentials
                 .secret(SecretKey::SentryUsageToken)

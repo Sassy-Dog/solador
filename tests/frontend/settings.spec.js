@@ -2552,7 +2552,11 @@ test("Sentry asks which parts, then its token and slug once, whichever are picke
   await expect(page.locator("#walk-secret")).toHaveAttribute("type", "password");
   await expect(page.locator('[data-secret]'), "no Save that writes before Finish").toHaveCount(0);
   await next(page);
-  await expect(page.locator(".walk-problem")).toHaveText(partOf(entry, "usage").secret.missing);
+  // Both blank required inputs are named, the key's sentence and the slug's.
+  await expect(page.locator(".walk-problem")).toHaveText([
+    partOf(entry, "usage").secret.missing,
+    "Enter your Sentry organization slug.",
+  ]);
 
   await page.locator("#walk-secret").fill("sntrys_secret");
   await page.locator("#walk-orgSlug").fill("acme-fond-sea");
@@ -2599,12 +2603,33 @@ test("Sentry picked for Scheduled jobs alone asks the token and slug there, and 
   });
 });
 
+test("Sentry's Next refuses a token with a blank slug, with Rust's sentence", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, withoutSentry);
+  const entry = catalogEntry(settings, "sentry");
+  const labels = settings.connections.walkLabels;
+  const required = partOf(entry, "usage").inputs.find(input => input.id === "orgSlug").required;
+  expect(required).toBe("Enter your Sentry organization slug.");
+  await addConnection(page, "sentry");
+  await pick(page, "usage").locator("input").check();
+  await next(page);
+  await page.locator("#walk-secret").fill("sntrys_secret");
+  await next(page);
+  await expect(stepHeading(page), "a blank slug does not pass Next").toHaveText(partOf(entry, "usage").title);
+  await expect(page.locator(".walk-problem")).toHaveText(required);
+  expect(await saves(page)).toEqual([]);
+
+  await page.locator("#walk-orgSlug").fill("acme");
+  await next(page);
+  await expect(stepHeading(page)).toHaveText(labels.readyHeading);
+});
+
 test("Sentry picked for Usage alone leaves the other tile's feed off", async ({ page, baseURL }) => {
   await openSettings(page, baseURL, undefined, undefined, undefined, withoutSentry);
   await addConnection(page, "sentry");
   await pick(page, "usage").locator("input").check();
   await next(page);
   await page.locator("#walk-secret").fill("sntrys_secret");
+  await page.locator("#walk-orgSlug").fill("acme");
   await next(page);
   await expect(page.locator(".walk-summary li").nth(1)).toHaveClass(/walk-off/);
   await expect(page.locator(".walk-tile")).toHaveText("Add a Usage tile");

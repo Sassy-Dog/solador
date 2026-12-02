@@ -258,7 +258,7 @@ const SENTRY_SLUG: SourceInput = SourceInput {
     id: "orgSlug",
     number: false,
     advanced: false,
-    required: None,
+    required: Some("Enter your Sentry organization slug."),
     apply: Apply::Setting(|settings, value| {
         value.clone_into(&mut settings.sentry_org_slug);
         Ok(())
@@ -1973,12 +1973,53 @@ mod tests {
             None,
             &parts(&["crons"]),
             Some("t"),
-            &[],
+            &typed(&[("orgSlug", "acme")]),
             false,
         )
         .unwrap();
         assert_eq!(sentry_flags(&env), (false, true));
         assert_eq!(sentry_token(&env).as_deref(), Some("t"));
+    }
+
+    #[test]
+    fn a_sentry_part_ticked_with_no_slug_is_refused_and_removal_is_not() {
+        for ticked in [&["usage"][..], &["crons"][..], &["usage", "crons"][..]] {
+            for slug in ["", "   "] {
+                let env = Fake::new();
+                let refusal = save_source_with(
+                    &env,
+                    "sentry",
+                    None,
+                    &parts(ticked),
+                    Some("t"),
+                    &typed(&[("orgSlug", slug)]),
+                    true,
+                );
+                assert_eq!(
+                    refusal.unwrap_err(),
+                    "Enter your Sentry organization slug.",
+                    "{ticked:?}"
+                );
+                assert_eq!(sentry_token(&env), None, "a refused save writes nothing");
+                assert_eq!(sentry_flags(&env), (false, false));
+                assert!(env.woken.borrow().is_empty());
+            }
+        }
+        // Unticking everything is a removal, which a required input never blocks.
+        let env = Fake::new();
+        sentry_with_both(&env);
+        let status = save_source_with(
+            &env,
+            "sentry",
+            None,
+            &parts(&[]),
+            None,
+            &typed(&[("orgSlug", "")]),
+            false,
+        )
+        .unwrap();
+        assert_eq!(status, "Sentry removed.");
+        assert_eq!(sentry_token(&env), None);
     }
 
     #[test]
@@ -1989,14 +2030,32 @@ mod tests {
             (&["crons"][..], vec!["sentryCrons"]),
         ] {
             let env = Fake::new();
-            save_source(&env, "sentry", &parts(picked), Some("t"), true).unwrap();
+            save_source_with(
+                &env,
+                "sentry",
+                None,
+                &parts(picked),
+                Some("t"),
+                &typed(&[("orgSlug", "acme")]),
+                true,
+            )
+            .unwrap();
             let mut asked = env.tiles_asked.borrow().clone();
             asked.sort();
             assert_eq!(asked, expected, "{picked:?}");
         }
 
         let env = Fake::new();
-        save_source(&env, "sentry", &parts(&["crons"]), Some("t"), false).unwrap();
+        save_source_with(
+            &env,
+            "sentry",
+            None,
+            &parts(&["crons"]),
+            Some("t"),
+            &typed(&[("orgSlug", "acme")]),
+            false,
+        )
+        .unwrap();
         assert!(env.tiles_asked.borrow().is_empty(), "no tile was asked for");
     }
 
@@ -2004,8 +2063,9 @@ mod tests {
     fn a_stored_sentry_token_covers_either_part_without_typing_it_again() {
         let env = Fake::new();
         sentry_with_both(&env);
-        save_source_with(&env, "sentry", None, &parts(&["crons"]), None, &[], false).unwrap();
-        save_source_with(&env, "sentry", None, &parts(&["usage"]), None, &[], false).unwrap();
+        let slug = typed(&[("orgSlug", "acme")]);
+        save_source_with(&env, "sentry", None, &parts(&["crons"]), None, &slug, false).unwrap();
+        save_source_with(&env, "sentry", None, &parts(&["usage"]), None, &slug, false).unwrap();
         assert_eq!(sentry_token(&env).as_deref(), Some("sntrys_x"));
         assert_eq!(sentry_flags(&env), (true, false));
     }
@@ -2017,7 +2077,8 @@ mod tests {
         env.credentials.fail_read.set(true);
         // A part still ticked means the token is not being removed, so a store
         // that won't answer is not in the way.
-        save_source_with(&env, "sentry", None, &parts(&["usage"]), None, &[], false).unwrap();
+        let slug = typed(&[("orgSlug", "acme")]);
+        save_source_with(&env, "sentry", None, &parts(&["usage"]), None, &slug, false).unwrap();
         let refusal = save_source_with(&env, "sentry", None, &parts(&[]), None, &[], false);
         assert_eq!(
             refusal.unwrap_err(),
@@ -2040,7 +2101,7 @@ mod tests {
             None,
             &parts(&["usage"]),
             Some("t"),
-            &typed(&[("quota", "1.5")]),
+            &typed(&[("orgSlug", "acme"), ("quota", "1.5")]),
             false,
         );
         assert_eq!(
@@ -2396,7 +2457,7 @@ mod tests {
     }
 
     #[test]
-    fn only_azure_actions_billing_copilot_and_a_github_name_require_an_input() {
+    fn only_azure_actions_billing_sentry_copilot_and_a_github_name_require_an_input() {
         for spec in &SOURCES {
             let required: Vec<_> = spec
                 .parts
@@ -2409,6 +2470,9 @@ mod tests {
                 assert_eq!(required, ["account", "container", "budgetUsd"]);
             } else if spec.kind == "actionsBilling" {
                 assert_eq!(required, ["org"]);
+            } else if spec.kind == "sentry" {
+                // Usage and Scheduled jobs name the one slug.
+                assert_eq!(required, ["orgSlug", "orgSlug"]);
             } else if spec.kind == "copilot" {
                 // Personal and Billed to you name the one username.
                 assert_eq!(required, ["username", "username"]);
