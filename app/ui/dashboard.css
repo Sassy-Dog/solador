@@ -717,6 +717,31 @@
   padding: 16px;
   margin-bottom: 14px;
 }
+/* Configure is a side sheet: fixed to the right edge, under the sticky toolbar,
+   scrolling on its own. It overlays the grid and takes no room from it, so the
+   width Rust lays the grid out at (`root.clientWidth`) is the same open or
+   closed, and the page under it neither scrolls nor moves. Below the grid's
+   narrowest breakpoint (600px, the one the toolbar and inspector tools use)
+   there is no room beside it, so it is full width. Every other inspector keeps
+   its place in the page flow. */
+#dashboardOverview .db-inspector[data-kind="configure"] {
+  position: fixed;
+  top: var(--sheet-top, var(--titlebar-height, 40px));
+  right: 0;
+  bottom: 0;
+  z-index: 7;
+  box-sizing: border-box;
+  width: min(440px, 100vw);
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
+}
+@media (max-width:600px) {
+  #dashboardOverview .db-inspector[data-kind="configure"] { width: 100vw; border-left-width: 0; }
+}
 #dashboardOverview .db-inspector-head {
   display: flex;
   justify-content: space-between;
