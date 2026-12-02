@@ -8,6 +8,8 @@
      from Rust via CSSOM — this exists for the two chrome rules that cannot
      (a border and a keyframe), and must stay equal to the Rust constant. */
   --red:#e0614f;
+  /* The same amber as the dashboard's `--db-amber`. */
+  --amber:#f2ba63;
   --muted:#8090ac; --ink:#f5e6cd; --read:#3fb950; --write:#e0922a;
   --net:#3fc8d4; --netup:#9bd34a;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;

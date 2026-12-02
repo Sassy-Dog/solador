@@ -725,6 +725,10 @@ test("the key step stops on an empty key, and the key leaves only at Finish", as
     "color",
     await page.locator(".walk details .help").evaluate((el) => getComputedStyle(el).color),
   );
+  await expect(page.locator(".walk-problem"), "nor as the requirement line above it").not.toHaveCSS(
+    "color",
+    await page.locator(".walk-need").evaluate((el) => getComputedStyle(el).color),
+  );
 
   await key.fill("sk-admin-x");
   await key.press("Enter");
