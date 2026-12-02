@@ -35,7 +35,7 @@ heading row is the same bar: its logo where the overview's is, its heading, and
 A tile is a saved view of a source. Duplicates can have independent names, scopes,
 widths and Summary/Detail presentations. Hiding a tile leaves its source
 monitored, and **Needs Attention** covers every source, including ones with no
-visible tile. The default source order remains stable as readings change.
+visible tile. Tiles keep their saved order as readings change; the Needs Attention chips are ordered by severity (below).
 Summary rows use automatic caps, with an `N more` link for remaining
 resources; omitted problems are named in that count. Each tile's footer ends in
 a **View** button, which opens a small menu of the views Rust names for that tile
