@@ -4475,6 +4475,8 @@ test("Apply from a Configure opened in a tile's Full view returns to that Full v
   await expect.poll(() => savedTile(page, "overview-hosts")).toMatchObject({ rowGapPx: 6 });
   await expect(page.locator("#fullView")).toBeVisible();
   await expect(page.locator("#fullView")).toHaveAttribute("data-full-tile", "overview-hosts");
+  // The saved value is painted in the Full view, not only stored.
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--row-gap"))).toBe("6px");
   await expect(page.locator("#dashboardOverview")).toBeHidden();
   await expect(page.locator("#dashboardForm")).toHaveCount(0);
   // Not left in edit mode: the Full view had none.
