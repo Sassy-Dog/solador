@@ -2246,7 +2246,7 @@ test("a part's last read shows under its summary on the pick row, and only where
   await expect(billed.locator(".walk-pick-lastread"), "an error takes the problem colour").toHaveClass(/walk-problem/);
   await expect(pick(page, "personal").locator(".walk-pick-lastread"), "Personal was not read").toHaveCount(0);
   await expect(pick(page, "org").locator(".walk-pick-lastread")).toHaveCount(0);
-  await expect(page.locator(".walk-pick", { hasText: /\bOK\b/ }), "an unread part never says OK").toHaveCount(1);
+  await expect(page.locator(".walk-pick", { hasText: /\bOK\b/ }), "only the part Rust gave a lastRead paints a line; the page adds no OK of its own").toHaveCount(1);
   await expect(page.locator(".walk-pick", { hasText: /\bOK\b/ })).toHaveAttribute("data-part", "billed");
 });
 

@@ -725,9 +725,12 @@ a subscription part's line stays behind its opt-in. Rust builds it
 (`settings::last_read_line`) and the page only paints it: an error is the stored
 `crates/fault` sentence as it is, in the problem colour, with the age of the last
 good read beside it when there was one; a success is `Read OK` and its age. The
-age is frozen when the payload is built, and Settings rebuilds it each time it
-repaints, so the page runs no timer. A part with neither a success nor an error
-(never read, still loading, off, or no credential) has **no** `lastRead` key,
+age is frozen when the payload is built: `settings_view` is fetched when Settings
+opens, on navigation to a route and after a mutation, and a plain repaint (a walk
+step) reuses the cached payload, so the age is as old as that fetch and the page
+runs no timer. A part with no success or error recorded yet (never read, its
+first read still in flight, off, or no credential; a re-read keeps the previous
+record, so its last line stays) has **no** `lastRead` key,
 and so says nothing: unread is never painted as OK. A part whose module keeps no
 last read gets none either: GitHub's Token and Organizations, Azure's Monthly
 budget, This machine and Service health. Neon's line reports a failure of its

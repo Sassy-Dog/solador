@@ -2945,13 +2945,7 @@ fn part_reads(app: &App) -> settings::PartReads {
         .lock()
         .expect("actions billing state poisoned")
         .last_read();
-    for (kind, part, read) in [
-        ("sentry", "crons", crons),
-        ("azure", "export", azure),
-        ("actionsBilling", "billing", billing),
-    ] {
-        reads.extend(read.map(|read| (kind, part, read)));
-    }
+    reads.extend(settings::panel_reads(crons, azure, billing));
     settings::PartReads {
         now: panel::now_unix(),
         reads,

@@ -979,4 +979,24 @@ mod tests {
             "setup is not a failure"
         );
     }
+
+    #[test]
+    fn a_read_is_reported_only_for_a_configured_export_and_carries_its_own_error() {
+        assert_eq!(AzureState::new().last_read(), None, "not looked at yet");
+        let mut state = AzureState::new();
+        state.begin();
+        assert_eq!(state.last_read(), None, "in flight, nothing recorded");
+        state.failed("export unreadable".into());
+        let read = state.last_read().expect("a recorded failure");
+        assert_eq!(read.last_error.as_deref(), Some("export unreadable"));
+        // An error still held under an absent address says nothing.
+        let absent = AzureState {
+            sas: Configured::Absent,
+            last_error: Some("old error".into()),
+            ..AzureState::default()
+        };
+        assert_eq!(absent.last_read(), None);
+        state.unconfigure();
+        assert_eq!(state.last_read(), None);
+    }
 }

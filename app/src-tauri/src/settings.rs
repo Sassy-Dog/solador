@@ -984,14 +984,37 @@ pub struct PartReads {
     pub reads: Vec<(&'static str, &'static str, PartRead)>,
 }
 
+/// The reads of the three panels that keep their own state rather than a
+/// `UsageState` field, keyed by the walk's `(source kind, part id)`. A panel
+/// with no read says nothing. Kept apart from the locking in `main.rs` so the
+/// mapping can be tested.
+#[must_use]
+pub fn panel_reads(
+    crons: Option<PartRead>,
+    azure: Option<PartRead>,
+    billing: Option<PartRead>,
+) -> Vec<(&'static str, &'static str, PartRead)> {
+    [
+        ("sentry", "crons", crons),
+        ("azure", "export", azure),
+        ("actionsBilling", "billing", billing),
+    ]
+    .into_iter()
+    .filter_map(|(kind, part, read)| read.map(|read| (kind, part, read)))
+    .collect()
+}
+
 /// The line a part's last read shows, worded here and painted as it is.
 ///
-/// `None` with neither a success nor an error (never read, or loading): the
-/// part then has no `lastRead` key at all, so "not read yet" can never paint as
-/// "OK". An error's text is the stored sentence exactly, never re-worded, with
+/// `None` until the part has a success or an error recorded (never read, or
+/// its first read still in flight; a re-read keeps the previous record, so its
+/// last line stays): the part then has no `lastRead` key at all, so "not read
+/// yet" can never paint as "OK". An error's text is the stored sentence exactly, never re-worded, with
 /// `detail` saying how long ago the part last read fine when it has. A success
 /// is a short line with its age, frozen at the payload's `now`: the payload is
-/// rebuilt each time Settings repaints, and the page runs no timer.
+/// fetched when Settings opens, on navigation to a route and after a mutation,
+/// and a plain repaint (a walk step) reuses it, so the age is as old as that
+/// fetch and the page runs no timer.
 ///
 /// A read that succeeded but measured nothing keeps its explanation in the same
 /// field a failure does (`ProviderState::succeeded`'s `error`), so it reads as
@@ -7354,6 +7377,91 @@ mod tests {
         for (kind, id) in READ_PARTS {
             assert!(walk_part_of(&vm, kind, id).get("lastRead").is_none());
         }
+    }
+
+    /// Each polling state reaches the part of the walk it belongs to, and only
+    /// that one: a distinct message in every state, read back by `(kind, id)`.
+    #[test]
+    fn every_polling_state_maps_to_its_own_part() {
+        use crate::usage::UsageState;
+        use subscription::Provider;
+        let msg = |kind: &str, id: &str| format!("failed {kind}/{id}");
+        let mut state = UsageState::new();
+        state.anthropic_api_mut().failed(msg("anthropic", "api"));
+        state
+            .plan_mut(Provider::Claude)
+            .state
+            .failed(msg("anthropic", "subscription"));
+        state.apply_claude(None, 900, Some(msg("anthropic", "local")));
+        state.openai_api_mut().failed(msg("openai", "api"));
+        state
+            .plan_mut(Provider::Codex)
+            .state
+            .failed(msg("openai", "subscription"));
+        state.copilot_org_mut().read.failed(msg("copilot", "org"));
+        state
+            .copilot_plan_mut()
+            .read
+            .failed(msg("copilot", "personal"));
+        state
+            .copilot_personal_mut()
+            .read
+            .failed(msg("copilot", "billed"));
+        state.neon_mut().failed(msg("neon", "neon"));
+        state.sentry_mut().failed(msg("sentry", "usage"));
+        state.vercel_mut().failed(msg("vercel", "vercel"));
+
+        let reads = state.part_reads();
+        let usage_parts: Vec<_> = READ_PARTS
+            .iter()
+            .filter(|(k, id)| {
+                !matches!(
+                    (*k, *id),
+                    ("sentry", "crons") | ("azure", "export") | ("actionsBilling", "billing")
+                )
+            })
+            .collect();
+        assert_eq!(reads.len(), usage_parts.len(), "one read for each part");
+        for (kind, id) in usage_parts {
+            let read = reads
+                .iter()
+                .find(|(k, p, _)| k == kind && p == id)
+                .unwrap_or_else(|| panic!("{kind}/{id} has no read"));
+            assert_eq!(read.2.last_error, Some(msg(kind, id)), "{kind}/{id}");
+        }
+
+        // Neon is one part over two reads: the invoice alone failing is its failure.
+        let mut invoice_only = UsageState::new();
+        invoice_only.neon_mut().begin();
+        invoice_only
+            .neon_invoice_mut()
+            .failed("invoice refused".into());
+        assert_eq!(
+            invoice_only.part_reads(),
+            [("neon", "neon", failed("invoice refused"))]
+        );
+    }
+
+    /// The three panels that keep their own state: each maps to its own part,
+    /// and a panel with no credential reports nothing even when an old error
+    /// is still held.
+    #[test]
+    fn the_panel_states_map_to_their_parts_and_say_nothing_without_a_credential() {
+        let mapped = panel_reads(
+            Some(failed("crons")),
+            Some(failed("azure")),
+            Some(failed("billing")),
+        );
+        assert_eq!(
+            mapped,
+            [
+                ("sentry", "crons", failed("crons")),
+                ("azure", "export", failed("azure")),
+                ("actionsBilling", "billing", failed("billing")),
+            ]
+        );
+        assert_eq!(panel_reads(None, Some(failed("azure")), None).len(), 1);
+        assert!(panel_reads(None, None, None).is_empty());
     }
 
     /// The states the loops keep become reads only for a part a pass found
