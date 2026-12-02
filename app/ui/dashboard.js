@@ -234,13 +234,13 @@
     const chrome = node("header", "db-chrome"),
       brand = node("div", "db-brand");
     appChrome = chrome;
-    // The logo alone: the window is already Solador's, so a wordmark beside
-    // the window controls said it twice. Rust's name stays as the logo's
-    // accessible name.
+    // The logo and the app's name (Rust's `labels.title`). The native title is
+    // hidden on macOS (`hiddenTitle`), so this heading is what names the window
+    // there; the logo beside it is decorative, so the name is read once.
     const mark = node("img", "brandmark");
     mark.src = "mark.svg";
-    mark.alt = L("title");
-    brand.append(mark);
+    mark.alt = "";
+    brand.append(mark, node("h1", "", L("title")));
     markTitleBar(chrome);
     // The way back from a tile's Full view; shown only there.
     const back = button("", "overview", null, "db-back");
