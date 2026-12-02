@@ -1085,6 +1085,12 @@ fn the_last_read_is_either_halfs_failure_and_nothing_without_a_token() {
     state.budget.failed("budget refused".into());
     let read = state.last_read().expect("a recorded failure");
     assert_eq!(read.last_error.as_deref(), Some("budget refused"));
+    // Only the usage half fails: also the part's failure.
+    let mut usage_only = ActionsBillingState::new();
+    usage_only.begin("acme");
+    usage_only.usage.failed("usage refused".into());
+    let read = usage_only.last_read().expect("a recorded failure");
+    assert_eq!(read.last_error.as_deref(), Some("usage refused"));
     // An error still held under an absent token says nothing.
     state.usage.configured = crate::panel::Configured::Absent;
     state.budget.configured = crate::panel::Configured::Absent;

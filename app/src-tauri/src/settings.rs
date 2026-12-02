@@ -1007,14 +1007,17 @@ pub fn panel_reads(
 /// The line a part's last read shows, worded here and painted as it is.
 ///
 /// `None` until the part has a success or an error recorded (never read, or
-/// its first read still in flight; a re-read keeps the previous record, so its
-/// last line stays): the part then has no `lastRead` key at all, so "not read
-/// yet" can never paint as "OK". An error's text is the stored sentence exactly, never re-worded, with
+/// its first read still in flight; a re-read of the same account or
+/// organization keeps the previous record, so its last line stays, but a
+/// changed login or organization drops it, and a credential-store refusal is
+/// cleared when the next read begins): the part then has no `lastRead` key at
+/// all, so "not read yet" can never paint as "OK". An error's text is the
+/// stored sentence exactly, never re-worded, with
 /// `detail` saying how long ago the part last read fine when it has. A success
 /// is a short line with its age, frozen at the payload's `now`: the payload is
-/// fetched when Settings opens, on navigation to a route and after a mutation,
-/// and a plain repaint (a walk step) reuses it, so the age is as old as that
-/// fetch and the page runs no timer.
+/// fetched when Settings opens and on navigation to a route, comes back with a
+/// mutation's reply, and a plain repaint (a walk step) reuses it, so the age is
+/// as old as that payload and nothing refreshes it on a timer.
 ///
 /// A read that succeeded but measured nothing keeps its explanation in the same
 /// field a failure does (`ProviderState::succeeded`'s `error`), so it reads as
@@ -7442,11 +7445,11 @@ mod tests {
         );
     }
 
-    /// The three panels that keep their own state: each maps to its own part,
-    /// and a panel with no credential reports nothing even when an old error
-    /// is still held.
+    /// The three panels that keep their own state: each read maps to its own
+    /// part, and a panel that gave `None` adds nothing. Whether a panel gives
+    /// `None` without a credential is each module's own test.
     #[test]
-    fn the_panel_states_map_to_their_parts_and_say_nothing_without_a_credential() {
+    fn the_panel_reads_map_to_their_parts_and_none_adds_nothing() {
         let mapped = panel_reads(
             Some(failed("crons")),
             Some(failed("azure")),
