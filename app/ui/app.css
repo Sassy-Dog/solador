@@ -8,6 +8,8 @@
      from Rust via CSSOM — this exists for the two chrome rules that cannot
      (a border and a keyframe), and must stay equal to the Rust constant. */
   --red:#e0614f;
+  /* The same amber as the dashboard's `--db-amber`. */
+  --amber:#f2ba63;
   --muted:#8090ac; --ink:#f5e6cd; --read:#3fb950; --write:#e0922a;
   --net:#3fc8d4; --netup:#9bd34a;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
@@ -814,6 +816,7 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .walk-pick-title { display:block; font-size:12px; }
 .walk-pick-summary { display:block; color:var(--muted); font-size:11px; margin-top:4px; }
 .walk .help { font-size:11px; }
+.walk .walk-need { font-size:13px; color:var(--ink); margin:0; }
 .walk .walk-status { color:var(--ink); }
 .walk .walk-problem { color:var(--amber); }
 .walk .walk-also { font-weight:600; }
@@ -834,8 +837,8 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .connection-toggle { display:flex; align-items:center; gap:8px; font-size:11px; }
 .credential-summary { padding:15px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
 .credential-editor { gap:12px; padding:14px; background:var(--panel); border:1px solid var(--line); border-radius:6px; }
-.connection-advanced { border-top:1px solid var(--line); padding-top:14px; }
-.connection-advanced summary { font-size:11px; color:var(--muted); cursor:pointer; margin-bottom:14px; }
+.connection-advanced, .walk-more { border-top:1px solid var(--line); padding-top:14px; }
+.connection-advanced summary, .walk-more summary { font-size:11px; color:var(--muted); cursor:pointer; margin-bottom:14px; }
 .connection-advanced > .field { margin-bottom:12px; }
 #settingsConfirm { background:var(--panel); border:1px solid var(--amber); border-radius:6px;
   padding:16px; margin-bottom:20px; }

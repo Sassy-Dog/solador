@@ -744,10 +744,21 @@ its `required` sentence under its field; the walk stays on the step either way.
 Both are stamped onto the walk payload from the save table, so Next and Finish
 refuse in the same words and none is authored in `app/ui`. When two picked parts
 share a key and inputs (Copilot's Personal and Billed to you) the walk asks once,
-on the first, and that step also shows each folded part's `help` under
+on the first, and that step also shows each folded part's `need` under
 `Also for {title}:` (`walkLabels.alsoFor`), because the folded part may need
 something the first does not: Billed to you needs a token the account itself
-owns. A refusal from Finish (`saved: false`) is also drawn in the walk, wrapping
+owns. **A step leads with its requirement.** A part that asks for a credential
+or has a prerequisite carries a `need` from Rust: one sentence naming the token
+type, its resource owner and the one permission, or the one prerequisite. The
+step paints it first (`p.walk-need`), above the first field, and the rest of the
+part's `help` (and each folded part's) sits in one collapsed **More about this
+step** details (`walkLabels.moreLabel`) after the fields. A part that asks for
+nothing and needs nothing (This machine, Service health, Anthropic Local usage,
+Azure's Monthly budget) has no `need` key and shows its whole help as before.
+The two plan opt-ins put what the operator consents to in `need` (the saved
+sign-in is read on each poll, one read-only request is sent, and it is never
+stored, refreshed or changed), so the consent is never behind the details; the
+Settings plan toggle keeps its own help. A refusal from Finish (`saved: false`) is also drawn in the walk, wrapping
 and amber, directly above the action row, as well as in the top bar's status
 line; walking Back or Next clears it. **Advanced options** opens whenever an
 advanced input differs from the value the steps opened with, so a refused rate is

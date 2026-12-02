@@ -743,8 +743,11 @@
   in the save table's own sentences: `stamp_from_save_table` puts `secret.missing`
   and each input's `required` on the payload (the catalog test pins them), so no
   sentence is authored in `app/ui`. A part `walkCovered` folds into an earlier
-  step has its `help` shown on that step under `walkLabels.alsoFor`
-  (`walkFolded`). Advanced options open when an advanced input was edited.
+  step has its `need` shown on that step under `walkLabels.alsoFor`
+  (`walkFolded`). A part that asks for a credential or has a prerequisite
+  carries a one-sentence `need` (`with_need`), which the step paints first
+  (`p.walk-need`); the rest of its `help` is behind `walkLabels.moreLabel`. A part with
+  neither has no `need` key. Advanced options open when an advanced input was edited.
   Removal is Ready with nothing picked and is never offered early. Ready names
   a part that was on and is now unticked with `turnsOff`. Cancel goes through
   `navigate`, the guard Done uses, so a typed key is not discarded unasked.

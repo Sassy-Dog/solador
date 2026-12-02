@@ -1523,8 +1523,12 @@ function aboutTab(t) {
 }
 
 function advanced(...content) {
-  const details = node("details", "connection-advanced");
-  details.append(node("summary", null, S.view.connections.advancedLabel), ...content);
+  return disclosure("connection-advanced", S.view.connections.advancedLabel, ...content);
+}
+
+function disclosure(className, summary, ...content) {
+  const details = node("details", className);
+  details.append(node("summary", null, summary), ...content);
   return details;
 }
 
@@ -1785,11 +1789,21 @@ function walkPickStep(parts, walk, onChange) {
 /** One part. Its status only ever comes from a source that is already on: a
  *  first walk has read nothing, because reading is what Finish consents to. */
 function walkPartStep(part, walk, labels, onEnter, onEdit = () => {}, folded = []) {
-  const content = [help(part.help)];
+  const content = [];
+  const rest = [];
+  // A part that has a `need` leads with it and keeps the rest of its help
+  // behind a details; one that has none (it asks for nothing) shows its help.
+  const lead = item => {
+    if (!item.need) return content.push(help(item.help));
+    content.push(node("p", "walk-need", item.need));
+    if (item.help) rest.push(help(item.help));
+  };
+  lead(part);
   // A part folded into this step asks for the same key and inputs, but has its
-  // own requirement (a token the account itself owns), so its help is shown too.
+  // own requirement (a token the account itself owns), so its need is shown too.
   for (const other of folded) {
-    content.push(node("p", "help walk-also", labels.alsoFor.replace("{title}", other.title)), help(other.help));
+    content.push(node("p", "help walk-also", labels.alsoFor.replace("{title}", other.title)));
+    lead(other);
   }
   if (part.on && part.status) content.push(node("p", "help walk-status", part.status));
   if (part.secret) {
@@ -1806,6 +1820,7 @@ function walkPartStep(part, walk, labels, onEnter, onEdit = () => {}, folded = [
   const inputs = part.inputs || [];
   for (const item of inputs.filter(item => !item.advanced)) content.push(walkInput(item, walk, onEnter, onEdit));
   if (part.inputsHelp) content.push(help(part.inputsHelp));
+  if (rest.length) content.push(disclosure("walk-more", labels.moreLabel, ...rest));
   const extra = inputs.filter(item => item.advanced);
   if (extra.length) {
     const more = advanced(
