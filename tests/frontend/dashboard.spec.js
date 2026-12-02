@@ -1620,7 +1620,8 @@ test("the Machines Configure edits the shared limits, every machine's override a
     const mounts = [...(row.volumes || []).map(v => v.mount), ...(row.hiddenVolumes || [])].sort();
     await expect(block.locator(".db-machine-mount")).toHaveText(mounts);
   }
-  // Another tile's Configure has none of it.
+  // Another tile's Configure has none of it. The sheet covers the tiles, so close it first.
+  await action(page, "close").click();
   await tile(page, "ghWorkflows").locator('[data-action="configure"]').click();
   await expect(page.locator("[data-machine-alerts]")).toHaveCount(0);
 });
@@ -4719,3 +4720,88 @@ test(`the Actions billing spike row's value is not truncated at the tile's min_w
   ).toEqual({ tile: 400, shown: spike.value, fits: true });
 });
 }
+
+// Configure is a fixed side sheet (#850): the page does not jump (a tile already
+// in view leaves scrollY alone), the tile stays in view vertically, and the sheet is headed with the tile's title.
+const sheet = (page) => page.locator('#dashboardInspector[data-kind="configure"]');
+const inView = (locator) =>
+  locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return r.bottom > 0 && r.top < window.innerHeight;
+  });
+
+test("Configure on a tile below the fold opens a fixed right-edge sheet, headed with the tile's title, and leaves the page where it was", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 520 });
+  await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  const last = page.locator(".db-tile").last();
+  await last.scrollIntoViewIfNeeded();
+  await last.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 60));
+  const scrollY = await page.evaluate(() => window.scrollY);
+  expect(scrollY).toBeGreaterThan(0);
+  await last.locator('[data-action="configure"]').click();
+  await expect(sheet(page)).toBeVisible();
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
+  expect(await inView(last)).toBe(true);
+  const name = await page.locator("#dashboard-title").inputValue();
+  await expect(sheet(page).locator(".db-inspector-head h3")).toHaveText(name);
+  await expect(sheet(page)).toHaveAttribute("aria-label", name);
+  const box = await sheet(page).boundingBox();
+  const viewport = page.viewportSize();
+  expect(box.x + box.width).toBe(viewport.width);
+  const bar = await page.locator(".db-chrome").boundingBox();
+  expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(0);
+  expect(await sheet(page).boundingBox()).toEqual(box);
+  await expect(page.locator("#dashboard-title")).toBeFocused();
+});
+
+test("two tiles of one source are told apart by the sheet's heading", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  await tile(page, "hosts").locator('[data-action="configure"]').click();
+  const first = await sheet(page).locator(".db-inspector-head h3").innerText();
+  await expect(page.locator("#dashboard-title")).toHaveValue(first);
+  await action(page, "duplicate").click();
+  await page.locator("#dashboard-title").fill("Remote machines only");
+  const second = await sheet(page).locator(".db-inspector-head h3").innerText();
+  expect(second).not.toBe(first);
+});
+
+test("opening the Configure sheet does not change the width the grid is laid out at", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  const widths = () =>
+    page.evaluate(() => window.__CALLS__.filter((c) => c.command === "dashboard_view").map((c) => c.args?.width));
+  await action(page, "edit").click();
+  const reads = (await widths()).length;
+  await tile(page, "hosts").locator('[data-action="configure"]').click();
+  await expect(sheet(page)).toBeVisible();
+  const grid = await page.locator("#dashboardOverview .db-grid").boundingBox();
+  await page.locator("#dashboard-title").fill("Wider check");
+  await expect.poll(async () => (await widths()).length).toBeGreaterThan(reads);
+  const all = await widths();
+  expect(new Set(all.filter((w) => w !== undefined)).size).toBe(1);
+  expect(await page.locator("#dashboardOverview .db-grid").boundingBox()).toMatchObject({ width: grid.width });
+});
+
+test("the Configure sheet scrolls on its own when it is taller than the window", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await openDashboard(page, baseURL);
+  await configureMachines(page);
+  const scrolls = await sheet(page).evaluate((el) => el.scrollHeight > el.clientHeight);
+  expect(scrolls).toBe(true);
+  const scrollY = await page.evaluate(() => window.scrollY);
+  await sheet(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  expect(await sheet(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
+});
+
+test("below the narrowest breakpoint the Configure sheet is full width", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 560, height: 800 });
+  await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  await tile(page, "hosts").locator('[data-action="configure"]').click();
+  const box = await sheet(page).boundingBox();
+  expect(box).toMatchObject({ x: 0, width: 560 });
+});

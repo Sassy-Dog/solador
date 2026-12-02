@@ -1543,6 +1543,13 @@
       (same || buttons[0] || box.querySelector('[data-action="close"]'))?.focus({ preventScroll: true });
     }
   }
+  // Configure is a fixed side sheet (dashboard.css), sitting under the sticky
+  // toolbar. The bar can grow (its actions wrap at a narrow width), so the
+  // sheet's top is the bar's measured bottom rather than a constant.
+  function pinSheet(box) {
+    const bar = q(".db-chrome");
+    box.style.setProperty("--sheet-top", `${Math.max(0, Math.round(bar?.getBoundingClientRect().bottom ?? 0))}px`);
+  }
   function openInspector(next, auto = false) {
     // A reading that re-opens a chip (`auto`) is not the user acting: it keeps the
     // status line, and moves focus only if it was inside the inspector.
@@ -1562,8 +1569,10 @@
     if (next.kind === "configure") {
       const t = next.draft || tile(next.id),
         s = source(t.source);
-      text(copy.children[0], L(next.draft ? "add" : "configure"));
-      text(copy.children[1], s.hint);
+      // The sheet is headed with the tile's own title, so two tiles of one
+      // source are told apart; the verb and the source's hint ride underneath.
+      text(copy.children[0], t.title);
+      text(copy.children[1], `${L(next.draft ? "add" : "configure")} · ${s.hint}`);
       const form = node("form");
       form.id = "dashboardForm";
       const fields = node("div", "db-fields db-every-view");
@@ -1700,7 +1709,11 @@
       }
       form.addEventListener("input", schedulePreview);
       schedulePreview();
-      input.focus();
+      // The sheet is fixed, so focusing must not scroll the page; the tile
+      // being configured comes into view only if it is not already.
+      pinSheet(box);
+      input.focus({ preventScroll: true });
+      if (!next.draft) tiles.get(t.id)?.scrollIntoView({ block: "nearest" });
     } else if (next.kind === "catalog") {
       text(copy.children[0], L("catalog"));
       text(copy.children[1], L("catalogHint"));
