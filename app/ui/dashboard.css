@@ -720,10 +720,11 @@
 /* Configure is a side sheet: fixed to the right edge, under the sticky toolbar,
    scrolling on its own. It overlays the grid and takes no room from it, so the
    width Rust lays the grid out at (`root.clientWidth`) is the same open or
-   closed, and the page under it neither scrolls nor moves. Below the grid's
-   narrowest breakpoint (600px, the one the toolbar and inspector tools use)
-   there is no room beside it, so it is full width. Every other inspector keeps
-   its place in the page flow. */
+   closed, and the page under it neither scrolls nor moves. At the grid's
+   narrowest breakpoint (`@container dashboard (max-width:560px)`, the one the
+   toolbar compacts at) there is no room beside it, so it is full width. A
+   fixed element still answers to its `#dashboardOverview` container. Every
+   other inspector keeps its place in the page flow. */
 #dashboardOverview .db-inspector[data-kind="configure"] {
   position: fixed;
   top: var(--sheet-top, var(--titlebar-height, 40px));
@@ -739,7 +740,7 @@
   border-radius: 0;
   box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
 }
-@media (max-width:600px) {
+@container dashboard (max-width:560px) {
   #dashboardOverview .db-inspector[data-kind="configure"] { width: 100vw; border-left-width: 0; }
 }
 #dashboardOverview .db-inspector-head {
