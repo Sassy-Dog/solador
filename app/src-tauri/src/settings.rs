@@ -2299,6 +2299,11 @@ fn openai_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
 /// own summary opens with the same text.
 const COPILOT_NEEDS_BILLING_LABEL: &str = "Needs Actions billing";
 
+/// The button the organization part shows, beside its summary, while Actions
+/// billing is not set up: it opens Actions billing's steps. The summary already
+/// says why, so this is the action only.
+const COPILOT_SET_UP_BILLING_LABEL: &str = "Set up Actions billing";
+
 /// The organization part's help. It is the whole pool of an organization the
 /// operator **administers**, not their own usage, and it says which permission
 /// reads it: it is Administration, and no permission named for billing or for
@@ -2355,7 +2360,7 @@ fn copilot_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) 
     } else {
         "Needs Actions billing \u{2014} set it up first".to_owned()
     };
-    let org = with_need(
+    let mut org = with_need(
         walk_part(
             "org",
             COPILOT_ORG_PART_TITLE,
@@ -2366,6 +2371,11 @@ fn copilot_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) 
         ),
         COPILOT_ORG_NEED,
     );
+    // `Unread` is unknown, not missing, so it is not blocked: `Requires` still
+    // refuses at Finish if the token is truly absent.
+    if !billing_ready {
+        org["blockedBy"] = json!({"kind": "actionsBilling", "label": COPILOT_SET_UP_BILLING_LABEL});
+    }
     // Both personal parts carry the token and the username: the steps ask them
     // once, on whichever part is picked first.
     let keyed = stored.copilot_personal != StoredKey::Absent;
@@ -4228,6 +4238,51 @@ mod tests {
         let row = row_of(&vm, "copilot").expect("row");
         assert_eq!(row["feeds"], "Personal token not read");
     }
+
+    /// The organization part is blocked, with the action to unblock it, only
+    /// while Actions billing is known to be missing; an unreadable store is
+    /// unknown, and `Requires` still refuses at Finish if it truly is.
+    #[test]
+    fn copilot_org_part_is_blocked_by_actions_billing_only_while_it_is_missing() {
+        let org_of = |settings: &Settings, stored: &StoredSecrets| {
+            let vm = view_of(settings, &[], &[], stored, &facts());
+            catalog_entry(&vm, "copilot")["walk"]["parts"][0].clone()
+        };
+        let org_set = Settings {
+            actions_billing_org: "example-org".into(),
+            ..Settings::default()
+        };
+        let stored = |key| StoredSecrets {
+            actions_billing: key,
+            ..StoredSecrets::default()
+        };
+        for (settings, secrets, why) in [
+            (Settings::default(), stored(StoredKey::Absent), "neither"),
+            (
+                Settings::default(),
+                stored(StoredKey::Stored),
+                "no organization",
+            ),
+            (org_set.clone(), stored(StoredKey::Absent), "no token"),
+        ] {
+            let org = org_of(&settings, &secrets);
+            assert_eq!(org["blockedBy"]["kind"], "actionsBilling", "{why}");
+            assert!(
+                !org["blockedBy"]["label"].as_str().unwrap().is_empty(),
+                "{why}"
+            );
+        }
+        for key in [StoredKey::Stored, StoredKey::Unread] {
+            let org = org_of(&org_set, &stored(key));
+            assert!(org.get("blockedBy").is_none(), "{key:?} is not blocked");
+        }
+        let org = org_of(&Settings::default(), &stored(StoredKey::Unread));
+        assert_eq!(
+            org["blockedBy"]["kind"], "actionsBilling",
+            "no organization"
+        );
+    }
+
     fn azure_view(settings: &Settings) -> Value {
         view_of(settings, &[], &[], &StoredSecrets::default(), &facts())
     }

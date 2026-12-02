@@ -592,6 +592,8 @@ const catalogEntry = (settings, kind) => settings.connections.catalog.find((entr
 const partOf = (entry, id) => entry.walk.parts.find((part) => part.id === id);
 const saves = (page) => calls(page, "settings_save_source");
 const pick = (page, part) => page.locator(`.walk-pick[data-part="${part}"]`);
+/** Makes Actions billing ready in the payload: Copilot's Organization part is no longer blocked. */
+const billingReady = (settings) => { delete partOf(catalogEntry(settings, "copilot"), "org").blockedBy; };
 const next = (page) => page.locator(".walk-next").click();
 const stepHeading = (page) => page.locator(".walk h2");
 /** Rust's removal heading, `Remove {title}?`, for the source being removed. */
@@ -2062,7 +2064,7 @@ test("GitHub Copilot: the organization half asks for no key, and the personal to
   page,
   baseURL,
 }) => {
-  const settings = await openSettings(page, baseURL);
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, billingReady);
   const entry = catalogEntry(settings, "copilot");
   const labels = settings.connections.walkLabels;
   await addConnection(page, "copilot");
@@ -2394,7 +2396,7 @@ test("a walk's Cancel with nothing typed leaves at once", async ({ page, baseURL
 });
 
 test("GitHub Copilot's organization half alone sends no key and no values", async ({ page, baseURL }) => {
-  await openSettings(page, baseURL);
+  await openSettings(page, baseURL, undefined, undefined, undefined, billingReady);
   await addConnection(page, "copilot");
   await pick(page, "org").locator("input").check();
   await expect(stepLine(page)).toHaveText("GitHub Copilot \u00b7 step 1 of 3");
@@ -2405,11 +2407,58 @@ test("GitHub Copilot's organization half alone sends no key and no values", asyn
   expect((await saves(page))[0].args).toEqual({ kind: "copilot", parts: ["org"], secret: null, addTile: true });
 });
 
-test("a refusal from Rust leaves the Copilot steps open when Actions billing is not set up", async ({
+test("GitHub Copilot's Organization is blocked until Actions billing is set up, and the button leads there", async ({
   page,
   baseURL,
 }) => {
   const settings = await openSettings(page, baseURL);
+  const blocked = partOf(catalogEntry(settings, "copilot"), "org").blockedBy;
+  expect(blocked.kind).toBe("actionsBilling");
+  expect(blocked.label).toBeTruthy();
+  const billing = catalogEntry(settings, "actionsBilling");
+  await addConnection(page, "copilot");
+  await expect(pick(page, "org").locator("input")).toBeDisabled();
+  await expect(pick(page, "personal").locator("input")).toBeEnabled();
+  await expect(pick(page, "billed").locator("input")).toBeEnabled();
+  await expect(pick(page, "personal").locator("button")).toHaveCount(0);
+  const go = pick(page, "org").locator("button");
+  await expect(go).toHaveText(blocked.label);
+  await go.click();
+  await expect(stepHeading(page)).toHaveText(partOf(billing, "billing").title);
+  await expect(stepLine(page)).toContainText(billing.title);
+});
+
+test("GitHub Copilot's Organization is tickable once Actions billing is ready, with no button", async ({
+  page,
+  baseURL,
+}) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, billingReady);
+  await addConnection(page, "copilot");
+  await expect(pick(page, "org").locator("input")).toBeEnabled();
+  await expect(pick(page, "org").locator("button")).toHaveCount(0);
+});
+
+test("a blocked Organization that is already on can be unticked", async ({
+  page,
+  baseURL,
+}) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, (settings) => {
+    partOf(catalogEntry(settings, "copilot"), "org").on = true;
+  });
+  await addConnection(page, "copilot");
+  const box = pick(page, "org").locator("input");
+  await expect(box).toBeChecked();
+  await expect(box).toBeEnabled();
+  await box.uncheck();
+  await expect(box).not.toBeChecked();
+  await expect(box, "unticked, a blocked part cannot be ticked again").toBeDisabled();
+});
+
+test("a refusal from Rust leaves the Copilot steps open when Actions billing is not set up", async ({
+  page,
+  baseURL,
+}) => {
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, billingReady);
   const refusal =
     "Set up Actions billing first \u2014 Copilot's organization figures use its token and organization.";
   await page.evaluate(
@@ -3581,7 +3630,7 @@ test("a refused Finish is shown in the walk above Finish, unclipped at a 760 px 
   baseURL,
 }) => {
   await page.setViewportSize({ width: 760, height: 900 });
-  const settings = await openSettings(page, baseURL);
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, billingReady);
   const refusal = "Set up Actions billing first — Copilot's organization figures use its token and organization.";
   await page.evaluate(
     ([view, status]) => { window.__SAVE_SOURCE__ = { status, settings: view, saved: false }; },
