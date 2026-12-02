@@ -75,8 +75,18 @@ a **trouble panel**, tied to no tile, that lists the source's attention items an
 in Rust's words: with no visible tile it offers **Add tile** for the source
 (which opens the same draft as **Add tile** in edit mode); with several tiles
 it links to each tile's Detail; with one tile that does not keep every item it
-links to that tile's Detail and says the tile does not show every item. Chips
-still read every source, even one without a tile. Clicking an active chip again
+links to that tile's Detail and says the tile does not show every item. Every
+trouble panel also carries **Manage source** (`manage` in the panel: the source
+id and Rust's label), the same action as a tile Detail's, which opens Settings
+where `settings::connection_route` sends that source, so a source with no tile
+still has a way to its setup. Chips still read every source, even one without a
+tile. Rust orders the chips (`attention` in `dashboard_view`) red first, then
+amber, then muted, in source order within a colour, and the row paints them in
+that order; no chip label is ellipsized. When the row is cut off, a **+N more**
+button follows it (N is the number of chips whose box reaches past the row's
+edge, the one thing the frontend measures; the sentence is Rust's
+`attentionMore` label) and opens a panel listing every chip (`attentionAll`),
+each opening its own target. Clicking an active chip again
 closes its panel; clicking a different chip switches sources. The active chip
 is highlighted. An open chip follows the next reading: if its tile is hidden or
 re-scoped it becomes the trouble panel, if the trouble panel's source gains a
@@ -445,7 +455,8 @@ its tiles. **Needs Attention** has the same 12px padding and bordered frame as
 other tiles, and is one line: title, the sources needing attention packed
 from the left at their own width, then the note (the chips take a second line
 under ~600px). That chip row has a fixed height whether it holds nothing or
-every source — overflow scrolls sideways rather than adding a row — so status
+every source — overflow scrolls sideways rather than adding a row, and a
+**+N more** button after the row counts the chips past its edge — so status
 changes do not push the dashboard down. Tile warnings replace the scope/presentation
 subtitle in the same fixed-height line, leaving only a 6px gap before the content.
 The scope and presentation remain in the heading's accessible description and hover

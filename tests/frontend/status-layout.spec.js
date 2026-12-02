@@ -134,7 +134,11 @@ for (const width of [375, 1024, 1600]) {
         .evaluateAll(els => els.map(el => el.getBoundingClientRect()));
       expect(chips.y).toBeGreaterThanOrEqual(head.y + head.height);
       expect(chips.y).toBeGreaterThanOrEqual(note.y + note.height);
-      expect(Math.round(chips.width)).toBe(Math.round(frame.width - 24 - 2));
+      // The `+N more` button shares that line, so the row gives it room.
+      const more = await page.locator('.db-attention-more').evaluate(el => ({ hidden: el.hidden, ...el.getBoundingClientRect().toJSON() }));
+      expect(more.hidden).toBe(false);
+      expect(Math.abs(more.y - chips.y)).toBeLessThan(chips.height);
+      expect(chips.width + more.width).toBeLessThanOrEqual(frame.width - 24 - 2);
     }
     // One item: packed at the start of the row and sized to its label — not
     // parked in a reserved per-source slot.

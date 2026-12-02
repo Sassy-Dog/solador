@@ -268,9 +268,13 @@
     const items = node("div", "db-attention-items");
     items.tabIndex = 0;
     items.setAttribute("aria-label", L("attention"));
+    const more = button("", "attentionAll", null, "db-attention-more");
+    more.hidden = true;
+    more.setAttribute("aria-controls", "dashboardInspector");
     attention.append(
       node("h2", "", L("attention")),
       items,
+      more,
       node("span", "db-sub db-attention-note", L("attentionNote")),
     );
     const editbar = node("div", "db-editbar");
@@ -288,6 +292,9 @@
     live.setAttribute("role", "status");
     live.setAttribute("aria-live", "polite");
     root.replaceChildren(chrome, attention, editbar, inspector, grid, live);
+    // Which chips are clipped is DOM geometry, so the only thing decided here
+    // is the count; Rust sent the order, the sentence and the list.
+    new ResizeObserver(syncOverflow).observe(attention);
     initialized = true;
   }
   function warnings(values, wrap = node("div", "db-warnings")) {
@@ -766,9 +773,7 @@
     overviewOpen = mode === "overview";
     const attention = q(".db-attention-items");
     attention.replaceChildren();
-    for (const source of model.sources) {
-      const item = model.attention.find(item => item.source === source.id);
-      if (!item) continue;
+    for (const item of model.attention) {
       const b = button("", "attention", item.source), dot = node("span", "db-dot");
       dot.style.color = item.color;
       dot.setAttribute("aria-hidden", "true");
@@ -780,6 +785,8 @@
     if (!model.attention.length)
       attention.append(node("span", "db-muted db-attention-quiet",
         model.sources.some(s => s.loading) ? L("loading") : L("quiet")));
+    syncOverflow();
+    if (active?.kind === "attentionAll") fillAttentionAll();
     const edit = q('[data-action="edit"]');
     const editLabel = editing && mode === "overview" ? L("done") : L("edit");
     edit.setAttribute("aria-label", editLabel);
@@ -1524,6 +1531,7 @@
     const actions = node("div", "db-form-actions");
     for (const link of t.tiles) actions.append(button(link.label, "details", link.id));
     if (t.add) actions.append(button(t.add.label, "add", t.add.source, "db-primary"));
+    if (t.manage) actions.append(button(t.manage.label, "manage", t.manage.source));
     body.replaceChildren(items, actions);
     // Focus that was inside the body stays inside the panel: the matching
     // button if it survived, else the first remaining action, else Close.
@@ -1723,6 +1731,9 @@
       box.querySelector(".db-inspector-body").append(library);
       fillHidden();
       (list.querySelector('[aria-pressed="true"]') || box.querySelector('[data-action="close"]')).focus({ preventScroll: true });
+    } else if (next.kind === "attentionAll") {
+      fillAttentionAll();
+      if (refocus) box.querySelector('[data-action="close"]').focus({ preventScroll: true });
     } else if (next.kind === "trouble") {
       paintTrouble();
       if (refocus) box.querySelector('[data-action="close"]').focus({ preventScroll: true });
@@ -2222,10 +2233,50 @@
     q(".db-inspector").replaceChildren();
   }
   function syncAttention() {
-    for (const chip of root.querySelectorAll('[data-action="attention"]')) {
+    for (const chip of root.querySelectorAll('.db-attention-items [data-action="attention"]')) {
       chip.setAttribute("aria-controls", "dashboardInspector");
       chip.setAttribute("aria-expanded", String(active?.attention === chip.dataset.id));
     }
+    q(".db-attention-more")?.setAttribute("aria-expanded", String(active?.kind === "attentionAll"));
+  }
+  // The `+N more` button appears only when the row is cut off, and N is the
+  // number of chips whose box reaches past its edge. The button takes room
+  // from the row, so the count is taken again once it is shown.
+  function syncOverflow() {
+    const row = q(".db-attention-items"), more = q(".db-attention-more");
+    if (!row || !more) return;
+    const clipped = () => {
+      const edge = row.getBoundingClientRect().right;
+      return [...row.querySelectorAll(":scope > button")]
+        .filter((b) => b.getBoundingClientRect().right > edge + 0.5).length;
+    };
+    more.hidden = true;
+    if (!clipped()) return;
+    more.hidden = false;
+    text(more, L("attentionMore").replace("{count}", () => 0));
+    const count = clipped();
+    text(more, L("attentionMore").replace("{count}", () => count));
+    more.hidden = count === 0;
+  }
+  function fillAttentionAll() {
+    const box = q(".db-inspector"), t = model.attentionAll;
+    const items = (t?.items || []).filter((i) => model.attention.some((a) => a.source === i.source));
+    const signature = JSON.stringify(t);
+    if (active.signature === signature) return;
+    active.signature = signature;
+    text(box.querySelector("h3"), t.title);
+    text(box.querySelector(".db-inspector-head .db-sub"), t.intro);
+    box.setAttribute("aria-label", t.title);
+    const body = box.querySelector(".db-inspector-body");
+    const list = node("div", "db-attention-all");
+    for (const item of items) {
+      const b = button("", "attention", item.source), dot = node("span", "db-dot");
+      dot.style.color = item.color;
+      dot.setAttribute("aria-hidden", "true");
+      b.append(dot, node("span", "db-attention-label", item.label));
+      list.append(b);
+    }
+    body.replaceChildren(list);
   }
   async function save(next, message, undo = false, keepInspector = false) {
     if (busy) return false;
@@ -2547,6 +2598,11 @@
     if (action === "close") {
       closeInspector();
       q('[data-action="edit"]').focus({ preventScroll: true });
+      return;
+    }
+    if (action === "attentionAll") {
+      if (active?.kind === "attentionAll") closeInspector();
+      else openInspector({ kind: "attentionAll" });
       return;
     }
     if (action === "attention") {
