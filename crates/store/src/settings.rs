@@ -392,7 +392,7 @@ impl PanelInterval {
         let Ok(stored) = u32::try_from(secs) else {
             return Err(IntervalRejection::AboveCeiling {
                 panel: self,
-                asked: secs,
+                asked: Some(secs),
             });
         };
         if stored < self.spec().floor_secs {
@@ -402,6 +402,24 @@ impl PanelInterval {
             })
         } else {
             Ok(stored)
+        }
+    }
+
+    /// [`PanelInterval::check_secs`] over what an operator typed: a duration on
+    /// the ladder [`interval_label`] prints, read by [`parse_interval`].
+    ///
+    /// # Errors
+    ///
+    /// [`IntervalRejection::Unreadable`] when the text is not a duration, then
+    /// whatever [`PanelInterval::check_secs`] refuses.
+    pub fn check_text(self, text: &str) -> Result<u32, IntervalRejection> {
+        match parse_interval(text) {
+            None => Err(IntervalRejection::Unreadable { panel: self }),
+            Some(TypedInterval::TooLarge) => Err(IntervalRejection::AboveCeiling {
+                panel: self,
+                asked: None,
+            }),
+            Some(TypedInterval::Secs(secs)) => self.check_secs(secs),
         }
     }
 }
@@ -426,8 +444,16 @@ pub enum IntervalRejection {
     AboveCeiling {
         /// The panel the request was for.
         panel: PanelInterval,
-        /// What the operator asked for.
-        asked: u64,
+        /// What the operator asked for, in seconds; `None` when the typed
+        /// count was too large for any integer to hold, so no number is
+        /// invented for it.
+        asked: Option<u64>,
+    },
+    /// Text that is not a duration: empty, a fraction, a negative, a number with
+    /// no unit, an unknown unit. Nothing was written.
+    Unreadable {
+        /// The panel the request was for.
+        panel: PanelInterval,
     },
 }
 
@@ -437,15 +463,20 @@ impl IntervalRejection {
     pub const fn floor_secs(self) -> u32 {
         match self {
             IntervalRejection::BelowFloor { panel, .. }
-            | IntervalRejection::AboveCeiling { panel, .. } => panel.spec().floor_secs,
+            | IntervalRejection::AboveCeiling { panel, .. }
+            | IntervalRejection::Unreadable { panel } => panel.spec().floor_secs,
         }
     }
 
     /// What Settings shows the operator.
     ///
-    /// Names the panel, the floor, the reason for the floor **and** what was
-    /// asked. Dropping the last of those is what would make this read like a
-    /// generic hint instead of an answer to something a person just typed.
+    /// A refusal of a number names the panel, the floor, the reason for the
+    /// floor **and** what was asked; dropping the last of those is what would
+    /// make it read like a generic hint instead of an answer to something a
+    /// person just typed. `Unreadable` has no number to answer, so it names the
+    /// panel and the accepted forms instead (the field keeps the typed text
+    /// beside the sentence), and `AboveCeiling` states what was asked only
+    /// when that number was typed and representable.
     #[must_use]
     pub fn user_message(self) -> String {
         match self {
@@ -460,7 +491,12 @@ impl IntervalRejection {
                 )
             }
             IntervalRejection::AboveCeiling { panel, asked } => format!(
-                "Not saved \u{2014} {} polls at most every {MAX_CADENCE_SECS} seconds, the largest cadence that can be stored. You asked for {asked} seconds.",
+                "Not saved \u{2014} {} polls at most every {MAX_CADENCE_SECS} seconds, the largest cadence that can be stored.{}",
+                panel.spec().label,
+                asked.map_or_else(String::new, |asked| format!(" You asked for {asked} seconds.")),
+            ),
+            IntervalRejection::Unreadable { panel } => format!(
+                "Not saved \u{2014} {} needs a whole number and a unit, such as 90 seconds, 15 minutes or 4 hours (or 90s, 15m, 4h).",
                 panel.spec().label,
             ),
         }
@@ -494,6 +530,47 @@ pub fn interval_label(secs: u32) -> String {
     } else {
         unit(secs, "second")
     }
+}
+
+/// What [`parse_interval`] read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypedInterval {
+    /// A duration, in seconds.
+    Secs(u64),
+    /// A well-formed duration whose seconds do not fit a `u64`: over every
+    /// ceiling, with no honest number to say back.
+    TooLarge,
+}
+
+/// Reads a typed duration into seconds: the inverse of [`interval_label`].
+///
+/// A whole number, then a unit, case-insensitive, with or without a space:
+/// the words `second`, `minute`, `hour` (singular or plural), or `s`, `m`, `h`.
+/// Anything else is `None`: empty, a fraction, a sign, a bare number, an
+/// unknown unit or abbreviation. The arithmetic is checked, so a huge count is
+/// [`TypedInterval::TooLarge`] (which reaches
+/// [`IntervalRejection::AboveCeiling`]) instead of wrapping.
+#[must_use]
+pub fn parse_interval(text: &str) -> Option<TypedInterval> {
+    let text = text.trim();
+    let split = text.find(|c: char| !c.is_ascii_digit())?;
+    let (digits, unit) = text.split_at(split);
+    if digits.is_empty() {
+        return None;
+    }
+    let factor: u64 = match unit.trim().to_ascii_lowercase().as_str() {
+        "s" | "second" | "seconds" => 1,
+        "m" | "minute" | "minutes" => 60,
+        "h" | "hour" | "hours" => 3600,
+        _ => return None,
+    };
+    let secs = digits
+        .bytes()
+        .try_fold(0u64, |n, d| {
+            n.checked_mul(10)?.checked_add(u64::from(d - b'0'))
+        })
+        .and_then(|count| count.checked_mul(factor));
+    Some(secs.map_or(TypedInterval::TooLarge, TypedInterval::Secs))
 }
 
 /// What became of a requested cadence.
@@ -1613,7 +1690,13 @@ mod tests {
             assert_eq!(panel.check_secs(max), Ok(MAX_CADENCE_SECS), "{panel:?}");
             for asked in [max + 1, 10_000_000_000, u64::MAX] {
                 let rejection = panel.check_secs(asked).expect_err("over the ceiling");
-                assert_eq!(rejection, IntervalRejection::AboveCeiling { panel, asked });
+                assert_eq!(
+                    rejection,
+                    IntervalRejection::AboveCeiling {
+                        panel,
+                        asked: Some(asked)
+                    }
+                );
                 let message = rejection.user_message();
                 assert!(message.starts_with("Not saved"), "{message}");
                 assert!(message.contains(panel.spec().label), "{message}");
@@ -1777,6 +1860,169 @@ mod tests {
             let spec = panel.spec();
             assert!(!interval_label(spec.floor_secs).is_empty());
             assert!(!interval_label(spec.default_secs).is_empty());
+        }
+    }
+
+    #[test]
+    fn parse_interval_reads_the_forms_interval_label_prints_and_short_ones() {
+        let accepted = [
+            ("90 seconds", 90),
+            ("15 minutes", 900),
+            ("4 hours", 14_400),
+            ("1 hour", 3600),
+            ("90s", 90),
+            ("15m", 900),
+            ("4h", 14_400),
+            ("4 H", 14_400),
+            ("  30 Seconds ", 30),
+            ("0 seconds", 0),
+        ];
+        for (text, want) in accepted {
+            assert_eq!(
+                parse_interval(text),
+                Some(TypedInterval::Secs(want)),
+                "{text:?}"
+            );
+        }
+        for text in [
+            "",
+            "abc",
+            "1.5 hours",
+            "-5 minutes",
+            "900",
+            "4 weeks",
+            "h",
+            "4 4h",
+            "5 min",
+            "5 mins",
+            "5 sec",
+            "5 secs",
+            "5 hr",
+            "5 hrs",
+        ] {
+            assert_eq!(parse_interval(text), None, "{text:?}");
+        }
+    }
+
+    /// Every label is `{count} {unit}[s]` with the unit chosen by
+    /// `interval_label`, and the parser reads every count the same way (checked
+    /// decimal digits times the unit's factor), so a sample proves the shape. All
+    /// 4,294,967,296 `u32` values were also run through it outside this suite,
+    /// with no failure.
+    #[test]
+    fn labels_interval_label_prints_round_trip_through_the_parser() {
+        let spread = [
+            1,
+            5,
+            30,
+            59,
+            60,
+            61,
+            90,
+            300,
+            3599,
+            3600,
+            5400,
+            7200,
+            14_400,
+            86_400,
+            1_000_003,
+            u32::MAX - 1,
+            u32::MAX,
+        ];
+        for secs in spread {
+            assert_eq!(
+                parse_interval(&interval_label(secs)),
+                Some(TypedInterval::Secs(u64::from(secs))),
+                "{secs}"
+            );
+        }
+        for panel in PanelInterval::ALL {
+            let spec = panel.spec();
+            for secs in [spec.floor_secs, spec.default_secs] {
+                assert_eq!(
+                    parse_interval(&interval_label(secs)),
+                    Some(TypedInterval::Secs(u64::from(secs)))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn check_text_refuses_unreadable_text_naming_the_accepted_forms() {
+        let panel = PanelInterval::ActionsBilling;
+        for text in ["", "abc", "1.5 hours", "-5 minutes", "900", "4 weeks"] {
+            let rejection = panel.check_text(text).expect_err("unreadable");
+            assert_eq!(
+                rejection,
+                IntervalRejection::Unreadable { panel },
+                "{text:?}"
+            );
+            let said = rejection.user_message();
+            for form in ["90 seconds", "15 minutes", "4 hours", "90s", "15m", "4h"] {
+                assert!(said.contains(form), "{text:?}: {said}");
+            }
+        }
+        for text in ["5 min", "5 mins", "5 sec", "5 hr"] {
+            assert_eq!(
+                panel.check_text(text),
+                Err(IntervalRejection::Unreadable { panel }),
+                "{text:?}"
+            );
+        }
+        assert_eq!(panel.check_text("4 hours"), Ok(14_400));
+        assert!(matches!(
+            panel.check_text("1 second"),
+            Err(IntervalRejection::BelowFloor { .. })
+        ));
+    }
+
+    #[test]
+    fn check_text_sends_an_overflowing_duration_to_the_ceiling() {
+        for text in [
+            "99999999999 hours",
+            "99999999999999999999999999 seconds",
+            "5000000000 seconds",
+        ] {
+            let rejection = PanelInterval::Crons.check_text(text).expect_err(text);
+            assert!(
+                matches!(rejection, IntervalRejection::AboveCeiling { .. }),
+                "{text}"
+            );
+        }
+        // Fits a u64: keeps the number that was typed.
+        let said = PanelInterval::Crons
+            .check_text("99999999999 hours")
+            .unwrap_err()
+            .user_message();
+        assert!(
+            said.contains("You asked for 359999999996400 seconds"),
+            "{said}"
+        );
+    }
+
+    /// A count past `u64` states no number: none was typed that can be said back.
+    #[test]
+    fn a_count_past_u64_is_refused_without_inventing_a_number() {
+        let panel = PanelInterval::Crons;
+        for text in [
+            "99999999999999999999999999 seconds",
+            "18446744073709551616s",
+            "18446744073709551615 hours",
+        ] {
+            let rejection = panel.check_text(text).expect_err(text);
+            assert_eq!(
+                rejection,
+                IntervalRejection::AboveCeiling { panel, asked: None },
+                "{text}"
+            );
+            let said = rejection.user_message();
+            assert!(
+                said.contains("largest cadence that can be stored"),
+                "{said}"
+            );
+            assert!(!said.contains("You asked for"), "{said}");
+            assert!(!said.contains("18446744073709551615"), "{said}");
         }
     }
 

@@ -520,10 +520,15 @@
   Usage and the reverse on Usage (`cadence::reach`, an exhaustive `match`), and
   the help ends with the "spend decision" sentence only when the cadence's
   `IntervalSpec::metered` is set, which Containers, Services and the Claude
-  rollups leave off. A value over the
-  largest storable cadence (`u32::MAX` seconds) is refused too, in Rust's own
-  sentence: `panel_interval_save` takes `secs` as a `u64` so the refusal is not
-  an IPC decode failure in serde's words (#649). `set_panel_interval_secs` still clamps and
+  rollups leave off. The field is text holding the saved
+  cadence in `interval_label`'s words (`valueText`; "4 hours", not 14400), and
+  `panel_interval_save` takes the typed `text` (#860): Rust reads it with
+  `parse_interval` (a whole number and `second`/`minute`/`hour` or `s`/`m`/`h`),
+  text it cannot read is refused as `IntervalRejection::Unreadable` in Rust's
+  sentence, which names the accepted forms, and a value over the largest
+  storable cadence (`u32::MAX` seconds) is still refused in Rust's own sentence
+  as `AboveCeiling` (#649), never in serde's. The webview parses nothing, and a
+  successful save refills the box with Rust's words. `set_panel_interval_secs` still clamps and
   `panel_interval_secs` still clamps on read, because a hand-edited `store.json`
   reaches neither gate. No cadence is edited in Settings. Settings → Preferences
   carries a **read-only index** of all nine (#858; `cadence::index`, `PanelInterval::ALL`

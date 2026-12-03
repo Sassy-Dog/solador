@@ -181,17 +181,24 @@ async function openDashboard(page, baseURL, expanded = false, prepare = null) {
               const all = original.sources.flatMap(x => x.cadences || []).filter(x => x.id === args.panel);
               const [c] = all;
               if (command === "panel_interval_save") {
-                // The floor is Rust's (`PanelInterval::check_secs`); this double
-                // only refuses the way it does. Its sentences, below and for the
-                // ceiling, are STAND-INS: the wording is Rust's and is guarded by
-                // the Rust tests, so an assertion on this text checks the
-                // webview's plumbing and says nothing about Rust's words.
-                if (args.secs > 4294967295) throw `Not saved \u2014 ${c.label} polls at most every 4294967295 seconds, the largest cadence that can be stored. You asked for ${args.secs} seconds.`;
-                if (args.secs < c.min) throw `${c.label}: ${args.secs}s is below the ${c.min}s floor. ${c.help}`;
+                // The duration decode and the floor are Rust's (`parse_interval`,
+                // `PanelInterval::check_secs`); this double only refuses the way
+                // they do. Its sentences, below, are STAND-INS: the wording is
+                // Rust's and is guarded by the Rust tests, so an assertion on this
+                // text checks the webview's plumbing and says nothing about Rust's
+                // words. The typed text arrives as `args.text`, untouched.
+                const typed = /^(\d+)\s*(s|seconds?|m|minutes?|h|hours?)$/i.exec(args.text.trim());
+                if (!typed) throw `Not saved \u2014 ${c.label} needs a whole number and a unit, such as 90 seconds, 15 minutes or 4 hours (or 90s, 15m, 4h).`;
+                const unit = typed[2][0].toLowerCase();
+                const secs = Number(typed[1]) * (unit === "h" ? 3600 : unit === "m" ? 60 : 1);
+                if (secs > 4294967295) throw `Not saved \u2014 ${c.label} polls at most every 4294967295 seconds, the largest cadence that can be stored. You asked for ${secs} seconds.`;
+                if (secs < 60) throw `${c.label}: ${args.text} is below the 1 minute floor. ${c.help}`;
+                const said = secs % 3600 === 0 ? `${secs / 3600} hour${secs === 3600 ? "" : "s"}`
+                  : secs % 60 === 0 ? `${secs / 60} minute${secs === 60 ? "" : "s"}` : `${secs} seconds`;
                 for (const x of all) {
-                  x.value = args.secs;
+                  x.valueText = said;
                   x.configured = true;
-                  x.status = `Set to ${args.secs}s.`;
+                  x.status = `Set to ${said}.`;
                 }
               } else {
                 for (const x of all) {
@@ -4006,8 +4013,10 @@ test("each source's Configure shows its poll cadence with the floor, the reason 
     const section = await configureCadence(page, id, c.id);
     await expect(page.locator("[data-cadence]")).toHaveCount(cadencesOf(model, id).length);
     await expect(section.locator("legend")).toHaveText(c.heading);
-    await expect(section.locator("input")).toHaveValue(String(c.value));
-    await expect(section.locator("input")).toHaveAttribute("min", String(c.min));
+    await expect(section.locator("input")).toHaveValue(c.valueText);
+    expect(c.valueText, "words, not seconds").toMatch(/^\d+ (second|minute|hour)s?$/);
+    expect(c.label).not.toContain("(seconds)");
+    await expect(section.locator("input")).toHaveAttribute("type", "text");
     await expect(section.locator(".db-cadence-status")).toHaveText(c.status);
     await expect(section.locator(".db-cadence-help")).toHaveText(c.help);
     await expect(section.locator(".db-cadence-shared")).toHaveText(c.shared);
@@ -4108,11 +4117,11 @@ test("a valid cadence saves through panel_interval_save on the click, never thro
   const model = await openDashboard(page, baseURL);
   const [c] = cadencesOf(model, "containers");
   const section = await configureCadence(page, "containers");
-  await section.locator("input").fill("45");
+  await section.locator("input").fill("45 minutes");
   await section.locator('[data-action="cadence-apply"]').click();
   await expect.poll(() => commandArgs(page, "panel_interval_save"))
-    .toEqual([{ panel: c.id, secs: 45, width: expect.any(Number) }]);
-  await expect(section.locator(".db-cadence-status")).toHaveText("Set to 45s.");
+    .toEqual([{ panel: c.id, text: "45 minutes", width: expect.any(Number) }]);
+  await expect(section.locator(".db-cadence-status")).toHaveText("Set to 45 minutes.");
   await section.locator('[data-action="cadence-reset"]').click();
   await expect.poll(() => commandArgs(page, "panel_interval_clear"))
     .toEqual([{ panel: c.id, width: expect.any(Number) }]);
@@ -4123,12 +4132,12 @@ test("a below-floor cadence is refused with the floor's reason, not clamped, and
   const model = await openDashboard(page, baseURL);
   const [c] = cadencesOf(model, "azureCost");
   const section = await configureCadence(page, "azureCost");
-  await section.locator("input").fill("30");
+  await section.locator("input").fill("30 seconds");
   await section.locator('[data-action="cadence-apply"]').click();
   // Beside the section, never inside the button it came from.
   const error = page.locator("[data-cadence] > .db-action-error");
   await expect(error).toBeVisible();
-  await expect(error).toContainText(`${c.min}s floor`);
+  await expect(error).toContainText("below the 1 minute floor");
   await expect(error).toContainText(c.help);
   await expect(page.locator("[data-cadence] button .db-action-error")).toHaveCount(0);
   // The button reads its own verb, not the tile's "Apply"; its accessible name
@@ -4137,59 +4146,84 @@ test("a below-floor cadence is refused with the floor's reason, not clamped, and
   await expect(apply).toHaveText(c.applyLabel);
   await expect(apply).toHaveAccessibleName(`${c.applyLabel} ${c.label}`);
   // Not clamped to the floor, and the saved state is untouched.
-  await expect(section.locator("input")).toHaveValue("30");
+  await expect(section.locator("input")).toHaveValue("30 seconds");
   await expect(section.locator(".db-cadence-status")).toHaveText(c.status);
 });
 
 test("a typed cadence survives the dashboard's repaint (#614)", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   const section = await configureCadence(page, "containers");
-  await section.locator("input").fill("77");
+  await section.locator("input").fill("77 minutes");
   const reads = () => page.evaluate(() => window.__CALLS__.filter(c => c.command === "dashboard_view").length);
   const before = await reads();
   await expect.poll(reads, { timeout: 8000 }).toBeGreaterThan(before + 1);
-  await expect(section.locator("input")).toHaveValue("77");
+  await expect(section.locator("input")).toHaveValue("77 minutes");
 });
 
-test("negative or empty input is sent as 0 (#614)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureCadence(page, "containers");
-  const zero = { panel: "containers", secs: 0, width: expect.any(Number) };
-  await section.locator("input").fill("-5");
-  await section.locator('[data-action="cadence-apply"]').click();
-  await expect.poll(() => commandArgs(page, "panel_interval_save")).toEqual([zero]);
-  await section.locator("input").fill("");
-  await section.locator('[data-action="cadence-apply"]').click();
-  await expect.poll(() => commandArgs(page, "panel_interval_save")).toEqual([zero, zero]);
-});
-
-test("a cadence typed in exponent form is read as the number it is, and a fraction is refused, not cut (#623)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureCadence(page, "containers");
-  await section.locator("input").fill("1e3");
+test("a 6 hour cadence shows as words (not 21600), and typing 15 minutes sends that text and reads back as 15 minutes (#860)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const [c] = cadencesOf(model, "azureCost");
+  const section = await configureCadence(page, "azureCost");
+  expect(c.valueText).toBe("6 hours");
+  await expect(section.locator("input")).toHaveValue("6 hours");
+  await section.locator("input").fill("15 minutes");
   await section.locator('[data-action="cadence-apply"]').click();
   await expect.poll(() => commandArgs(page, "panel_interval_save"))
-    .toEqual([{ panel: "containers", secs: 1000, width: expect.any(Number) }]);
-  await section.locator("input").fill("12.7");
-  await section.locator('[data-action="cadence-apply"]').click();
-  // 12.7 is never saved as 12: Rust is sent 0 and refuses it in the floor's words.
-  await expect.poll(async () => (await commandArgs(page, "panel_interval_save")).at(-1).secs).toBe(0);
-  await expect(page.locator("[data-cadence] > .db-action-error")).toContainText("is below the");
+    .toEqual([{ panel: c.id, text: "15 minutes", width: expect.any(Number) }]);
+  await expect(section.locator(".db-cadence-status")).toHaveText("Set to 15 minutes.");
+  await expect(section.locator("input")).toHaveValue("15 minutes");
 });
 
-// Proves only the webview half: `1e10` and `10000000000` are sent whole, `1e30`
-// is capped at Number.MAX_SAFE_INTEGER, and a thrown refusal is shown. The IPC
-// double types the sentence by hand, so this cannot tell serde's decode failure
-// from Rust's refusal; the wording is guarded by the Rust test
-// `a_cadence_above_the_largest_storable_is_refused_in_rusts_words`
-// (app/src-tauri/src/main.rs), and the IPC decode by the manual smoke checklist.
-test("a cadence over u32::MAX is sent whole (capped at MAX_SAFE_INTEGER) and a thrown refusal is shown (#649)", async ({ page, baseURL }) => {
+test("a typed cadence is sent as typed, and text that is not a duration is refused in Rust's words (#860)", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
+  const model = await openDashboard(page, baseURL);
+  const [c] = cadencesOf(model, "containers");
   const section = await configureCadence(page, "containers");
-  for (const [typed, sent] of [["1e10", 1e10], ["10000000000", 1e10], ["1e30", Number.MAX_SAFE_INTEGER]]) {
+  const sent = [];
+  for (const typed of ["", "1.5 hours", "-5 minutes", "900"]) {
+    sent.push({ panel: "containers", text: typed, width: expect.any(Number) });
     await section.locator("input").fill(typed);
     await section.locator('[data-action="cadence-apply"]').click();
-    await expect.poll(async () => (await commandArgs(page, "panel_interval_save")).at(-1).secs).toBe(sent);
+    await expect.poll(() => commandArgs(page, "panel_interval_save")).toEqual(sent);
+    await expect(page.locator("[data-cadence] > .db-action-error")).toContainText("such as 90 seconds, 15 minutes or 4 hours");
+    // Refused: the field keeps what was typed, the status is untouched, and
+    // nothing was saved.
+    await expect(section.locator("input")).toHaveValue(typed);
+    await expect(section.locator(".db-cadence-status")).toHaveText(c.status);
+    await expect(section.locator(".db-cadence-status")).not.toContainText("Set to");
+  }
+});
+
+test("saving the value in another spelling takes Rust's words back into the box and releases the tile's Apply (#860)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await configureRunners(page);
+  const section = page.locator('[data-cadence="github"]');
+  await section.locator("input").fill("2 minutes");
+  await section.locator('[data-action="cadence-apply"]').click();
+  await expect(section.locator(".db-cadence-status")).toHaveText("Set to 2 minutes.");
+  // The same seconds, spelled short: Rust's words do not change, so the box
+  // must be refilled by the save itself.
+  await section.locator("input").fill("2m");
+  await section.locator('[data-action="cadence-apply"]').click();
+  await expect.poll(() => commandArgs(page, "panel_interval_save")).toHaveLength(2);
+  await expect(section.locator("input")).toHaveValue("2 minutes");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+});
+
+// Proves only the webview half: a huge duration is sent as typed and a thrown
+// refusal is shown. The IPC double types the sentence by hand, so the wording is
+// guarded by the Rust tests `a_cadence_above_the_largest_storable_is_refused_in_rusts_words`
+// and `a_typed_cadence_is_read_as_a_duration` (app/src-tauri/src/main.rs); only
+// the IPC hop itself (the `text` argument reaching the command) is covered by
+// the manual smoke checklist.
+test("a cadence over u32::MAX is sent as typed and a thrown refusal is shown (#649)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  const section = await configureCadence(page, "containers");
+  for (const typed of ["99999999999 hours", "10000000000 seconds"]) {
+    await section.locator("input").fill(typed);
+    await section.locator('[data-action="cadence-apply"]').click();
+    await expect.poll(async () => (await commandArgs(page, "panel_interval_save")).at(-1).text).toBe(typed);
     const error = page.locator("[data-cadence] > .db-action-error");
     await expect(error).toContainText("largest cadence that can be stored");
   }
@@ -4199,13 +4233,13 @@ test("a cadence over u32::MAX is sent whole (capped at MAX_SAFE_INTEGER) and a t
 test("a draft is replaced by the saved value when the saved cadence changes under it (#623)", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   const section = await configureCadence(page, "containers");
-  await section.locator("input").fill("45");
+  await section.locator("input").fill("45 minutes");
   await section.locator('[data-action="cadence-apply"]').click();
-  await expect(section.locator(".db-cadence-status")).toHaveText("Set to 45s.");
-  await section.locator("input").fill("77");
+  await expect(section.locator(".db-cadence-status")).toHaveText("Set to 45 minutes.");
+  await section.locator("input").fill("77 minutes");
   await section.locator('[data-action="cadence-reset"]').click();
   await expect(section.locator(".db-cadence-status")).toHaveText("Using the default.");
-  await expect(section.locator("input")).toHaveValue("45");
+  await expect(section.locator("input")).toHaveValue("45 minutes");
 });
 
 test("a failed cadence save says so beside the section, keeps the typed value and the status (#614)", async ({ page, baseURL }) => {
@@ -4213,10 +4247,10 @@ test("a failed cadence save says so beside the section, keeps the typed value an
   const [c] = cadencesOf(model, "containers");
   await page.evaluate(() => { window.__FAIL_CADENCE__ = true; });
   const section = await configureCadence(page, "containers");
-  await section.locator("input").fill("45");
+  await section.locator("input").fill("45 minutes");
   await section.locator('[data-action="cadence-apply"]').click();
   await expectNoticeBesideSection(section, "Could not save the poll cadence.");
-  await expect(section.locator("input")).toHaveValue("45");
+  await expect(section.locator("input")).toHaveValue("45 minutes");
   await expect(section.locator(".db-cadence-status")).toHaveText(c.status);
 });
 
@@ -4229,19 +4263,19 @@ test("one GitHub cadence is on both of its tiles, and a save from either moves b
   for (const [saveIn, readIn] of [["ghWorkflows", "ghRunners"], ["ghRunners", "ghWorkflows"]]) {
     await page.goto(baseURL);
     const section = await configureCadence(page, saveIn, "github");
-    await section.locator("input").fill("300");
+    await section.locator("input").fill("11 minutes");
     await section.locator('[data-action="cadence-apply"]').click();
     await expect.poll(() => commandArgs(page, "panel_interval_save"))
-      .toEqual([{ panel: "github", secs: 300, width: expect.any(Number) }]);
-    await expect(section.locator(".db-cadence-status")).toHaveText("Set to 300s.");
+      .toEqual([{ panel: "github", text: "11 minutes", width: expect.any(Number) }]);
+    await expect(section.locator(".db-cadence-status")).toHaveText("Set to 11 minutes.");
     // The other tile, opened in the same session, now carries the same value:
     // one key, not a copy per tile.
     await page.locator('#dashboardOverview [data-action="catalog"]').click();
     await page.locator(`[data-action="add"][data-id="${readIn}"]`).click();
     const other = page.locator('[data-cadence="github"]');
     await expect(other).toHaveCount(1);
-    await expect(other.locator("input")).toHaveValue("300");
-    await expect(other.locator(".db-cadence-status")).toHaveText("Set to 300s.");
+    await expect(other.locator("input")).toHaveValue("11 minutes");
+    await expect(other.locator(".db-cadence-status")).toHaveText("Set to 11 minutes.");
   }
 });
 
@@ -4255,16 +4289,16 @@ test("the AI Usage tile's cadences each save, and refuse, on their own box", asy
   const rollupBox = page.locator(`[data-cadence="${rollups.id}"]`);
   const planBox = page.locator(`[data-cadence="${plans.id}"]`);
   // Enter applies the box it was pressed in, not the first one on the page.
-  await planBox.locator("input").fill("600");
+  await planBox.locator("input").fill("10 minutes");
   await planBox.locator("input").press("Enter");
   await expect.poll(() => commandArgs(page, "panel_interval_save"))
-    .toEqual([{ panel: plans.id, secs: 600, width: expect.any(Number) }]);
-  await expect(planBox.locator(".db-cadence-status")).toHaveText("Set to 600s.");
+    .toEqual([{ panel: plans.id, text: "10 minutes", width: expect.any(Number) }]);
+  await expect(planBox.locator(".db-cadence-status")).toHaveText("Set to 10 minutes.");
   await expect(rollupBox.locator(".db-cadence-status")).toHaveText(rollups.status);
   // A refusal lands beside the box it came from, never its neighbour.
-  await planBox.locator("input").fill("30");
+  await planBox.locator("input").fill("30 seconds");
   await planBox.locator('[data-action="cadence-apply"]').click();
-  await expect(planBox.locator(":scope > .db-action-error")).toContainText(`${plans.min}s floor`);
+  await expect(planBox.locator(":scope > .db-action-error")).toContainText("below the 1 minute floor");
   await expect(rollupBox.locator(".db-action-error")).toHaveCount(0);
 });
 
@@ -5354,11 +5388,11 @@ test("the tile's Apply holds a typed cadence instead of dropping it, then saves 
   const model = await openDashboard(page, baseURL);
   await configureRunners(page);
   const section = page.locator('[data-cadence="github"]');
-  await section.locator("input").fill("300");
+  await section.locator("input").fill("11 minutes");
   await tileApply(page).click();
   await expect(section.locator("> .db-action-error")).toHaveText(model.labels.unappliedShared);
   await expect(inspector(page)).toBeVisible();
-  await expect(section.locator("input")).toHaveValue("300");
+  await expect(section.locator("input")).toHaveValue("11 minutes");
   expect(await commandArgs(page, "dashboard_save")).toEqual([]);
   expect(await commandArgs(page, "panel_interval_save")).toEqual([]);
   await section.locator('[data-action="cadence-apply"]').click();
@@ -5496,11 +5530,22 @@ test("an untouched Add-tile draft closes with no prompt, an edited one asks (#85
   await expect(prompt(page)).toBeVisible();
 });
 
+test("a typed cadence equal to the saved words is not unapplied (#860)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await configureRunners(page);
+  const section = page.locator('[data-cadence="github"]');
+  const saved = cadencesOf(model, "ghRunners")[0].valueText;
+  await section.locator("input").fill(saved);
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+  expect(await commandArgs(page, "panel_interval_save")).toEqual([]);
+});
+
 test("emptying a typed cadence lets the tile's Apply save (#852)", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   await configureRunners(page);
   const section = page.locator('[data-cadence="github"]');
-  await section.locator("input").fill("300");
+  await section.locator("input").fill("11 minutes");
   await tileApply(page).click();
   await expect(section.locator("> .db-action-error")).toBeVisible();
   await section.locator("input").fill("");
@@ -5596,19 +5641,6 @@ test("an edited Configure refuses a tile drag-drop instead of closing over the e
   expect(await commandArgs(page, "dashboard_save")).toEqual([]);
   await expect(inspector(page)).toBeVisible();
   await expect(page.locator("#dashboard-title")).toHaveValue("Renamed runners");
-});
-
-test("text a number box cannot parse still holds the tile's Apply (#852)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await configureRunners(page);
-  const section = page.locator('[data-cadence="github"]');
-  await section.locator("input").fill("");
-  await section.locator("input").focus();
-  await page.keyboard.type("-");
-  expect(await section.locator("input").evaluate((el) => el.validity.badInput)).toBe(true);
-  await tileApply(page).click();
-  await expect(section.locator("> .db-action-error")).toHaveText(model.labels.unappliedShared);
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
 });
 
 test("the discard question and the unapplied-shared sentence scroll into view in a scrolled sheet (#852)", async ({ page, baseURL }) => {
