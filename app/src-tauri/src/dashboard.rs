@@ -2198,6 +2198,18 @@ fn presets() -> Value {
     ])
 }
 
+/// What a Configure says about its four ways of saving (#852): the tile's own
+/// **Apply** saves this tile and Undo takes it back; a shared control saves
+/// apart from it, on its own button (cadence, machine thresholds, a group
+/// label's Add) or as soon as it changes (container rules, the group labels'
+/// list actions, billing alerts, volume ticks), and Undo never takes it back.
+const APPLY_NOTE: &str = "Apply saves this tile\u{2019}s settings from any page, and Undo takes them back. A setting marked shared saves apart from Apply: on its own button, or as soon as you change it (container rules, group label lists, billing alerts, volume ticks). Undo does not take a shared setting back.";
+
+/// Shown inside a shared section whose typed value is not saved when the
+/// tile's Apply is pressed. It names no button: the section's own may read
+/// Save cadence now, Save thresholds now or Add.
+const UNAPPLIED_SHARED: &str = "This section has a change that is not saved yet, and the tile\u{2019}s Apply does not save it. Save it with this section\u{2019}s own button, or clear it, then Apply the tile.";
+
 /// The words and structure of a tile's Configure switch (#647): which pages it
 /// has, which view settings each page holds and for which sources, and the
 /// label, range and help of each. The pages are `TILE_VIEWS` behind **This
@@ -2214,7 +2226,7 @@ fn configure() -> Value {
     json!({
         "switchLabel": "Settings for",
         "everyViewHeading": "Every view of this tile",
-        "applyNote": "Apply saves this tile\u{2019}s settings from any page. Settings marked shared save when you click them.",
+        "applyNote": APPLY_NOTE,
         "pages": pages,
         // The page that holds the tile's own fields, and the page Edit opens
         // from inside a tile's Full view. Both name an entry of `pages`.
@@ -2306,6 +2318,9 @@ fn labels() -> Value {
         ("move", "Move"),
         ("close", "Close"),
         ("apply", "Apply"),
+        ("discard", "Discard"),
+        ("discardPrompt", "Discard changes to {title}?"),
+        ("unappliedShared", UNAPPLIED_SHARED),
         ("warningAcknowledged", "Warning acknowledged. Critical alerts remain enabled."),
         ("warningAcknowledgementCleared", "Acknowledgement cleared. Warnings need attention again."),
         ("warningAcknowledgementFailed", "Could not save the warning acknowledgement. Your previous choice is still active."),
@@ -2436,6 +2451,60 @@ mod tests {
             .unwrap()
             .extend(options.as_object().unwrap().clone());
         serde_json::from_value(value).unwrap()
+    }
+
+    /// #852: "Apply" is the tile's button alone. Every shared save names what it
+    /// saves and when, and no sentence here hard-codes a button name that could
+    /// change.
+    #[test]
+    fn only_the_tiles_button_is_called_apply() {
+        let labels = labels();
+        let apply = labels["apply"].as_str().unwrap();
+        let cadence = crate::cadence::section(
+            &store::Settings::default(),
+            store::settings::PanelInterval::ALL[0],
+            &["T"],
+        );
+        let thresholds = crate::machine_alerts::settings(&Default::default(), None);
+        assert_eq!(cadence["applyLabel"], "Save cadence now");
+        assert_eq!(thresholds["saveLabel"], "Save thresholds now");
+        for shared in [&cadence["applyLabel"], &thresholds["saveLabel"]] {
+            assert_ne!(shared.as_str().unwrap(), apply);
+            assert!(!shared.as_str().unwrap().eq_ignore_ascii_case("apply"));
+        }
+        assert_eq!(labels["discard"], "Discard");
+        assert!(labels["discardPrompt"]
+            .as_str()
+            .unwrap()
+            .contains("{title}"));
+        // Generic on purpose: it must stay true under any shared button's name.
+        let shared = labels["unappliedShared"].as_str().unwrap();
+        for name in ["Save cadence now", "Save thresholds now"] {
+            assert!(!shared.contains(name), "{name}");
+        }
+    }
+
+    /// The note is true of all four save models it names (#852).
+    #[test]
+    fn the_apply_note_names_all_four_save_models() {
+        let note = configure()["applyNote"].as_str().unwrap().to_owned();
+        // The tile's own Apply, undoable.
+        assert!(note.starts_with("Apply saves this tile"));
+        assert!(note.contains("Undo takes them back"));
+        // A shared control's own button.
+        assert!(note.contains("on its own button"));
+        // What saves as soon as it changes, by name.
+        for on_change in [
+            "container rules",
+            "group label lists",
+            "billing alerts",
+            "volume ticks",
+        ] {
+            assert!(note.contains(on_change), "{on_change}");
+        }
+        // None of the shared ones is undone.
+        assert!(note.contains("Undo does not take a shared setting back"));
+        assert!(!note.contains("when you click them"));
     }
 
     #[test]

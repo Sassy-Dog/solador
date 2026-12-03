@@ -1227,9 +1227,10 @@
       const apply = button(c.applyLabel, "cadence-apply");
       line.append(input, apply, button(c.resetLabel, "cadence-reset"));
       const label = node("label", "db-cadence-label");
-      // Its text is the bare "Apply" the tile's own button also carries, so
-      // its accessible name adds the cadence it applies: "Apply Usage — Claude
-      // and Codex plans (seconds)". Both halves are visible text on screen.
+      // Its text no longer collides with the tile's "Apply" (#852), but two
+      // cadences can share a Configure, so its accessible name still adds the
+      // cadence it saves: "Save cadence now Usage — Claude and Codex plans
+      // (seconds)". Both halves are visible text on screen.
       apply.id = `dashboard-cadence-apply-${c.id}`;
       label.id = `dashboard-cadence-label-${c.id}`;
       apply.setAttribute("aria-labelledby", `${apply.id} ${label.id}`);
@@ -1254,6 +1255,31 @@
     input.disabled = disabled;
     box.querySelector('[data-action="cadence-apply"]').disabled = disabled;
     box.querySelector('[data-action="cadence-reset"]').disabled = disabled || !c.configured;
+  }
+  // The one place that says what a cadence box's "saved value" is, so a change
+  // to how it is typed (#860) is a one-place edit.
+  function cadenceUnsaved(box) {
+    const input = box.querySelector("input");
+    return !!input && !!box.saved && input.value.trim() !== String(JSON.parse(box.saved)[1]);
+  }
+  // The first shared control in the open Configure holding a value that is not
+  // saved: a cadence, a machine's limits, or text left in the group-label box.
+  // The tile's Apply reads none of them, so it must not pretend to have saved
+  // them (#852). `anchor` and `scope` place Rust's sentence inside the section.
+  function unsavedShared() {
+    const box = q(".db-inspector");
+    if (!box) return null;
+    for (const c of box.querySelectorAll("[data-cadence]"))
+      if (cadenceUnsaved(c))
+        return { anchor: `#${CSS.escape(c.querySelector("input").id)}`, scope: `[data-cadence="${CSS.escape(c.dataset.cadence)}"]` };
+    for (const m of box.querySelectorAll(".db-machine-block"))
+      if (m.unsaved?.()) {
+        const scope = `[data-machine="${CSS.escape(m.dataset.machine)}"]`;
+        return { anchor: `${scope} [data-machine-apply]`, scope };
+      }
+    if (box.querySelector("#dashboard-group-label")?.value.trim())
+      return { anchor: "#dashboard-group-label", scope: "[data-group-labels]" };
+    return null;
   }
   // The billing alerts are shared by every Actions billing tile, Detail and Full
   // view, not this tile (#770): the controls are named nowhere and sit outside
@@ -1446,6 +1472,14 @@
     // change under a block that is kept in place. A ticked box always shows
     // the current defaults, and a block that follows them forgets the draft it
     // was built with, so unticking prefills the new ones.
+    // Whether what is typed differs from what is saved (the tile's Apply
+    // refuses to leave it behind, #852). A ticked box shows the defaults, not
+    // a value of its own, so only the box itself can differ then.
+    block.unsaved = () => {
+      if (inherit && inherit.checked !== g.inherited) return true;
+      if (inherit?.checked) return false;
+      return g.fields.some((entry) => inputs.get(entry.id).value !== String(entry.value));
+    };
     block.refreshDefaults = (next) => {
       const before = block.alertDefaults;
       block.alertDefaults = next.defaults;
@@ -1749,6 +1783,8 @@
       }
       form.addEventListener("input", schedulePreview);
       schedulePreview();
+      // What the form holds as opened, to tell an edit from an untouched one.
+      active.baseline = formSnapshot(form);
       // The sheet is fixed, so focusing must not scroll the page; the tile
       // being configured comes into view only if it is not already.
       pinSheet(box);
@@ -1887,6 +1923,44 @@
       if (value !== null) out[name] = value;
     }
     return out;
+  }
+  // Every named control of the tile's form, Position included, which formTile()
+  // does not carry. The shared controls sit outside the form on purpose.
+  function formSnapshot(form) {
+    return JSON.stringify([...new FormData(form)].map(([k, v]) => [k, String(v)]));
+  }
+  // The open Configure holds an edit of the tile that no Apply has saved.
+  function configureUnapplied() {
+    const form = q("#dashboardForm");
+    return !busy && active?.kind === "configure" && !!form && active.baseline != null &&
+      formSnapshot(form) !== active.baseline;
+  }
+  // Leaving an edited Configure by a user action asks first, inside the
+  // inspector. `via` is the control that was pressed; it is kept as a detached
+  // copy and pressed again once the operator has chosen.
+  const GUARDED_EXITS = new Set(["close", "edit", "configure", "add", "duplicate", "preset",
+    "catalog", "hidden", "attention", "attentionAll"]);
+  function askDiscard(via) {
+    const box = q(".db-inspector");
+    box.querySelector(".db-discard")?.remove();
+    const t = active.draft || tile(active.id);
+    const prompt = node("div", "db-discard"), message = node("p", "", L("discardPrompt").replace("{title}", () => t.title)),
+      actions = node("div", "db-form-actions"), apply = button(L(active.draft ? "add" : "apply"), "discard-apply", null, "db-primary");
+    message.id = "dashboard-discard-message";
+    prompt.setAttribute("role", "alertdialog");
+    prompt.setAttribute("aria-labelledby", message.id);
+    prompt.exit = via.cloneNode(false);
+    actions.append(apply, button(L("discard"), "discard-confirm"));
+    prompt.append(message, actions);
+    box.querySelector(".db-inspector-head").after(prompt);
+    apply.focus({ preventScroll: true });
+  }
+  function dismissDiscard() {
+    const prompt = q(".db-discard");
+    if (!prompt) return false;
+    prompt.remove();
+    q("#dashboard-title")?.focus({ preventScroll: true });
+    return true;
   }
   function formTile() {
     const form = q("#dashboardForm");
@@ -2550,24 +2624,33 @@
   function copyLayout() {
     return structuredClone(model.layout);
   }
+  // Resolves true when the tile was saved.
   async function apply() {
     const form = q("#dashboardForm");
-    if (!form || busy) return;
+    if (!form || busy) return false;
     // Every Configure page is in the form, the others hidden. A hidden control
     // cannot show its bubble, so the page that owns the first invalid one is
     // shown before the check reports.
     const invalid = form.querySelector(":invalid");
     const invalidPage = invalid?.closest(".db-config-page")?.dataset.page;
     if (invalidPage) showConfigurePage(invalidPage);
-    if (!form.reportValidity()) return;
+    if (!form.reportValidity()) return false;
     const draft = formTile();
     if (!draft) {
       status(L("missingScope"), true);
-      return;
+      return false;
+    }
+    // A typed shared value is not the tile's: saving the tile would close the
+    // Configure over it without a word.
+    const unsaved = unsavedShared();
+    if (unsaved) {
+      status(L("unappliedShared"), true, unsaved.anchor, unsaved.scope);
+      q(unsaved.anchor)?.focus({ preventScroll: true });
+      return false;
     }
     let next;
     try { next = placedLayout(draft); }
-    catch (e) { status(e.message, true); return; }
+    catch (e) { status(e.message, true); return false; }
     // save() closes the inspector, so what it remembers is read first.
     const fromFull = active?.kind === "configure" ? active.fromFull : null;
     if (await save(next)) {
@@ -2577,12 +2660,14 @@
         await tileFull(draft.id);
         // tileFull starts like any action, by clearing the status.
         status(L("saved"));
-        return;
+        return true;
       }
       const savedTile = tiles.get(draft.id);
       savedTile?.scrollIntoView({ block: "nearest" });
       savedTile?.querySelector('[data-action="configure"]')?.focus({ preventScroll: true });
+      return true;
     }
+    return false;
   }
   function add(id, duplicate = false) {
     const original = duplicate ? tile(id) : null,
@@ -2651,9 +2736,21 @@
   }
   async function handleAction(event) {
     const b = event.target.closest("button[data-action]");
-    if (!b || (!root.contains(b) && !appChrome?.contains(b))) return;
+    if (!b || (!event.discarded && !root.contains(b) && !appChrome?.contains(b))) return;
     const action = b.dataset.action,
       id = b.dataset.id;
+    if (GUARDED_EXITS.has(action) && !event.discarded && configureUnapplied()) {
+      askDiscard(b);
+      return;
+    }
+    if (action === "discard-apply" || action === "discard-confirm") {
+      const exit = b.closest(".db-discard")?.exit;
+      if (!exit) return;
+      // Apply saves and closes the Configure; only a saved tile moves on.
+      if (action === "discard-apply" && !(await apply())) return;
+      await handleAction({ target: exit, discarded: true });
+      return;
+    }
     if (action === "settings") {
       // settings.js opens Settings from this button.
       return;
@@ -3042,10 +3139,15 @@
     closeViewMenu();
   });
   root.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && active) {
-      closeInspector();
-      q('[data-action="edit"]').focus({ preventScroll: true });
+    if (e.key !== "Escape" || !active) return;
+    // Escape on the discard question keeps the edit.
+    if (dismissDiscard()) return;
+    if (configureUnapplied()) {
+      askDiscard(button("", "close"));
+      return;
     }
+    closeInspector();
+    q('[data-action="edit"]').focus({ preventScroll: true });
   });
   function clearDrag() {
     pointerDrag = null;

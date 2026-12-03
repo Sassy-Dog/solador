@@ -168,7 +168,7 @@ pub fn settings(alerts: &MachineAlerts, host_id: Option<&str>) -> Value {
         "inherited": host_id.is_some_and(|id| !alerts.overrides.contains_key(id)),
         "defaults": alerts.defaults,
         "useDefaultsLabel": "Use shared defaults",
-        "saveLabel": "Apply thresholds",
+        "saveLabel": "Save thresholds now",
         "resetLabel": "Reset defaults",
         "min": 1, "max": 100,
         "fields": [
