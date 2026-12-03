@@ -283,6 +283,9 @@ async function mutate(command, args, submitted = []) {
   let result;
   try { result = await callRust(command, args); }
   catch {
+    // No render is coming, so the landing this action asked for must not wait
+    // for an unrelated save's.
+    S.landFocus = null;
     S.status = S.view.connections.saveFailed;
     $s("settingsStatus").textContent = S.status;
     return;

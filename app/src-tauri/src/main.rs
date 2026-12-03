@@ -5933,10 +5933,11 @@ mod account_org_tests {
     }
 
     /// #863: "Fetch all with…" moves every repo the page lists, onto the
-    /// account the operator picked, in one save the disk shows whole; repos
-    /// already attributed stay, and the loop is woken for the move.
+    /// account the operator picked; repos already attributed stay, and the
+    /// loop is woken for the move. That the move is all-or-nothing is
+    /// `a_failed_fetch_all_save_moves_nothing`'s.
     #[test]
-    fn fetch_all_moves_exactly_the_unattributed_repos_in_one_save() {
+    fn fetch_all_moves_exactly_the_unattributed_repos() {
         let work = account("work", None);
         let other = account("other", None);
         let (work_id, other_id) = (work.id, other.id);
@@ -5967,6 +5968,51 @@ mod account_org_tests {
             .is_empty());
     }
 
+    /// Makes the next `Store::save` fail: the store file's path becomes a
+    /// directory, so the atomic rename onto it is refused on every platform
+    /// (`break_store_saves`' trick, #623).
+    fn break_saves(app: &App) {
+        let path = app.store.lock().unwrap().path().to_path_buf();
+        let _ = std::fs::remove_file(&path);
+        std::fs::create_dir_all(&path).unwrap();
+    }
+
+    /// #863: the one save is the whole move. When it fails every repo is back
+    /// as it was, in memory and on disk, and nothing is woken.
+    #[test]
+    fn a_failed_fetch_all_save_moves_nothing() {
+        let work = account("work", None);
+        let work_id = work.id;
+        let f = fixture(vec![work]);
+        let gone = Some(Uuid::from_u128(77));
+        {
+            let mut store = f.app.store.lock().unwrap();
+            store.upsert_repo(TrackedRepo::new("acme/orphan"));
+            let mut removed = TrackedRepo::new("acme/removed");
+            removed.account_id = gone;
+            store.upsert_repo(removed);
+            store.save().expect("seed");
+        }
+        break_saves(&f.app);
+        let v = repos_account_in(&f.app, &work_id.to_string());
+        assert!(status(&v).starts_with("Failed:"), "{}", status(&v));
+        assert!(!woke(&f), "a failed save wakes nothing");
+        assert_store_free(&f.app);
+        {
+            let store = f.app.store.lock().unwrap();
+            assert_eq!(store.repo("acme/orphan").unwrap().account_id, None);
+            assert_eq!(store.repo("acme/removed").unwrap().account_id, gone);
+        }
+        // The store file was replaced by a directory to break the save; put a
+        // good one back by saving a copy of what disk held, then reopen.
+        let path = f.app.store.lock().unwrap().path().to_path_buf();
+        std::fs::remove_dir_all(&path).unwrap();
+        f.app.store.lock().unwrap().save().expect("restored");
+        let on_disk = Store::open_in(f._dir.path(), false).expect("reopen");
+        assert_eq!(on_disk.repo("acme/orphan").unwrap().account_id, None);
+        assert_eq!(on_disk.repo("acme/removed").unwrap().account_id, gone);
+    }
+
     /// An unknown account and an empty list are refused in Rust's words, move
     /// nothing and wake nothing.
     #[test]
@@ -5979,6 +6025,7 @@ mod account_org_tests {
             .lock()
             .unwrap()
             .upsert_repo(TrackedRepo::new("acme/orphan"));
+        f.app.store.lock().unwrap().save().expect("seed");
         let v = repos_account_in(&f.app, &Uuid::from_u128(5).to_string());
         assert_eq!(status(&v), UNKNOWN_ACCOUNT_MESSAGE);
         let v = repos_account_in(&f.app, "not-a-uuid");
@@ -5994,6 +6041,8 @@ mod account_org_tests {
             None
         );
         assert!(!woke(&f));
+        let on_disk = Store::open_in(f._dir.path(), false).expect("reopen");
+        assert_eq!(on_disk.repo("acme/orphan").unwrap().account_id, None);
 
         let _ = repos_account_in(&f.app, &work_id.to_string());
         let again = repos_account_in(&f.app, &work_id.to_string());

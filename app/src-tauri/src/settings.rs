@@ -7836,10 +7836,10 @@ mod tests {
     fn the_accounts_tab_words_fetch_here_unwatch_and_fetch_all() {
         let (work, repos) = one_account_and_two_repos();
         let tab = accounts_tab(&[work], &repos, &StoredSecrets::default());
-        for key in ["fetchHereLabel", "orgRemoveButtonLabel", "fetchAllLabel"] {
+        for field in ["fetchHereLabel", "orgRemoveButtonLabel", "fetchAllLabel"] {
             assert!(
-                tab[key].as_str().is_some_and(|label| !label.is_empty()),
-                "{key} is empty"
+                tab[field].as_str().is_some_and(|label| !label.is_empty()),
+                "{field} is empty"
             );
         }
         let options = tab["fetchAllOptions"].as_array().expect("options");
