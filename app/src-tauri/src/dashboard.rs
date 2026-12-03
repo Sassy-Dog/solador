@@ -4218,12 +4218,12 @@ mod tests {
         let want = source["warnings"].clone();
         let warns = list(&source, "warnings");
         assert_eq!(warns.len(), 2, "a warning line and a clock line");
-        assert!(string(&warns[0], "text").contains("anthropic-api"));
-        assert!(string(&warns[0], "text").contains("claude-today"));
+        assert!(string(&warns[0], "text").contains(&crate::usage::fixture_name("anthropic-api")));
+        assert!(string(&warns[0], "text").contains(&crate::usage::fixture_name("claude-today")));
         let all_ids = ["claude-plan", "codex-plan", "anthropic-api", "openai-api"];
         for id in all_ids {
             assert!(
-                string(&warns[1], "text").contains(id),
+                string(&warns[1], "text").contains(&crate::usage::fixture_name(id)),
                 "the source clock names {id}"
             );
         }
@@ -4259,10 +4259,16 @@ mod tests {
                     assert_eq!(string(&got[1], "text"), text, "{scope} clock");
                     assert_eq!(got[1]["color"], full["freshness"]["color"], "{scope} tint");
                     for id in clocks {
-                        assert!(text.contains(id), "{scope} clock names {id}");
+                        assert!(
+                            text.contains(&crate::usage::fixture_name(id)),
+                            "{scope} clock names {id}"
+                        );
                     }
                     for id in all_ids.iter().filter(|id| !clocks.contains(id)) {
-                        assert!(!text.contains(id), "{scope} clock must not name {id}");
+                        assert!(
+                            !text.contains(&crate::usage::fixture_name(id)),
+                            "{scope} clock must not name {id}"
+                        );
                     }
                 }
                 None => {
@@ -4297,7 +4303,7 @@ mod tests {
             let payload = crate::usage::ai_usage_view(&state, inputs, now);
             let source = source_view("aiUsage", "AI Usage", &payload);
             assert!(list(&source, "warnings").iter().any(|w| {
-                string(w, "text").contains("\u{26a0} anthropic-api: keychain locked")
+                string(w, "text").contains("\u{26a0} Anthropic API spend: keychain locked")
             }));
             for scope in ["all", "anthropic", "openai", "item:codex-plan"] {
                 let t = DashboardTile::new("t", "aiUsage", "AI Usage", scope);
@@ -4491,9 +4497,8 @@ mod tests {
             "the half rides the card"
         );
 
-        assert!(list(&source, "warnings")
-            .iter()
-            .any(|w| string(w, "text").contains("\u{26a0} copilot-personal: GitHub rejected")));
+        assert!(list(&source, "warnings").iter().any(|w| string(w, "text")
+            .contains("\u{26a0} Additional usage \u{b7} billed to example-user: GitHub rejected")));
         for scope in ["all", "anthropic", "openai", "item:codex-plan", "copilot"] {
             let t = DashboardTile::new("t", "aiUsage", "AI Usage", scope);
             let view = tile_view(&t, &source);

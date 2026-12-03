@@ -170,7 +170,7 @@
   Finish until Actions billing is set up (`store::source_save::Requires`, a
   read-only precondition that never writes or deletes that token). Removing
   Actions billing drops the figure on the same frame, and the half then reads `—`
-  and says `Actions billing isn't set up` (a `⚠` line under `copilot-org`);
+  and says `Actions billing isn't set up` (a `⚠` line named `Additional usage · {organization}`, or plain `Additional usage` until a login is known);
   unticking the part removes its half from the card on the same frame, because the flag is read at
   render time. The **personal half** is the **Billed to you** part
   (`copilot_personal_billing_enabled`). It shares the source's only key, a
@@ -217,8 +217,9 @@
   the username drops the previous figures. **The halves never ask for
   attention**, so they cannot raise the red chip (only the seat's red meter does);
   a failed read, a stale clock and a token the credential store would not read
-  are `⚠` lines like any other row's, under their own source ids (`copilot-org`,
-  `copilot-personal`).
+  are `⚠` lines like any other row's, named by their card's words
+  (`Additional usage · {organization}` and `Additional usage · billed to you`,
+  or `billed to {login}`), so the two never read alike.
   **The card's seat meter is the owner's own limit.** It is the **Personal**
   part, read from the **same token** as Billed to you, on the one pass
   `poll_copilot_personal` runs for both (`PanelInterval::UsageProviders`), from
@@ -287,11 +288,18 @@
   only its own piece, and a username change drops their figures. A personal
   part that is off reads nothing and says nothing: no request, no `⚠` line,
   and no loading, even before the first pass.
-  The header's warning and clock lines read in body order and each names its
-  row's own id (`claude-plan`, `codex-plan`, `copilot-plan`, `anthropic-api`,
-  `openai-api`, `copilot-org`, `copilot-personal`, and the rollups' `claude-today`,
-  last), so a
-  line about one vendor is never read as another's.
+  The header's warning and clock lines read in body order and each is named by the
+  words its block shows on the card (#846), never by its row id
+  (`usage::section_name`): the plan lines by their card title (`Claude · Ultra`,
+  `Codex · Plus`, `Copilot · Business`), API spend by its label without `(MTD)`
+  (`Anthropic API spend`, `OpenAI API spend`), the Copilot halves by `Additional usage`
+  and their owner line, and the rollups last by their `THIS MACHINE` heading, so a
+  line about one vendor is never read as another's. The Usage panel uses the
+  source titles `Neon`, `Sentry` and `Vercel`. The rollups' heading is painted only
+  while the logs have data to list, so a `THIS MACHINE` warning about a missing log
+  root, or one raised before the first walk, has no heading on the card to point at;
+  its message line says the same thing. Ids stay the keys, scopes (`item:…`) and
+  line matching, and no code parses the prefix.
   `loading` is the OR of every enabled part's. **A part that is not set up says
   nothing**: no row, no warning, no setup line, no walk of the logs, and no
   `Claude Code` row on the tile. Only **no part at all** paints the one sentence
@@ -320,10 +328,10 @@
   figures it shows.** Every `⚠` warning from a configured AI source (all three plans,
   both keys, each Copilot source, the Claude Code logs, and a key the credential
   store would not read) shows on every AI Usage tile, overview card and Full view
-  alike, in body order and labelled with its row id (`claude-plan`, `codex-plan`,
+  alike, in body order and named as the header names it (see above; the row ids `claude-plan`, `codex-plan`,
   `copilot-plan`, `anthropic-api`, `openai-api`, `copilot-org`, `copilot-personal`,
-  `claude-today`). A key whose read failed has no
-  section, so it warns as `⚠ anthropic-api: <reason>`; a key merely unread warns
+  `claude-today` stay the keys). A key whose read failed has no
+  section, so it warns as `⚠ Anthropic API spend: <reason>`; a key merely unread warns
   of nothing, it is loading. Only the freshness clock, `loading` and the
   "isn’t set up" sentence follow the scope (an overview card's clock entry is the
   kept rows' clocks, the line its Full view paints). `all` and `attention` keep

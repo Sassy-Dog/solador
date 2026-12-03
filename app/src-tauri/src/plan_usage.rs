@@ -107,7 +107,7 @@ pub const fn section_id(provider: Provider) -> &'static str {
 }
 
 /// The provider's name, in its plan row.
-const fn plain_name(provider: Provider) -> &'static str {
+pub(crate) const fn plain_name(provider: Provider) -> &'static str {
     match provider {
         Provider::Claude => "Claude",
         Provider::Codex => "Codex",
@@ -675,7 +675,7 @@ pub struct PlanView {
 
 /// One provider's plan block, at render time `now`. The AI Usage panel puts
 /// both providers' blocks side by side, so nothing here may speak for the
-/// other: every line is attributed by the section's own id.
+/// other: every line is attributed by the name its card shows (`usage::section_name`).
 #[must_use]
 pub fn view(provider: Provider, source: &PlanSource, inputs: PlanInputs, now: u64) -> PlanView {
     let mut plan = PlanView {
@@ -691,16 +691,27 @@ pub fn view(provider: Provider, source: &PlanSource, inputs: PlanInputs, now: u6
     let id = section_id(provider);
     plan.sections
         .push(section(provider, source, enabled, now, inputs.cadence_secs));
+    let name = crate::usage::section_name(
+        id,
+        crate::usage::NameOf {
+            plan: source
+                .state
+                .summary
+                .as_ref()
+                .and_then(|reading| reading.plan.as_deref()),
+            login: "",
+        },
+    );
     // Twice the cadence: one missed read is not yet a stuck poller.
     plan.warnings.push(attributed_status_footer(
-        id,
+        &name,
         source.state.last_updated,
         source.state.last_error.as_deref(),
         now,
         inputs.cadence_secs.saturating_mul(2),
     ));
     plan.clocks.push(attributed_freshness_payload(
-        id,
+        &name,
         Freshness::classify(
             source.state.last_updated.map(|at| now.saturating_sub(at)),
             inputs.cadence_secs,
@@ -876,7 +887,7 @@ pub fn copilot_seat_section(state: &crate::usage::CopilotPlanState, now: u64) ->
 }
 
 /// The provider's name in the Copilot card's label.
-const COPILOT_NAME: &str = "Copilot";
+pub(crate) const COPILOT_NAME: &str = "Copilot";
 
 /// The one Copilot card: the seat's section (its budget meter and
 /// `Copilot · Business` label) with the billing halves that are set up under
@@ -2424,7 +2435,7 @@ mod tests {
         assert_eq!(v.sections[0]["metrics"], json!([]));
         assert_eq!(
             v.warnings[0]["text"],
-            "⚠ codex-plan: Codex not found — install it and sign in"
+            "⚠ Codex: Codex not found — install it and sign in"
         );
     }
 
@@ -2605,7 +2616,7 @@ mod tests {
         assert!(past.warnings[0]["text"]
             .as_str()
             .unwrap()
-            .starts_with("⚠ claude-plan: stale"));
+            .starts_with("⚠ Claude: stale"));
         assert_eq!(past.clocks.len(), 1);
     }
 }

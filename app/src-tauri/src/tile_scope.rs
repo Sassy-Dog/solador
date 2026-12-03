@@ -879,11 +879,17 @@ mod tests {
             assert_eq!(out["footer"], p["footer"], "{scope}");
             let footer = header_text(&out, "footer");
             for id in all_ids {
-                assert!(footer.contains(id), "{scope} footer names {id}");
+                assert!(
+                    footer.contains(&crate::usage::fixture_name(id)),
+                    "{scope} footer names {id}"
+                );
             }
             let t = header_text(&out, "freshness");
             for id in all_ids.iter().filter(|id| !clocks.contains(id)) {
-                assert!(!t.contains(id), "{scope} freshness must not name {id}");
+                assert!(
+                    !t.contains(&crate::usage::fixture_name(id)),
+                    "{scope} freshness must not name {id}"
+                );
             }
         }
         let all = scoped(&p, "all");
@@ -905,7 +911,7 @@ mod tests {
             let out = scoped(&p, scope);
             assert!(
                 header_text(&out, "footer")
-                    .contains("\u{26a0} anthropic-api: Anthropic key rejected"),
+                    .contains("\u{26a0} Anthropic API spend: Anthropic key rejected"),
                 "{scope}"
             );
             assert!(out["freshness"].is_null(), "{scope} has no stale clock");
@@ -933,7 +939,11 @@ mod tests {
             let t = header_text(&scoped(&p, scope), "freshness");
             assert!(!t.is_empty(), "{scope} has a clock to show");
             for id in all_ids {
-                assert_eq!(t.contains(id), clocks.contains(&id), "{scope} {id}");
+                assert_eq!(
+                    t.contains(&crate::usage::fixture_name(id)),
+                    clocks.contains(&id),
+                    "{scope} {id}"
+                );
             }
         }
         // The Claude Code row has no clock of its own.
@@ -945,7 +955,7 @@ mod tests {
     fn stale_claude_code_logs_warn_on_an_openai_tile() {
         let p = every_line_firing();
         let out = scoped(&p, "openai");
-        assert!(header_text(&out, "footer").contains("claude-today"));
+        assert!(header_text(&out, "footer").contains(&crate::usage::fixture_name("claude-today")));
         assert!(!header_text(&out, "freshness").contains("claude"));
     }
 
@@ -955,7 +965,7 @@ mod tests {
     #[test]
     fn an_unreadable_key_warns_on_every_tile_and_says_its_reason_once() {
         let reason = "keychain locked";
-        let warn = "\u{26a0} anthropic-api: keychain locked";
+        let warn = "\u{26a0} Anthropic API spend: keychain locked";
         for (p, label) in [
             (
                 ai_state(true, false, false, Key::Unreadable, Key::Absent),
@@ -1150,11 +1160,17 @@ mod tests {
             assert_eq!(out["footer"], p["footer"], "{scope} footer");
             let footer = header_text(&out, "footer");
             for id in all_ids {
-                assert!(footer.contains(id), "{scope} footer names {id}");
+                assert!(
+                    footer.contains(&crate::usage::fixture_name(id)),
+                    "{scope} footer names {id}"
+                );
             }
             let clocks = header_text(&out, "freshness");
             for id in all_ids.iter().filter(|id| !ids.contains(id)) {
-                assert!(!clocks.contains(id), "{scope} freshness must not name {id}");
+                assert!(
+                    !clocks.contains(&crate::usage::fixture_name(id)),
+                    "{scope} freshness must not name {id}"
+                );
             }
             let line_ids: Vec<&str> = out["lines"]
                 .as_array()
@@ -1308,7 +1324,7 @@ mod tests {
         assert!(blocks(&scoped(&p, "item:copilot-personal")).is_empty());
         // The scope picks figures only: every other row's warning is still here.
         assert_eq!(out["footer"], p["footer"]);
-        assert!(header_text(&out, "footer").contains("anthropic-api"));
+        assert!(header_text(&out, "footer").contains(&crate::usage::fixture_name("anthropic-api")));
         // The card is also the `plans` tile's: `plans` means every plan limit.
         // No other vendor's tile carries it, or its halves.
         let has_plan =
@@ -1496,7 +1512,7 @@ mod tests {
         let p = crate::usage::ai_usage_view(&state, PlanInputs::OFF, AI_NOW);
         let out = scoped(&p, "anthropic");
         assert!(out["message"].is_null());
-        assert!(header_text(&out, "footer").contains("anthropic-api"));
+        assert!(header_text(&out, "footer").contains(&crate::usage::fixture_name("anthropic-api")));
     }
 
     /// The header figure on real narrowed payloads: only a tile that keeps the

@@ -396,7 +396,8 @@ test("a plan that failed first is a dash with no meters, and the header says why
   await expectPlan(page, codex);
   // The reason is the header's, in Rust's words and under its row's id; the
   // body says only "—".
-  expect(payload.footer.text).toContain("codex-plan:");
+  expect(payload.footer.text).toContain(`${codex.label}:`);
+  expect(payload.footer.text, "never the row id").not.toContain("codex-plan");
   await expect(page.locator("#aiUsageStale")).toHaveText(payload.footer.text);
 });
 
@@ -409,8 +410,11 @@ test("a stale plan is dated in the header, and costs the card no height", async 
   const before = await page.locator("#aiUsagePanel").boundingBox();
 
   const stale = await fixture(baseURL, "sample-ai-usage-stale.json");
-  expect(stale.freshness.text, "each clock names its section").toContain("claude-plan:");
-  expect(stale.freshness.text).toContain("openai-api:");
+  const titleOf = (id) => stale.plans.find((plan) => plan.id === id).label;
+  const openai = stale.apis.find((api) => api.id === "openai-api").label.replace(/ \(MTD\)$/, "");
+  expect(stale.freshness.text, "each clock names its section").toContain(`${titleOf("claude-plan")}:`);
+  expect(stale.freshness.text).toContain(`${openai}:`);
+  expect(stale.freshness.text, "never by a row id").not.toMatch(/claude-plan|openai-api/);
   await render(page, stale);
   const clock = page.locator("#aiUsageFreshness");
   await expect(clock).toHaveText(stale.freshness.text);
