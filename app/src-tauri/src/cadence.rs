@@ -28,8 +28,8 @@ use store::settings::{interval_label, PanelInterval, Settings};
 /// pass is both the Repos tile and the GitHub Runners tile, one plan poll reads
 /// both Claude's and Codex's, and the metered pass also reads both vendors' API
 /// spend, which the AI Usage tile shows beside the Usage tile's own figures, so
-/// each group shares one cadence and each tile shows the same control with the
-/// same value.
+/// each group shares one cadence: every tile shows a control for the same
+/// value, worded for that tile (`reach`) where the tiles move different things.
 pub fn source_ids(panel: PanelInterval) -> &'static [&'static str] {
     match panel {
         PanelInterval::Containers => &["containers"],
@@ -45,25 +45,30 @@ pub fn source_ids(panel: PanelInterval) -> &'static [&'static str] {
 }
 
 /// What a cadence that more than one tile hosts means on each of those tiles,
-/// as `(source id, what it moves here, what else the same poll reads)`. The
-/// label leads with the first and names the second as also polled, so an
+/// as `(source id, what it moves here, what else the same poll reads, and the
+/// source that else belongs to)`. The tile's name comes from [`source_title`].
+/// The label leads with the first and names the second as also polled, so an
 /// operator in either tile reads the cadence by what it refreshes in front of
 /// them (#859). Exhaustive on the panel, like [`source_ids`], so a new panel
 /// cannot be added without stating whether it needs per-tile wording. A panel
 /// with no entry for a source is worded by its `IntervalSpec` `label` alone: it
 /// moves the same thing everywhere it is shown.
-fn reach(panel: PanelInterval) -> &'static [(&'static str, &'static str, &'static str)] {
+type Reach = (&'static str, &'static str, &'static str, &'static str);
+
+fn reach(panel: PanelInterval) -> &'static [Reach] {
     match panel {
         PanelInterval::UsageProviders => &[
             (
                 "usage",
                 "Neon, Sentry and Vercel",
-                "API spend and Copilot for AI Usage",
+                "API spend and Copilot",
+                "aiUsage",
             ),
             (
                 "aiUsage",
                 "API spend and Copilot",
-                "Neon, Sentry and Vercel for Usage",
+                "Neon, Sentry and Vercel",
+                "usage",
             ),
         ],
         PanelInterval::Containers
@@ -84,7 +89,12 @@ fn label_for(panel: PanelInterval, source_id: Option<&str>) -> String {
         .and_then(|id| reach(panel).iter().find(|(source, ..)| *source == id))
         .map_or_else(
             || panel.spec().label.to_owned(),
-            |(_, moves, also)| format!("{moves} \u{2014} also polls {also}"),
+            |(_, moves, also, also_source)| {
+                format!(
+                    "{moves} \u{2014} also polls {also} for {}",
+                    source_title(also_source)
+                )
+            },
         );
     format!("{name} (seconds)")
 }
@@ -133,20 +143,21 @@ fn tiles_sentence(titles: &[&str]) -> String {
 /// Closes the help of a cadence that spends something (`IntervalSpec::metered`).
 const SPEND_SENTENCE: &str = " A cadence on a metered source is a spend decision, so a value below the floor is refused rather than rounded up.";
 
+/// Test helper: [`section_for`] with the spec's general name, no tile.
+#[cfg(test)]
+pub fn section(settings: &Settings, panel: PanelInterval, titles: &[&str]) -> Value {
+    section_for(settings, panel, None, titles)
+}
+
 /// One panel's cadence control. `titles` are the tiles of every source the
-/// cadence feeds, which the shared note names.
+/// cadence feeds, which the shared note names, and `source_id` is the tile it is
+/// worded for (`None`: the spec's general name).
 ///
 /// `status` distinguishes the two states a bare number cannot: an override that
 /// happens to equal today's constant, and a panel nobody has ever configured.
 /// They render identically in the input and behave differently forever after —
 /// the second follows the constant if it moves, the first pins the panel to
 /// today's number — so the control says which one it is.
-#[cfg(test)]
-pub fn section(settings: &Settings, panel: PanelInterval, titles: &[&str]) -> Value {
-    section_for(settings, panel, None, titles)
-}
-
-/// [`section`] worded for one tile's source (`source_id`), as `attach` builds it.
 fn section_for(
     settings: &Settings,
     panel: PanelInterval,
@@ -389,8 +400,22 @@ mod tests {
         assert_eq!(label("ghRunners", "github"), label("ghWorkflows", "github"));
         // Every source a cadence is worded for is a source it is attached to.
         for panel in PanelInterval::ALL {
-            for (source, ..) in reach(panel) {
+            for (source, _, _, also_source) in reach(panel) {
                 assert!(source_ids(panel).contains(source), "{panel:?}: {source}");
+                assert!(source_ids(panel).contains(also_source), "{panel:?}");
+            }
+            // And the other direction: worded for none of a cadence's tiles or
+            // for every one, so a tile added to a shared cadence must say what
+            // it moves rather than fall back to the general name.
+            let worded = reach(panel).len();
+            assert!(
+                worded == 0 || worded == source_ids(panel).len(),
+                "{panel:?}: {worded} of {} tiles worded",
+                source_ids(panel).len()
+            );
+            for source in source_ids(panel) {
+                let has = reach(panel).iter().any(|(s, ..)| s == source);
+                assert_eq!(has, worded > 0, "{panel:?}: {source}");
             }
         }
     }
