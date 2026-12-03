@@ -1740,7 +1740,9 @@ fn group_heading(tile_source: &str) -> String {
 
 /// Sort `rows` into [`SOURCE_GROUPS`]: the groups that have a row, each with
 /// its row ids, and the flat rows in that same order. Rows within a group keep
-/// the order they were pushed in.
+/// the order they were pushed in. A row whose kind no group names is never
+/// dropped (it is counted, so it must stay openable): it follows the grouped
+/// rows in push order, and no group lists it.
 fn group_rows(rows: Vec<Value>) -> (Vec<Value>, Vec<Value>) {
     let mut groups = Vec::new();
     let mut ordered = Vec::with_capacity(rows.len());
@@ -1759,6 +1761,12 @@ fn group_rows(rows: Vec<Value>) -> (Vec<Value>, Vec<Value>) {
         }));
         ordered.extend(members.into_iter().cloned());
     }
+    let named = |r: &Value| {
+        SOURCE_GROUPS
+            .iter()
+            .any(|(_, kinds)| r["kind"].as_str().is_some_and(|k| kinds.contains(&k)))
+    };
+    ordered.extend(rows.iter().filter(|r| !named(r)).cloned());
     (groups, ordered)
 }
 
@@ -5058,7 +5066,27 @@ mod tests {
             .collect();
         let flat: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
         assert_eq!(grouped, flat, "every row is in exactly one group, in order");
+        let summary = vm["connections"]["summary"].as_str().unwrap();
+        assert!(
+            summary.starts_with(&format!("{} configured", rows.len())),
+            "{summary}"
+        );
         assert_eq!(empty_view()["connections"]["groups"], json!([]));
+    }
+
+    /// A row whose kind no group names is kept: it is counted, so it must stay
+    /// on the page, after the grouped rows and under no heading.
+    #[test]
+    fn a_row_of_an_unknown_kind_is_kept_after_the_groups() {
+        let row = |id: &str, kind: &str| json!({"id": id, "kind": kind});
+        let input = vec![row("x", "mystery"), row("a", "account"), row("h", "host")];
+        let (groups, rows) = group_rows(input.clone());
+        assert_eq!(rows.len(), input.len());
+        let ids: Vec<_> = rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["a", "h", "x"]);
+        assert!(groups
+            .iter()
+            .all(|g| !g["rows"].as_array().unwrap().contains(&json!("x"))));
     }
 
     /// A row's group is fixed by its source's primary tile, not by which parts
