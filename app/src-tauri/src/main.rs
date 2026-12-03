@@ -2912,13 +2912,17 @@ fn settings_payload(app: &App) -> Value {
         .clone();
     let store = app.store.lock().expect("store poisoned");
     let stored = stored_secrets(app.credentials.as_ref(), store.hosts(), store.accounts());
-    let tile_sources: Vec<String> = store
+    let tiles: Vec<settings::OverviewTile> = store
         .dashboard()
         .cloned()
         .unwrap_or_else(dashboard::default_layout)
         .tiles
         .into_iter()
-        .map(|tile| tile.source)
+        .map(|tile| settings::OverviewTile {
+            id: tile.id,
+            title: tile.title,
+            source: tile.source,
+        })
         .collect();
     settings::view(
         settings::StoreSections {
@@ -2929,7 +2933,7 @@ fn settings_payload(app: &App) -> Value {
             repos: store.repos(),
             vendors: store.status_vendors(),
             accounts: store.accounts(),
-            tile_sources: &tile_sources,
+            tiles: &tiles,
             certificate_changed: &certificate_changed,
             plain_refused: &plain_refused,
             part_reads: &part_reads,
@@ -5448,7 +5452,11 @@ fn settings_set_show_window_size(enabled: bool, state: tauri::State<'_, Arc<App>
 /// is the key the operator typed, if any; the argument is never logged and goes
 /// straight to the credential store. `inputs` are the non-secret values typed on
 /// the parts (an organization or team id), by input id, written with the rest.
+/// `remove_tiles` are the ids of tiles the operator agreed to remove with the
+/// source, sent only when there are any; Rust refuses any that is not a tile
+/// this very save leaves with no source (`store::source_save`).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn settings_save_source(
     kind: String,
     row: Option<String>,
@@ -5456,10 +5464,11 @@ fn settings_save_source(
     secret: Option<String>,
     inputs: Option<std::collections::BTreeMap<String, String>>,
     add_tile: bool,
+    remove_tiles: Option<Vec<String>>,
     state: tauri::State<'_, Arc<App>>,
 ) -> Value {
     let inputs: Vec<(String, String)> = inputs.unwrap_or_default().into_iter().collect();
-    let outcome = save_source_with_in(
+    let outcome = save_source_removing_in(
         &state,
         &kind,
         row.as_deref(),
@@ -5467,6 +5476,7 @@ fn settings_save_source(
         secret.as_deref(),
         &inputs,
         add_tile,
+        &remove_tiles.unwrap_or_default(),
     );
     let saved = outcome.is_ok();
     let status = outcome.unwrap_or_else(|refusal| refusal);
@@ -5475,9 +5485,8 @@ fn settings_save_source(
     response
 }
 
-/// [`settings_save_source`], apart from the Tauri state so tests can drive it.
-/// The table, the refusals and their order, the writes and the rollback are
-/// `store::source_save`'s; this only hands it what the shell owns.
+/// [`save_source_removing_in`] for a save that offers no tile for removal.
+#[cfg(test)]
 fn save_source_with_in(
     app: &App,
     kind: &str,
@@ -5487,7 +5496,24 @@ fn save_source_with_in(
     inputs: &[(String, String)],
     add_tile: bool,
 ) -> Result<String, String> {
-    let saved = store::source_save::save_source_with(
+    save_source_removing_in(app, kind, row, parts, secret, inputs, add_tile, &[])
+}
+
+/// [`settings_save_source`], apart from the Tauri state so tests can drive it.
+/// The table, the refusals and their order, the writes and the rollback are
+/// `store::source_save`'s; this only hands it what the shell owns.
+#[allow(clippy::too_many_arguments)]
+fn save_source_removing_in(
+    app: &App,
+    kind: &str,
+    row: Option<&str>,
+    parts: &[String],
+    secret: Option<&str>,
+    inputs: &[(String, String)],
+    add_tile: bool,
+    remove_tiles: &[String],
+) -> Result<String, String> {
+    let saved = store::source_save::save_source_removing(
         &AppSourceSave(app),
         kind,
         row,
@@ -5495,6 +5521,7 @@ fn save_source_with_in(
         secret,
         inputs,
         add_tile,
+        remove_tiles,
     );
     // A personal part unticked at Finish is dropped now, with any answer for it
     // still in flight, rather than by the woken pass, which an answer could
@@ -5586,6 +5613,18 @@ impl store::source_save::SourceSaveEnv for AppSourceSave<'_> {
         };
         dashboard::validate(&next)?;
         dashboard::check_tile_count(current.tiles.len(), next.tiles.len())?;
+        Ok(Some(next))
+    }
+
+    fn tiles_removed(
+        &self,
+        current: &store::DashboardLayout,
+        ids: &[String],
+    ) -> Result<Option<store::DashboardLayout>, String> {
+        let Some(next) = dashboard::without_tiles(current, ids) else {
+            return Ok(None);
+        };
+        dashboard::validate(&next)?;
         Ok(Some(next))
     }
 
@@ -7876,10 +7915,14 @@ fn dump_settings() -> Value {
             certificate_changed: &certificate_changed,
             plain_refused: &[],
             accounts: &accounts,
-            tile_sources: &dashboard::default_layout()
+            tiles: &dashboard::default_layout()
                 .tiles
                 .into_iter()
-                .map(|tile| tile.source)
+                .map(|tile| settings::OverviewTile {
+                    id: tile.id,
+                    title: tile.title,
+                    source: tile.source,
+                })
                 .collect::<Vec<_>>(),
         },
         &stored,
@@ -9194,6 +9237,66 @@ mod tests {
             assert!(store.settings().neon_org_id.is_empty(), "{kind}");
             assert!(store.settings().vercel_team_id.is_empty(), "{kind}");
         }
+    }
+
+    /// #834: a removal takes the tile the operator agreed to remove in the same
+    /// save, through the shell's dashboard rules, and the payload's candidate
+    /// is the tile the save then accepts.
+    #[test]
+    fn removing_a_source_removes_the_agreed_tile_and_refuses_one_that_keeps_a_feeder() {
+        let (_dir, _rt, app) = test_app();
+        let ids = |app: &App| -> Vec<String> {
+            let store = app.store.lock().unwrap();
+            store
+                .dashboard()
+                .cloned()
+                .unwrap_or_else(dashboard::default_layout)
+                .tiles
+                .into_iter()
+                .map(|tile| tile.id)
+                .collect()
+        };
+        save_source_in(&app, "neon", &parts(&["neon"]), Some("nk"), true).unwrap();
+        assert!(ids(&app).contains(&"added-usage-1".to_owned()));
+        let walk = settings_payload(&app)["connections"]["catalog"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["kind"] == "neon")
+            .unwrap()["walk"]
+            .clone();
+        assert_eq!(walk["removeTiles"][0]["id"], "added-usage-1");
+        // A shipped tile no neon part feeds is refused, and nothing is written.
+        let refused = save_source_removing_in(
+            &app,
+            "neon",
+            None,
+            &parts(&[]),
+            None,
+            &[],
+            false,
+            &["overview-hosts".to_owned()],
+        );
+        assert_eq!(refused.unwrap_err(), "Skipped \u{2014} unknown tile.");
+        assert!(app
+            .credentials
+            .secret(SecretKey::NeonApiKey)
+            .unwrap()
+            .is_some());
+        let status = save_source_removing_in(
+            &app,
+            "neon",
+            None,
+            &parts(&[]),
+            None,
+            &[],
+            false,
+            &["added-usage-1".to_owned()],
+        )
+        .unwrap();
+        assert_eq!(status, "Neon removed. Removed the Usage tile.");
+        assert!(!ids(&app).contains(&"added-usage-1".to_owned()));
+        assert!(ids(&app).contains(&"overview-hosts".to_owned()));
     }
 
     /// Sentry's one token feeds two loops, so a save wakes both, writes the token

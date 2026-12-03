@@ -14,8 +14,8 @@
 //! **The pure dashboard helpers were passed in, not moved**: `validate`,
 //! `check_tile_count` and `with_source_tile` read the shell's panel catalogue
 //! (`dashboard::SOURCES`, scopes, view settings), so they stay beside it and
-//! reach this module through [`SourceSaveEnv::tile_added`] and
-//! [`SourceSaveEnv::persist_dashboard`].
+//! reach this module through [`SourceSaveEnv::tile_added`],
+//! [`SourceSaveEnv::tiles_removed`] and [`SourceSaveEnv::persist_dashboard`].
 
 use std::sync::Mutex;
 
@@ -24,7 +24,8 @@ use uuid::Uuid;
 use crate::accounts::{org_watched_elsewhere, NAME_REQUIRED, NAME_TAKEN, UNKNOWN_ACCOUNT};
 use crate::secrets::{read_credential, Credential};
 use crate::{
-    CredentialStore, DashboardLayout, SecretKey, Settings, Store, VendorAccount, VendorKind,
+    CredentialStore, DashboardLayout, Host, SecretKey, Settings, StatusVendor, Store,
+    VendorAccount, VendorKind,
 };
 
 /// Everything read about Claude: API spend, the plan's limits and local usage.
@@ -741,10 +742,10 @@ pub fn spec(kind: &str) -> Option<&'static SourceSpec> {
 
 /// What a save needs from the shell.
 pub trait SourceSaveEnv {
-    /// The store. The save takes its lock itself. [`Self::tile_added`] and
-    /// [`Self::persist_dashboard`] run under it (the latter is handed the
-    /// locked store), so neither may touch the store; every other method here
-    /// is called with the lock free.
+    /// The store. The save takes its lock itself. [`Self::tile_added`],
+    /// [`Self::tiles_removed`] and [`Self::persist_dashboard`] run under it (the
+    /// last is handed the locked store), so none of them may touch the store;
+    /// every other method here is called with the lock free.
     fn store(&self) -> &Mutex<Store>;
     /// The OS credential store.
     fn credentials(&self) -> &dyn CredentialStore;
@@ -758,6 +759,18 @@ pub trait SourceSaveEnv {
         &self,
         current: &DashboardLayout,
         source: &str,
+    ) -> Result<Option<DashboardLayout>, String>;
+    /// `current` without the tiles whose ids are `ids`, or `None` when it has
+    /// none of them (an id that went while Finish ran is already removed).
+    /// The inverse of [`Self::tile_added`], with the same rule: whatever the
+    /// shell's dashboard rules can refuse is refused here, before any write.
+    ///
+    /// # Errors
+    /// The sentence to show when the layout refuses the edit.
+    fn tiles_removed(
+        &self,
+        current: &DashboardLayout,
+        ids: &[String],
     ) -> Result<Option<DashboardLayout>, String>;
     /// Validates and saves `layout`, which was read at `expected_revision`.
     ///
@@ -804,26 +817,212 @@ fn tile_sources<'a>(spec: &'a SourceSpec, wants: &dyn Fn(&str) -> bool) -> Vec<&
     sources
 }
 
-/// The layout with a tile of each of `sources` in it, and the revision it was
-/// read at, or `None` when every one is already there. Everything
+/// The sentence refusing a `removeTiles` id this save does not leave without a
+/// source: no such tile, or one another source still feeds.
+const UNKNOWN_TILE: &str = "Skipped \u{2014} unknown tile.";
+
+/// What decides whether another source still feeds a tile source: the store's
+/// own sections and which credentials are stored. Borrowed, so the one
+/// definition of "a source is set up" is shared by what the steps offer and
+/// what the save accepts.
+pub struct FeedFacts<'a> {
+    pub settings: &'a Settings,
+    pub accounts: &'a [VendorAccount],
+    pub hosts: &'a [Host],
+    pub vendors: &'a [StatusVendor],
+    /// Whether a credential item holds a value, or may (a store that won't
+    /// answer counts as there, as the Sources list counts it).
+    pub there: &'a dyn Fn(SecretKey) -> bool,
+}
+
+/// Whether the source `kind` is added: the test the Sources list uses to give
+/// it a row. `skip` is an account row to leave out of the count.
+#[must_use]
+pub fn source_added(kind: &str, facts: &FeedFacts<'_>, skip: Option<Uuid>) -> bool {
+    let s = facts.settings;
+    let there = facts.there;
+    match kind {
+        "anthropic" => {
+            there(SecretKey::AnthropicAdminKey)
+                || s.claude_plan_usage_enabled
+                || s.claude_local_logs_enabled
+        }
+        "openai" => there(SecretKey::OpenAiAdminKey) || s.codex_plan_usage_enabled,
+        "copilot" => s.copilot_org_enabled || there(SecretKey::CopilotPersonalToken),
+        "local" => s.local_monitoring_enabled,
+        "services" => s.service_health_enabled,
+        "neon" => !s.neon_org_id.is_empty() || there(SecretKey::NeonApiKey),
+        "vercel" => !s.vercel_team_id.is_empty() || there(SecretKey::VercelApiToken),
+        "sentry" => !s.sentry_org_slug.is_empty() || there(SecretKey::SentryUsageToken),
+        "azure" => {
+            !s.azure_storage_account.is_empty()
+                || !s.azure_cost_container.is_empty()
+                || s.azure_monthly_budget_usd > 0.0
+        }
+        "actionsBilling" => {
+            !s.actions_billing_org.is_empty() || there(SecretKey::ActionsBillingToken)
+        }
+        "account" => facts
+            .accounts
+            .iter()
+            .any(|account| Some(account.id) != skip),
+        _ => false,
+    }
+}
+
+/// The tile source a part's tile is under.
+fn part_tile_source(spec: &SourceSpec, part: &SourcePart) -> &'static str {
+    part.tile_source.unwrap_or(spec.tile_source)
+}
+
+/// Every tile source `spec` can feed, once each.
+#[must_use]
+pub fn tile_sources_of(spec: &SourceSpec) -> Vec<&'static str> {
+    let mut sources = vec![spec.tile_source];
+    for part in spec.parts {
+        let source = part_tile_source(spec, part);
+        if !sources.contains(&source) {
+            sources.push(source);
+        }
+    }
+    sources
+}
+
+/// Whether `part` of an added source feeds its tile source. Where a source's
+/// parts feed different tiles (Sentry's Usage and Scheduled jobs), a part that
+/// has a flag feeds only while it is on; elsewhere an added source feeds all.
+fn part_feeds(spec: &SourceSpec, part: &SourcePart, settings: &Settings) -> bool {
+    let split = spec
+        .parts
+        .iter()
+        .any(|other| part_tile_source(spec, other) != spec.tile_source);
+    match part.flag {
+        Some(flag) if split => *flag(&mut settings.clone()),
+        _ => true,
+    }
+}
+
+/// Whether anything other than the source `kind` (and, for an account, other
+/// than `row`) still feeds `tile_source`: another added source with a part
+/// under it, a remote host for Machines, a status page for Service health.
+#[must_use]
+pub fn fed_elsewhere(
+    kind: &str,
+    row: Option<Uuid>,
+    tile_source: &str,
+    facts: &FeedFacts<'_>,
+) -> bool {
+    match tile_source {
+        "hosts" if !facts.hosts.is_empty() => return true,
+        "services" if !facts.vendors.is_empty() => return true,
+        _ => {}
+    }
+    SOURCES.iter().any(|other| {
+        let mine = other.kind == kind;
+        // Another account feeds what this one does; any other source of the
+        // same kind is the one being saved.
+        if mine && other.rows.is_none() {
+            return false;
+        }
+        source_added(other.kind, facts, mine.then_some(row).flatten())
+            && other.parts.iter().any(|part| {
+                part_tile_source(other, part) == tile_source
+                    && part_feeds(other, part, facts.settings)
+            })
+    })
+}
+
+/// The tile sources a save of `spec` leaves with no feeder: one of this
+/// source's, that none of the parts still ticked feeds (`kept`, empty for a
+/// removal), and that nothing else feeds.
+#[must_use]
+pub fn orphaned_tile_sources(
+    spec: &SourceSpec,
+    row: Option<Uuid>,
+    kept: &[&str],
+    facts: &FeedFacts<'_>,
+) -> Vec<&'static str> {
+    tile_sources_of(spec)
+        .into_iter()
+        .filter(|source| !kept.contains(source) && !fed_elsewhere(spec.kind, row, source, facts))
+        .collect()
+}
+
+/// The layout this save leaves the dashboard with, and the revision it was read
+/// at, or `None` when nothing changes: the tiles in `remove` taken out, then a
+/// tile of each of `sources` put in unless it is there. Everything
 /// `persist_dashboard` can refuse is refused here, so a caller can ask before it
 /// writes anything.
 fn layout_with_tiles(
     env: &dyn SourceSaveEnv,
     store: &Store,
     sources: &[&str],
+    remove: &[String],
 ) -> Result<Option<(DashboardLayout, u64)>, String> {
     let current = store
         .dashboard()
         .cloned()
         .unwrap_or_else(DashboardLayout::shipped);
     let mut next: Option<DashboardLayout> = None;
+    if !remove.is_empty() {
+        next = env.tiles_removed(&current, remove)?;
+    }
     for source in sources {
         if let Some(added) = env.tile_added(next.as_ref().unwrap_or(&current), source)? {
             next = Some(added);
         }
     }
     Ok(next.map(|next| (next, current.revision)))
+}
+
+/// What the save offered to remove, checked before the first write: each id
+/// must be a tile whose tile source this very save leaves with no feeder. The
+/// answer is the sentence naming them once they are gone.
+fn removal_check(
+    env: &dyn SourceSaveEnv,
+    spec: &SourceSpec,
+    row: Option<Uuid>,
+    kept: &[&str],
+    remove: &[String],
+) -> Result<String, String> {
+    if remove.is_empty() {
+        return Ok(String::new());
+    }
+    let credentials = env.credentials();
+    let there = |key: SecretKey| !matches!(read_credential(credentials, key), Credential::Absent);
+    let store = env.store().lock().expect("store poisoned");
+    let facts = FeedFacts {
+        settings: store.settings(),
+        accounts: store.accounts(),
+        hosts: store.hosts(),
+        vendors: store.status_vendors(),
+        there: &there,
+    };
+    let orphaned = orphaned_tile_sources(spec, row, kept, &facts);
+    let layout = store
+        .dashboard()
+        .cloned()
+        .unwrap_or_else(DashboardLayout::shipped);
+    for id in remove {
+        layout
+            .tiles
+            .iter()
+            .find(|tile| tile.id == *id)
+            .filter(|tile| orphaned.contains(&tile.source.as_str()))
+            .ok_or_else(|| UNKNOWN_TILE.to_owned())?;
+    }
+    // Named in the order the overview shows them.
+    let nouns: Vec<String> = layout
+        .tiles
+        .iter()
+        .filter(|tile| remove.contains(&tile.id))
+        .map(|tile| format!("the {} tile", tile.title))
+        .collect();
+    Ok(if nouns.is_empty() {
+        String::new()
+    } else {
+        format!(" Removed {}.", nouns.join(" and "))
+    })
 }
 
 /// What the typed inputs are written into: the settings, and the row a source
@@ -889,6 +1088,23 @@ fn apply_inputs(
         }
     }
     Ok(())
+}
+
+/// [`save_source_removing`] for a save that offers no tile for removal: every
+/// call that never offered one is the call it always was.
+///
+/// # Errors
+/// As [`save_source_removing`].
+pub fn save_source_with(
+    env: &dyn SourceSaveEnv,
+    kind: &str,
+    row: Option<&str>,
+    parts: &[String],
+    secret: Option<&str>,
+    inputs: &[(String, String)],
+    add_tile: bool,
+) -> Result<String, String> {
+    save_source_removing(env, kind, row, parts, secret, inputs, add_tile, &[])
 }
 
 /// [`save_source_with`] for a source that has no rows and is sent no typed
@@ -999,13 +1215,20 @@ fn resolve_row(
 /// they are checked first, like every refusal, and written under the same lock
 /// and in the same save as the flags and the tile.
 ///
+/// `remove_tiles` are the ids of tiles the operator agreed to remove with the
+/// source: a request, not a command. Each must be a tile whose tile source this
+/// very save leaves with no feeder (every part under it unticked, and no other
+/// added source, remote host or status page feeding it), or the save is refused
+/// before the first write. The accepted ones go in the same dashboard write as
+/// the tile the save may add.
+///
 /// # Errors
 /// The refusal or failure sentence, as above.
 ///
 /// # Panics
 /// If the store's lock is poisoned.
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
-pub fn save_source_with(
+pub fn save_source_removing(
     env: &dyn SourceSaveEnv,
     kind: &str,
     row: Option<&str>,
@@ -1013,6 +1236,7 @@ pub fn save_source_with(
     secret: Option<&str>,
     inputs: &[(String, String)],
     add_tile: bool,
+    remove_tiles: &[String],
 ) -> Result<String, String> {
     let wants = |part: &str| parts.iter().any(|id| id == part);
     let Some(spec) = spec(kind) else {
@@ -1112,8 +1336,24 @@ pub fn save_source_with(
     }
     let wants_tile = add_tile && !parts.is_empty();
     let tiles = tile_sources(spec, &wants);
-    if wants_tile {
-        layout_with_tiles(env, &env.store().lock().expect("store poisoned"), &tiles)?;
+    // What no ticked part feeds any more: nothing ticked is a removal.
+    let kept: Vec<&str> = if parts.is_empty() {
+        Vec::new()
+    } else {
+        tiles.clone()
+    };
+    let mut remove_tiles: Vec<String> = remove_tiles.to_vec();
+    remove_tiles.sort();
+    remove_tiles.dedup();
+    let removed_saying = removal_check(env, spec, row_id, &kept, &remove_tiles)?;
+    let adds: &[&str] = if wants_tile { &tiles } else { &[] };
+    if wants_tile || !remove_tiles.is_empty() {
+        layout_with_tiles(
+            env,
+            &env.store().lock().expect("store poisoned"),
+            adds,
+            &remove_tiles,
+        )?;
     }
 
     let mut wrote_row_token = false;
@@ -1220,8 +1460,8 @@ pub fn save_source_with(
             }
             _ => Ok(()),
         });
-        let tile = if wants_tile {
-            layout_with_tiles(env, &store, &tiles)
+        let tile = if wants_tile || !remove_tiles.is_empty() {
+            layout_with_tiles(env, &store, adds, &remove_tiles)
         } else {
             Ok(None)
         };
@@ -1258,7 +1498,10 @@ pub fn save_source_with(
 
     env.wake(spec.wake);
     let word = if parts.is_empty() { "removed" } else { "saved" };
-    Ok(saying.unwrap_or_else(|| format!("{} {word}.", spec.title)))
+    Ok(format!(
+        "{}{removed_saying}",
+        saying.unwrap_or_else(|| format!("{} {word}.", spec.title))
+    ))
 }
 #[cfg(test)]
 mod tests {
@@ -1381,6 +1624,15 @@ mod tests {
                 "all",
             ));
             Ok(Some(next))
+        }
+        fn tiles_removed(
+            &self,
+            current: &DashboardLayout,
+            ids: &[String],
+        ) -> Result<Option<DashboardLayout>, String> {
+            let mut next = current.clone();
+            next.tiles.retain(|tile| !ids.contains(&tile.id));
+            Ok((next.tiles.len() != current.tiles.len()).then_some(next))
         }
         fn persist_dashboard(
             &self,
@@ -3261,5 +3513,342 @@ mod tests {
         assert_eq!(token_of(&env, work.id).as_deref(), Some("tok-work"));
         assert_eq!(token_of(&env, personal.id).as_deref(), Some("tok-personal"));
         assert!(env.woken.borrow().is_empty(), "a refusal wakes nothing");
+    }
+    // ---- #834: removing a source offers its tile ----
+
+    /// The ids of the tiles on the overview now (the shipped ones before any
+    /// dashboard was saved).
+    fn tile_ids(env: &Fake) -> Vec<String> {
+        let store = env.store.lock().unwrap();
+        store
+            .dashboard()
+            .cloned()
+            .unwrap_or_else(DashboardLayout::shipped)
+            .tiles
+            .into_iter()
+            .map(|tile| tile.id)
+            .collect()
+    }
+
+    /// A save that removes `kind`, asking for the tiles in `remove`.
+    fn remove_source(
+        env: &Fake,
+        kind: &str,
+        row: Option<&str>,
+        ticked: &[&str],
+        remove: &[&str],
+    ) -> Result<String, String> {
+        let remove: Vec<String> = remove.iter().map(|id| (*id).to_owned()).collect();
+        save_source_removing(env, kind, row, &parts(ticked), None, &[], false, &remove)
+    }
+
+    /// The tile sources a save of `kind` would leave unfed, read from the store
+    /// as it is now.
+    fn orphaned(env: &Fake, kind: &str, row: Option<Uuid>, ticked: &[&str]) -> Vec<&'static str> {
+        let spec = spec(kind).unwrap();
+        let kept: Vec<&str> = if ticked.is_empty() {
+            Vec::new()
+        } else {
+            tile_sources(spec, &|part| ticked.contains(&part))
+        };
+        let credentials = &env.credentials;
+        let there =
+            |key: SecretKey| !matches!(read_credential(credentials, key), Credential::Absent);
+        let store = env.store.lock().unwrap();
+        orphaned_tile_sources(
+            spec,
+            row,
+            &kept,
+            &FeedFacts {
+                settings: store.settings(),
+                accounts: store.accounts(),
+                hosts: store.hosts(),
+                vendors: store.status_vendors(),
+                there: &there,
+            },
+        )
+    }
+
+    #[test]
+    fn removing_a_source_whose_only_tile_source_has_a_tile_removes_that_tile_in_the_same_save() {
+        let env = Fake::new();
+        save_source_with(&env, "neon", None, &parts(&["neon"]), Some("nk"), &[], true).unwrap();
+        assert!(tile_ids(&env).contains(&"added-usage-1".to_owned()));
+        assert_eq!(orphaned(&env, "neon", None, &[]), ["usage"]);
+        let status = remove_source(&env, "neon", None, &[], &["added-usage-1"]).unwrap();
+        assert_eq!(status, "Neon removed. Removed the usage tile.");
+        assert!(!tile_ids(&env).contains(&"added-usage-1".to_owned()));
+        // The shipped tiles are not this source's and stay.
+        assert!(tile_ids(&env).contains(&"overview-hosts".to_owned()));
+        assert!(env
+            .credentials
+            .secret(SecretKey::NeonApiKey)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn removing_a_source_with_no_tile_ids_leaves_the_tile_as_it_always_did() {
+        let env = Fake::new();
+        save_source_with(&env, "neon", None, &parts(&["neon"]), Some("nk"), &[], true).unwrap();
+        let status = remove_source(&env, "neon", None, &[], &[]).unwrap();
+        assert_eq!(status, "Neon removed.");
+        assert!(tile_ids(&env).contains(&"added-usage-1".to_owned()));
+    }
+
+    #[test]
+    fn removing_anthropic_while_openai_is_set_up_offers_and_removes_nothing() {
+        let env = Fake::new();
+        save_source_with(
+            &env,
+            "openai",
+            None,
+            &parts(&["api"]),
+            Some("ok"),
+            &[],
+            true,
+        )
+        .unwrap();
+        save_source_with(&env, "anthropic", None, &parts(&["local"]), None, &[], true).unwrap();
+        assert!(orphaned(&env, "anthropic", None, &[]).is_empty());
+        let refusal = remove_source(&env, "anthropic", None, &[], &["added-aiUsage-1"]);
+        assert_eq!(refusal.unwrap_err(), "Skipped \u{2014} unknown tile.");
+        assert!(tile_ids(&env).contains(&"added-aiUsage-1".to_owned()));
+        assert!(
+            env.store
+                .lock()
+                .unwrap()
+                .settings()
+                .claude_local_logs_enabled,
+            "a refusal is before the first write"
+        );
+        // Without the ask the removal goes through and the tile stays.
+        remove_source(&env, "anthropic", None, &[], &[]).unwrap();
+        assert!(tile_ids(&env).contains(&"added-aiUsage-1".to_owned()));
+    }
+
+    #[test]
+    fn removing_the_last_ai_source_offers_the_ai_usage_tile() {
+        let env = Fake::new();
+        save_source_with(
+            &env,
+            "openai",
+            None,
+            &parts(&["api"]),
+            Some("ok"),
+            &[],
+            true,
+        )
+        .unwrap();
+        save_source_with(
+            &env,
+            "anthropic",
+            None,
+            &parts(&["local"]),
+            None,
+            &[],
+            false,
+        )
+        .unwrap();
+        remove_source(&env, "anthropic", None, &[], &[]).unwrap();
+        assert_eq!(orphaned(&env, "openai", None, &[]), ["aiUsage"]);
+        remove_source(&env, "openai", None, &[], &["added-aiUsage-1"]).unwrap();
+        assert!(!tile_ids(&env).contains(&"added-aiUsage-1".to_owned()));
+    }
+
+    #[test]
+    fn removing_one_of_two_github_accounts_offers_nothing() {
+        let env = Fake::new();
+        add_account(&env, "work", "tok-work", "acme").unwrap();
+        add_account(&env, "personal", "tok-personal", "").unwrap();
+        let work = account_named(&env, "work");
+        let personal = account_named(&env, "personal");
+        assert!(orphaned(&env, "account", Some(work.id), &[]).is_empty());
+        let refusal = remove_source(
+            &env,
+            "account",
+            Some(&work.id.to_string()),
+            &[],
+            &["overview-ghWorkflows"],
+        );
+        assert_eq!(refusal.unwrap_err(), "Skipped \u{2014} unknown tile.");
+        assert_eq!(account_named(&env, "work"), work, "nothing was written");
+        assert!(tile_ids(&env).contains(&"overview-ghWorkflows".to_owned()));
+        // The last account offers both of its tile sources.
+        remove_source(&env, "account", Some(&work.id.to_string()), &[], &[]).unwrap();
+        assert_eq!(
+            orphaned(&env, "account", Some(personal.id), &[]),
+            ["ghWorkflows", "ghRunners"]
+        );
+        let status = remove_source(
+            &env,
+            "account",
+            Some(&personal.id.to_string()),
+            &[],
+            &["overview-ghWorkflows", "overview-ghRunners"],
+        )
+        .unwrap();
+        assert!(status.ends_with(" Removed the GitHub Repos tile and the GitHub Runners tile."));
+        assert!(!tile_ids(&env).contains(&"overview-ghRunners".to_owned()));
+    }
+
+    #[test]
+    fn unticking_sentry_scheduled_jobs_while_usage_stays_offers_the_crons_tile_only() {
+        let env = Fake::new();
+        sentry_with_both(&env);
+        assert_eq!(orphaned(&env, "sentry", None, &["usage"]), ["sentryCrons"]);
+        let slug = typed(&[("orgSlug", "acme")]);
+        // The Usage tile keeps its feeder, so asking for it is refused.
+        let remove = vec!["added-usage-1".to_owned()];
+        let refusal = save_source_removing(
+            &env,
+            "sentry",
+            None,
+            &parts(&["usage"]),
+            None,
+            &slug,
+            false,
+            &remove,
+        );
+        assert_eq!(refusal.unwrap_err(), "Skipped \u{2014} unknown tile.");
+        assert_eq!(sentry_flags(&env), (true, true), "nothing was written");
+        let remove = vec!["overview-sentryCrons".to_owned()];
+        let status = save_source_removing(
+            &env,
+            "sentry",
+            None,
+            &parts(&["usage"]),
+            None,
+            &slug,
+            false,
+            &remove,
+        )
+        .unwrap();
+        assert_eq!(status, "Sentry saved. Removed the Sentry Crons tile.");
+        assert!(tile_ids(&env).contains(&"added-usage-1".to_owned()));
+        assert!(!tile_ids(&env).contains(&"overview-sentryCrons".to_owned()));
+        assert_eq!(sentry_flags(&env), (true, false));
+    }
+
+    #[test]
+    fn a_shared_tile_source_stays_while_another_source_feeds_it() {
+        let env = Fake::new();
+        save_source_with(&env, "neon", None, &parts(&["neon"]), Some("nk"), &[], true).unwrap();
+        sentry_with_both(&env);
+        // Sentry's Usage part and Neon both feed Usage.
+        assert!(orphaned(&env, "neon", None, &[]).is_empty());
+        assert_eq!(orphaned(&env, "sentry", None, &[]), ["sentryCrons"]);
+    }
+
+    #[test]
+    fn two_tiles_of_one_source_are_both_removed() {
+        let env = Fake::new();
+        save_source_with(&env, "neon", None, &parts(&["neon"]), Some("nk"), &[], true).unwrap();
+        {
+            let mut store = env.store.lock().unwrap();
+            let mut layout = store.dashboard().cloned().unwrap();
+            layout.tiles.push(crate::DashboardTile::new(
+                "added-usage-2",
+                "usage",
+                "Usage (Neon)",
+                "all",
+            ));
+            store.save_dashboard(layout).unwrap();
+        }
+        let status =
+            remove_source(&env, "neon", None, &[], &["added-usage-1", "added-usage-2"]).unwrap();
+        assert_eq!(
+            status,
+            "Neon removed. Removed the usage tile and the Usage (Neon) tile."
+        );
+        let ids = tile_ids(&env);
+        assert!(!ids.iter().any(|id| id.starts_with("added-usage")));
+    }
+
+    #[test]
+    fn a_hidden_tile_is_removed_like_any_other() {
+        let env = Fake::new();
+        save_source_with(&env, "neon", None, &parts(&["neon"]), Some("nk"), &[], true).unwrap();
+        {
+            let mut store = env.store.lock().unwrap();
+            let mut layout = store.dashboard().cloned().unwrap();
+            for tile in &mut layout.tiles {
+                tile.hidden = tile.source == "usage";
+            }
+            store.save_dashboard(layout).unwrap();
+        }
+        remove_source(&env, "neon", None, &[], &["added-usage-1"]).unwrap();
+        assert!(!tile_ids(&env).contains(&"added-usage-1".to_owned()));
+    }
+
+    #[test]
+    fn remote_hosts_and_status_pages_feed_their_tiles() {
+        let env = Fake::new();
+        save_source_with(&env, "local", None, &parts(&["local"]), None, &[], false).unwrap();
+        save_source_with(
+            &env,
+            "services",
+            None,
+            &parts(&["services"]),
+            None,
+            &[],
+            false,
+        )
+        .unwrap();
+        assert_eq!(orphaned(&env, "local", None, &[]), ["hosts"]);
+        assert_eq!(orphaned(&env, "services", None, &[]), ["services"]);
+        {
+            let mut store = env.store.lock().unwrap();
+            store.upsert_host(Host::new("box", "10.0.0.1"));
+            store.upsert_status_vendor(StatusVendor::new(
+                "Acme",
+                "https://status.example.test",
+                "c1",
+                "API",
+            ));
+        }
+        assert!(orphaned(&env, "local", None, &[]).is_empty());
+        assert!(orphaned(&env, "services", None, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_tile_id_that_is_not_a_tile_is_refused_before_any_write() {
+        let env = Fake::new();
+        save_source_with(&env, "neon", None, &parts(&["neon"]), Some("nk"), &[], true).unwrap();
+        env.woken.borrow_mut().clear();
+        let refusal = remove_source(&env, "neon", None, &[], &["no-such-tile"]);
+        assert_eq!(refusal.unwrap_err(), "Skipped \u{2014} unknown tile.");
+        assert_eq!(
+            env.credentials
+                .secret(SecretKey::NeonApiKey)
+                .unwrap()
+                .as_deref(),
+            Some("nk"),
+            "the key is still stored"
+        );
+        assert!(tile_ids(&env).contains(&"added-usage-1".to_owned()));
+        assert!(env.woken.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_failed_dashboard_write_puts_the_tiles_back_with_the_settings() {
+        let env = Fake::new();
+        sentry_with_both(&env);
+        env.fail_persist.set(true);
+        let slug = typed(&[("orgSlug", "acme")]);
+        let remove = vec!["overview-sentryCrons".to_owned()];
+        let refusal = save_source_removing(
+            &env,
+            "sentry",
+            None,
+            &parts(&["usage"]),
+            None,
+            &slug,
+            false,
+            &remove,
+        );
+        assert_eq!(refusal.unwrap_err(), "persist refused");
+        assert!(tile_ids(&env).contains(&"overview-sentryCrons".to_owned()));
+        assert_eq!(sentry_flags(&env), (true, true), "the flags went back");
     }
 }
