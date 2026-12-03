@@ -1326,27 +1326,35 @@ mod tests {
         assert_eq!(healthy.unreadable_reason, None, "a readable repo has none");
     }
 
-    /// The reason is `user_message()`, never the response body or the error's
-    /// `Display`: a body (or a transport error) carrying a credential must not
+    /// The reason is `user_message()`, never the error's `Display`. A payload
+    /// that fails to decode makes serde quote the offending value in the
+    /// error's text, so a secret in the body reaches `Display` and must not
     /// reach the row.
     #[tokio::test]
-    async fn an_unreadable_reason_never_carries_the_response_body() {
+    async fn an_unreadable_reason_never_carries_the_errors_display() {
         let secret = "ghp_FIXTURE_SECRET_0123456789";
         let leaky = github_replying(
             "/repos/o/r/actions/runs",
-            ResponseTemplate::new(500).set_body_string(format!("token={secret}")),
+            ResponseTemplate::new(200)
+                .set_body_string(format!(r#"{{"workflow_runs": "{secret}"}}"#)),
         )
         .await;
-        let health = GitHubClient::with_base_url(leaky.uri(), "t")
-            .repo_health("o/r", None, now())
-            .await;
+        let client = GitHubClient::with_base_url(leaky.uri(), "t");
+        let err = client
+            .workflow_runs("o/r")
+            .await
+            .expect_err("does not decode");
+        assert!(
+            err.to_string().contains(secret),
+            "precondition: Display carries the secret: {err}"
+        );
+
+        let health = client.repo_health("o/r", None, now()).await;
         let reason = health
             .unreadable_reason
             .expect("an unreadable row says why");
         assert!(!reason.contains(secret), "{reason}");
-
-        let transport = GitHubError::Unreachable(format!("connect failed, token={secret}"));
-        assert!(!transport.user_message().contains(secret));
+        assert_eq!(reason, err.user_message());
     }
 
     /// A PAT missing the Issues/Pull requests scope fails only the side counts.

@@ -350,8 +350,10 @@ An **Unreadable** repo says why. Its row carries `unreadableReason`, the
 classified failure's own words (the runs fetch's `GitHubError::user_message()`,
 the failed account's reason, or "no GitHub account is set for this repository"
 for a repo no account owns), never a raw error string; the key is absent on every
-readable row. The overview row's Detail and hover title read `owner/name · reason`
-where a readable repo reads `owner/name · longest running: …`.
+readable row. The overview row's Detail reads `owner/name · reason` where a
+readable repo reads `owner/name · longest running: …`; the row's hover title is
+its name, status and that Detail joined by ` · `
+(`toolkit · Unreadable · acme/toolkit · reason`).
 
 Runners default to **By OS, architecture and group labels** (the shipped overview tile and any
 GitHub Runners tile you add start there); **Individual runners** is one click away. A
