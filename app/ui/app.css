@@ -828,6 +828,10 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .walk .walk-status { color:var(--ink); }
 .walk .walk-problem { color:var(--amber); }
 .walk .walk-also { font-weight:600; }
+.walk-check { display:flex; flex-direction:column; gap:6px; }
+.walk-check-row { align-items:center; gap:10px; }
+.walk .walk-check-help { margin:0; color:var(--muted); }
+.walk .walk-check-line, .walk .walk-check-summary { margin:0; }
 .walk-summary { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:7px;
   font-size:12px; }
 .walk-off { color:var(--muted); }

@@ -61,6 +61,9 @@ async function stubIpc(page, cockpit, settings, probe, updates, discover, search
             if (command === "dashboard_view") return (await fetch("/sample-dashboard.json")).json();
             if (command === "settings_view") return settings;
             if (command === "settings_test_host") return { id: args.id, result: testResult };
+            // A Check answers when the test says so, so the label shown while
+            // it is pending can be read.
+            if (command === "settings_check_source") return window.__CHECK__(args);
             // The probe answers in its own shape, not `{status, settings}`: a
             // finding is not a mutation, and the tab renders it without one.
             if (command === "settings_probe_status_vendor") return probe;
@@ -3803,4 +3806,84 @@ test("a Finish whose call fails leaves no refusal line beside the failure", asyn
   await page.locator(".walk-finish-early").click();
   await expect(page.locator("#settingsStatus")).toHaveText(settings.connections.saveFailed);
   await expect(page.locator(".walk-problem")).toHaveCount(0);
+});
+
+// The Check button on a source's steps. Every word below is a fixture standing
+// in for Rust's: the page adds none of its own.
+const CHECK_REFUSED = "GitHub refused the token for this account.";
+/** Copilot set up, so Rust would offer its Check (`checkable`). */
+const copilotCheckable = (settings) => {
+  withCopilotRow(settings);
+  catalogEntry(settings, "copilot").walk.checkable = true;
+};
+const checkAnswer = (settings) => {
+  const refreshed = structuredClone(settings);
+  partOf(catalogEntry(refreshed, "copilot"), "billed").lastRead = {
+    text: CHECK_REFUSED,
+    attention: true,
+  };
+  return {
+    status: null,
+    settings: refreshed,
+    check: {
+      kind: "copilot",
+      summary: "Checked just now.",
+      pending: false,
+      parts: [
+        { id: "billed", title: "Billed to you", line: { text: CHECK_REFUSED, attention: true } },
+        {
+          id: "personal",
+          title: "Personal",
+          line: { text: "Read OK just now", attention: false, note: "Read on its own schedule." },
+        },
+      ],
+    },
+  };
+};
+
+test("Check calls the command once with the kind, shows Rust's checking label while pending, and paints Rust's lines", async ({
+  page,
+  baseURL,
+}) => {
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, copilotCheckable);
+  await page.evaluate(() => {
+    window.__CHECK__ = () => new Promise((resolve) => { window.__CHECK_RELEASE__ = resolve; });
+  });
+  const labels = settings.connections.walkLabels;
+  const rowStatus = await page.locator('.connection-row[data-kind="copilot"]').textContent();
+  await page.locator('.connection-row[data-kind="copilot"]').click();
+  const check = page.locator(".walk-check-button");
+  await expect(check).toHaveText(labels.checkLabel);
+  await expect(page.locator(".walk-check-help")).toHaveText(labels.checkHelp);
+  await check.click();
+  await expect(check, "Rust's checking label while pending").toHaveText(labels.checkingLabel);
+  await expect(check).toBeDisabled();
+  await page.evaluate((answer) => window.__CHECK_RELEASE__(answer), checkAnswer(settings));
+  await expect(page.locator('[data-check="billed"]')).toHaveText(`Billed to you: ${CHECK_REFUSED}`);
+  await expect(page.locator('[data-check="billed"]')).toHaveClass(/walk-problem/);
+  await expect(page.locator('[data-check="personal"]')).toHaveText(
+    "Personal: Read OK just now Read on its own schedule.",
+  );
+  await expect(page.locator(".walk-check-summary")).toHaveText("Checked just now.");
+  await expect(page.locator(".walk-check-button"), "the button is back").toHaveText(labels.checkLabel);
+  // The refreshed payload carries the fresh read onto the part's own line.
+  await expect(pick(page, "billed").locator(".walk-pick-lastread")).toHaveText(CHECK_REFUSED);
+  expect(await calls(page, "settings_check_source")).toEqual([
+    { command: "settings_check_source", args: { kind: "copilot" } },
+  ]);
+  expect(await writesOf(page), "a Check writes nothing").toEqual(["settings_check_source"]);
+  await page.locator(".walk-cancel").click();
+  await expect(page.locator('.connection-row[data-kind="copilot"]'), "the row's status is unchanged").toHaveText(
+    rowStatus,
+  );
+});
+
+test("a source Rust does not offer a Check for shows no button", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, (edit) => {
+    withoutAzure(edit);
+    catalogEntry(edit, "azure").walk.checkable = false;
+  });
+  expect(catalogEntry(settings, "azure").walk.checkable).toBe(false);
+  await addConnection(page, "azure");
+  await expect(page.locator(".walk-check-button")).toHaveCount(0);
 });

@@ -1066,6 +1066,203 @@ fn attach_last_reads(kind: &str, walk: &mut Value, reads: &PartReads) {
     }
 }
 
+/// The sources a Check can read: each has a credential or an external read of
+/// its own. This machine, Service health, hosts and status pages are not here,
+/// and a GitHub account row is not either.
+pub const CHECKABLE: [&str; 8] = [
+    "anthropic",
+    "openai",
+    "copilot",
+    "neon",
+    "sentry",
+    "vercel",
+    "actionsBilling",
+    "azure",
+];
+
+/// The poll loops a Check waits on. A part that no loop below reads (the two
+/// plan opt-ins' sign-in reads, which sit on their own rate-limit schedule) is
+/// never woken by a Check: forcing it would step past the schedule that keeps
+/// another program's token from being hammered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadLoop {
+    /// The metered providers half of the usage loop.
+    Providers,
+    /// The Claude log walk half of the usage loop.
+    Rollups,
+    Crons,
+    Azure,
+    ActionsBilling,
+}
+
+/// The loop that reads a part, or `None` for one no Check wakes.
+#[must_use]
+pub fn part_loop(kind: &str, part: &str) -> Option<ReadLoop> {
+    match (kind, part) {
+        ("anthropic", "local") => Some(ReadLoop::Rollups),
+        ("anthropic", "api")
+        | ("openai", "api")
+        | ("copilot", _)
+        | ("neon", _)
+        | ("sentry", "usage")
+        | ("vercel", _) => Some(ReadLoop::Providers),
+        ("sentry", "crons") => Some(ReadLoop::Crons),
+        ("azure", "export") => Some(ReadLoop::Azure),
+        ("actionsBilling", "billing") => Some(ReadLoop::ActionsBilling),
+        _ => None,
+    }
+}
+
+/// How many passes one loop has begun and finished, so a Check can tell that
+/// the pass its wake forced has ended: the part states keep only the last
+/// success and the last failure, and a repeated failure looks the same twice.
+#[derive(Debug, Default)]
+pub struct ReadPass {
+    started: std::sync::atomic::AtomicU64,
+    finished: std::sync::atomic::AtomicU64,
+}
+
+impl ReadPass {
+    /// The loop is starting a pass.
+    pub fn begin(&self) {
+        self.started
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The pass has recorded whatever it read.
+    pub fn end(&self) {
+        self.finished
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The number of the pass a wake made now forces: the first one to start
+    /// after now, or the one after a pass already in flight. Taken **before**
+    /// the wake.
+    #[must_use]
+    pub fn next(&self) -> u64 {
+        self.started.load(std::sync::atomic::Ordering::SeqCst) + 1
+    }
+
+    /// Whether pass `number` has finished.
+    #[must_use]
+    pub fn reached(&self, number: u64) -> bool {
+        self.finished.load(std::sync::atomic::Ordering::SeqCst) >= number
+    }
+}
+
+/// One [`ReadPass`] per [`ReadLoop`].
+#[derive(Debug, Default)]
+pub struct ReadPasses {
+    pub providers: ReadPass,
+    pub rollups: ReadPass,
+    pub crons: ReadPass,
+    pub azure: ReadPass,
+    pub actions_billing: ReadPass,
+}
+
+impl ReadPasses {
+    #[must_use]
+    pub fn of(&self, read_loop: ReadLoop) -> &ReadPass {
+        match read_loop {
+            ReadLoop::Providers => &self.providers,
+            ReadLoop::Rollups => &self.rollups,
+            ReadLoop::Crons => &self.crons,
+            ReadLoop::Azure => &self.azure,
+            ReadLoop::ActionsBilling => &self.actions_billing,
+        }
+    }
+}
+
+/// How far a Check got with one part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckOutcome {
+    /// The pass the Check forced has finished.
+    Settled,
+    /// The wait ran out first.
+    Pending,
+    /// No loop a Check wakes reads this part.
+    Scheduled,
+}
+
+/// One part of a source that is on, and how far its Check got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedPart {
+    pub id: String,
+    pub title: String,
+    pub outcome: CheckOutcome,
+}
+
+/// The parts of a source's walk that are **on**, with the loop that reads
+/// each. A part that is off is not listed, so it is neither waited for nor
+/// answered, and a subscription part stays behind its opt-in.
+#[must_use]
+pub fn check_targets(kind: &str, walk: &Value) -> Vec<(String, String, Option<ReadLoop>)> {
+    walk["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|part| part["on"] == true)
+        .map(|part| {
+            let id = part["id"].as_str().unwrap_or_default().to_owned();
+            let title = part["title"].as_str().unwrap_or_default().to_owned();
+            let read_loop = part_loop(kind, &id);
+            (id, title, read_loop)
+        })
+        .collect()
+}
+
+const CHECK_STILL_READING: &str = "Still reading. The tile shows the answer when it lands.";
+const CHECK_NOTHING_READ: &str = "Nothing was read: this part is not fully set up.";
+const CHECK_NOTHING_ON: &str = "Nothing is set up to read.";
+const CHECK_DONE: &str = "Checked just now.";
+const CHECK_SCHEDULED: &str = "Read on its own schedule, so a check does not force it.";
+/// A Check was asked of a source that has none.
+pub const CHECK_UNKNOWN_SOURCE: &str = "This source has nothing to check.";
+
+/// What a Check answers: each part that is on, with the line its last read
+/// shows once the forced pass has finished. A part whose pass had not finished
+/// says so and **never** shows an earlier read, so a wait that ran out cannot
+/// paint as OK. Worded here; the page paints it.
+#[must_use]
+pub fn check_reply(kind: &str, parts: &[CheckedPart], reads: &PartReads) -> Value {
+    let pending = parts
+        .iter()
+        .any(|part| part.outcome == CheckOutcome::Pending);
+    let lines: Vec<Value> = parts
+        .iter()
+        .filter_map(|part| {
+            let read = reads
+                .reads
+                .iter()
+                .find(|(k, p, _)| *k == kind && *p == part.id)
+                .and_then(|(_, _, read)| last_read_line(read, reads.now));
+            let line = match part.outcome {
+                CheckOutcome::Pending => {
+                    json!({"text": CHECK_STILL_READING, "attention": false})
+                }
+                CheckOutcome::Settled => {
+                    read.unwrap_or_else(|| json!({"text": CHECK_NOTHING_READ, "attention": false}))
+                }
+                // Nothing recorded and nothing woken: nothing to say.
+                CheckOutcome::Scheduled => {
+                    let mut line = read?;
+                    line["note"] = json!(CHECK_SCHEDULED);
+                    line
+                }
+            };
+            Some(json!({"id": part.id, "title": part.title, "line": line}))
+        })
+        .collect();
+    let summary = if parts.is_empty() {
+        CHECK_NOTHING_ON
+    } else if pending {
+        CHECK_STILL_READING
+    } else {
+        CHECK_DONE
+    };
+    json!({"kind": kind, "summary": summary, "pending": pending, "parts": lines})
+}
+
 /// What the crash-reporting section needs to say beyond the stored toggle.
 ///
 /// Live facts, not a store section — none of this is in a file. It is the
@@ -1759,6 +1956,12 @@ fn connections_section(
         if !entry["walk"].is_null() {
             stamp_from_save_table(&kind, &mut entry["walk"]);
             attach_last_reads(&kind, &mut entry["walk"], store.part_reads);
+            // A source with a part on can be checked; one with none has
+            // nothing to read.
+            entry["walk"]["checkable"] = json!(
+                CHECKABLE.contains(&kind.as_str())
+                    && !check_targets(&kind, &entry["walk"]).is_empty()
+            );
         }
     }
     json!({
@@ -1787,6 +1990,9 @@ fn connections_section(
             "removeLabel": "Remove source",
             "alsoFor": "Also for {title}:",
             "moreLabel": "More about this step",
+            "checkLabel": "Check",
+            "checkingLabel": "Checking\u{2026}",
+            "checkHelp": "Reads with what is saved, not what is typed here.",
         },
         "unattributedLabel": "Repositories needing an account",
         "layoutHelp": "Tile names, scope, placement and views are in each tile\u{2019}s Configure.",
@@ -7509,5 +7715,174 @@ mod tests {
             local.2.last_error.as_deref(),
             Some("No Claude Code logs here.")
         );
+    }
+
+    fn walk_of(kind: &str, on: &[&str], off: &[&str]) -> Value {
+        let part =
+            |id: &&str, is_on: bool| json!({"id": id, "title": format!("{id} title"), "on": is_on});
+        json!({
+            "kind": kind,
+            "parts": on.iter().map(|id| part(id, true))
+                .chain(off.iter().map(|id| part(id, false)))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    fn checked(id: &str, outcome: CheckOutcome) -> CheckedPart {
+        CheckedPart {
+            id: id.to_owned(),
+            title: format!("{id} title"),
+            outcome,
+        }
+    }
+
+    #[test]
+    fn a_check_lists_only_the_parts_that_are_on_and_never_the_subscription_loop() {
+        let walk = walk_of("anthropic", &["api"], &["subscription", "local"]);
+        let targets = check_targets("anthropic", &walk);
+        assert_eq!(
+            targets,
+            vec![("api".into(), "api title".into(), Some(ReadLoop::Providers))]
+        );
+        // An opt-in that is on is listed but belongs to no loop a Check wakes.
+        let walk = walk_of("openai", &["subscription"], &[]);
+        assert_eq!(check_targets("openai", &walk)[0].2, None);
+        assert_eq!(part_loop("anthropic", "subscription"), None);
+        assert_eq!(part_loop("anthropic", "local"), Some(ReadLoop::Rollups));
+        assert_eq!(part_loop("sentry", "crons"), Some(ReadLoop::Crons));
+        assert!(check_targets("neon", &walk_of("neon", &[], &["neon"])).is_empty());
+    }
+
+    #[test]
+    fn a_pass_counts_from_the_one_a_wake_forces() {
+        let pass = ReadPass::default();
+        let target = pass.next();
+        assert!(!pass.reached(target));
+        pass.begin();
+        assert!(!pass.reached(target), "begun is not finished");
+        pass.end();
+        assert!(pass.reached(target));
+        // A pass already in flight at the wake does not count: the forced one
+        // is the next.
+        pass.begin();
+        let target = pass.next();
+        pass.end();
+        assert!(
+            !pass.reached(target),
+            "the in-flight pass is not the forced one"
+        );
+        pass.begin();
+        pass.end();
+        assert!(pass.reached(target));
+    }
+
+    #[test]
+    fn a_check_that_ran_out_says_still_reading_never_an_earlier_ok() {
+        let reads = PartReads {
+            now: 1_000,
+            reads: vec![(
+                "vercel",
+                "vercel",
+                PartRead {
+                    last_updated: Some(900),
+                    last_error: None,
+                },
+            )],
+        };
+        let reply = check_reply(
+            "vercel",
+            &[checked("vercel", CheckOutcome::Pending)],
+            &reads,
+        );
+        assert_eq!(reply["pending"], true);
+        assert_eq!(reply["summary"], CHECK_STILL_READING);
+        let line = &reply["parts"][0]["line"];
+        assert_eq!(line["text"], CHECK_STILL_READING);
+        assert_eq!(line["attention"], false);
+        assert!(!reply.to_string().contains("Read OK"));
+    }
+
+    #[test]
+    fn a_settled_check_carries_the_stored_sentence_or_the_fresh_ok() {
+        let reads = PartReads {
+            now: 1_000,
+            reads: vec![
+                ("neon", "neon", failed("Neon refused the key.")),
+                (
+                    "sentry",
+                    "usage",
+                    PartRead {
+                        last_updated: Some(990),
+                        last_error: None,
+                    },
+                ),
+            ],
+        };
+        let reply = check_reply("neon", &[checked("neon", CheckOutcome::Settled)], &reads);
+        assert_eq!(reply["pending"], false);
+        assert_eq!(reply["summary"], CHECK_DONE);
+        assert_eq!(reply["parts"][0]["line"]["text"], "Neon refused the key.");
+        assert_eq!(reply["parts"][0]["line"]["attention"], true);
+        let reply = check_reply("sentry", &[checked("usage", CheckOutcome::Settled)], &reads);
+        assert_eq!(reply["parts"][0]["line"]["attention"], false);
+        assert!(reply["parts"][0]["line"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Read OK"));
+    }
+
+    #[test]
+    fn a_settled_part_with_nothing_recorded_says_so_and_a_scheduled_one_stays_quiet() {
+        let none = PartReads::default();
+        let reply = check_reply("neon", &[checked("neon", CheckOutcome::Settled)], &none);
+        assert_eq!(reply["parts"][0]["line"]["text"], CHECK_NOTHING_READ);
+        let reply = check_reply(
+            "openai",
+            &[checked("subscription", CheckOutcome::Scheduled)],
+            &none,
+        );
+        assert_eq!(reply["parts"], json!([]), "nothing recorded, nothing woken");
+        let reads = PartReads {
+            now: 10,
+            reads: vec![("openai", "subscription", failed("Codex refused."))],
+        };
+        let reply = check_reply(
+            "openai",
+            &[checked("subscription", CheckOutcome::Scheduled)],
+            &reads,
+        );
+        assert_eq!(reply["parts"][0]["line"]["note"], CHECK_SCHEDULED);
+        assert_eq!(reply["parts"][0]["line"]["text"], "Codex refused.");
+        assert_eq!(check_reply("neon", &[], &none)["summary"], CHECK_NOTHING_ON);
+    }
+
+    #[test]
+    fn only_a_source_with_a_part_on_offers_a_check() {
+        let catalog_of = |vm: &Value| vm["connections"]["catalog"].as_array().unwrap().clone();
+        let vm = view_with_reads(
+            &Settings::default(),
+            &StoredSecrets::default(),
+            &PartReads::default(),
+        );
+        for entry in catalog_of(&vm) {
+            assert_ne!(
+                entry["walk"]["checkable"], true,
+                "{}: nothing is on",
+                entry["kind"]
+            );
+        }
+        let (settings, stored) = everything_on();
+        let vm = view_with_reads(&settings, &stored, &PartReads::default());
+        for entry in catalog_of(&vm) {
+            let kind = entry["kind"].as_str().unwrap();
+            assert_eq!(
+                entry["walk"]["checkable"] == true,
+                CHECKABLE.contains(&kind),
+                "{kind}"
+            );
+        }
+        let labels = &vm["connections"]["walkLabels"];
+        assert_eq!(labels["checkLabel"], "Check");
+        assert_eq!(labels["checkingLabel"], "Checking\u{2026}");
     }
 }
