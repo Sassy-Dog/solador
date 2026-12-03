@@ -98,7 +98,7 @@ fn label_for(panel: PanelInterval, source_id: Option<&str>) -> String {
                 )
             },
         );
-    format!("{name} (seconds)")
+    name
 }
 
 /// Attaches each source's cadence sections to its payload (matched by `id`),
@@ -250,11 +250,9 @@ pub(crate) fn section_for(
         "heading": "Poll cadence",
         "shared": format!("Shared \u{b7} saved immediately \u{b7} applies to {} and their Full views.", tiles_sentence(titles)),
         "label": label_for(panel, source_id),
-        "value": secs,
-        // The input's own floor, so the browser marks a refusable value. It is a
-        // courtesy and not the enforcement point: `PanelInterval::check_secs`
-        // is, and it does not trust this number.
-        "min": spec.floor_secs,
+        // The saved cadence in `interval_label`'s own words: what the text input
+        // holds, and what the typed text is compared with (#860).
+        "valueText": interval_label(secs),
         "configured": configured,
         "status": status(settings, panel),
         "help": format!(
@@ -361,7 +359,7 @@ mod tests {
                 .clone()
         };
         let plan = section("aiUsage", "plan_usage");
-        assert_eq!(plan["value"], 600);
+        assert_eq!(plan["valueText"], "10 minutes");
         assert!(plan["shared"]
             .as_str()
             .unwrap()
@@ -398,7 +396,7 @@ mod tests {
             .collect();
         assert_eq!(sections[0], sections[1]);
         assert_eq!(sections[0]["id"], json!("github"));
-        assert_eq!(sections[0]["value"], json!(300));
+        assert_eq!(sections[0]["valueText"], json!("5 minutes"));
         assert_eq!(
             sections[0]["shared"],
             json!("Shared \u{b7} saved immediately \u{b7} applies to every GitHub Repos tile and every GitHub Runners tile and their Full views.")
@@ -423,9 +421,12 @@ mod tests {
         for panel in PanelInterval::ALL {
             let spec = panel.spec();
             let s = section(&Settings::default(), panel, &["Tile"]);
-            assert_eq!(s["value"], json!(spec.default_secs), "{panel:?}");
+            assert_eq!(
+                s["valueText"],
+                json!(interval_label(spec.default_secs)),
+                "{panel:?}"
+            );
             assert_eq!(s["configured"], json!(false), "{panel:?}");
-            assert_eq!(s["min"], json!(spec.floor_secs), "{panel:?}");
             assert_eq!(
                 s["status"],
                 json!(format!(
@@ -474,7 +475,7 @@ mod tests {
         // Cadences with nothing to tell apart keep the spec's general name.
         assert_eq!(
             label("aiUsage", "plan_usage"),
-            "Claude and Codex plan limits (seconds)"
+            "Claude and Codex plan limits"
         );
         assert_eq!(label("ghRunners", "github"), label("ghWorkflows", "github"));
         // Every source a cadence is worded for is a source it is attached to.
@@ -548,7 +549,7 @@ mod tests {
         settings.set_panel_interval_secs(PanelInterval::AzureCost, 6 * 3600);
         let s = section(&settings, PanelInterval::AzureCost, &["Azure Cost"]);
         assert_eq!(s["id"], json!("azure_cost"));
-        assert_eq!(s["value"], json!(6 * 3600));
+        assert_eq!(s["valueText"], json!("6 hours"));
         assert_eq!(
             s["status"],
             json!("Set to 6 hours. The default is 4 hours.")
@@ -570,8 +571,7 @@ mod tests {
             &["Actions billing"],
         );
         assert_eq!(s["id"], json!("actions_billing"));
-        assert_eq!(s["value"], json!(3600));
-        assert_eq!(s["min"], json!(300));
+        assert_eq!(s["valueText"], json!("1 hour"));
         settings
             .panel_intervals
             .insert("actions_billing".to_owned(), 30);
@@ -581,8 +581,8 @@ mod tests {
             &["Actions billing"],
         );
         assert_eq!(
-            s["value"],
-            json!(300),
+            s["valueText"],
+            json!("5 minutes"),
             "a hand-edited value reads as the floor"
         );
     }
@@ -595,7 +595,7 @@ mod tests {
         let mut settings = Settings::default();
         settings.panel_intervals.insert("azure_cost".to_owned(), 30);
         let s = section(&settings, PanelInterval::AzureCost, &["Azure Cost"]);
-        assert_eq!(s["value"], json!(3600));
+        assert_eq!(s["valueText"], json!("1 hour"));
         assert_eq!(s["configured"], json!(true));
     }
 

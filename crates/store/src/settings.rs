@@ -404,6 +404,18 @@ impl PanelInterval {
             Ok(stored)
         }
     }
+
+    /// [`PanelInterval::check_secs`] over what an operator typed: a duration on
+    /// the ladder [`interval_label`] prints, read by [`parse_interval`].
+    ///
+    /// # Errors
+    ///
+    /// [`IntervalRejection::Unreadable`] when the text is not a duration, then
+    /// whatever [`PanelInterval::check_secs`] refuses.
+    pub fn check_text(self, text: &str) -> Result<u32, IntervalRejection> {
+        let secs = parse_interval(text).ok_or(IntervalRejection::Unreadable { panel: self })?;
+        self.check_secs(secs)
+    }
 }
 
 /// Why a requested cadence was not stored.
@@ -429,6 +441,12 @@ pub enum IntervalRejection {
         /// What the operator asked for.
         asked: u64,
     },
+    /// Text that is not a duration: empty, a fraction, a negative, a number with
+    /// no unit, an unknown unit. Nothing was written.
+    Unreadable {
+        /// The panel the request was for.
+        panel: PanelInterval,
+    },
 }
 
 impl IntervalRejection {
@@ -437,7 +455,8 @@ impl IntervalRejection {
     pub const fn floor_secs(self) -> u32 {
         match self {
             IntervalRejection::BelowFloor { panel, .. }
-            | IntervalRejection::AboveCeiling { panel, .. } => panel.spec().floor_secs,
+            | IntervalRejection::AboveCeiling { panel, .. }
+            | IntervalRejection::Unreadable { panel } => panel.spec().floor_secs,
         }
     }
 
@@ -461,6 +480,10 @@ impl IntervalRejection {
             }
             IntervalRejection::AboveCeiling { panel, asked } => format!(
                 "Not saved \u{2014} {} polls at most every {MAX_CADENCE_SECS} seconds, the largest cadence that can be stored. You asked for {asked} seconds.",
+                panel.spec().label,
+            ),
+            IntervalRejection::Unreadable { panel } => format!(
+                "Not saved \u{2014} {} needs a whole number and a unit, such as 90 seconds, 15 minutes or 4 hours (or 90s, 15m, 4h).",
                 panel.spec().label,
             ),
         }
@@ -494,6 +517,33 @@ pub fn interval_label(secs: u32) -> String {
     } else {
         unit(secs, "second")
     }
+}
+
+/// Reads a typed duration into seconds: the inverse of [`interval_label`].
+///
+/// A whole number, then a unit, case-insensitive, with or without a space:
+/// `90 seconds`, `1 hour`, `15 minutes`, or `s`, `m`, `h` (also `sec`, `min`,
+/// `hr`). Anything else is `None`: empty, a fraction, a sign, a bare number, an
+/// unknown unit. The arithmetic is checked and saturates at `u64::MAX`, so a
+/// huge count reaches [`IntervalRejection::AboveCeiling`] instead of wrapping.
+#[must_use]
+pub fn parse_interval(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let split = text.find(|c: char| !c.is_ascii_digit())?;
+    let (digits, unit) = text.split_at(split);
+    if digits.is_empty() {
+        return None;
+    }
+    let count = digits.bytes().fold(0u64, |n, d| {
+        n.saturating_mul(10).saturating_add(u64::from(d - b'0'))
+    });
+    let factor: u64 = match unit.trim().to_ascii_lowercase().as_str() {
+        "s" | "sec" | "second" | "seconds" => 1,
+        "m" | "min" | "minute" | "minutes" => 60,
+        "h" | "hr" | "hour" | "hours" => 3600,
+        _ => return None,
+    };
+    Some(count.saturating_mul(factor))
 }
 
 /// What became of a requested cadence.
@@ -1777,6 +1827,110 @@ mod tests {
             let spec = panel.spec();
             assert!(!interval_label(spec.floor_secs).is_empty());
             assert!(!interval_label(spec.default_secs).is_empty());
+        }
+    }
+
+    #[test]
+    fn parse_interval_reads_the_forms_interval_label_prints_and_short_ones() {
+        let accepted = [
+            ("90 seconds", 90),
+            ("15 minutes", 900),
+            ("4 hours", 14_400),
+            ("1 hour", 3600),
+            ("90s", 90),
+            ("15m", 900),
+            ("4h", 14_400),
+            ("4 H", 14_400),
+            ("  30 Seconds ", 30),
+            ("0 seconds", 0),
+        ];
+        for (text, want) in accepted {
+            assert_eq!(parse_interval(text), Some(want), "{text:?}");
+        }
+        for text in [
+            "",
+            "abc",
+            "1.5 hours",
+            "-5 minutes",
+            "900",
+            "4 weeks",
+            "h",
+            "4 4h",
+        ] {
+            assert_eq!(parse_interval(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn every_label_interval_prints_round_trips_through_the_parser() {
+        let spread = [
+            1,
+            5,
+            30,
+            59,
+            60,
+            61,
+            90,
+            300,
+            3599,
+            3600,
+            5400,
+            7200,
+            14_400,
+            86_400,
+            1_000_003,
+            u32::MAX - 1,
+            u32::MAX,
+        ];
+        for secs in spread {
+            assert_eq!(
+                parse_interval(&interval_label(secs)),
+                Some(u64::from(secs)),
+                "{secs}"
+            );
+        }
+        for panel in PanelInterval::ALL {
+            let spec = panel.spec();
+            for secs in [spec.floor_secs, spec.default_secs] {
+                assert_eq!(parse_interval(&interval_label(secs)), Some(u64::from(secs)));
+            }
+        }
+    }
+
+    #[test]
+    fn check_text_refuses_unreadable_text_naming_the_accepted_forms() {
+        let panel = PanelInterval::ActionsBilling;
+        for text in ["", "abc", "1.5 hours", "-5 minutes", "900", "4 weeks"] {
+            let rejection = panel.check_text(text).expect_err("unreadable");
+            assert_eq!(
+                rejection,
+                IntervalRejection::Unreadable { panel },
+                "{text:?}"
+            );
+            let said = rejection.user_message();
+            for form in ["90 seconds", "15 minutes", "4 hours", "90s", "15m", "4h"] {
+                assert!(said.contains(form), "{text:?}: {said}");
+            }
+        }
+        assert_eq!(panel.check_text("4 hours"), Ok(14_400));
+        assert!(matches!(
+            panel.check_text("1 second"),
+            Err(IntervalRejection::BelowFloor { .. })
+        ));
+    }
+
+    #[test]
+    fn check_text_sends_an_overflowing_duration_to_the_ceiling() {
+        for text in [
+            "99999999999 hours",
+            "99999999999999999999999999 seconds",
+            "5000000000 seconds",
+        ] {
+            let rejection = PanelInterval::Crons.check_text(text).expect_err(text);
+            assert!(
+                matches!(rejection, IntervalRejection::AboveCeiling { .. }),
+                "{text}"
+            );
         }
     }
 

@@ -5306,21 +5306,33 @@ fn sync_app_cadences(app: &App) {
 /// panel a bypassed floor is a spend decision. The `min` the control carries is
 /// a courtesy to the number input, not the gate.
 ///
-/// A value over the largest storable cadence is refused the same way, and
-/// `secs` is a `u64` for that reason: a narrower type would fail in the IPC
-/// decoder, in serde's words, before this ran (#649).
+/// What the operator typed arrives as text and is read here, on the ladder
+/// `interval_label` prints (#860): text that is not a duration is refused in
+/// Rust's words (`IntervalRejection::Unreadable`), and the count is read with
+/// checked arithmetic into a `u64`, so a value over the largest storable cadence
+/// is refused through `IntervalRejection::AboveCeiling` rather than failing in
+/// the IPC decoder in serde's words (#649).
 ///
 /// Saved on the click and outside the dashboard's undo history (#614): the
 /// cadence is the source's, shared by every tile of it and the Full view.
 #[tauri::command]
 fn panel_interval_save(
     panel: String,
-    secs: u64,
+    text: String,
     width: f64,
     state: tauri::State<'_, Arc<App>>,
 ) -> Result<Value, String> {
-    panel_interval_save_in(&state, &panel, secs)?;
+    panel_interval_save_text_in(&state, &panel, &text)?;
     Ok(dashboard_view(width, state))
+}
+
+/// [`panel_interval_save_in`] over typed text: the IPC decode, which a test can drive.
+fn panel_interval_save_text_in(app: &App, panel: &str, text: &str) -> Result<(), String> {
+    let kind = PanelInterval::parse(panel).ok_or("Skipped \u{2014} unknown panel.")?;
+    let secs = store::settings::parse_interval(text).ok_or_else(|| {
+        store::settings::IntervalRejection::Unreadable { panel: kind }.user_message()
+    })?;
+    panel_interval_save_in(app, panel, secs)
 }
 
 /// The command's body, over a plain `&App` so a test can drive it.
@@ -12543,6 +12555,31 @@ mod tests {
             assert_eq!(windows_of(&app), (150, 150, 150));
             assert!(!woken(&app.github_wake), "a refusal wakes nothing");
         }
+    }
+
+    /// Typed text is read on `interval_label`'s ladder: a duration saves its
+    /// seconds, and text that is not one is refused in Rust's words with nothing
+    /// stored (#860).
+    #[test]
+    fn a_typed_cadence_is_read_as_a_duration() {
+        let (_dir, _rt, app) = test_app();
+        panel_interval_save_text_in(&app, "github", "15 minutes").unwrap();
+        assert_eq!(github_secs(&app), (900, true));
+        panel_interval_save_text_in(&app, "github", "5M").unwrap();
+        assert_eq!(github_secs(&app), (300, true));
+        for text in ["", "300", "1.5 hours", "-5 minutes", "4 weeks"] {
+            let error = panel_interval_save_text_in(&app, "github", text).unwrap_err();
+            assert!(error.starts_with("Not saved"), "{error}");
+            assert!(error.contains("15 minutes"), "{error}");
+            assert_eq!(github_secs(&app), (300, true), "{text:?} stored nothing");
+        }
+        let error = panel_interval_save_text_in(&app, "github", "99999999999 hours").unwrap_err();
+        assert!(
+            error.contains("largest cadence that can be stored"),
+            "{error}"
+        );
+        let error = panel_interval_save_text_in(&app, "nonesuch", "5 minutes").unwrap_err();
+        assert!(error.contains("unknown panel"), "{error}");
     }
 
     /// A failed disk write puts the previous cadence back, for a save and a

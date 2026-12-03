@@ -1327,8 +1327,9 @@
       // Typing a cadence is not an edit of the tile, so not a reason to re-ask the preview.
       box.addEventListener("input", (event) => event.stopPropagation());
       const input = node("input");
-      input.type = "number";
-      input.step = "1";
+      input.type = "text";
+      input.autocomplete = "off";
+      input.spellcheck = false;
       input.setAttribute("form", "dashboard-cadence-no-form");
       input.addEventListener("keydown", (event) => {
         if (event.key === "Enter") { event.preventDefault(); box.querySelector('[data-action="cadence-apply"]')?.click(); }
@@ -1349,13 +1350,12 @@
         node("p", "db-muted db-cadence-shared"));
     }
     const input = box.querySelector("input");
-    const saved = JSON.stringify([c.id, c.value, c.configured]);
+    const saved = JSON.stringify([c.id, c.valueText, c.configured]);
     if (box.saved !== saved) {
       box.saved = saved;
-      input.value = String(c.value);
+      input.value = c.valueText;
     }
     input.id = `dashboard-cadence-${c.id}`;
-    input.min = String(c.min);
     box.querySelector("label").htmlFor = input.id;
     text(box.querySelector("legend"), c.heading);
     text(box.querySelector("label"), c.label);
@@ -1371,11 +1371,9 @@
   function cadenceUnsaved(box) {
     const input = box.querySelector("input");
     if (!input || !box.saved) return false;
-    // Text a number box cannot parse reads as "" but is typed, not emptied.
-    if (input.validity.badInput) return true;
     const typed = input.value.trim();
     // An emptied box is nothing typed: that is how the hold is let go.
-    return !!typed && typed !== String(JSON.parse(box.saved)[1]);
+    return !!typed && typed !== JSON.parse(box.saved)[1];
   }
   // The first shared control in the open Configure holding a value that is not
   // saved: a cadence, a machine's limits, or text left in the group-label box.
@@ -3052,14 +3050,9 @@
       if (action === "cadence-reset") {
         await cadenceChange("panel_interval_clear", { panel }, selector);
       } else {
-        // Rust decides whether the number is legal and says why not; an empty
-        // or negative entry is sent as 0 (an unsigned integer cannot carry it), which every
-        // floor refuses in its own words.
-        // Number() keeps `1e3` as 1000; a fraction is sent as 0, not cut. A huge
-        // value is held at the largest integer JSON carries exactly, still far
-        // over any stored cadence, so Rust refuses it in its own words.
-        const secs = Number(box.querySelector("input").value);
-        await cadenceChange("panel_interval_save", { panel, secs: Number.isInteger(secs) ? Math.min(Math.max(0, secs), Number.MAX_SAFE_INTEGER) : 0 }, selector);
+        // The typed text goes to Rust as typed: Rust reads the duration and says
+        // why it cannot (#860), so nothing here parses, trims or defaults it.
+        await cadenceChange("panel_interval_save", { panel, text: box.querySelector("input").value }, selector);
       }
       return;
     }
