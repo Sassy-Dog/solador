@@ -75,6 +75,11 @@ fn label_for(version: Option<&str>) -> String {
 /// opened, and the Settings view renders it as its own title.
 pub const OPEN_LABEL: &str = "Settings";
 
+/// The GitHub account card's button to its token and organization steps. One
+/// constant so `settings_discover_repos`' no-token sentence names the button
+/// as painted.
+pub const ACCOUNT_EDIT_LABEL: &str = "Token and organizations…";
+
 /// What a row, card or credential field says for a key the store would not
 /// answer about.
 const NOT_READ_LABEL: &str = "Not read";
@@ -3223,7 +3228,7 @@ fn accounts_tab(
     // the macro's recursion limit, and the split is invisible on the wire.
     let mut tab = json!({
         "heading": "Vendor Accounts",
-        "editLabel": "Token and organizations…",
+        "editLabel": ACCOUNT_EDIT_LABEL,
         "tokenStoredLabel": "Token stored",
         "noTokenLabel": "No token",
         "notReadLabel": NOT_READ_LABEL,

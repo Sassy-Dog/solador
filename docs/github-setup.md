@@ -50,8 +50,8 @@ granted, and polls the organizations it watches.
    **Back** and **Cancel** save nothing: no account exists until Finish.
 
 To swap a token, rename the account or change its organizations later, click the
-account's row under **Settings → Sources** and walk the same steps; leaving the
-token empty keeps the one stored. **Remove source** on its first step deletes
+account's row under **Settings → Sources**, then **Token and organizations…** on
+its card, and walk the same steps; leaving the token empty keeps the one stored. **Remove source** on its first step deletes
 only that account, with its token. Its repos stay tracked but become
 unattributed, and it stops watching its organizations; the last step lists both
 before you confirm.
@@ -59,8 +59,8 @@ Finish lands on the account's card, where the repos are tracked (section 3 below
 
 ## 3. Choose which repos to watch
 
-On the account's card (it opens after Finish, or from **Watched repos…** on the
-account's steps), **Add a repo** searches everything the token was
+On the account's card (it opens from the account's row, after Finish, or from
+**Watched repos…** on the account's steps), **Add a repo** searches everything the token was
 granted: opening the account reads the list once (the box says so while it
 does, then how many repos the token can read), and typing any part of a
 repo's `owner/name` lists the matches as you type. Tick one to watch it; the
