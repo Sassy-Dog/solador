@@ -32,6 +32,14 @@ const S = {
    *  nowhere else until Finish, so Cancel has nothing to undo. Dropped with the
    *  editor; the key, if one was typed, goes with it. */
   walk: null,
+  /** Slugs of the watched repos whose Configure is open (#862). Held here, not
+   *  in the DOM, because every save re-renders the card and the disclosure is
+   *  built fresh; keyed by slug. Two things close an entry: `apply()` drops any
+   *  slug the new payload no longer lists anywhere (deleted or untracked), and
+   *  the account picker drops its own, because a re-homed repo is still listed
+   *  (on another account or unattributed) and a payload-wide prune cannot see
+   *  it leave. Cleared wherever `search` is. */
+  openRepos: new Set(),
   status: "",
   /** Host id -> its last Test result line. Survives a re-render. */
   tests: new Map(),
@@ -223,6 +231,11 @@ async function apply(result) {
   const refocus = focused?.dataset?.keepFocus === "true" ? focused.id : null;
   S.view = result.settings;
   S.status = result.status || "";
+  const listed = new Set([
+    ...S.view.accounts.rows.flatMap(row => row.repos),
+    ...S.view.accounts.unattributed,
+  ].map(repo => repo.slug));
+  for (const slug of S.openRepos) if (!listed.has(slug)) S.openRepos.delete(slug);
   render();
   restoreEdits(edits);
   document.querySelectorAll("#settingsBody .connection-advanced").forEach((el, index) => { el.open = expanded[index] || false; });
@@ -281,6 +294,7 @@ function renderTabs() {
       S.route = null;
       S.status = "";
       S.search = {};
+      S.openRepos = new Set();
       render();
     }));
     bar.appendChild(b);
@@ -720,24 +734,31 @@ function hostDetails(t, host) {
  *  precedent, applied to a form. */
 function repoConfig(t, account, repo) {
   const box = node("div", "stack hidden-row");
-  box.hidden = true;
+  box.hidden = !S.openRepos.has(repo.slug);
   box.dataset.disclosure = "configure";
   const workflows = textInput(repo.workflows);
   workflows.disabled = !repo.enabled;
   // `change`, not `input`: a per-keystroke save re-renders under the caret.
+  // `saveOnChange`: the re-render paints Rust's normalised list, not the typed
+  // text `unappliedEdits` would otherwise carry across it.
+  workflows.dataset.saveOnChange = "true";
   workflows.addEventListener("change", () =>
     mutate("settings_set_repo_workflows", { slug: repo.slug, workflows: workflows.value })
   );
   box.appendChild(field(`repo-workflows-${repo.slug}`, t.workflowsLabel, workflows));
   if (t.accountOptions.length > 0) {
     const picker = select(t.accountOptions, account ? account.id : "", { saveOnChange: true });
-    picker.addEventListener("change", () =>
-      mutate("settings_set_repo_account", { slug: repo.slug, accountId: picker.value || null })
-    );
+    picker.addEventListener("change", () => {
+      // Re-homing is the exit `apply()`'s prune cannot see: close it here.
+      S.openRepos.delete(repo.slug);
+      mutate("settings_set_repo_account", { slug: repo.slug, accountId: picker.value || null });
+    });
     box.appendChild(field(`repo-account-${repo.slug}`, t.accountLabel, picker));
   }
   const remove = button(t.deleteLabel, "repo-delete");
-  remove.addEventListener("click", () => mutate("settings_remove_repo", { slug: repo.slug }));
+  remove.addEventListener("click", () => {
+    mutate("settings_remove_repo", { slug: repo.slug });
+  });
   box.appendChild(actionRow(remove));
   return box;
 }
@@ -752,15 +773,20 @@ function repoRow(t, account, repo) {
   if (repo.accountMissing) head.appendChild(node("span", "badge-dim", t.missingAccountLabel));
   head.appendChild(node("span", "grow"));
   const enabled = checkbox(repo.enabled);
+  enabled.setAttribute("aria-label", t.pollLabel);
   enabled.addEventListener("change", () =>
     mutate("settings_set_repo_enabled", { slug: repo.slug, enabled: enabled.checked })
   );
+  const polled = node("label", "connection-toggle");
+  polled.append(enabled, node("span", null, t.pollLabel));
   const config = repoConfig(t, account, repo);
   const configure = button(t.configureLabel, "configure");
   configure.addEventListener("click", () => {
     config.hidden = !config.hidden;
+    if (config.hidden) S.openRepos.delete(repo.slug);
+    else S.openRepos.add(repo.slug);
   });
-  head.append(enabled, configure);
+  head.append(polled, configure);
   row.append(head, config);
   return row;
 }
@@ -1563,6 +1589,7 @@ function showConnections() {
   S.route = null;
   S.probe = null;
   S.search = {};
+  S.openRepos = new Set();
   S.status = "";
   render();
 }
@@ -1575,6 +1602,7 @@ function openConnection(entry) {
     S.walk = null;
     S.probe = null;
     S.search = {};
+    S.openRepos = new Set();
     S.status = "";
     render();
   });
@@ -2240,6 +2268,7 @@ async function openSettings(tab) {
     S.repair = new Set();
     S.unpaired = new Set();
     S.search = {};
+    S.openRepos = new Set();
     render();
   };
   if (settingsOpen) {
