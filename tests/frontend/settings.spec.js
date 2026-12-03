@@ -1492,6 +1492,40 @@ test("an unattributed repo's Configure stays open across its saves (#862)", asyn
   await expect(config.locator("input.input")).toHaveValue("a.yml, b.yml");
 });
 
+test("a repo re-homed to unattributed and adopted back comes back with Configure closed (#862)", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, null, null, null, (s) => {
+    const owning = s.accounts.rows.find((row) => row.repos.length > 0);
+    const rocket = { slug: "globex/rocket", enabled: true, workflows: "", accountMissing: false };
+    owning.repos.push(rocket);
+    owning.repoGroups.push({ owner: "globex", label: "globex · 1", repos: [rocket] });
+  });
+  const { owning, card } = await openRepos(page, settings);
+  expect(settings.accounts.accountOptions.length).toBeGreaterThan(0);
+  const a = owning.repoGroups[0].repos[0].slug;
+  const rowA = card.locator(`.repo-row[data-repo="${a}"]`);
+  const configA = rowA.locator('[data-disclosure="configure"]');
+  await rowA.locator(".btn.configure").click();
+  await expect(configA).toBeVisible();
+
+  // Re-homed to Unattributed: off this card, onto the unattributed list.
+  const rehomed = structuredClone(settings);
+  const row = rehomed.accounts.rows.find((r) => r.id === owning.id);
+  const moved = row.repos.find((r) => r.slug === a);
+  row.repos = row.repos.filter((r) => r.slug !== a);
+  row.repoGroups.forEach((g) => { g.repos = g.repos.filter((r) => r.slug !== a); });
+  row.repoGroups = row.repoGroups.filter((g) => g.repos.length > 0);
+  rehomed.accounts.unattributed.push({ ...moved, accountMissing: false });
+  await page.evaluate((answer) => { window.__ANSWER__ = answer; }, { status: "Saved.", settings: rehomed });
+  await configA.locator("select").selectOption("");
+  await expect(rowA).toHaveCount(0);
+
+  // Adopted back onto this card (as the search tick's Adopt answers).
+  await page.evaluate((answer) => { window.__ANSWER__ = answer; }, { status: "Saved.", settings });
+  await card.locator('.repo-row[data-repo="globex/rocket"]').getByRole("checkbox").click();
+  await expect(rowA).toHaveCount(1);
+  await expect(configA).toBeHidden();
+});
+
 /**
  * The search that replaced the Configure repos… modal: matches as you type
  * over ~900 repos, the match in bold, the row badges the picker carried, and

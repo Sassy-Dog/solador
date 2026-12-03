@@ -34,10 +34,11 @@ const S = {
   walk: null,
   /** Slugs of the watched repos whose Configure is open (#862). Held here, not
    *  in the DOM, because every save re-renders the card and the disclosure is
-   *  built fresh; keyed by slug. `apply()` drops any slug the new payload no
-   *  longer lists (on an account's card or unattributed), so a repo that was
-   *  deleted, re-homed or untracked is closed if it comes back. Cleared
-   *  wherever `search` is. */
+   *  built fresh; keyed by slug. Two things close an entry: `apply()` drops any
+   *  slug the new payload no longer lists anywhere (deleted or untracked), and
+   *  the account picker drops its own, because a re-homed repo is still listed
+   *  (on another account or unattributed) and a payload-wide prune cannot see
+   *  it leave. Cleared wherever `search` is. */
   openRepos: new Set(),
   status: "",
   /** Host id -> its last Test result line. Survives a re-render. */
@@ -748,6 +749,8 @@ function repoConfig(t, account, repo) {
   if (t.accountOptions.length > 0) {
     const picker = select(t.accountOptions, account ? account.id : "", { saveOnChange: true });
     picker.addEventListener("change", () => {
+      // Re-homing is the exit `apply()`'s prune cannot see: close it here.
+      S.openRepos.delete(repo.slug);
       mutate("settings_set_repo_account", { slug: repo.slug, accountId: picker.value || null });
     });
     box.appendChild(field(`repo-account-${repo.slug}`, t.accountLabel, picker));
