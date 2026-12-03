@@ -636,6 +636,19 @@
           b.disabled = disabled || busy;
           tools.append(b);
         }
+        // The width toggle reads the STORED width (`t.width`), not the column
+        // span Rust gave the tile in this window; its words are Rust's.
+        const sizes = node("span", "db-width");
+        sizes.setAttribute("role", "group");
+        sizes.setAttribute("aria-label", `${L("width")} ${t.title}`);
+        for (const size of ["small", "medium", "wide"]) {
+          const w = button(L(size), "width", t.id);
+          w.dataset.width = size;
+          w.setAttribute("aria-pressed", String(t.width === size));
+          w.disabled = busy;
+          sizes.append(w);
+        }
+        tools.append(sizes);
         const heading = tileHeading(t, "h2");
         const config = actionLabel(
           button(L("configure"), "configure", t.id),
@@ -2945,12 +2958,24 @@
       const a = next.tiles.indexOf(t),
         b = next.tiles.indexOf(other);
       [next.tiles[a], next.tiles[b]] = [next.tiles[b], next.tiles[a]];
-      await save(next);
-      root
-        .querySelector(
-          `[data-tile="${CSS.escape(id)}"] [data-action="configure"]`,
-        )
-        ?.focus({ preventScroll: true });
+      if (!(await save(next))) return;
+      // save() rebuilt every strip: look the arrow up again. Focus stays on
+      // the pressed arrow so repeated presses keep moving this one tile; at
+      // either end that arrow is disabled, so the other one takes it.
+      const el = tiles.get(id);
+      const pressed = el?.querySelector(`[data-action="${action}"]`);
+      const opposite = el?.querySelector(`[data-action="${action === "earlier" ? "later" : "earlier"}"]`);
+      el?.scrollIntoView({ block: "nearest" });
+      (pressed && !pressed.disabled ? pressed : opposite)?.focus({ preventScroll: true });
+      return;
+    }
+    if (action === "width") {
+      const size = b.dataset.width;
+      if (!["small", "medium", "wide"].includes(size) || t.width === size) return;
+      t.width = size;
+      if (await save(next)) {
+        tiles.get(id)?.querySelector(`[data-action="width"][data-width="${size}"]`)?.focus({ preventScroll: true });
+      }
     }
   }
   root.addEventListener("click", handleAction);
