@@ -11604,10 +11604,10 @@ mod tests {
         );
     }
 
-    /// A part that is off is never answered, and when nothing a loop reads is
-    /// on the Check wakes nothing: an opt-in that is off is never read.
+    /// With every source off a Check answers no part and wakes no loop, and a
+    /// kind that reads no vendor is refused in Rust's words.
     #[test]
-    fn a_check_with_nothing_on_wakes_nothing_and_a_scheduled_part_is_not_forced() {
+    fn a_check_with_nothing_on_answers_no_part_and_wakes_nothing() {
         let (_dir, rt, app) = test_app();
         for kind in ["openai", "neon", "vercel"] {
             let reply = rt.block_on(check_source_in(
@@ -11629,6 +11629,61 @@ mod tests {
             assert_eq!(reply["status"], settings::CHECK_UNKNOWN_SOURCE, "{kind}");
             assert!(reply.get("check").is_none());
         }
+    }
+
+    /// The OpenAI plan opt-in ON: alone, a Check wakes nothing (the plan loop
+    /// is never forced, and no other loop reads it) and does not say it
+    /// checked; beside `api` it wakes the usage loop but still not the plan
+    /// loop.
+    #[test]
+    fn a_check_never_wakes_the_plan_loop_with_the_opt_in_on_alone_or_beside_api() {
+        let (_dir, rt, app) = test_app();
+        app.store
+            .lock()
+            .unwrap()
+            .settings_mut()
+            .codex_plan_usage_enabled = true;
+        let drain = |app: &App| {
+            woken(&app.usage_wake);
+            woken(&app.plan_usage_wake);
+            woken(&app.services_wake);
+        };
+        drain(&app);
+        let reply = rt.block_on(check_source_in(
+            &app,
+            "openai",
+            std::time::Duration::from_millis(10),
+        ));
+        assert!(!woken(&app.plan_usage_wake), "the plan loop was forced");
+        assert!(!woken(&app.usage_wake), "nothing reads the opt-in alone");
+        let ids: Vec<&str> = reply["check"]["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|part| part["id"].as_str().unwrap())
+            .collect();
+        assert!(ids.iter().all(|id| *id == "subscription"), "{ids:?}");
+        assert_ne!(reply["check"]["summary"], "Checked just now.");
+
+        save_source_with_in(
+            &app,
+            "openai",
+            None,
+            &parts(&["api", "subscription"]),
+            Some("sk-admin-fixture"),
+            &[],
+            false,
+        )
+        .unwrap();
+        drain(&app);
+        let reply = rt.block_on(check_source_in(
+            &app,
+            "openai",
+            std::time::Duration::from_millis(10),
+        ));
+        assert!(woken(&app.usage_wake), "api is read by the usage loop");
+        assert!(!woken(&app.plan_usage_wake), "the plan loop was forced");
+        assert_eq!(reply["check"]["pending"], true, "api did not finish");
     }
 
     /// A real `App` over a throwaway store: the same constructor startup uses,

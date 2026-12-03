@@ -1214,6 +1214,7 @@ pub fn check_targets(kind: &str, walk: &Value) -> Vec<(String, String, Option<Re
 const CHECK_STILL_READING: &str = "Still reading. The tile shows the answer when it lands.";
 const CHECK_NOTHING_READ: &str = "Nothing was read: this part is not fully set up.";
 const CHECK_NOTHING_ON: &str = "Nothing is set up to read.";
+const CHECK_NONE_FORCED: &str = "Nothing was read: these parts are read on their own schedule.";
 const CHECK_DONE: &str = "Checked just now.";
 const CHECK_SCHEDULED: &str = "Read on its own schedule, so a check does not force it.";
 /// A Check was asked of a source that has none.
@@ -1257,8 +1258,15 @@ pub fn check_reply(kind: &str, parts: &[CheckedPart], reads: &PartReads) -> Valu
         CHECK_NOTHING_ON
     } else if pending {
         CHECK_STILL_READING
-    } else {
+    } else if parts
+        .iter()
+        .any(|part| part.outcome == CheckOutcome::Settled)
+    {
         CHECK_DONE
+    } else {
+        // Every part is read on its own schedule: nothing was read, so
+        // nothing may say it was.
+        CHECK_NONE_FORCED
     };
     json!({"kind": kind, "summary": summary, "pending": pending, "parts": lines})
 }
@@ -1956,11 +1964,13 @@ fn connections_section(
         if !entry["walk"].is_null() {
             stamp_from_save_table(&kind, &mut entry["walk"]);
             attach_last_reads(&kind, &mut entry["walk"], store.part_reads);
-            // A source with a part on can be checked; one with none has
-            // nothing to read.
+            // A source can be checked while a part that a loop reads is on: a
+            // plan opt-in alone has no loop a Check wakes, so it has no button.
             entry["walk"]["checkable"] = json!(
                 CHECKABLE.contains(&kind.as_str())
-                    && !check_targets(&kind, &entry["walk"]).is_empty()
+                    && check_targets(&kind, &entry["walk"])
+                        .iter()
+                        .any(|(_, _, read_loop)| read_loop.is_some())
             );
         }
     }
@@ -7854,6 +7864,53 @@ mod tests {
         assert_eq!(reply["parts"][0]["line"]["note"], CHECK_SCHEDULED);
         assert_eq!(reply["parts"][0]["line"]["text"], "Codex refused.");
         assert_eq!(check_reply("neon", &[], &none)["summary"], CHECK_NOTHING_ON);
+    }
+
+    #[test]
+    fn a_plan_opt_in_alone_is_not_checkable_in_the_view() {
+        let checkable = |settings: &Settings, kind: &str| {
+            let vm = view_with_reads(settings, &StoredSecrets::default(), &PartReads::default());
+            let entry = catalog_entry(&vm, kind);
+            entry["walk"]["checkable"] == true
+        };
+        let settings = Settings {
+            claude_plan_usage_enabled: true,
+            codex_plan_usage_enabled: true,
+            ..Settings::default()
+        };
+        assert!(!checkable(&settings, "anthropic"));
+        assert!(!checkable(&settings, "openai"));
+        // Beside a part a loop reads, the source is checkable again.
+        let settings = Settings {
+            claude_local_logs_enabled: true,
+            ..settings
+        };
+        assert!(checkable(&settings, "anthropic"));
+    }
+
+    #[test]
+    fn a_subscription_alone_offers_no_check_and_a_reply_of_scheduled_parts_is_not_done() {
+        let loopless = |kind: &str, on: &[&str]| {
+            let walk = walk_of(kind, on, &[]);
+            check_targets(kind, &walk)
+                .iter()
+                .any(|(_, _, l)| l.is_some())
+        };
+        assert!(!loopless("anthropic", &["subscription"]));
+        assert!(!loopless("openai", &["subscription"]));
+        assert!(loopless("anthropic", &["subscription", "api"]));
+        assert!(loopless("openai", &["subscription", "api"]));
+        let reads = PartReads {
+            now: 10,
+            reads: vec![("openai", "subscription", failed("Codex refused."))],
+        };
+        let reply = check_reply(
+            "openai",
+            &[checked("subscription", CheckOutcome::Scheduled)],
+            &reads,
+        );
+        assert_eq!(reply["summary"], CHECK_NONE_FORCED);
+        assert_ne!(reply["summary"], CHECK_DONE);
     }
 
     #[test]

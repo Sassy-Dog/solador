@@ -752,7 +752,7 @@
   a part that was on and is now unticked with `turnsOff`. Cancel goes through
   `navigate`, the guard Done uses, so a typed key is not discarded unasked.
 - **Check (`settings_check_source`)**: the steps of a source that reads a vendor
-  (`settings::CHECKABLE`, and only while a part is on: `walk.checkable`) carry a
+  (`settings::CHECKABLE`, and only while a part that has a loop is on: `walk.checkable`, so a plan opt-in alone shows none) carry a
   Check button, worded by `walkLabels`. It is not a second client: it wakes the
   loops that read the source through `wake_source_loops`, the same match a
   Finish uses minus the Services wake, and waits up to `CHECK_WAIT` (15 s) for
@@ -768,7 +768,8 @@
   sign-in reads (`part_loop` gives them no loop) are not woken: they sit on the
   plan loop's rate-limit schedule, and forcing a read of another program's token
   past it is not a Check's to do, so such a part answers its last recorded line
-  with a note saying so, or nothing. A source whose parts are all off wakes
+  with a note saying so, or nothing; a reply with no settled part is never
+  "Checked just now." (`CHECK_NONE_FORCED`). A source whose parts are all off wakes
   nothing. The usage loop's providers half is one pass for every provider in
   it, so a Check on one of Neon, Sentry, Vercel or Copilot reads all of them,
   as a Finish does.
