@@ -178,8 +178,9 @@
   to the status (`settings::host_saved_status`); a down host is still saved, a
   host with no stored token is not probed, and a credential store that will not
   answer says so in the poll loop's words rather than reading as "no token". The
-  hand-off calls `add_host_connection` / `save_host_connection` directly and does
-  not probe.
+  hand-off calls `add_host_connection` / `save_host_connection` directly, so it
+  does not run this post-save probe (it proves the token before saving, through
+  `host pair`'s pinned `/v1/health`).
 - **`host add --ssh` is `host pair` with the fingerprint and token read over
   ssh, and it changes the host only behind a flag.** `hostsetup::remote` sends
   `crates/hostsetup/remote/host.sh` (embedded, `include_str!`) on ssh's stdin as

@@ -5971,7 +5971,7 @@ mod account_org_tests {
         assert_eq!(unknown, "Skipped — unknown host.");
     }
 
-    /// A credential store that refuses every read.
+    /// A credential store that refuses every string read (`secret`).
     struct Refusing;
     impl CredentialStore for Refusing {
         fn secret(&self, key: SecretKey) -> Result<Option<String>, store::SecretError> {
