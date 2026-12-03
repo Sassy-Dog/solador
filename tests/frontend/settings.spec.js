@@ -91,6 +91,17 @@ async function stubIpc(page, cockpit, settings, probe, updates, discover, search
               next.general.windowSize.readout = args.enabled ? { label: "Window size" } : null;
               return { status: "Saved.", settings: next };
             }
+            // Answers as Rust would after a workflows save (#862): the repo
+            // carries what was saved, in the rows and in the owner groups.
+            if (command === "settings_set_repo_workflows") {
+              const next = structuredClone(settings);
+              for (const account of next.accounts.rows) {
+                for (const repo of [...account.repos, ...account.repoGroups.flatMap((g) => g.repos)]) {
+                  if (repo.slug === args.slug) repo.workflows = args.workflows;
+                }
+              }
+              return { status: "Saved.", settings: next };
+            }
             return { status: "Saved.", settings };
           },
         },
@@ -1377,6 +1388,48 @@ test("repos live under their account card, grouped by owner", async ({ page, bas
   expect(await calls(page, "settings_set_repo_enabled")).toEqual([
     { command: "settings_set_repo_enabled", args: { slug: first, enabled: false } },
   ]);
+});
+
+test("a watched repo's checkbox is named, and its Configure stays open across saves (#862)", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, null, null, null, (s) => {
+    const owning = s.accounts.rows.find((row) => row.repos.length > 0);
+    const rocket = { slug: "globex/rocket", enabled: true, workflows: "", accountMissing: false };
+    owning.repos.push(rocket);
+    owning.repoGroups.push({ owner: "globex", label: "globex · 1", repos: [rocket] });
+  });
+  const { owning, card } = await openRepos(page, settings);
+  const a = owning.repoGroups[0].repos[0].slug;
+  const rowA = card.locator(`.repo-row[data-repo="${a}"]`);
+  const rowB = card.locator('.repo-row[data-repo="globex/rocket"]');
+  const label = settings.accounts.pollLabel;
+  expect(label, "Rust supplies the caption").toBeTruthy();
+
+  // Item 1: the row's checkbox carries Rust's caption, visibly and as its name.
+  await expect(rowA.getByRole("checkbox", { name: label })).toHaveCount(1);
+  await expect(rowA.locator("label.connection-toggle")).toHaveText(label);
+
+  // Item 2: a save re-renders the card; the open Configure survives it, with
+  // the saved value in it.
+  const configA = rowA.locator('[data-disclosure="configure"]');
+  await rowA.locator(".btn.configure").click();
+  await expect(configA).toBeVisible();
+  await configA.locator("input.input").fill("release.yml");
+  await configA.locator("input.input").blur();
+  expect(await calls(page, "settings_set_repo_workflows")).toHaveLength(1);
+  await expect(configA).toBeVisible();
+  await expect(configA.locator("input.input")).toHaveValue("release.yml");
+
+  // Another repo's checkbox saves too, and A stays open.
+  await rowB.getByRole("checkbox", { name: label }).click();
+  expect(await calls(page, "settings_set_repo_enabled")).toHaveLength(1);
+  await expect(configA).toBeVisible();
+  await expect(rowB.locator('[data-disclosure="configure"]')).toBeHidden();
+
+  // Closing it with its button sticks across a render too.
+  await rowA.locator(".btn.configure").click();
+  await expect(configA).toBeHidden();
+  await rowB.getByRole("checkbox", { name: label }).click();
+  await expect(configA).toBeHidden();
 });
 
 /**

@@ -3191,6 +3191,9 @@ fn accounts_tab(
         "searchPlaceholder": "Type part of a repo name",
         "untrackLabel": "Stop tracking",
         "watchingLabel": "watching",
+        // The watched-repo row's checkbox: ticked, the repo is polled;
+        // unticked, it stays listed but is skipped (#862).
+        "pollLabel": "Polled",
         "noReposLabel": "No repos attributed yet",
         "configureLabel": "Configure…",
         "workflowsLabel": "Watched workflows (comma-separated, e.g. release.yml)",
@@ -7087,6 +7090,10 @@ mod tests {
         assert_eq!(tab["searchPlaceholder"], "Type part of a repo name");
         assert_eq!(tab["untrackLabel"], "Stop tracking");
         assert_eq!(tab["watchingLabel"], "watching");
+        assert!(
+            tab["pollLabel"].as_str().is_some_and(|s| !s.is_empty()),
+            "the watched-repo checkbox needs a caption and accessible name"
+        );
         assert_eq!(
             tab["discoverFailedLabel"],
             "Couldn't read what this token can access. Open this account again to retry."

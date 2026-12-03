@@ -32,6 +32,11 @@ const S = {
    *  nowhere else until Finish, so Cancel has nothing to undo. Dropped with the
    *  editor; the key, if one was typed, goes with it. */
   walk: null,
+  /** Slugs of the watched repos whose Configure is open (#862). Held here, not
+   *  in the DOM, because every save re-renders the card and the disclosure is
+   *  built fresh; keyed by slug so a repo leaving the list takes its entry
+   *  with it. Cleared wherever `search` is. */
+  openRepos: new Set(),
   status: "",
   /** Host id -> its last Test result line. Survives a re-render. */
   tests: new Map(),
@@ -281,6 +286,7 @@ function renderTabs() {
       S.route = null;
       S.status = "";
       S.search = {};
+      S.openRepos = new Set();
       render();
     }));
     bar.appendChild(b);
@@ -720,7 +726,7 @@ function hostDetails(t, host) {
  *  precedent, applied to a form. */
 function repoConfig(t, account, repo) {
   const box = node("div", "stack hidden-row");
-  box.hidden = true;
+  box.hidden = !S.openRepos.has(repo.slug);
   box.dataset.disclosure = "configure";
   const workflows = textInput(repo.workflows);
   workflows.disabled = !repo.enabled;
@@ -731,13 +737,18 @@ function repoConfig(t, account, repo) {
   box.appendChild(field(`repo-workflows-${repo.slug}`, t.workflowsLabel, workflows));
   if (t.accountOptions.length > 0) {
     const picker = select(t.accountOptions, account ? account.id : "", { saveOnChange: true });
-    picker.addEventListener("change", () =>
-      mutate("settings_set_repo_account", { slug: repo.slug, accountId: picker.value || null })
-    );
+    picker.addEventListener("change", () => {
+      // Re-homed, the repo leaves this card: its open entry goes with it.
+      S.openRepos.delete(repo.slug);
+      mutate("settings_set_repo_account", { slug: repo.slug, accountId: picker.value || null });
+    });
     box.appendChild(field(`repo-account-${repo.slug}`, t.accountLabel, picker));
   }
   const remove = button(t.deleteLabel, "repo-delete");
-  remove.addEventListener("click", () => mutate("settings_remove_repo", { slug: repo.slug }));
+  remove.addEventListener("click", () => {
+    S.openRepos.delete(repo.slug);
+    mutate("settings_remove_repo", { slug: repo.slug });
+  });
   box.appendChild(actionRow(remove));
   return box;
 }
@@ -752,15 +763,20 @@ function repoRow(t, account, repo) {
   if (repo.accountMissing) head.appendChild(node("span", "badge-dim", t.missingAccountLabel));
   head.appendChild(node("span", "grow"));
   const enabled = checkbox(repo.enabled);
+  enabled.setAttribute("aria-label", t.pollLabel);
   enabled.addEventListener("change", () =>
     mutate("settings_set_repo_enabled", { slug: repo.slug, enabled: enabled.checked })
   );
+  const polled = node("label", "connection-toggle");
+  polled.append(enabled, node("span", null, t.pollLabel));
   const config = repoConfig(t, account, repo);
   const configure = button(t.configureLabel, "configure");
   configure.addEventListener("click", () => {
     config.hidden = !config.hidden;
+    if (config.hidden) S.openRepos.delete(repo.slug);
+    else S.openRepos.add(repo.slug);
   });
-  head.append(enabled, configure);
+  head.append(polled, configure);
   row.append(head, config);
   return row;
 }
@@ -1563,6 +1579,7 @@ function showConnections() {
   S.route = null;
   S.probe = null;
   S.search = {};
+  S.openRepos = new Set();
   S.status = "";
   render();
 }
@@ -1575,6 +1592,7 @@ function openConnection(entry) {
     S.walk = null;
     S.probe = null;
     S.search = {};
+    S.openRepos = new Set();
     S.status = "";
     render();
   });
@@ -2240,6 +2258,7 @@ async function openSettings(tab) {
     S.repair = new Set();
     S.unpaired = new Set();
     S.search = {};
+    S.openRepos = new Set();
     render();
   };
   if (settingsOpen) {

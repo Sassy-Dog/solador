@@ -2940,7 +2940,12 @@ Watch, and **Token and organizations…**, which goes back to the steps. Finish
 lands on the card.
 
 **Watched repos** are listed under one heading per owner (`repoGroups`, the
-Repos tile's grouping, `owner · count`), each row with its Configure…. Below
+Repos tile's grouping, `owner · count`), each row with a **Polled** checkbox (`accounts.pollLabel`, its
+caption and accessible name; unticked, the repo stays listed but is skipped) and
+its Configure…. A Configure the operator opened stays open across the saves made
+inside it and across other rows' saves (`S.openRepos`, keyed by repo slug and
+cleared when the operator leaves the card; Delete and re-homing drop the entry).
+Below
 them, **Add a repo** is one search box. Opening the account starts the
 `settings_discover_repos` walk **once** — the box is disabled and says it is
 reading until the walk answers, then shows the walk's count ("This token can
