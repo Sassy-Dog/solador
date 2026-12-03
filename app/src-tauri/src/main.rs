@@ -320,6 +320,9 @@ struct App {
     /// An hour is long enough that waiting one out is indistinguishable from
     /// the token or organization not having been accepted.
     actions_billing_wake: tokio::sync::Notify,
+    /// How many passes each of those loops has begun and finished, which is
+    /// how a Settings Check knows that the pass its wake forced has ended.
+    read_passes: settings::ReadPasses,
     /// The OpenClaw panel's state. **Not on a poll cadence**: it is written by
     /// a live WebSocket session as frames arrive, and the `openclaw` command
     /// only reads whatever the socket has published.
@@ -4072,7 +4075,9 @@ async fn usage_loop(app: Arc<App>) {
         // staleness against the cadence this pass runs on.
         sync_app_cadences(&app);
         if turn.rollups {
+            app.read_passes.rollups.begin();
             poll_claude_rollups(&app).await;
+            app.read_passes.rollups.end();
             rollups_last = Some(Instant::now());
         }
         if turn.providers {
@@ -4081,7 +4086,9 @@ async fn usage_loop(app: Arc<App>) {
             // start before `due_at` keeps its rollover re-read pending
             // (`seat_rollover_in`). No test drives this loop body.
             providers_started = Some(panel::now_unix());
+            app.read_passes.providers.begin();
             poll_usage_providers(&app).await;
+            app.read_passes.providers.end();
             providers_last = Some(Instant::now());
         }
 
@@ -4327,7 +4334,9 @@ const CRONS_FIRST_READ_RETRY: std::time::Duration = std::time::Duration::from_se
 /// once it has something to show, and a short retry until then.
 async fn crons_loop(app: Arc<App>) {
     loop {
+        app.read_passes.crons.begin();
         poll_crons(&app).await;
+        app.read_passes.crons.end();
         let settled = app
             .crons
             .lock()
@@ -4503,7 +4512,9 @@ const AZURE_FIRST_READ_RETRY: std::time::Duration = std::time::Duration::from_se
 /// once it has something to show, and a short retry until then.
 async fn azure_loop(app: Arc<App>) {
     loop {
+        app.read_passes.azure.begin();
         poll_azure(&app).await;
+        app.read_passes.azure.end();
         let settled = app
             .azure
             .lock()
@@ -4605,7 +4616,9 @@ const ACTIONS_BILLING_FIRST_READ_RETRY: std::time::Duration = std::time::Duratio
 /// panel once it has something to show, and a short retry until then.
 async fn actions_billing_loop(app: Arc<App>) {
     loop {
+        app.read_passes.actions_billing.begin();
         poll_actions_billing(&app).await;
+        app.read_passes.actions_billing.end();
         let quick = app
             .actions_billing
             .lock()
@@ -5499,6 +5512,41 @@ fn save_source_in(
     save_source_with_in(app, kind, None, parts, secret, &[], add_tile)
 }
 
+/// What a save wakes: the poll loops that read the source. A Settings
+/// Check wakes these and nothing else, since it changes nothing a status
+/// page is derived from.
+fn wake_source_loops(app: &App, wake: store::source_save::SourceWake) {
+    use store::source_save::SourceWake;
+    match wake {
+        SourceWake::UsageEverything => wake_usage(app, UsageWake::Everything),
+        SourceWake::UsageProviders => wake_usage(app, UsageWake::Providers),
+        // One token, two loops: both must hear of a save, or one of them
+        // keeps describing the previous token for up to an hour.
+        SourceWake::UsageProvidersAndCrons => {
+            wake_usage(app, UsageWake::Providers);
+            app.crons_wake.notify_one();
+        }
+        SourceWake::Containers => app.containers_wake.notify_one(),
+        // The export location is read on a four-hour rhythm, so without this
+        // an operator who has just fixed a typo waits to find out whether it
+        // worked. The budget is read at render time and needs no wake.
+        SourceWake::Azure => app.azure_wake.notify_one(),
+        // The token and organization are read on an hourly rhythm, so
+        // without this an operator who has just pasted a token waits to
+        // find out whether it worked. The same token also feeds Copilot's
+        // organization figures, which the metered loop reads.
+        SourceWake::ActionsBillingAndUsageProviders => {
+            app.actions_billing_wake.notify_one();
+            wake_usage(app, UsageWake::Providers);
+        }
+        // Accounts are the GitHub pass's identities, so a save that does not
+        // reach the loop leaves the panels fetching with the previous set
+        // for a full GitHub cadence.
+        SourceWake::Accounts => wake_github(app),
+        SourceWake::StatusPagesOnly => {}
+    }
+}
+
 /// What `store::source_save` needs from the shell: the app's handles, its
 /// dashboard rules, the plan opt-in and the wakes.
 struct AppSourceSave<'a>(&'a App);
@@ -5587,35 +5635,7 @@ impl store::source_save::SourceSaveEnv for AppSourceSave<'_> {
     }
 
     fn wake(&self, wake: store::source_save::SourceWake) {
-        use store::source_save::SourceWake;
-        match wake {
-            SourceWake::UsageEverything => wake_usage(self.0, UsageWake::Everything),
-            SourceWake::UsageProviders => wake_usage(self.0, UsageWake::Providers),
-            // One token, two loops: both must hear of a save, or one of them
-            // keeps describing the previous token for up to an hour.
-            SourceWake::UsageProvidersAndCrons => {
-                wake_usage(self.0, UsageWake::Providers);
-                self.0.crons_wake.notify_one();
-            }
-            SourceWake::Containers => self.0.containers_wake.notify_one(),
-            // The export location is read on a four-hour rhythm, so without this
-            // an operator who has just fixed a typo waits to find out whether it
-            // worked. The budget is read at render time and needs no wake.
-            SourceWake::Azure => self.0.azure_wake.notify_one(),
-            // The token and organization are read on an hourly rhythm, so
-            // without this an operator who has just pasted a token waits to
-            // find out whether it worked. The same token also feeds Copilot's
-            // organization figures, which the metered loop reads.
-            SourceWake::ActionsBillingAndUsageProviders => {
-                self.0.actions_billing_wake.notify_one();
-                wake_usage(self.0, UsageWake::Providers);
-            }
-            // Accounts are the GitHub pass's identities, so a save that does not
-            // reach the loop leaves the panels fetching with the previous set
-            // for a full GitHub cadence.
-            SourceWake::Accounts => wake_github(self.0),
-            SourceWake::StatusPagesOnly => {}
-        }
+        wake_source_loops(self.0, wake);
         // Any save can add or remove a watched status page.
         wake_services(self.0);
     }
@@ -6372,6 +6392,93 @@ async fn settings_test_host(
         // edit form can say why and point at the pairing step.
         "plainRefused": matches!(result, Err(AgentError::PlainHttpRefused(_))),
     }))
+}
+
+/// How long a Check waits for the pass it forced to finish before it answers
+/// "still reading".
+const CHECK_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// How often a Check looks at the pass counters while it waits.
+const CHECK_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The Check button on a source: wakes the loops that read it exactly as
+/// Finish does, waits a bounded time for that pass to finish, and answers with
+/// each part's last read ([`settings::check_reply`]) beside the refreshed
+/// payload. There is no second client path: the loops' own reads are the
+/// check, so every credential rule they follow applies unchanged, and a
+/// subscription part is neither woken nor read.
+#[tauri::command]
+async fn settings_check_source(
+    kind: String,
+    state: tauri::State<'_, Arc<App>>,
+) -> Result<Value, String> {
+    Ok(check_source_in(&state, &kind, CHECK_WAIT).await)
+}
+
+/// [`settings_check_source`], apart from the Tauri state and with the wait as
+/// a parameter so tests can drive it.
+async fn check_source_in(app: &App, kind: &str, wait: std::time::Duration) -> Value {
+    let Some(spec) = store::source_save::spec(kind).filter(|_| settings::CHECKABLE.contains(&kind))
+    else {
+        return settings_response(app, Some(settings::CHECK_UNKNOWN_SOURCE.to_owned()));
+    };
+    // The parts that are on, as the walk reports them: a part that is off is
+    // neither waited for nor answered.
+    let targets = {
+        let payload = settings_payload(app);
+        payload["connections"]["catalog"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|entry| entry["kind"] == kind)
+            .map(|entry| settings::check_targets(kind, &entry["walk"]))
+            .unwrap_or_default()
+    };
+    // Taken before the wake: the pass it forces is never an earlier one.
+    let mut waiting: Vec<(settings::ReadLoop, u64)> = Vec::new();
+    for read_loop in targets.iter().filter_map(|(_, _, read_loop)| *read_loop) {
+        if !waiting.iter().any(|(seen, _)| *seen == read_loop) {
+            waiting.push((read_loop, app.read_passes.of(read_loop).next()));
+        }
+    }
+    // Nothing a loop reads is on: a subscription's sign-in is never read from
+    // here, and there is nothing else to wake.
+    if !waiting.is_empty() {
+        wake_source_loops(app, spec.wake);
+    }
+    let deadline = tokio::time::Instant::now() + wait;
+    let finished = |waiting: &[(settings::ReadLoop, u64)]| {
+        waiting
+            .iter()
+            .all(|(read_loop, number)| app.read_passes.of(*read_loop).reached(*number))
+    };
+    while !finished(&waiting) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(CHECK_POLL).await;
+    }
+    let parts: Vec<settings::CheckedPart> = targets
+        .into_iter()
+        .map(|(id, title, read_loop)| {
+            let outcome = match read_loop {
+                None => settings::CheckOutcome::Scheduled,
+                Some(read_loop) => {
+                    let number = waiting
+                        .iter()
+                        .find(|(seen, _)| *seen == read_loop)
+                        .map_or(0, |(_, number)| *number);
+                    if app.read_passes.of(read_loop).reached(number) {
+                        settings::CheckOutcome::Settled
+                    } else {
+                        settings::CheckOutcome::Pending
+                    }
+                }
+            };
+            settings::CheckedPart { id, title, outcome }
+        })
+        .collect();
+    let reads = part_reads(app);
+    let mut response = settings_response(app, None);
+    response["check"] = settings::check_reply(kind, &parts, &reads);
+    response
 }
 
 #[tauri::command]
@@ -8287,6 +8394,7 @@ fn new_app(
         azure_wake: tokio::sync::Notify::new(),
         actions_billing: Mutex::new(ActionsBillingState::new()),
         actions_billing_wake: tokio::sync::Notify::new(),
+        read_passes: settings::ReadPasses::default(),
         openclaw: Mutex::new(OpenClawState::new()),
         openclaw_wake: tokio::sync::Notify::new(),
         approvals: Mutex::new(github::notify::ApprovalWatch::new()),
@@ -8589,6 +8697,7 @@ fn main() {
             container_rule_set,
             container_rule_remove,
             settings_test_host,
+            settings_check_source,
             settings_save_host,
             settings_add_repo,
             settings_remove_repo,
@@ -11389,6 +11498,191 @@ mod tests {
             .settings_mut()
             .local_monitoring_enabled = true;
         assert_eq!(cockpit_frame(&app).cards.len(), 1);
+    }
+
+    /// Sentry with both parts on, and the wake permits the save left drained.
+    fn sentry_app_checked() -> (tempfile::TempDir, tokio::runtime::Runtime, App) {
+        let (dir, rt, app) = test_app();
+        let typed = vec![("orgSlug".to_owned(), "acme".to_owned())];
+        save_source_with_in(
+            &app,
+            "sentry",
+            None,
+            &parts(&["usage", "crons"]),
+            Some("sntrys_secret_x"),
+            &typed,
+            false,
+        )
+        .unwrap();
+        woken(&app.crons_wake);
+        woken(&app.usage_wake);
+        woken(&app.services_wake);
+        app.usage_providers_due
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        (dir, rt, app)
+    }
+
+    /// A Check wakes the loops that read the source, and when the wait runs out
+    /// first it answers "still reading" for every part, never the OK an earlier
+    /// read left.
+    #[test]
+    fn a_check_that_times_out_says_still_reading_and_not_ok() {
+        let (_dir, rt, app) = sentry_app_checked();
+        // An earlier read left its sentence behind; the answer must not repeat it.
+        app.usage
+            .lock()
+            .unwrap()
+            .sentry_mut()
+            .failed("An earlier failure.".to_owned());
+        let reply = rt.block_on(check_source_in(
+            &app,
+            "sentry",
+            std::time::Duration::from_millis(30),
+        ));
+        assert!(woken(&app.crons_wake), "the crons loop was woken");
+        assert!(woken(&app.usage_wake), "the usage loop was woken");
+        assert!(
+            !woken(&app.services_wake),
+            "a Check changes no watched status page"
+        );
+        let check = &reply["check"];
+        assert_eq!(check["pending"], true);
+        let ids: Vec<&str> = check["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|part| part["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["usage", "crons"]);
+        assert!(!check.to_string().contains("earlier failure"), "{check}");
+        // The payload beside it is the whole refreshed Settings.
+        assert!(reply["settings"]["connections"]["catalog"].is_array());
+    }
+
+    /// When the forced passes finish, a failed read answers with the stored
+    /// sentence, and the walk's own `lastRead` carries the same one.
+    #[test]
+    fn a_check_answers_with_the_stored_failure_once_the_pass_finishes() {
+        let (_dir, rt, app) = sentry_app_checked();
+        let app = &app;
+        let loops = async {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            app.read_passes.providers.begin();
+            app.usage
+                .lock()
+                .unwrap()
+                .sentry_mut()
+                .failed("Sentry refused the token.".to_owned());
+            app.read_passes.providers.end();
+            app.read_passes.crons.begin();
+            {
+                let mut crons = app.crons.lock().unwrap();
+                crons.begin();
+                crons.failed("Sentry refused the token.".to_owned());
+            }
+            app.read_passes.crons.end();
+        };
+        let (reply, ()) = rt.block_on(futures_util::future::join(
+            check_source_in(app, "sentry", std::time::Duration::from_secs(5)),
+            loops,
+        ));
+        let check = &reply["check"];
+        assert_eq!(check["pending"], false);
+        for part in check["parts"].as_array().unwrap() {
+            assert_eq!(part["line"]["text"], "Sentry refused the token.", "{part}");
+            assert_eq!(part["line"]["attention"], true);
+        }
+        let sentry = reply["settings"]["connections"]["catalog"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["kind"] == "sentry")
+            .unwrap();
+        assert_eq!(
+            sentry["walk"]["parts"][0]["lastRead"]["text"],
+            "Sentry refused the token."
+        );
+    }
+
+    /// With no vendor source on (This machine is) a Check answers no part and wakes no loop, and a
+    /// kind that reads no vendor is refused in Rust's words.
+    #[test]
+    fn a_check_with_nothing_on_answers_no_part_and_wakes_nothing() {
+        let (_dir, rt, app) = test_app();
+        for kind in ["openai", "neon", "vercel"] {
+            let reply = rt.block_on(check_source_in(
+                &app,
+                kind,
+                std::time::Duration::from_millis(10),
+            ));
+            assert_eq!(reply["check"]["parts"], json!([]), "{kind}");
+            assert!(!woken(&app.usage_wake), "{kind} woke the usage loop");
+            assert!(!woken(&app.plan_usage_wake), "{kind} woke the plan loop");
+        }
+        // A source that does not read a vendor is refused in Rust's words.
+        for kind in ["local", "services", "account", "nonsense"] {
+            let reply = rt.block_on(check_source_in(
+                &app,
+                kind,
+                std::time::Duration::from_millis(10),
+            ));
+            assert_eq!(reply["status"], settings::CHECK_UNKNOWN_SOURCE, "{kind}");
+            assert!(reply.get("check").is_none());
+        }
+    }
+
+    /// The OpenAI plan opt-in ON: alone, a Check wakes nothing (the plan loop
+    /// is never forced, and no other loop reads it) and does not say it
+    /// checked; beside `api` it wakes the usage loop but still not the plan
+    /// loop.
+    #[test]
+    fn a_check_never_wakes_the_plan_loop_with_the_opt_in_on_alone_or_beside_api() {
+        let (_dir, rt, app) = test_app();
+        app.store
+            .lock()
+            .unwrap()
+            .settings_mut()
+            .codex_plan_usage_enabled = true;
+        let drain = |app: &App| {
+            woken(&app.usage_wake);
+            woken(&app.plan_usage_wake);
+            woken(&app.services_wake);
+        };
+        drain(&app);
+        let reply = rt.block_on(check_source_in(
+            &app,
+            "openai",
+            std::time::Duration::from_millis(10),
+        ));
+        assert!(!woken(&app.plan_usage_wake), "the plan loop was forced");
+        assert!(!woken(&app.usage_wake), "nothing reads the opt-in alone");
+        // No plan read is recorded here, so the part is dropped and the
+        // summary says nothing was read on request.
+        assert_eq!(reply["check"]["parts"], json!([]));
+        assert_eq!(
+            reply["check"]["summary"],
+            "Nothing was read: these parts are read on their own schedule."
+        );
+
+        save_source_with_in(
+            &app,
+            "openai",
+            None,
+            &parts(&["api", "subscription"]),
+            Some("sk-admin-fixture"),
+            &[],
+            false,
+        )
+        .unwrap();
+        drain(&app);
+        let reply = rt.block_on(check_source_in(
+            &app,
+            "openai",
+            std::time::Duration::from_millis(10),
+        ));
+        assert!(woken(&app.usage_wake), "api is read by the usage loop");
+        assert!(!woken(&app.plan_usage_wake), "the plan loop was forced");
+        assert_eq!(reply["check"]["pending"], true, "api did not finish");
     }
 
     /// A real `App` over a throwaway store: the same constructor startup uses,

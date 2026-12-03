@@ -1874,6 +1874,51 @@ function walkPartStep(part, walk, labels, onEnter, onEdit = () => {}, folded = [
   return content;
 }
 
+/** The Check button on a source's steps: Rust wakes the loops that read it and
+ *  answers with each part's line, `{id, title, line: {text, attention, detail?,
+ *  note?}}`, and a `summary`. Every word is Rust's. The answer lives on the
+ *  draft, so it goes with the steps when they close, and a refreshed payload
+ *  rides back with it (`apply`), which is what puts the fresh read on the
+ *  parts' own `lastRead` lines. The row's status is configuration and does
+ *  not move. */
+function walkCheck(entry, walk) {
+  const labels = S.view.connections.walkLabels;
+  const box = node("div", "walk-check");
+  const press = button(labels.checkLabel, "walk-check-button");
+  press.addEventListener("click", async () => {
+    press.disabled = true;
+    press.textContent = labels.checkingLabel;
+    try {
+      const result = await callRust("settings_check_source", { kind: walk.kind });
+      if (!result) return;
+      walk.check = result.check ? { kind: walk.kind, ...result.check } : null;
+      await apply(result);
+    } finally {
+      press.disabled = false;
+      press.textContent = labels.checkLabel;
+    }
+  });
+  const row = node("div", "row walk-check-row");
+  row.append(press, node("span", "help walk-check-help", labels.checkHelp));
+  box.appendChild(row);
+  const check = walk.check?.kind === walk.kind ? walk.check : null;
+  if (check) {
+    const result = node("div", "walk-check-result");
+    result.setAttribute("aria-live", "polite");
+    result.appendChild(node("p", "help walk-check-summary", check.summary));
+    for (const part of check.parts) {
+      const line = node("p", `help walk-check-line${part.line.attention ? " walk-problem" : ""}`);
+      line.dataset.check = part.id;
+      line.append(node("strong", "walk-check-title", `${part.title}: `), part.line.text);
+      if (part.line.detail) line.append(" ", part.line.detail);
+      if (part.line.note) line.append(" ", part.line.note);
+      result.appendChild(line);
+    }
+    box.appendChild(result);
+  }
+  return box;
+}
+
 /** The tiles Ready offers: one for each picked part that has none, by tile
  *  source. A part may name its own tile; the rest use the source's. */
 function walkTileOffers(parts, tile, walk) {
@@ -2072,7 +2117,8 @@ function walkEditor(entry) {
   // Finish's refusal, where Finish is: the top bar's status line is too small
   // and too far to be the only place it is said.
   const refusal = walk.refusal ? [node("p", "help walk-problem", walk.refusal)] : [];
-  page.append(progress, node("h2", null, heading), ...content, ...refusal, actions);
+  const check = entry.walk.checkable && step !== "ready" ? [walkCheck(entry, walk)] : [];
+  page.append(progress, node("h2", null, heading), ...check, ...content, ...refusal, actions);
   // A render replaces the page, so keyboard focus would fall back to the top.
   // Only if nothing in the new page has taken it since: the frame can land after
   // the operator (or a fast test) has already clicked into another field, and

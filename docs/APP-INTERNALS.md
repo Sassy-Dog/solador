@@ -751,6 +751,29 @@
   Removal is Ready with nothing picked and is never offered early. Ready names
   a part that was on and is now unticked with `turnsOff`. Cancel goes through
   `navigate`, the guard Done uses, so a typed key is not discarded unasked.
+- **Check (`settings_check_source`)**: the steps of a source that reads a vendor
+  (`settings::CHECKABLE`, and only while a part that has a loop is on:
+  `walk.checkable`, so a plan opt-in alone shows none) carry a
+  Check button, worded by `walkLabels`. It is not a second client: it wakes the
+  loops that read the source through `wake_source_loops`, the same match a
+  Finish uses minus the Services wake, and waits up to `CHECK_WAIT` (15 s) for
+  the pass it forced to finish. "Finished" is `ReadPass` (`settings::ReadPasses`,
+  one begin/end counter pair per loop, bumped by the loops themselves around
+  each pass): the part states keep only the last success and the last failure,
+  so a repeated failure looks the same twice and cannot say that a pass ended.
+  The pass counted is the first to start after the wake, or the one after a
+  pass already in flight, never an earlier one. The answer is `check_reply`: for
+  each part that is **on**, the part's `lastRead` line once its loop finished, or
+  Rust's "still reading" sentence when the wait ran out, never an earlier OK. A
+  part that is off is neither waited for nor answered. The two plan opt-ins'
+  sign-in reads (`part_loop` gives them no loop) are not woken: they sit on the
+  plan loop's rate-limit schedule, and forcing a read of another program's token
+  past it is not a Check's to do, so such a part answers its last recorded line
+  with a note saying so, or nothing; a reply with no settled part is never
+  "Checked just now." (`CHECK_NONE_FORCED`). A source whose parts are all off wakes
+  nothing. The usage loop's providers half is one pass for every provider in
+  it, so a Check on one of Neon, Sentry, Vercel or Copilot reads all of them,
+  as a Finish does.
 - **Usage → Neon**: an *organization* API key. The non-secret `org_id` is a
   normal preference, not a credential-store item. Neon and Vercel (a token and
   a team id) are added through the source steps, so the key and the id are
