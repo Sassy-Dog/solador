@@ -41,6 +41,9 @@
   let previewTimer = null, previewVersion = 0;
   let acknowledgementVersion = 0;
   let appChrome = null, feedback = null, feedbackNotice = null;
+  // A success message, painted for sighted users. Deliberately not `feedback`:
+  // that is an error, and paintCockpitFailure yields to it.
+  let note = null, noteNotice = null;
   const tiles = new Map();
   const q = (selector) => root.querySelector(selector) ||
     (appChrome?.matches(selector) ? appChrome : appChrome?.querySelector(selector));
@@ -97,6 +100,26 @@
       if (target.nextElementSibling !== feedbackNotice) target.after(feedbackNotice);
     } else if (feedbackNotice.parentElement !== target) target.append(feedbackNotice);
   }
+  // A success sits in the open inspector (a fixed sheet), else directly under
+  // the toolbar, which is sticky: a note after Needs Attention scrolled away
+  // when Apply scrolled to the saved tile. It is not a live region: status()
+  // already announces it through .db-live-note.
+  function paintNote() {
+    const target = note && (mode === "overview" && active ? q(".db-inspector") : appChrome);
+    const pad = document.documentElement.style;
+    if (!target) { noteNotice?.remove(); pad.removeProperty("--note-height"); return; }
+    noteNotice ||= node("p", "db-action-note");
+    // The toolbar's own height, which grows when its actions wrap.
+    if (target === appChrome) noteNotice.style.setProperty("--note-top", `${appChrome.offsetHeight}px`);
+    if (noteNotice.textContent !== note.message) text(noteNotice, note.message);
+    if (target === appChrome || target.matches(".db-attention")) {
+      if (target.nextElementSibling !== noteNotice) target.after(noteNotice);
+    } else if (noteNotice.parentElement !== target) target.append(noteNotice);
+    // Under the toolbar the note covers the band below it, so scrolled-into-view
+    // content stops below the note too (app.css `scroll-padding-top`).
+    if (target === appChrome) pad.setProperty("--note-height", `${noteNotice.offsetHeight}px`);
+    else pad.removeProperty("--note-height");
+  }
   // `scope` names a shared section whose notice belongs to the section itself,
   // whichever control inside it failed (never inside a button, input or select).
   function status(message, error = false, anchor = null, scope = null) {
@@ -104,7 +127,9 @@
     if (!el) return;
     if (el.textContent !== message) text(el, message);
     feedback = error && message ? {message, anchor, scope} : null;
+    note = !error && message ? {message} : null;
     paintFeedback();
+    paintNote();
   }
   function source(id) {
     return model.sources.find((s) => s.id === id);
@@ -824,6 +849,7 @@
     if (active?.kind === "details") fillDetails();
     if (active?.kind === "hidden") fillHidden();
     paintFeedback();
+    paintNote();
     if (mode !== "overview") window.soladorGitHub?.updateView();
     paintTileHeading();
     if (focused && !focused.isConnected && focusData && document.activeElement === document.body) {
@@ -2535,6 +2561,8 @@
         // Back on the Full view Edit came from, which has no edit mode.
         editing = fromFull.editing;
         await tileFull(draft.id);
+        // tileFull starts like any action, by clearing the status.
+        status(L("saved"));
         return;
       }
       const savedTile = tiles.get(draft.id);
@@ -2884,8 +2912,11 @@
       const fromLibrary = active?.kind === "hidden";
       next.tiles = next.tiles.filter(t => t.id !== id);
       if (await save(next, L("removed"))) {
-        if (fromLibrary) openInspector({ kind: "hidden" });
-        else {
+        if (fromLibrary) {
+          openInspector({ kind: "hidden" });
+          // Opening an inspector clears the status; the removal still happened.
+          status(L("removed"));
+        } else {
           q(".db-chrome").scrollIntoView({ block: "start" });
           q('[data-action="undo"]').focus({ preventScroll: true });
         }
@@ -3055,6 +3086,9 @@
       beforeSettings = { root: root.hidden, fullView: fullView.hidden };
       root.hidden = true;
       fullView.hidden = true;
+      // The note is hidden with the page, and nothing repaints it while Settings
+      // is open; closing Settings repaints it (and this) through render.
+      document.documentElement.style.removeProperty("--note-height");
     } else {
       if (beforeSettings) {
         root.hidden = beforeSettings.root;

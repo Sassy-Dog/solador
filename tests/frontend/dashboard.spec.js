@@ -4859,3 +4859,97 @@ test("below the narrowest breakpoint the Configure sheet is full width", async (
   const box = await sheet(page).boundingBox();
   expect(box).toMatchObject({ x: 0, width: 560 });
 });
+
+test("a successful save, hide and remove paint their message visibly and the next action clears it", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const note = page.locator(".db-action-note");
+  const live = page.locator(".db-live-note");
+  await action(page, "edit").click();
+  await tile(page, "hosts").locator('[data-action="hide"]').click();
+  await expect(note).toHaveText(model.labels.hideSaved);
+  await expect(note).toBeInViewport({ ratio: 1 });
+  expect((await note.boundingBox()).height).toBeGreaterThan(8);
+  await expect(page.locator(".db-action-error")).toHaveCount(0);
+  // The announcement stays with the screen reader and is the only live region.
+  await expect(live).toHaveText(model.labels.hideSaved);
+  await expect(live).toHaveAttribute("aria-live", "polite");
+  await expect(note.locator("xpath=ancestor-or-self::*[@aria-live or @role='status' or @role='alert']")).toHaveCount(0);
+
+  await tile(page, "ghWorkflows").locator('[data-action="configure"]').click();
+  await action(page, "remove").click();
+  await expect(note).toHaveText(model.labels.removed);
+  await expect(live).toHaveText(model.labels.removed);
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".db-action-error")).toHaveCount(0);
+
+  await action(page, "undo").click();
+  await expect(note).toHaveText(model.labels.saved);
+  await action(page, "catalog").click();
+  await expect(note).toHaveCount(0);
+  await expect(live).toHaveText("");
+  await page.locator('[data-action="preset"][data-id="linux-runners"]').click();
+  await action(page, "apply").click();
+  await expect(note).toHaveText(model.labels.saved);
+  // Apply scrolls to the saved tile; the note must still be on screen.
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await expect(live).toHaveText(model.labels.saved);
+  expect(page.dashboardErrors).toEqual([]);
+});
+
+test("a visible success notice does not suppress the cockpit failure line", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  await tile(page, "hosts").locator('[data-action="hide"]').click();
+  await expect(page.locator(".db-action-note")).toHaveText(model.labels.hideSaved);
+  await page.evaluate(() => {
+    cockpitFailed = true;
+    document.dispatchEvent(new Event("solador:cockpit"));
+  });
+  await expect(page.locator(".db-action-error")).toHaveText(model.labels.cockpitFailed);
+  await expect(page.locator(".db-action-note")).toHaveCount(0);
+});
+
+test("Apply from a Configure opened in a Full view still shows the saved note", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await openFullThenEdit(page, "hosts");
+  await configPage(page, "full").getByLabel(model.configure.rowGapPx.label).fill("6");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.locator("#fullView")).toBeVisible();
+  await expect(page.locator(".db-action-note")).toHaveText(model.labels.saved);
+  await expect(page.locator(".db-action-note")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".db-live-note")).toHaveText(model.labels.saved);
+});
+
+test("Remove from Hidden tiles still shows the removed note", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  await tile(page, "hosts").locator('[data-action="hide"]').click();
+  await page.locator(".db-hidden-count").click();
+  await action(page, "remove").click();
+  await expect(page.locator(".db-hidden-preview")).toContainText("No hidden tiles.");
+  await expect(page.locator(".db-action-note")).toHaveText(model.labels.removed);
+  await expect(page.locator(".db-action-note")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".db-live-note")).toHaveText(model.labels.removed);
+});
+
+test("the success note does not cover the tile Apply scrolls to", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1024, height: 820 });
+  const model = await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  await action(page, "catalog").click();
+  await page.locator('[data-action="preset"][data-id="linux-runners"]').click();
+  await page.locator("#dashboard-position").selectOption("start");
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await action(page, "apply").click();
+  const note = page.locator(".db-action-note");
+  await expect(note).toHaveText(model.labels.saved);
+  const focused = page.locator('.db-grid [data-action="configure"]:focus');
+  await expect(focused).toHaveCount(1);
+  const box = await note.boundingBox();
+  expect((await focused.boundingBox()).y).toBeGreaterThanOrEqual(box.y + box.height - 0.5);
+  expect((await focused.locator("xpath=ancestor::*[@data-tile][1]").boundingBox()).y).toBeGreaterThanOrEqual(box.y + box.height - 0.5);
+  // Settings hides the note and nothing repaints it there, so it must not keep padding the page.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.locator("#settings")).toBeVisible();
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--note-height").trim())).toBe("");
+});

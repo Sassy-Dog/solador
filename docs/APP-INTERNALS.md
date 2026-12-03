@@ -1019,8 +1019,10 @@
   (the only window grants are macOS's two drag-region ones,
   `capabilities/macos-titlebar.json`), so the frontend never resizes the window
   itself.
-  Tooltips appear on hover or keyboard focus. Dashboard action successes have
-  no visible footer; failures stay beside their controls, and reading failures
+  Tooltips appear on hover or keyboard focus. Dashboard action successes are
+  announced and also painted as a non-live `.db-action-note` in the open
+  inspector (else directly under the sticky toolbar) until
+  the next action clears it; failures stay beside their controls, and reading failures
   beside Needs Attention. About puts update controls above naturally flowing
   status/help/notes without nested scrolling. Notes format headings, lists,
   emphasis and code through DOM nodes; HTML stays text, and URLs stay selectable.
