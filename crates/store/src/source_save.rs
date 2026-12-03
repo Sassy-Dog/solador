@@ -47,6 +47,8 @@ pub const AZURE_TITLE: &str = "Azure Cost";
 /// The GitHub organization's Actions billing: hosted minutes, net spend and its
 /// Actions budget.
 pub const ACTIONS_BILLING_TITLE: &str = "Actions billing";
+/// The OpenClaw gateway's activity and device pairing.
+pub const OPENCLAW_TITLE: &str = "OpenClaw";
 /// A GitHub account: the repos it fetches and the organizations it watches.
 pub const GITHUB_TITLE: &str = "GitHub";
 /// GitHub's AI credits, for an organization and for a person.
@@ -95,6 +97,9 @@ pub enum SourceWake {
     /// The GitHub pass, whose identities are the accounts, and the Service
     /// Health pass, which derives its watched set from them.
     Accounts,
+    /// The OpenClaw session, which a changed gateway URL or bearer token must
+    /// tear down so a live socket does not stay on the previous gateway.
+    OpenClaw,
     /// Nothing besides the status pages.
     StatusPagesOnly,
 }
@@ -126,6 +131,10 @@ pub struct PartKey {
     pub unreadable: &'static str,
     /// The in-memory figure that goes with the key when it is removed.
     pub spend: Option<SpendFigure>,
+    /// A key the source works without (OpenClaw's bearer token: most gateways
+    /// pair by device instead). A ticked part is never refused for it, and an
+    /// empty value keeps what is stored; unticking the part still deletes it.
+    pub optional: bool,
 }
 
 /// A credential a part *reads* and never writes: another source's key, which
@@ -252,6 +261,7 @@ const SENTRY_KEY: PartKey = PartKey {
     unreadable: "Couldn't read the credential store, so a stored Sentry token can't be \
         removed. Nothing changed.",
     spend: None,
+    optional: false,
 };
 
 /// Sentry's organization slug, which both of its parts read.
@@ -275,6 +285,7 @@ const COPILOT_PERSONAL_KEY: PartKey = PartKey {
     unreadable: "Couldn't read the credential store, so a stored token can't be \
         removed. Nothing changed.",
     spend: Some(SpendFigure::CopilotPersonal),
+    optional: false,
 };
 
 /// The GitHub username both of Copilot's personal parts read for.
@@ -285,6 +296,31 @@ const COPILOT_USERNAME: SourceInput = SourceInput {
     required: Some("Enter the GitHub username whose Copilot plan to read."),
     apply: Apply::Setting(|settings, value| {
         value.clone_into(&mut settings.copilot_username);
+        Ok(())
+    }),
+};
+
+/// OpenClaw's bearer token. Optional: most gateways authenticate by device
+/// pairing, so a ticked part with none typed and none stored is not refused.
+const OPENCLAW_KEY: PartKey = PartKey {
+    secret: KeyAt::Item(SecretKey::OpenClawBearerToken),
+    missing: "Enter a bearer token, or leave it empty.",
+    unreadable: "Couldn't read the credential store, so a stored bearer token can't be \
+        removed. Nothing changed.",
+    spend: None,
+    optional: true,
+};
+
+/// The gateway's address. Whether it is usable is the session's to say
+/// (`upgrade_request`), not this table's: a second rule here could bless a URL
+/// the client then refuses, or refuse one it would have accepted.
+const OPENCLAW_GATEWAY_URL: SourceInput = SourceInput {
+    id: "gatewayUrl",
+    number: false,
+    advanced: false,
+    required: Some("Enter the gateway\u{2019}s ws:// or wss:// address."),
+    apply: Apply::Setting(|settings, value| {
+        value.clone_into(&mut settings.openclaw_gateway_url);
         Ok(())
     }),
 };
@@ -398,7 +434,7 @@ fn account_orgs(
 /// budget). A source with no key at all is a source whose reads are signed
 /// elsewhere; Azure Cost's are by the `az` CLI session, so its parts hold inputs
 /// and nothing else.
-pub const SOURCES: [SourceSpec; 11] = [
+pub const SOURCES: [SourceSpec; 12] = [
     SourceSpec {
         kind: "anthropic",
         title: ANTHROPIC_TITLE,
@@ -410,6 +446,7 @@ pub const SOURCES: [SourceSpec; 11] = [
                     missing: ADMIN_KEY_MISSING,
                     unreadable: ADMIN_KEY_UNREADABLE,
                     spend: Some(SpendFigure::Anthropic),
+                    optional: false,
                 }),
                 ..SourcePart::new("api")
             },
@@ -436,6 +473,7 @@ pub const SOURCES: [SourceSpec; 11] = [
                     missing: ADMIN_KEY_MISSING,
                     unreadable: ADMIN_KEY_UNREADABLE,
                     spend: Some(SpendFigure::OpenAi),
+                    optional: false,
                 }),
                 ..SourcePart::new("api")
             },
@@ -520,6 +558,7 @@ pub const SOURCES: [SourceSpec; 11] = [
                 unreadable: "Couldn't read the credential store, so a stored organization API \
                     key can't be removed. Nothing changed.",
                 spend: None,
+                optional: false,
             }),
             inputs: &[
                 SourceInput {
@@ -569,6 +608,7 @@ pub const SOURCES: [SourceSpec; 11] = [
                 unreadable: "Couldn't read the credential store, so a stored API token can't \
                     be removed. Nothing changed.",
                 spend: None,
+                optional: false,
             }),
             inputs: &[SourceInput {
                 id: "teamId",
@@ -677,6 +717,7 @@ pub const SOURCES: [SourceSpec; 11] = [
                 unreadable: "Couldn't read the credential store, so a stored billing token \
                     can't be removed. Nothing changed.",
                 spend: Some(SpendFigure::CopilotOrg),
+                optional: false,
             }),
             inputs: &[SourceInput {
                 id: "org",
@@ -694,6 +735,18 @@ pub const SOURCES: [SourceSpec; 11] = [
         rows: None,
     },
     SourceSpec {
+        kind: "openclaw",
+        title: OPENCLAW_TITLE,
+        tile_source: "openclawAgents",
+        parts: &[SourcePart {
+            key: Some(OPENCLAW_KEY),
+            inputs: &[OPENCLAW_GATEWAY_URL],
+            ..SourcePart::new("gateway")
+        }],
+        wake: SourceWake::OpenClaw,
+        rows: None,
+    },
+    SourceSpec {
         kind: "account",
         title: GITHUB_TITLE,
         tile_source: "ghWorkflows",
@@ -705,6 +758,7 @@ pub const SOURCES: [SourceSpec; 11] = [
                     unreadable: "Couldn't read the credential store, so a stored token can't be \
                         removed. Nothing changed.",
                     spend: None,
+                    optional: false,
                 }),
                 inputs: &[SourceInput {
                     id: "name",
@@ -862,6 +916,7 @@ pub fn source_added(kind: &str, facts: &FeedFacts<'_>, skip: Option<Uuid>) -> bo
         "actionsBilling" => {
             !s.actions_billing_org.is_empty() || there(SecretKey::ActionsBillingToken)
         }
+        "openclaw" => !s.openclaw_gateway_url.is_empty() || there(SecretKey::OpenClawBearerToken),
         "account" => facts
             .accounts
             .iter()
@@ -1298,7 +1353,7 @@ pub fn save_source_removing(
         keyed.push((key, item, credential, typed, ticked));
     }
     for (key, _, credential, typed, ticked) in &keyed {
-        if *ticked && typed.is_none() && matches!(credential, Credential::Absent) {
+        if *ticked && !key.optional && typed.is_none() && matches!(credential, Credential::Absent) {
             return Err(key.missing.to_owned());
         }
     }
@@ -1720,6 +1775,7 @@ mod tests {
                 "sentry",
                 "azure",
                 "actionsBilling",
+                "openclaw",
                 "account"
             ]
         );
@@ -2741,7 +2797,7 @@ mod tests {
     }
 
     #[test]
-    fn only_azure_actions_billing_sentry_copilot_and_a_github_name_require_an_input() {
+    fn only_azure_actions_billing_sentry_copilot_openclaw_and_a_github_name_require_an_input() {
         for spec in &SOURCES {
             let required: Vec<_> = spec
                 .parts
@@ -2760,12 +2816,185 @@ mod tests {
             } else if spec.kind == "copilot" {
                 // Personal and Billed to you name the one username.
                 assert_eq!(required, ["username", "username"]);
+            } else if spec.kind == "openclaw" {
+                assert_eq!(required, ["gatewayUrl"]);
             } else if spec.kind == "account" {
                 assert_eq!(required, ["name"]);
             } else {
                 assert!(required.is_empty(), "{}", spec.kind);
             }
         }
+    }
+
+    // ---- OpenClaw ----
+
+    fn openclaw_url(env: &Fake) -> String {
+        env.store
+            .lock()
+            .unwrap()
+            .settings()
+            .openclaw_gateway_url
+            .clone()
+    }
+
+    fn openclaw_bearer_there(env: &Fake) -> bool {
+        env.credentials
+            .secret(SecretKey::OpenClawBearerToken)
+            .unwrap()
+            .is_some()
+    }
+
+    #[test]
+    fn openclaw_with_an_empty_url_is_refused_in_rusts_words_before_anything_is_written() {
+        let env = Fake::new();
+        for url in ["", "   "] {
+            let refused = save_source_with(
+                &env,
+                "openclaw",
+                None,
+                &parts(&["gateway"]),
+                Some("typed-bearer"),
+                &typed(&[("gatewayUrl", url)]),
+                true,
+            );
+            assert_eq!(
+                refused.unwrap_err(),
+                "Enter the gateway\u{2019}s ws:// or wss:// address."
+            );
+        }
+        // Not sent at all is the same refusal: the URL is required of a ticked part.
+        let unsent = save_source_with(
+            &env,
+            "openclaw",
+            None,
+            &parts(&["gateway"]),
+            None,
+            &[],
+            true,
+        );
+        assert!(unsent.is_err(), "an unsent URL must be refused");
+        assert!(openclaw_url(&env).is_empty());
+        assert!(!openclaw_bearer_there(&env), "nothing may be stored");
+        assert!(env.credentials.written.borrow().is_empty());
+        assert!(env.woken.borrow().is_empty());
+        assert!(env.store.lock().unwrap().dashboard().is_none());
+    }
+
+    #[test]
+    fn openclaw_with_a_url_and_no_token_saves_and_writes_nothing_to_the_credential_store() {
+        let env = Fake::new();
+        let status = save_source_with(
+            &env,
+            "openclaw",
+            None,
+            &parts(&["gateway"]),
+            None,
+            &typed(&[("gatewayUrl", " wss://gateway.invalid ")]),
+            true,
+        )
+        .unwrap();
+        assert_eq!(status, "OpenClaw saved.");
+        assert_eq!(openclaw_url(&env), "wss://gateway.invalid");
+        assert!(
+            env.credentials.written.borrow().is_empty(),
+            "an optional token left empty must write nothing"
+        );
+        assert!(!openclaw_bearer_there(&env));
+        assert!(env
+            .store
+            .lock()
+            .unwrap()
+            .dashboard()
+            .unwrap()
+            .tiles
+            .iter()
+            .any(|tile| tile.source == "openclawAgents"));
+        assert_eq!(*env.woken.borrow(), [SourceWake::OpenClaw]);
+    }
+
+    #[test]
+    fn openclaw_keeps_a_stored_bearer_token_when_saved_again_with_none_typed() {
+        let env = Fake::new();
+        save_source_with(
+            &env,
+            "openclaw",
+            None,
+            &parts(&["gateway"]),
+            Some("typed-bearer"),
+            &typed(&[("gatewayUrl", "ws://gateway.invalid")]),
+            false,
+        )
+        .unwrap();
+        assert!(openclaw_bearer_there(&env));
+        save_source_with(
+            &env,
+            "openclaw",
+            None,
+            &parts(&["gateway"]),
+            None,
+            &typed(&[("gatewayUrl", "ws://other.invalid")]),
+            false,
+        )
+        .unwrap();
+        assert!(
+            openclaw_bearer_there(&env),
+            "an empty token keeps the stored one"
+        );
+        assert_eq!(openclaw_url(&env), "ws://other.invalid");
+    }
+
+    #[test]
+    fn removing_openclaw_clears_the_url_and_the_bearer_token_and_leaves_the_device_key() {
+        let env = Fake::new();
+        save_source_with(
+            &env,
+            "openclaw",
+            None,
+            &parts(&["gateway"]),
+            Some("typed-bearer"),
+            &typed(&[("gatewayUrl", "ws://gateway.invalid")]),
+            false,
+        )
+        .unwrap();
+        env.credentials
+            .set_secret_bytes(SecretKey::OpenClawDeviceKey, &[7; 32])
+            .unwrap();
+        env.woken.borrow_mut().clear();
+        let status = save_source(&env, "openclaw", &parts(&[]), None, false).unwrap();
+        assert_eq!(status, "OpenClaw removed.");
+        assert!(openclaw_url(&env).is_empty());
+        assert!(!openclaw_bearer_there(&env), "the bearer token goes");
+        assert!(
+            env.credentials
+                .secret_bytes(SecretKey::OpenClawDeviceKey)
+                .unwrap()
+                .is_some(),
+            "the device key is the pairing identity, not the source's credential"
+        );
+        assert_eq!(*env.woken.borrow(), [SourceWake::OpenClaw]);
+    }
+
+    #[test]
+    fn removing_openclaw_with_an_unreadable_store_is_refused_and_changes_nothing() {
+        let env = Fake::new();
+        save_source_with(
+            &env,
+            "openclaw",
+            None,
+            &parts(&["gateway"]),
+            None,
+            &typed(&[("gatewayUrl", "ws://gateway.invalid")]),
+            false,
+        )
+        .unwrap();
+        env.credentials.fail_read.set(true);
+        let refused = save_source(&env, "openclaw", &parts(&[]), None, false);
+        assert_eq!(
+            refused.unwrap_err(),
+            "Couldn't read the credential store, so a stored bearer token can't be removed. \
+             Nothing changed."
+        );
+        assert_eq!(openclaw_url(&env), "ws://gateway.invalid");
     }
 
     // ---- GitHub Copilot ----
