@@ -954,6 +954,15 @@ pub fn move_rule(rules: &mut [ContainerGroupRule], index: usize, up: bool) -> Re
     Ok(())
 }
 
+/// One tile of the overview as the steps need it: its id (what a removal
+/// sends), the name it carries now, and the tile source that feeds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverviewTile {
+    pub id: String,
+    pub title: String,
+    pub source: String,
+}
+
 /// Everything [`view`] reads out of `store.json`, borrowed under one lock.
 ///
 /// A struct rather than one parameter per section, because the list only grows
@@ -971,9 +980,10 @@ pub struct StoreSections<'a> {
     /// not a missing one: a store that has never had a GitHub token has no
     /// account, and the v1 credential is what the GitHub tab still holds.
     pub accounts: &'a [VendorAccount],
-    /// The source of every tile on the overview, hidden ones included, so a
-    /// source's steps know whether to offer a tile.
-    pub tile_sources: &'a [String],
+    /// Every tile on the overview, hidden ones included, so a source's steps
+    /// know whether to offer a tile, and which tiles a removal would leave
+    /// with no source.
+    pub tiles: &'a [OverviewTile],
     /// The hosts whose poll is failing because the certificate their agent
     /// presents is not the one pinned (#448) — a **live** fact, read from the
     /// poll set and not from any file, which is why it rides here beside the
@@ -1408,7 +1418,7 @@ pub fn view(
         repos,
         vendors,
         accounts,
-        tile_sources: _,
+        tiles: _,
         certificate_changed,
         plain_refused,
         agent_versions,
@@ -1720,6 +1730,8 @@ fn connections_section(
     openclaw: &openclaw::SettingsFacts,
 ) -> Value {
     let status = row_status;
+    let tile_sources: Vec<String> = store.tiles.iter().map(|tile| tile.source.clone()).collect();
+    let tile_sources = tile_sources.as_slice();
     let row = |id: String,
                kind: &str,
                entity: Option<String>,
@@ -1758,7 +1770,14 @@ fn connections_section(
             Some(account),
             stored.account_key(account.id),
             account_removal_prompt(&orphaned, &account.orgs.clone().unwrap_or_default()),
-            store.tile_sources,
+            tile_sources,
+        );
+        attach_removal_tiles(
+            &mut entry["walk"],
+            "account",
+            Some(account.id),
+            &store,
+            stored,
         );
         rows.push(entry);
     }
@@ -2070,19 +2089,19 @@ fn connections_section(
     let count = rows.len();
     let mut catalog = json!([
             {"kind":"account", "title":"GitHub", "feeds":"Repositories and self-hosted runners",
-                "walk": account_walk(None, StoredKey::Absent, None, store.tile_sources)},
+                "walk": account_walk(None, StoredKey::Absent, None, tile_sources)},
             {"kind":"host", "title":"Remote host", "feeds":"Machines, containers and virtual machines"},
-            local_entry(s, store.tile_sources),
-            anthropic_entry(s, stored, store.tile_sources),
-            openai_entry(s, stored, store.tile_sources),
-            copilot_entry(s, stored, store.tile_sources),
-            neon_entry(s, stored, store.tile_sources),
-            sentry_entry(s, stored, store.tile_sources),
-            vercel_entry(s, stored, store.tile_sources),
-            azure_entry(s, store.tile_sources),
-            actions_billing_entry(s, stored, store.tile_sources),
+            local_entry(s, tile_sources),
+            anthropic_entry(s, stored, tile_sources),
+            openai_entry(s, stored, tile_sources),
+            copilot_entry(s, stored, tile_sources),
+            neon_entry(s, stored, tile_sources),
+            sentry_entry(s, stored, tile_sources),
+            vercel_entry(s, stored, tile_sources),
+            azure_entry(s, tile_sources),
+            actions_billing_entry(s, stored, tile_sources),
             {"kind":"openclaw", "title":"OpenClaw", "feeds":"Gateway activity and device pairing"},
-            services_entry(s, store.tile_sources),
+            services_entry(s, tile_sources),
             {"kind":"vendor", "title":"Status page", "feeds":"A custom service and its component"},
     ]);
     // Each source's steps carry the sentences its save table refuses with.
@@ -2090,6 +2109,11 @@ fn connections_section(
         let kind = entry["kind"].as_str().unwrap_or_default().to_owned();
         if !entry["walk"].is_null() {
             stamp_from_save_table(&kind, &mut entry["walk"]);
+            // An account's removal is its own row's (attached above); the
+            // catalog's account steps are the blank ones Add source opens.
+            if kind != "account" {
+                attach_removal_tiles(&mut entry["walk"], &kind, None, &store, stored);
+            }
             attach_last_reads(&kind, &mut entry["walk"], store.part_reads);
             // A source can be checked while a part that a loop reads is on: a
             // plan opt-in alone has no loop a Check wakes, so it has no button.
@@ -2121,7 +2145,9 @@ fn connections_section(
             "readyHelp": "This source will show:",
             "removeTitle": "Remove {title}?",
             "removeFinishLabel": REMOVE_LABEL,
-            "removeHelp": "This removes the source. Its tile stays on the overview until you remove it there.",
+            "removeHelp": "This removes the source.",
+            "removeTiles": "Also remove {tiles}",
+            "removeTilesJoin": " and ",
             "notSetUp": "not set up",
             "turnsOff": "turned off at Finish",
             "removeLabel": "Remove source",
@@ -2247,6 +2273,96 @@ fn tile_offer(source: &str, tile_sources: &[String]) -> Value {
         "noun": format!("{article} {title} tile"),
         "present": tile_sources.iter().any(|id| id == source),
     })
+}
+
+/// The sentence for a removal that leaves no tile to offer, when the source has
+/// no tile on the overview at all.
+const REMOVE_NO_TILE: &str = "It has no tile on the overview.";
+
+/// The sentence for a removal that leaves no tile to offer, when every tile the
+/// source feeds is still fed by another source.
+const REMOVE_TILE_STAYS: &str =
+    "Its tile stays on the overview, because another source still feeds it.";
+
+/// [`REMOVE_TILE_STAYS`] for a source with more than one such tile.
+const REMOVE_TILES_STAY: &str =
+    "Its tiles stay on the overview, because another source still feeds them.";
+
+/// Whether the credential item `key` holds a value, or may (a store that won't
+/// answer is [`StoredKey::Unread`], which counts as there, as the Sources list
+/// counts it). The one mapping from a credential item to what [`StoredSecrets`]
+/// read, for `store::source_save::FeedFacts`; the production walk and the test
+/// that holds the save's definition of "set up" to the Sources list both use it.
+fn stored_there(stored: &StoredSecrets, key: SecretKey) -> bool {
+    match key {
+        SecretKey::NeonApiKey => stored.neon != StoredKey::Absent,
+        SecretKey::SentryUsageToken => stored.sentry != StoredKey::Absent,
+        SecretKey::VercelApiToken => stored.vercel != StoredKey::Absent,
+        SecretKey::ActionsBillingToken => stored.actions_billing != StoredKey::Absent,
+        SecretKey::AnthropicAdminKey => stored.anthropic_admin != StoredKey::Absent,
+        SecretKey::OpenAiAdminKey => stored.openai_admin != StoredKey::Absent,
+        SecretKey::CopilotPersonalToken => stored.copilot_personal != StoredKey::Absent,
+        _ => false,
+    }
+}
+
+/// What removing (or unticking a part of) the source `kind` could take off the
+/// overview: the tiles whose tile source nothing but this source feeds, as
+/// `{id, title, source, noun}` with Rust's noun for each ("the Usage tile"), and
+/// the sentence to say when there is none. Which of them a given set of ticks
+/// leaves orphaned is the steps' to work out from the part each tile source
+/// belongs to; `store::source_save` refuses any the save does not leave so.
+///
+/// `row` is the account being removed, so another account still feeds what it
+/// does.
+fn attach_removal_tiles(
+    walk: &mut Value,
+    kind: &str,
+    row: Option<Uuid>,
+    store: &StoreSections<'_>,
+    stored: &StoredSecrets,
+) {
+    let Some(spec) = store::source_save::spec(kind) else {
+        return;
+    };
+    let there = |key: SecretKey| stored_there(stored, key);
+    let facts = store::source_save::FeedFacts {
+        settings: store.settings,
+        accounts: store.accounts,
+        hosts: store.hosts,
+        vendors: store.vendors,
+        there: &there,
+    };
+    let sources = store::source_save::tile_sources_of(spec);
+    let tiles: Vec<Value> = store
+        .tiles
+        .iter()
+        .filter(|tile| {
+            sources.contains(&tile.source.as_str())
+                && !store::source_save::fed_elsewhere(kind, row, &tile.source, &facts)
+        })
+        .map(|tile| {
+            json!({
+                "id": tile.id, "title": tile.title, "source": tile.source,
+                "noun": format!("the {} tile", tile.title),
+            })
+        })
+        .collect();
+    let existing = store
+        .tiles
+        .iter()
+        .filter(|tile| sources.contains(&tile.source.as_str()))
+        .count();
+    walk["removeTiles"] = json!(tiles);
+    walk["removeKeeps"] = if !tiles.is_empty() {
+        Value::Null
+    } else if existing == 1 {
+        json!(REMOVE_TILE_STAYS)
+    } else if existing > 1 {
+        json!(REMOVE_TILES_STAY)
+    } else {
+        json!(REMOVE_NO_TILE)
+    };
 }
 
 /// One step of a source's walk. `ready` names it on the Ready step.
@@ -4503,7 +4619,7 @@ mod tests {
             repos,
             vendors: &[],
             accounts: &[],
-            tile_sources: &[],
+            tiles: &[],
             certificate_changed: &[],
             plain_refused: &[],
             agent_versions: &[],
@@ -5563,6 +5679,194 @@ mod tests {
         assert_eq!(seen, 15);
     }
 
+    fn tile(id: &str, title: &str, source: &str) -> OverviewTile {
+        OverviewTile {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            source: source.to_owned(),
+        }
+    }
+
+    /// The Sources payload for `settings`, `accounts` and `stored`, with `tiles`
+    /// on the overview.
+    fn view_with_tiles(
+        settings: &Settings,
+        accounts: &[VendorAccount],
+        stored: &StoredSecrets,
+        tiles: &[OverviewTile],
+    ) -> Value {
+        view(
+            StoreSections {
+                tiles,
+                accounts,
+                ..sections(settings, &[], &[])
+            },
+            stored,
+            &facts(),
+            CrashFacts::default(),
+            no_updates(),
+        )
+    }
+
+    /// #834: a removal names the tiles only this source feeds, in Rust's words.
+    #[test]
+    fn a_walk_names_the_tiles_a_removal_could_take_and_says_so_in_rusts_words() {
+        let tiles = [tile("added-usage-1", "Usage", "usage")];
+        let vm = view_with_tiles(&Settings::default(), &[], &StoredSecrets::default(), &tiles);
+        let labels = &vm["connections"]["walkLabels"];
+        assert_eq!(labels["removeHelp"], "This removes the source.");
+        assert_eq!(labels["removeTiles"], "Also remove {tiles}");
+        assert_eq!(labels["removeTilesJoin"], " and ");
+        let walk = catalog_entry(&vm, "neon")["walk"].clone();
+        assert_eq!(
+            walk["removeTiles"],
+            json!([{
+                "id": "added-usage-1", "title": "Usage", "source": "usage",
+                "noun": "the Usage tile",
+            }])
+        );
+        assert!(walk["removeKeeps"].is_null());
+        // Sentry's parts feed two tile sources, and only the one that exists is named.
+        let sentry = catalog_entry(&vm, "sentry")["walk"].clone();
+        assert_eq!(sentry["removeTiles"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_walk_lists_no_candidate_when_no_tile_exists_and_says_why() {
+        let vm = view_with_tiles(
+            &Settings::default(),
+            &[],
+            &StoredSecrets::default(),
+            &[tile("overview-hosts", "Machines", "hosts")],
+        );
+        let walk = catalog_entry(&vm, "neon")["walk"].clone();
+        assert_eq!(walk["removeTiles"], json!([]));
+        assert_eq!(walk["removeKeeps"], "It has no tile on the overview.");
+    }
+
+    #[test]
+    fn a_tile_another_source_still_feeds_is_not_offered_and_the_step_says_it_stays() {
+        let settings = Settings {
+            vercel_team_id: "team_x".to_owned(),
+            ..Settings::default()
+        };
+        let vm = view_with_tiles(
+            &settings,
+            &[],
+            &StoredSecrets::default(),
+            &[tile("added-usage-1", "Usage", "usage")],
+        );
+        // Vercel is set up and feeds Usage, so Neon's removal leaves it alone.
+        let walk = catalog_entry(&vm, "neon")["walk"].clone();
+        assert_eq!(walk["removeTiles"], json!([]));
+        assert_eq!(
+            walk["removeKeeps"],
+            "Its tile stays on the overview, because another source still feeds it."
+        );
+        // Vercel is the last one feeding it, so its removal offers the tile.
+        let vercel = catalog_entry(&vm, "vercel")["walk"].clone();
+        assert_eq!(vercel["removeTiles"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_account_row_offers_the_tiles_only_when_it_is_the_last_account() {
+        let work = VendorAccount::new(VendorKind::GitHub, "work", "vendor-work");
+        let personal = VendorAccount::new(VendorKind::GitHub, "personal", "vendor-personal");
+        let tiles = [
+            tile("overview-ghWorkflows", "GitHub Repos", "ghWorkflows"),
+            tile("overview-ghRunners", "GitHub Runners", "ghRunners"),
+        ];
+        let stored = StoredSecrets::default();
+        let vm = view_with_tiles(
+            &Settings::default(),
+            &[work.clone(), personal.clone()],
+            &stored,
+            &tiles,
+        );
+        for row in vm["connections"]["rows"].as_array().unwrap() {
+            assert_eq!(row["walk"]["removeTiles"], json!([]), "{}", row["id"]);
+            assert_eq!(
+                row["walk"]["removeKeeps"],
+                "Its tiles stay on the overview, because another source still feeds them.",
+                "two tiles stay, so the sentence is plural"
+            );
+        }
+        let vm = view_with_tiles(&Settings::default(), &[work], &stored, &tiles);
+        let row = row_of(&vm, "account").unwrap();
+        let ids: Vec<_> = row["walk"]["removeTiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tile| tile["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["overview-ghWorkflows", "overview-ghRunners"]);
+    }
+
+    /// One definition of "set up": the save's answer and the Sources list's row
+    /// agree for every source, over states that each switch one thing on.
+    #[test]
+    fn the_save_and_the_sources_list_agree_on_which_sources_are_set_up() {
+        let on = |edit: fn(&mut Settings)| {
+            let mut settings = Settings::default();
+            edit(&mut settings);
+            (settings, StoredSecrets::default())
+        };
+        let keyed = |edit: fn(&mut StoredSecrets)| {
+            let mut stored = StoredSecrets::default();
+            edit(&mut stored);
+            (Settings::default(), stored)
+        };
+        let states: Vec<(Settings, StoredSecrets)> = vec![
+            (Settings::default(), StoredSecrets::default()),
+            on(|s| s.claude_plan_usage_enabled = true),
+            on(|s| s.claude_local_logs_enabled = true),
+            on(|s| s.codex_plan_usage_enabled = true),
+            on(|s| s.copilot_org_enabled = true),
+            on(|s| s.local_monitoring_enabled = true),
+            on(|s| s.service_health_enabled = true),
+            on(|s| s.neon_org_id = "org".to_owned()),
+            on(|s| s.vercel_team_id = "team".to_owned()),
+            on(|s| s.sentry_org_slug = "acme".to_owned()),
+            on(|s| s.azure_storage_account = "sa".to_owned()),
+            on(|s| s.azure_cost_container = "c".to_owned()),
+            on(|s| s.azure_monthly_budget_usd = 10.0),
+            on(|s| s.actions_billing_org = "acme".to_owned()),
+            keyed(|k| k.neon = StoredKey::Stored),
+            keyed(|k| k.sentry = StoredKey::Unread),
+            keyed(|k| k.vercel = StoredKey::Stored),
+            keyed(|k| k.actions_billing = StoredKey::Stored),
+            keyed(|k| k.anthropic_admin = StoredKey::Stored),
+            keyed(|k| k.openai_admin = StoredKey::Unread),
+            keyed(|k| k.copilot_personal = StoredKey::Stored),
+        ];
+        let accounts = [VendorAccount::new(
+            VendorKind::GitHub,
+            "work",
+            "vendor-work",
+        )];
+        for (settings, stored) in &states {
+            for accounts in [&[][..], &accounts[..]] {
+                let vm = view_with_tiles(settings, accounts, stored, &[]);
+                let there = |key: SecretKey| stored_there(stored, key);
+                let facts = store::source_save::FeedFacts {
+                    settings,
+                    accounts,
+                    hosts: &[],
+                    vendors: &[],
+                    there: &there,
+                };
+                for spec in &store::source_save::SOURCES {
+                    assert_eq!(
+                        store::source_save::source_added(spec.kind, &facts, None),
+                        row_of(&vm, spec.kind).is_some(),
+                        "{}",
+                        spec.kind
+                    );
+                }
+            }
+        }
+    }
+
     /// Ready offers a tile only for a source that has none on the overview.
     #[test]
     fn a_walk_offers_a_tile_unless_one_exists() {
@@ -5579,10 +5883,10 @@ mod tests {
         assert_eq!(local["label"], "Add a Machines tile");
 
         let settings = Settings::default();
-        let tiles = ["aiUsage".to_owned()];
+        let tiles = [tile("overview-aiUsage", "AI Usage", "aiUsage")];
         let vm = view(
             StoreSections {
-                tile_sources: &tiles,
+                tiles: &tiles,
                 ..sections(&settings, &[], &[])
             },
             &StoredSecrets::default(),

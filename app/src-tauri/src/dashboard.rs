@@ -94,6 +94,15 @@ pub fn with_source_tile(layout: &DashboardLayout, source: &str) -> Option<Dashbo
     Some(next)
 }
 
+/// `layout` without the tiles whose ids are in `ids`, or `None` when it has none
+/// of them: the inverse of [`with_source_tile`]. A hidden tile goes like any
+/// other. The caller says which tiles may go; this only takes them out.
+pub fn without_tiles(layout: &DashboardLayout, ids: &[String]) -> Option<DashboardLayout> {
+    let mut next = layout.clone();
+    next.tiles.retain(|tile| !ids.contains(&tile.id));
+    (next.tiles.len() != layout.tiles.len()).then_some(next)
+}
+
 /// The most tiles an edit may leave a dashboard with.
 pub const MAX_TILES: usize = 48;
 
@@ -5199,6 +5208,23 @@ mod tile_scope_ids_tests {
         hidden.hidden = true;
         layout.tiles.push(hidden);
         assert!(with_source_tile(&layout, "aiUsage").is_none());
+    }
+
+    /// The inverse of `with_source_tile`: it takes out what it is told to, hidden
+    /// tiles included, and says nothing changed when none of the ids is there.
+    #[test]
+    fn tiles_come_out_by_id_and_a_missing_id_changes_nothing() {
+        let mut layout = default_layout();
+        let mut hidden = DashboardTile::new("mine", "aiUsage", "Mine", "all");
+        hidden.hidden = true;
+        layout.tiles.push(hidden);
+        let before = layout.tiles.len();
+        let next = without_tiles(&layout, &["mine".to_owned()]).unwrap();
+        assert_eq!(next.tiles.len(), before - 1);
+        assert!(next.tiles.iter().all(|tile| tile.id != "mine"));
+        validate(&next).unwrap();
+        assert!(without_tiles(&layout, &["gone".to_owned()]).is_none());
+        assert!(without_tiles(&layout, &[]).is_none());
     }
 
     #[test]

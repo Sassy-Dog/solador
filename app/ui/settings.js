@@ -28,7 +28,7 @@ const S = {
   catalog: false,
   route: null,
   /** A source's steps in progress: `{kind, picked, added, index, secret,
-   *  addTile, problem}`. Everything the operator chose so far lives here and
+   *  addTile, dropTiles, problem}`. Everything the operator chose so far lives here and
    *  nowhere else until Finish, so Cancel has nothing to undo. Dropped with the
    *  editor; the key, if one was typed, goes with it. */
   walk: null,
@@ -1705,6 +1705,9 @@ function startWalk(entry) {
     inputs,
     inputsStart: { ...inputs },
     addTile: true,
+    // Whether Ready's offer to remove the tiles a save leaves with no source is
+    // ticked; it starts ticked, and only `finishWalk` sends it.
+    dropTiles: true,
     // What Next refused: a key's own sentence, and each blank required input's
     // by id. `refusal` is Finish's, which Rust worded.
     problem: "",
@@ -1767,15 +1770,19 @@ const pickedParts = (parts, walk) => parts.filter(part => walk.picked.has(part.i
 
 /** Whether Finish may be offered before Ready: the source is already added,
  *  something is picked (a removal goes through its Ready step, which names it),
- *  no tile is on offer (Ready is where the operator accepts or declines one,
- *  and Finish would otherwise add it unasked), and every picked part has what
+ *  no tile is on offer to add or to remove (Ready is where the operator accepts
+ *  or declines one, and Finish would otherwise do it unasked), and every picked part has what
  *  it needs. A key is stored or typed, every
  *  required input is filled, and a part that asks for nothing (a plan
  *  opt-in) was already on, because its step is the consent. Rust's Finish is
  *  still the only validation; a refusal keeps the steps open. */
-function walkCanFinish(parts, tile, walk) {
+function walkCanFinish(entryWalk, walk) {
+  const { parts, tile } = entryWalk;
   if (!walk.added || !walk.picked.size) return false;
   if (walkTileOffers(parts, tile, walk).length) return false;
+  // Ready is also where a tile a save leaves with no source is offered for
+  // removal, ticked: Finish here would take it unasked.
+  if (walkTileRemovals(entryWalk, walk).length) return false;
   return pickedParts(parts, walk).every(part => {
     const inputs = part.inputs || [];
     if (!part.secret && !inputs.length) return part.on;
@@ -1966,8 +1973,43 @@ function walkTileOffers(parts, tile, walk) {
   return offers;
 }
 
-function walkReadyStep(parts, tile, walk, labels, removeHelp) {
-  if (!walk.picked.size) return [help(removeHelp || labels.removeHelp)];
+/** The tiles Ready offers to remove: the candidates Rust named (the tiles only
+ *  this source feeds) whose tile source no picked part still feeds. Removing
+ *  the source offers every candidate; unticking parts offers only a tile source
+ *  a part that was on when the steps opened fed, since a part that was already
+ *  off is not being unticked. Only a source that is already added has a tile to
+ *  take back. */
+function walkTileRemovals(entryWalk, walk) {
+  if (!walk.added) return [];
+  const sourceOf = part => (part.tile || entryWalk.tile).source;
+  const fed = new Set(pickedParts(entryWalk.parts, walk).map(sourceOf));
+  const was = new Set(entryWalk.parts.filter(part => part.on).map(sourceOf));
+  const removing = !walk.picked.size;
+  return (entryWalk.removeTiles || []).filter(item => !fed.has(item.source) && (removing || was.has(item.source)));
+}
+
+/** The tick that removes `removals` with the save, in Rust's sentence: one tick
+ *  covers every tile, and Rust's noun names each. */
+function walkRemoveTick(removals, walk, labels) {
+  const offer = node("label", "walk-tile walk-remove-tile");
+  const box = checkbox(walk.dropTiles);
+  box.addEventListener("change", () => { walk.dropTiles = box.checked; });
+  const nouns = removals.map(item => item.noun).join(labels.removeTilesJoin);
+  offer.append(box, node("span", null, labels.removeTiles.replace("{tiles}", nouns)));
+  return offer;
+}
+
+function walkReadyStep(entryWalk, walk, labels) {
+  const { parts, tile } = entryWalk;
+  const removals = walkTileRemovals(entryWalk, walk);
+  if (!walk.picked.size) {
+    const content = [help(entryWalk.removeHelp || labels.removeHelp)];
+    // A removal says what happens to the tile either way: the tick, or Rust's
+    // sentence for why there is none to offer.
+    if (removals.length) content.push(walkRemoveTick(removals, walk, labels));
+    else if (entryWalk.removeKeeps) content.push(help(entryWalk.removeKeeps));
+    return content;
+  }
   const summary = node("ul", "walk-summary");
   for (const part of parts) {
     const on = walk.picked.has(part.id);
@@ -1991,6 +2033,7 @@ function walkReadyStep(parts, tile, walk, labels, removeHelp) {
     offer.append(box, node("span", null, text));
     content.push(offer);
   }
+  if (removals.length) content.push(walkRemoveTick(removals, walk, labels));
   return content;
 }
 
@@ -2005,6 +2048,8 @@ async function finishWalk(entry, control) {
   let result;
   const picked = pickedParts(parts, walk);
   const previous = new Set(S.view.connections.rows.map(row => row.id));
+  // The tiles Rust named that this save leaves with no source, unless declined.
+  const removeTiles = walk.dropTiles ? walkTileRemovals(entry.walk, walk).map(item => item.id) : [];
   // Only a picked part's inputs are sent; an unpicked part's are forgotten.
   const inputs = Object.fromEntries(
     picked.flatMap(part => (part.inputs || []).map(input => [input.id, walk.inputs[input.id]])),
@@ -2020,6 +2065,9 @@ async function finishWalk(entry, control) {
       // Left out for a source with none, so its call is the one it always was.
       ...(Object.keys(inputs).length ? { inputs } : {}),
       addTile: walk.addTile,
+      // Sent only when there is something to remove, as `inputs` is, so every
+      // call that offers none is the call it always was.
+      ...(removeTiles.length ? { removeTiles } : {}),
     });
   } catch {
     control.disabled = false;
@@ -2052,7 +2100,7 @@ async function finishWalk(entry, control) {
  *  that row, and Add source opens the catalog's blank one. */
 function walkEditor(entry) {
   const labels = S.view.connections.walkLabels;
-  const { parts, tile } = entry.walk;
+  const { parts } = entry.walk;
   // One draft per row: steps opened on another account start from that one.
   if (S.walk && S.walk.entity !== (entry.entityId ?? null)) S.walk = null;
   S.walk ||= startWalk(entry);
@@ -2103,7 +2151,7 @@ function walkEditor(entry) {
   // everything they need; it sends what Ready's Finish would.
   const early = button(labels.finishLabel, "walk-finish-early");
   early.addEventListener("click", () => finishWalk(entry, early));
-  const allowEarly = () => { early.hidden = step === "ready" || !walkCanFinish(parts, tile, walk); };
+  const allowEarly = () => { early.hidden = step === "ready" || !walkCanFinish(entry.walk, walk); };
   allowEarly();
 
   const heading = step === "pick" ? labels.pickHeading
@@ -2111,7 +2159,7 @@ function walkEditor(entry) {
     : walk.picked.size ? labels.readyHeading : labels.removeTitle.replace("{title}", entry.walk.removeName ?? entry.title);
   const content = step === "pick"
     ? walkPickStep(parts, walk, () => { paintProgress(); allowForward(); allowEarly(); })
-    : step === "ready" ? walkReadyStep(parts, tile, walk, labels, entry.walk.removeHelp)
+    : step === "ready" ? walkReadyStep(entry.walk, walk, labels)
     : walkPartStep(part, walk, labels, advance, allowEarly, walkFolded(parts, walk)[part.id] || []);
 
   const cancel = button(labels.cancelLabel, "walk-cancel");

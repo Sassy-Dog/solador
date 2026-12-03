@@ -851,12 +851,18 @@ test("Remove source unticks everything and jumps to a Ready step that says so", 
   await page.locator(".walk-remove").click();
 
   await expect(stepHeading(page)).toHaveText(removeHeading(labels, catalogEntry(settings, "anthropic").title));
-  await expect(page.locator(".walk .help")).toHaveText(labels.removeHelp);
+  // No tile of Anthropic's is on the overview, so Rust's sentence for that
+  // stands where the tick would be, and nothing is offered or sent.
+  const { removeKeeps } = catalogEntry(settings, "anthropic").walk;
+  expect(removeKeeps, "Rust words the case").toBeTruthy();
+  await expect(page.locator(".walk .help")).toHaveText([labels.removeHelp, removeKeeps]);
   await expect(page.locator(".walk-tile")).toHaveCount(0);
   expect(await saves(page), "and it is still a draft").toEqual([]);
 
   await page.locator(".walk-finish").click();
-  expect((await saves(page))[0].args).toMatchObject({ kind: "anthropic", parts: [], secret: null });
+  const [save] = await saves(page);
+  expect(save.args).toMatchObject({ kind: "anthropic", parts: [], secret: null });
+  expect(save.args, "no tile was offered, so none is asked for").not.toHaveProperty("removeTiles");
 });
 
 test("Remove source does not come back on the Ready step of a one-part source", async ({ page, baseURL }) => {
@@ -2979,7 +2985,9 @@ test("Sentry: Remove source sends no parts, so Finish turns both parts off and c
   expect(await saves(page), "and it is still a draft").toEqual([]);
   await page.locator(".walk-finish").click();
   const [save] = await saves(page);
-  expect(save.args).toEqual({ kind: "sentry", parts: [], secret: null, addTile: true });
+  // The dumped overview has a Sentry Crons tile and Sentry is its only source,
+  // so the removal offers it, ticked, and sends the id Rust named.
+  expect(save.args).toEqual({ kind: "sentry", parts: [], secret: null, addTile: true, removeTiles: ["overview-sentryCrons"] });
 });
 
 test("a stored Sentry token with both parts off is still an added source that can be removed", async ({ page, baseURL }) => {
@@ -2993,7 +3001,100 @@ test("a stored Sentry token with both parts off is still an added source that ca
   await expect(page.locator(".walk-remove")).toBeVisible();
   await page.locator(".walk-remove").click();
   await page.locator(".walk-finish").click();
-  expect((await saves(page))[0].args).toEqual({ kind: "sentry", parts: [], secret: null, addTile: true });
+  expect((await saves(page))[0].args).toEqual({ kind: "sentry", parts: [], secret: null, addTile: true, removeTiles: ["overview-sentryCrons"] });
+});
+
+/** Rust's sentence for the tick that removes the tiles `nouns` name with the save. */
+const removeTickText = (labels, ...nouns) =>
+  labels.removeTiles.replace("{tiles}", nouns.join(labels.removeTilesJoin));
+
+test("Remove source offers the tile only its source fed, ticked, and names it in Rust's words", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const labels = settings.connections.walkLabels;
+  const [crons] = catalogEntry(settings, "sentry").walk.removeTiles;
+  expect(crons.id).toBe("overview-sentryCrons");
+  await page.locator('.connection-row[data-kind="sentry"]').click();
+  await page.locator(".walk-remove").click();
+  await expect(page.locator(".walk-remove-tile")).toHaveText(removeTickText(labels, crons.noun));
+  await expect(page.locator(".walk-remove-tile input")).toBeChecked();
+  expect(await saves(page), "still a draft").toEqual([]);
+  await page.locator(".walk-finish").click();
+  expect((await saves(page))[0].args.removeTiles).toEqual([crons.id]);
+});
+
+test("unticking the tile on a removal sends no removeTiles", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await page.locator('.connection-row[data-kind="sentry"]').click();
+  await page.locator(".walk-remove").click();
+  await page.locator(".walk-remove-tile input").uncheck();
+  await page.locator(".walk-finish").click();
+  const [save] = await saves(page);
+  expect(save.args).toEqual({ kind: "sentry", parts: [], secret: null, addTile: true });
+});
+
+test("unticking a part offers the tile that part alone fed, and nothing else", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const labels = settings.connections.walkLabels;
+  const [crons] = catalogEntry(settings, "sentry").walk.removeTiles;
+  await page.locator('.connection-row[data-kind="sentry"]').click();
+  await pick(page, "crons").locator("input").uncheck();
+  await next(page);
+  await expect(page.locator(".walk-finish-early"), "Ready is where the tile is offered").toBeHidden();
+  await next(page);
+  await expect(page.locator(".walk-remove-tile")).toHaveText(removeTickText(labels, crons.noun));
+  await expect(page.locator(".walk-remove-tile input")).toBeChecked();
+  await page.locator(".walk-finish").click();
+  const [save] = await saves(page);
+  expect(save.args).toMatchObject({ kind: "sentry", parts: ["usage"], removeTiles: [crons.id] });
+});
+
+test("unticking Usage while Scheduled jobs stays offers no tile, because Scheduled jobs still feeds its own", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await page.locator('.connection-row[data-kind="sentry"]').click();
+  await pick(page, "usage").locator("input").uncheck();
+  await next(page);
+  await next(page);
+  await expect(page.locator(".walk-remove-tile")).toHaveCount(0);
+  await page.locator(".walk-finish").click();
+  const [save] = await saves(page);
+  expect(save.args).toMatchObject({ kind: "sentry", parts: ["crons"] });
+  expect(save.args).not.toHaveProperty("removeTiles");
+});
+
+test("reopening Sentry with only Usage on offers no tile for Scheduled jobs, which was already off", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, (payload) => {
+    const entry = catalogEntry(payload, "sentry");
+    partOf(entry, "crons").on = false;
+    // The Usage tile is on the overview, so nothing is left to add either.
+    entry.walk.tile.present = true;
+    partOf(entry, "usage").tile = { ...entry.walk.tile, present: true };
+  });
+  await page.locator('.connection-row[data-kind="sentry"]').click();
+  await expect(pick(page, "usage").locator("input")).toBeChecked();
+  await expect(pick(page, "crons").locator("input")).not.toBeChecked();
+  await next(page);
+  await expect(page.locator(".walk-finish-early"), "nothing about a tile changed").toBeVisible();
+  await next(page);
+  await expect(page.locator(".walk-remove-tile")).toHaveCount(0);
+  await page.locator(".walk-finish").click();
+  const [save] = await saves(page);
+  expect(save.args).toMatchObject({ kind: "sentry", parts: ["usage"] });
+  expect(save.args).not.toHaveProperty("removeTiles");
+});
+
+test("a removal that has no tile to offer says so in Rust's sentence, and sends none", async ({ page, baseURL }) => {
+  const stays = "Rust's sentence for a tile another source feeds";
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, (payload) => {
+    const walk = catalogEntry(payload, "sentry").walk;
+    walk.removeTiles = [];
+    walk.removeKeeps = stays;
+  });
+  await page.locator('.connection-row[data-kind="sentry"]').click();
+  await page.locator(".walk-remove").click();
+  await expect(page.locator(".walk-remove-tile")).toHaveCount(0);
+  await expect(page.locator(".walk .help")).toHaveText([settings.connections.walkLabels.removeHelp, stays]);
+  await page.locator(".walk-finish").click();
+  expect((await saves(page))[0].args).not.toHaveProperty("removeTiles");
 });
 
 test("Sentry with a credential store that did not answer says so and finishes without a typed key", async ({ page, baseURL }) => {
