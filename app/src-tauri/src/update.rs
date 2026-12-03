@@ -352,8 +352,6 @@ mod tests {
         assert_eq!(view["notes"], json!("notes"));
     }
 
-    /// The one that matters: a check that could not run must not paint the same
-    /// thing as a check that ran and found nothing.
     #[test]
     fn an_update_is_offered_only_while_available_and_idle() {
         let mut state = UpdateState::new();
@@ -379,8 +377,53 @@ mod tests {
         state.installed();
         assert_eq!(state.offer(), None, "applied");
         assert_eq!(view(&state, None)["available"], Value::Null);
+        let mut dev = UpdateState::new();
+        dev.not_updatable(NotUpdatable::DevelopmentBuild);
+        assert_eq!(dev.offer(), None, "a build with nothing to replace");
+        assert_eq!(view(&dev, None)["available"], Value::Null);
     }
 
+    /// The mark and the Install button are one question: they cannot drift.
+    #[test]
+    fn the_mark_and_the_install_button_agree_in_every_state() {
+        let checks = [
+            Check::Unknown,
+            Check::UpToDate,
+            Check::Available {
+                version: "2026.8.114".to_string(),
+                notes: None,
+            },
+            Check::Failed {
+                reason: "offline".to_string(),
+            },
+            Check::NotUpdatable(NotUpdatable::DevelopmentBuild),
+        ];
+        let installs = [
+            Install::Idle,
+            Install::Running,
+            Install::Applied,
+            Install::Failed {
+                reason: "disk full".to_string(),
+            },
+        ];
+        for check in &checks {
+            for install in &installs {
+                let state = UpdateState {
+                    check: check.clone(),
+                    install: install.clone(),
+                    announced: None,
+                };
+                assert_eq!(
+                    state.offer().is_some(),
+                    state.can_install(),
+                    "{check:?} x {install:?}"
+                );
+            }
+        }
+    }
+
+    /// The one that matters: a check that could not run must not paint the same
+    /// thing as a check that ran and found nothing.
     #[test]
     fn a_failed_check_is_a_different_payload_from_up_to_date() {
         let mut failed = UpdateState::new();

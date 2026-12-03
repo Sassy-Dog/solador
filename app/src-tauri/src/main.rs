@@ -8406,6 +8406,8 @@ fn dump_dashboard_with(
     // The real payload's shape, off as in a fresh store: an e2e spec that wants
     // the readout turns it on in its own copy.
     view["windowSize"] = crate::settings::window_size_readout(&cadences);
+    // The real payload always carries the key; no update is waiting here.
+    view["updateAvailable"] = Value::Null;
     view
 }
 
