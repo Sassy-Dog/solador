@@ -3382,9 +3382,12 @@ fn hosts_tab(
             .collect::<Vec<_>>(),
         "add": {
             "heading": "Add Host",
-            "nameLabel": "Name (e.g. ubu-01)",
-            "addressLabel": "Address (IP or host name the agent is reachable on)",
-            "portLabel": "Port",
+            // The three fields are named once, in `connections` (`hostNameLabel`,
+            // `hostAddressLabel`, `hostPortLabel`), which the host's editor
+            // paints too (#864). The guidance that used to ride in the label
+            // is placeholder text here.
+            "namePlaceholder": "e.g. ubu-01",
+            "addressPlaceholder": "IP or host name the agent is reachable on",
             "portDefault": DEFAULT_AGENT_PORT.to_string(),
             "tokenLabel": "Agent token",
             "buttonLabel": "Add Host",
@@ -4330,6 +4333,25 @@ mod tests {
         let edited = host.clone();
         assert!(edit_host(&mut host, "", "another.example", "80").is_err());
         assert_eq!(host, edited, "a rejected edit must not partially apply");
+    }
+
+    /// #864: Add Host and the host's editor name the three fields identically,
+    /// because both read `connections`' labels; Add Host carries no labels of
+    /// its own to drift from them.
+    #[test]
+    fn add_host_and_the_host_editor_draw_the_same_field_names() {
+        let (settings, hosts, repos, stored) = sample();
+        let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
+        let add = &vm["hosts"]["add"];
+        for own in ["nameLabel", "addressLabel", "portLabel"] {
+            assert!(add.get(own).is_none(), "Add Host must not own {own}");
+        }
+        let c = &vm["connections"];
+        assert_eq!(c["hostNameLabel"], "Source name");
+        assert_eq!(c["hostAddressLabel"], "Address");
+        assert_eq!(c["hostPortLabel"], "Agent port");
+        assert_eq!(add["namePlaceholder"], "e.g. ubu-01");
+        assert!(!add["addressPlaceholder"].as_str().unwrap().is_empty());
     }
 
     #[test]
