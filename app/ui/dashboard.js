@@ -788,6 +788,31 @@
     render(true);
     openInspector({ kind: "configure", id });
   }
+  // Whether Settings' cadence index can open `id`'s Configure now (#858).
+  function canConfigure(id) {
+    return !!model && !busy && !!window.__TAURI__ && !!tile(id);
+  }
+  // Opens `id`'s Configure with cadence `key` focused and in view, from wherever
+  // the operator is: a Full view first returns to the overview, as Edit does. An
+  // unapplied Configure edit asks before it is discarded, like any other exit.
+  async function openCadence(id, key) {
+    if (!canConfigure(id)) return false;
+    const via = button("", "cadence-open", id);
+    via.dataset.cadence = key;
+    if (configureUnapplied()) {
+      askDiscard(via);
+      return true;
+    }
+    return openCadenceNow(id, key);
+  }
+  async function openCadenceNow(id, key) {
+    if (!canConfigure(id)) return false;
+    if (mode === "full") await showOverview();
+    editing = true;
+    render(true);
+    openInspector({ kind: "configure", id, cadence: key });
+    return true;
+  }
   function render(force = false) {
     // First, before any early return: the readout floats over the Full view
     // too, and an unforced render there is the only read it gets.
@@ -1907,6 +1932,14 @@
         : null;
       (target || input).focus({ preventScroll: !target });
       if (!next.draft) tiles.get(t.id)?.scrollIntoView({ block: "nearest" });
+      // Opened from Settings' cadence index: that cadence's input, focused in
+      // code (WebKit does not focus a clicked button) and scrolled into view,
+      // since it sits far down the sheet.
+      const cadence = next.cadence && q(`#dashboard-cadence-${CSS.escape(next.cadence)}`);
+      if (cadence) {
+        cadence.focus({ preventScroll: true });
+        cadence.scrollIntoView({ block: "center" });
+      }
     } else if (next.kind === "catalog") {
       text(copy.children[0], L("catalog"));
       text(copy.children[1], L("catalogHint"));
@@ -2061,7 +2094,9 @@
     // the edit strip's buttons, Undo, and the openers that stay clickable in
     // edit mode. The strip's drag handle cannot replay a drop, so its drop is
     // refused while a Configure is edited (pointerup), as `sort` is.
-    "earlier", "later", "width", "hide", "undo", "row", "runner-group", "details"]);
+    "earlier", "later", "width", "hide", "undo", "row", "runner-group", "details",
+    // Settings' cadence index opening a Configure over this one.
+    "cadence-open"]);
   // A press that leaves the sheet: not a link-out, and not a view menu item
   // that opens nothing.
   function leavesConfigure(b, action) {
@@ -2174,6 +2209,14 @@
       select.setCustomValidity(e.message);
     }
   }
+  // The preview sits above the shared group and fills after the sheet opens, so
+  // it pushes a cadence input opened from Settings down the sheet. WebKit has
+  // no scroll anchoring to hold it; put it back if it still has focus.
+  function keepCadenceInView() {
+    const input = active?.kind === "configure" && active.cadence &&
+      q(`#dashboard-cadence-${CSS.escape(active.cadence)}`);
+    if (input && document.activeElement === input) input.scrollIntoView({ block: "nearest" });
+  }
   function schedulePreview() {
     paintPlacement();
     clearTimeout(previewTimer);
@@ -2193,7 +2236,10 @@
       } catch {
         if (version === previewVersion && target.isConnected) target.replaceChildren(node("p", "db-sub", L("previewFailed")));
       } finally {
-        if (version === previewVersion) target.removeAttribute("aria-busy");
+        if (version === previewVersion) {
+          target.removeAttribute("aria-busy");
+          keepCadenceInView();
+        }
       }
     }, 150);
   }
@@ -2895,6 +2941,12 @@
       // settings.js opens Settings from this button.
       return;
     }
+    if (action === "cadence-open") {
+      // The replay of Settings' cadence link, once an edited Configure is
+      // discarded or applied.
+      await openCadenceNow(id, b.dataset.cadence);
+      return;
+    }
     if (action === "close") {
       closeInspector();
       q('[data-action="edit"]').focus({ preventScroll: true });
@@ -3415,6 +3467,9 @@
     }
   });
   window.soladorDashboard = {
+    // Settings' read-only cadence index opens a tile's Configure through these.
+    canConfigure,
+    openCadence,
     // The open GitHub Runners tile's Full view Table/List, and the shortcut that
     // writes the same per-tile value Configure's Full view page does.
     runnerFullView: () => (fullTile && tile(fullTile.id)?.runnerFullView) || "table",

@@ -2967,6 +2967,30 @@ test("a late preview cannot replace a newer scope choice", async ({ page, baseUR
   expect(await savedLayout(page)).toBeNull();
 });
 
+// #858: WebKit has no scroll anchoring, so the preview filling above the shared
+// group pushes the cadence input out of the sheet. Chromium is made to behave
+// the same by turning its anchoring off on the sheet.
+test("a cadence link's input stays in view when the preview fills above it, without scroll anchoring (#858)", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await openDashboard(page, baseURL);
+  await page.evaluate(() => { document.querySelector(".db-inspector").style.overflowAnchor = "none"; });
+  await action(page, "settings").click();
+  await page.locator('.tab[data-tab="general"]').click();
+  await page.evaluate(() => { window.__HOLD_PREVIEW__ = true; });
+  await page.locator('.cadence-row[data-cadence="github"] .open-configure').nth(1).click();
+  await expect.poll(() => page.evaluate(() => typeof window.__RELEASE_PREVIEW__)).toBe("function");
+  const input = page.locator("#dashboard-cadence-github");
+  await expect(input).toBeFocused();
+  await page.evaluate(() => window.__RELEASE_PREVIEW__());
+  await expect(page.locator(".db-preview-tile")).toBeVisible();
+  await expect(input).toBeFocused();
+  await expect.poll(async () => {
+    const [box, sheet] = await Promise.all([input.boundingBox(), page.locator(".db-inspector").boundingBox()]);
+    // A pixel of slack for sub-pixel layout.
+    return box.y >= sheet.y - 1 && box.y + box.height <= sheet.y + sheet.height + 1;
+  }).toBe(true);
+});
+
 test("a duplicate has an independent scope, width and draft that polling preserves", async ({
   page,
   baseURL,

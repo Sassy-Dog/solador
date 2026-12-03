@@ -21,6 +21,8 @@
 use serde_json::{json, Value};
 use store::settings::{interval_label, PanelInterval, Settings};
 
+use crate::settings::OverviewTile;
+
 /// The dashboard sources a cadence feeds. Exhaustive, so a new settable panel
 /// cannot be added without stating which tiles' Configure host its control.
 ///
@@ -143,22 +145,98 @@ fn tiles_sentence(titles: &[&str]) -> String {
 /// Closes the help of a cadence that spends something (`IntervalSpec::metered`).
 const SPEND_SENTENCE: &str = " A cadence on a metered source is a spend decision, so a value below the floor is refused rather than rounded up.";
 
-/// Test helper: [`section_for`] with the spec's general name, no tile.
-#[cfg(test)]
-pub fn section(settings: &Settings, panel: PanelInterval, titles: &[&str]) -> Value {
-    section_for(settings, panel, None, titles)
+/// Whether a cadence is a choice or the default, and its value, in one
+/// sentence. The Configure control and the Settings index both say it, so both
+/// call this: the two cannot drift.
+///
+/// It distinguishes the two states a bare number cannot: an override that
+/// happens to equal today's constant, and a panel nobody has ever configured.
+/// They render identically in the input and behave differently forever after:
+/// the second follows the constant if it moves, the first pins the panel to
+/// today's number, so the wording says which one it is.
+pub(crate) fn status(settings: &Settings, panel: PanelInterval) -> String {
+    let spec = panel.spec();
+    let secs = settings.panel_interval_secs(panel);
+    if settings.panel_interval_is_configured(panel) {
+        format!(
+            "Set to {}. The default is {}.",
+            interval_label(secs),
+            interval_label(spec.default_secs)
+        )
+    } else {
+        format!("Using the default, {}.", interval_label(secs))
+    }
+}
+
+/// The host poll's sentence, said under the index: it has no [`PanelInterval`],
+/// so no row.
+const HOST_NOTE: &str = "Host metrics poll every second regardless \u{2014} that cadence is the charts\u{2019} time axis.";
+
+/// The first visible tile of `source`, in layout order.
+fn first_visible<'a>(tiles: &'a [OverviewTile], source: &str) -> Option<&'a OverviewTile> {
+    tiles.iter().find(|t| !t.hidden && t.source == source)
+}
+
+/// Settings -> Preferences' read-only index of every poll cadence (#858): one
+/// row per [`PanelInterval::ALL`], in that order, each with its name, its
+/// [`status`], and per source in [`source_ids`] a link to the first visible tile
+/// of that source in layout order (`tiles` is the overview's, hidden ones
+/// included so they can be skipped). A cadence none of whose sources has a
+/// visible tile carries a sentence instead of a link; it is never given another
+/// place to be edited. A cadence is still edited only in the owning tile's
+/// Configure.
+pub fn index(settings: &Settings, tiles: &[OverviewTile]) -> Value {
+    let rows: Vec<Value> = PanelInterval::ALL
+        .into_iter()
+        .map(|panel| {
+            let spec = panel.spec();
+            let name = spec.label;
+            let links: Vec<Value> = source_ids(panel)
+                .iter()
+                .filter_map(|source| first_visible(tiles, source))
+                .map(|tile| {
+                    json!({
+                        "tile": tile.id,
+                        "source": tile.source,
+                        "cadence": spec.key,
+                        "label": format!("Configure {}", tile.title),
+                        "ariaLabel": format!("Configure {}: {name}", tile.title),
+                    })
+                })
+                .collect();
+            let note = links.is_empty().then(|| {
+                let titles: Vec<&str> = source_ids(panel)
+                    .iter()
+                    .map(|id| source_title(id))
+                    .collect();
+                format!(
+                    "No {} tile is on the overview, so there is no Configure to open for it.",
+                    titles.join(" or ")
+                )
+            });
+            json!({
+                "id": spec.key,
+                "name": name,
+                "status": status(settings, panel),
+                "links": links,
+                "note": note,
+            })
+        })
+        .collect();
+    json!({
+        "heading": "Poll cadences",
+        "help": "Each cadence is edited in the Configure of the tile it feeds. This list only shows them; a link opens that tile\u{2019}s Configure at its cadence.",
+        "rows": rows,
+        "hostNote": HOST_NOTE,
+    })
 }
 
 /// One panel's cadence control. `titles` are the tiles of every source the
 /// cadence feeds, which the shared note names, and `source_id` is the tile it is
 /// worded for (`None`: the spec's general name).
 ///
-/// `status` distinguishes the two states a bare number cannot: an override that
-/// happens to equal today's constant, and a panel nobody has ever configured.
-/// They render identically in the input and behave differently forever after —
-/// the second follows the constant if it moves, the first pins the panel to
-/// today's number — so the control says which one it is.
-fn section_for(
+/// `status` is [`status`], shared with the Settings index.
+pub(crate) fn section_for(
     settings: &Settings,
     panel: PanelInterval,
     source_id: Option<&str>,
@@ -178,11 +256,7 @@ fn section_for(
         // is, and it does not trust this number.
         "min": spec.floor_secs,
         "configured": configured,
-        "status": if configured {
-            format!("Set to {}. The default is {}.", interval_label(secs), interval_label(spec.default_secs))
-        } else {
-            format!("Using the default, {}.", interval_label(secs))
-        },
+        "status": status(settings, panel),
         "help": format!(
             "No faster than {} \u{2014} {}.{}",
             interval_label(spec.floor_secs),
@@ -197,6 +271,11 @@ fn section_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`section_for`] with the spec's general name, no tile.
+    fn section(settings: &Settings, panel: PanelInterval, titles: &[&str]) -> Value {
+        section_for(settings, panel, None, titles)
+    }
 
     fn payloads() -> Vec<Value> {
         crate::dashboard::SOURCES
@@ -518,5 +597,104 @@ mod tests {
         let s = section(&settings, PanelInterval::AzureCost, &["Azure Cost"]);
         assert_eq!(s["value"], json!(3600));
         assert_eq!(s["configured"], json!(true));
+    }
+
+    fn tile(id: &str, title: &str, source: &str, hidden: bool) -> OverviewTile {
+        OverviewTile {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            source: source.to_owned(),
+            hidden,
+        }
+    }
+
+    fn row<'a>(index: &'a Value, key: &str) -> &'a Value {
+        index["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == key)
+            .unwrap()
+    }
+
+    fn link_tiles(row: &Value) -> Vec<String> {
+        row["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["tile"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// #858: nine rows in `PanelInterval::ALL` order, Actions billing among
+    /// them; a row's link is the first visible tile of each owning source; a
+    /// source with only hidden tiles or none yields no link and a sentence; the
+    /// host-metrics line is still said.
+    #[test]
+    fn the_index_has_every_cadence_and_links_the_first_visible_tile_of_each_source() {
+        let tiles = [
+            tile("gh-hidden", "Hidden Repos", "ghWorkflows", true),
+            tile("gh-a", "Repos A", "ghWorkflows", false),
+            tile("gh-b", "Repos B", "ghWorkflows", false),
+            tile("ai", "AI Usage", "aiUsage", false),
+            tile("usage-hidden", "Usage", "usage", true),
+            tile("billing", "Actions billing", "actionsBilling", false),
+            tile("services-hidden", "Services", "services", true),
+        ];
+        let listed = index(&Settings::default(), &tiles);
+        let keys: Vec<&str> = listed["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap())
+            .collect();
+        let wanted: Vec<&str> = PanelInterval::ALL.iter().map(|p| p.spec().key).collect();
+        assert_eq!(keys.len(), 9);
+        assert_eq!(keys, wanted);
+        assert!(keys.contains(&"actions_billing"));
+        // GitHub: Repos has two visible tiles (the first visible one wins, the
+        // hidden one before it is skipped); Runners has none.
+        let github = row(&listed, "github");
+        assert_eq!(link_tiles(github), ["gh-a"]);
+        assert!(github["note"].is_null());
+        assert_eq!(github["links"][0]["cadence"], "github");
+        // Metered usage: the Usage tile is hidden, so only AI Usage links.
+        assert_eq!(link_tiles(row(&listed, "usage_providers")), ["ai"]);
+        assert_eq!(link_tiles(row(&listed, "actions_billing")), ["billing"]);
+        // No Containers tile at all: no link, and Rust's sentence says so.
+        let containers = row(&listed, "containers");
+        assert!(containers["links"].as_array().unwrap().is_empty());
+        assert!(containers["note"]
+            .as_str()
+            .unwrap()
+            .contains("Containers / VMs"));
+        // Only a hidden tile of its source: the same.
+        let services = row(&listed, "services");
+        assert!(services["links"].as_array().unwrap().is_empty());
+        assert!(services["note"].is_string());
+        assert!(listed["hostNote"]
+            .as_str()
+            .unwrap()
+            .starts_with("Host metrics poll every second"));
+    }
+
+    /// #858: the index's wording is the Configure control's, for the same
+    /// panel and settings, set or default.
+    #[test]
+    fn the_index_value_wording_is_the_configure_controls() {
+        let mut settings = Settings::default();
+        settings.set_panel_interval_secs(PanelInterval::AzureCost, 6 * 3600);
+        let listed = index(&settings, &[]);
+        for panel in PanelInterval::ALL {
+            assert_eq!(
+                row(&listed, panel.spec().key)["status"],
+                section(&settings, panel, &["T"])["status"],
+                "{panel:?}"
+            );
+        }
+        assert_eq!(
+            row(&listed, "azure_cost")["status"],
+            "Set to 6 hours. The default is 4 hours."
+        );
     }
 }

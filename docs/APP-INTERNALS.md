@@ -522,7 +522,20 @@
   sentence: `panel_interval_save` takes `secs` as a `u64` so the refusal is not
   an IPC decode failure in serde's words (#649). `set_panel_interval_secs` still clamps and
   `panel_interval_secs` still clamps on read, because a hand-edited `store.json`
-  reaches neither gate. Settings carries none of them.
+  reaches neither gate. No cadence is edited in Settings. Settings → Preferences
+  carries a **read-only index** of all nine (#858; `cadence::index`, `PanelInterval::ALL`
+  order): each row has the cadence's general name and the same status sentence the
+  Configure control shows (`cadence::status`, one function for both), and per source
+  in `cadence::source_ids` a link to the **first visible tile of that source in
+  layout order** (`OverviewTile::hidden` is why `StoreSections::tiles` carries the
+  flag). A cadence whose sources have no visible tile carries Rust's sentence and
+  no link, and is given no other place to be edited. A link goes through
+  `navigate` (an unsaved editor asks first), closes Settings and calls
+  `window.soladorDashboard.openCadence`, which returns a Full view to the
+  overview, opens the tile's Configure, and focuses that cadence's input in code
+  and scrolls it into view; an edited Configure it would replace asks first, and
+  when the dashboard cannot open one (a save in flight, or no Tauri) Settings stays
+  open. The host-metrics sentence stays as a line under the list.
   **The GitHub, Services and Claude-rollup cadences were one setting until
   #615** — the shared Refresh Interval (30s / 1m / 5m), which drove
   `github_loop` (Repos, Runners, and the Services pass inside it) and

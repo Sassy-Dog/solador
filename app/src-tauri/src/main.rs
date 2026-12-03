@@ -2922,6 +2922,7 @@ fn settings_payload(app: &App) -> Value {
             id: tile.id,
             title: tile.title,
             source: tile.source,
+            hidden: tile.hidden,
         })
         .collect();
     settings::view(
@@ -7922,6 +7923,7 @@ fn dump_settings() -> Value {
                     id: tile.id,
                     title: tile.title,
                     source: tile.source,
+                    hidden: tile.hidden,
                 })
                 .collect::<Vec<_>>(),
         },

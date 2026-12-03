@@ -2554,9 +2554,10 @@ mod tests {
     fn only_the_tiles_button_is_called_apply() {
         let labels = labels();
         let apply = labels["apply"].as_str().unwrap();
-        let cadence = crate::cadence::section(
+        let cadence = crate::cadence::section_for(
             &store::Settings::default(),
             store::settings::PanelInterval::ALL[0],
+            Some("containers"),
             &["T"],
         );
         let thresholds = crate::machine_alerts::settings(&Default::default(), None);
