@@ -657,19 +657,27 @@ actions, billing alerts, volume ticks). Rust words it in `configure.applyNote`.
 The tile's **Apply** never saves a shared control, so while a cadence, a
 machine's limits or text in the **Group by labels** box is typed but not saved
 it refuses to save the tile, keeps the Configure open, scrolls the sentence into
-view and says so inside that section (`labels.unappliedShared`). Saving the
-value with its own button, or emptying the field (the box, or a cadence or limit
-field), releases the hold; emptying never saves anything, and **Use default**
-is what clears a saved cadence. Billing alerts and container rules save on
-`change`, so there is nothing typed-but-unsaved to hold. Leaving a Configure
-whose own fields were edited (**Close**, Escape, **Done editing**, another
-Configure by its button or the tile's **View** menu, **Add tile**, a preset,
-**Hidden tiles**, Needs Attention, a tile's Detail or a row, the edit strip's
-arrows, width buttons and **Hide**, and **Undo**) asks
-inside the sheet (scrolled into view) `Discard changes to <tile>?` with **Apply** (the draft's own
-**Add tile** label for a draft) and **Discard**; Escape on that question keeps
-the edit. An untouched Configure or Add-tile draft closes without asking, and a
-shared value typed but not saved does not count toward that question.
+view and says so inside that section (`labels.unappliedShared`). The hold is let
+go by saving the value with its section's own button, or by emptying what was
+typed: the group-label box, a cadence box or a limit field (an emptied field is
+nothing typed; text a number box cannot parse, such as `-`, is typed and still
+holds). A machine's **Use shared defaults** tick that differs from what is saved
+also holds, and only putting the tick back or the block's own button releases
+it. Emptying never saves anything, and **Use default** is what clears a saved
+cadence. Billing alerts and container rules save on `change`, so there is
+nothing typed-but-unsaved to hold. Leaving a Configure whose own fields were
+edited asks first, inside the sheet and scrolled into view: **Close**, Escape,
+**Done editing**, another Configure (its button, or the tile's **View** menu),
+**Duplicate**, **Add tile**, a preset, **Hidden tiles**, Needs Attention, a
+tile's Detail or **Full view** (View menu) or a row, the edit strip's arrows,
+width buttons and **Hide**, and **Undo**. The question reads `Discard changes to
+<tile>?` with **Apply** (the draft's own **Add tile** label for a draft) and
+**Discard**, except for **Undo**, which offers only **Discard**: applying first
+would push the layout Undo then pops, reverting the edit just applied. Escape on
+the question keeps the edit. Dragging a tile by its handle is refused while a
+Configure is edited, as the sort headers are. An untouched Configure or Add-tile
+draft closes without asking, and a shared value typed but not saved does not
+count toward the question.
 
 **Worked example: runner group labels** (rule 4). The labels change what every
 GitHub Runners tile and its Full view show, so they are edited where the groups are

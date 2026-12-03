@@ -1260,9 +1260,12 @@
   // to how it is typed (#860) is a one-place edit.
   function cadenceUnsaved(box) {
     const input = box.querySelector("input");
-    const typed = input?.value.trim();
+    if (!input || !box.saved) return false;
+    // Text a number box cannot parse reads as "" but is typed, not emptied.
+    if (input.validity.badInput) return true;
+    const typed = input.value.trim();
     // An emptied box is nothing typed: that is how the hold is let go.
-    return !!typed && !!box.saved && typed !== String(JSON.parse(box.saved)[1]);
+    return !!typed && typed !== String(JSON.parse(box.saved)[1]);
   }
   // The first shared control in the open Configure holding a value that is not
   // saved: a cadence, a machine's limits, or text left in the group-label box.
@@ -1482,8 +1485,9 @@
       if (inherit?.checked) return false;
       // An emptied field is nothing typed, so clearing an invalid limit lets go.
       return g.fields.some((entry) => {
-        const typed = inputs.get(entry.id).value.trim();
-        return typed !== "" && typed !== String(entry.value);
+        const input = inputs.get(entry.id), typed = input.value.trim();
+        // Unparseable text reads as "" but is typed, not emptied.
+        return input.validity.badInput || (typed !== "" && typed !== String(entry.value));
       });
     };
     block.refreshDefaults = (next) => {
@@ -1947,7 +1951,9 @@
   const GUARDED_EXITS = new Set(["close", "edit", "configure", "add", "duplicate", "preset",
     "catalog", "hidden", "attention", "attentionAll",
     // Everything else that replaces the sheet or closes it through save():
-    // the edit strip, Undo, and the openers that stay clickable in edit mode.
+    // the edit strip's buttons, Undo, and the openers that stay clickable in
+    // edit mode. The strip's drag handle cannot replay a drop, so its drop is
+    // refused while a Configure is edited (pointerup), as `sort` is.
     "earlier", "later", "width", "hide", "undo", "row", "runner-group", "details"]);
   // A press that leaves the sheet: not a link-out, and not a view menu item
   // that opens nothing.
@@ -1968,10 +1974,13 @@
     // The copy is detached: keep what the handlers read from its tile.
     const owner = via.closest("[data-tile]")?.dataset.tile;
     if (owner) prompt.exit.dataset.fromTile = owner;
-    actions.append(apply, button(L("discard"), "discard-confirm"));
+    // Undo has no Apply: saving the edit would push the layout Undo is about
+    // to pop, and the replayed Undo would revert the very edit just applied.
+    const undoing = via.dataset.action === "undo", discard = button(L("discard"), "discard-confirm");
+    actions.append(...(undoing ? [discard] : [apply, discard]));
     prompt.append(message, actions);
     box.querySelector(".db-inspector-head").after(prompt);
-    apply.focus({ preventScroll: true });
+    (undoing ? discard : apply).focus({ preventScroll: true });
     // The sheet scrolls on its own; the question must not sit above its fold.
     prompt.scrollIntoView({ block: "nearest" });
     if (via.closest(".db-view-menu")) closeViewMenu();
@@ -3215,7 +3224,8 @@
     const from = dragged,
       to = dragTarget(e)?.dataset.tile;
     clearDrag();
-    if (!from || !to || from === to || !editing || busy) return;
+    // save() closes the sheet, so an edited Configure refuses the drop, as sort does.
+    if (!from || !to || from === to || !editing || busy || configureUnapplied()) return;
     const next = copyLayout(),
       fromIndex = next.tiles.findIndex((t) => t.id === from),
       toIndex = next.tiles.findIndex((t) => t.id === to);

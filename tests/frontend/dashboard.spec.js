@@ -5122,11 +5122,12 @@ for (const [how, leave] of EXITS) {
     const before = await editRunnersThenLeave(page, baseURL, leave);
     await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
     expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-    // The title is the one it was opened on, on the tile and in a reopened Configure.
-    await expect(tile(page, "ghRunners")).toContainText(before);
-    await expect(tile(page, "ghRunners")).not.toContainText("Renamed runners");
     if (how === "another tile's Configure") await expect(inspector(page).locator("h3").first()).toHaveText("Machines");
     else await expect(inspector(page)).toBeHidden();
+    // Reopened, the Configure holds the title it was opened on, not the edit.
+    if (how === "Done editing") await configureRunners(page);
+    else await tile(page, "ghRunners").locator('[data-action="configure"]').click();
+    await expect(page.locator("#dashboard-title")).toHaveValue(before);
   });
 
   test(`${how} on an edited Configure asks first, and Apply saves then continues (#852)`, async ({ page, baseURL }) => {
@@ -5218,7 +5219,9 @@ test("View → Configure on another tile asks before replacing an edited Configu
 });
 
 test("an edit-strip control and Undo ask before they close an edited Configure (#852)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
+  const model = await openDashboard(page, baseURL);
+  const runnersWidth = model.layout.tiles.find((t) => t.source === "ghRunners").width;
+  expect(runnersWidth).not.toBe("wide");
   // One saved change, so Undo is live.
   await configureMachines(page);
   await page.locator("#dashboard-title").fill("Machines now");
@@ -5231,6 +5234,9 @@ test("an edit-strip control and Undo ask before they close an edited Configure (
   expect(await commandArgs(page, "dashboard_save")).toHaveLength(1);
   await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
   await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(2);
+  // The replayed strip button saved the width, and nothing of the discarded rename.
+  const widened = await savedLayout(page);
+  expect(widened.tiles.find((t) => t.source === "ghRunners")).toMatchObject({ width: "wide", title: model.layout.tiles.find((t) => t.source === "ghRunners").title });
   await tile(page, "ghRunners").locator('[data-action="configure"]').click();
   await page.locator("#dashboard-title").fill("Renamed runners");
   await action(page, "undo").click();
@@ -5238,18 +5244,70 @@ test("an edit-strip control and Undo ask before they close an edited Configure (
   expect(await commandArgs(page, "dashboard_save")).toHaveLength(2);
   await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
   await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(3);
+  // Undo took back the last saved step (the width), not the Machines rename before it.
+  const undone = (await savedLayout(page)).tiles;
+  expect(undone.find((t) => t.source === "ghRunners").width).toBe(runnersWidth);
+  expect(undone.find((t) => t.source === "hosts").title).toBe("Machines now");
+});
+
+test("Undo's question offers no Apply, so Enter cannot revert the edit it would save (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await configureMachines(page);
+  await page.locator("#dashboard-title").fill("Machines now");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
+  await page.locator("#dashboard-title").fill("Renamed runners");
+  await action(page, "undo").click();
+  await expect(prompt(page)).toBeVisible();
+  await expect(prompt(page).getByRole("button", { name: "Apply", exact: true })).toHaveCount(0);
+  await expect(prompt(page).getByRole("button", { name: "Discard", exact: true })).toBeFocused();
+  // Escape keeps the edit; the tile's own Apply then saves it, and it stays.
+  await prompt(page).press("Escape");
+  await expect(page.locator("#dashboard-title")).toHaveValue("Renamed runners");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(2);
+  const tiles = (await savedLayout(page)).tiles;
+  expect(tiles.find((t) => t.source === "ghRunners").title).toBe("Renamed runners");
+  expect(tiles.find((t) => t.source === "hosts").title).toBe("Machines now");
+});
+
+test("an edited Configure refuses a tile drag-drop instead of closing over the edit (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await configureRunners(page);
+  await page.locator("#dashboard-title").fill("Renamed runners");
+  await tile(page, "ghRunners").locator(".db-drag").dragTo(tile(page, "hosts").locator(".db-drag"));
+  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
+  await expect(inspector(page)).toBeVisible();
+  await expect(page.locator("#dashboard-title")).toHaveValue("Renamed runners");
+});
+
+test("text a number box cannot parse still holds the tile's Apply (#852)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await configureRunners(page);
+  const section = page.locator('[data-cadence="github"]');
+  await section.locator("input").fill("");
+  await section.locator("input").focus();
+  await page.keyboard.type("-");
+  expect(await section.locator("input").evaluate((el) => el.validity.badInput)).toBe(true);
+  await tileApply(page).click();
+  await expect(section.locator("> .db-action-error")).toHaveText(model.labels.unappliedShared);
+  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
 });
 
 test("the discard question and the unapplied-shared sentence scroll into view in a scrolled sheet (#852)", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   const section = await configureMachines(page);
   await page.locator("#dashboard-title").fill("Machines now");
+  // The sheet really overflows, and is scrolled away from the prompt's place.
   await inspector(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  expect(await inspector(page).evaluate((el) => [el.scrollHeight > el.clientHeight, el.scrollTop > 0])).toEqual([true, true]);
   await page.locator("#dashboard-title").press("Escape");
   await expect(prompt(page)).toBeInViewport({ ratio: 1 });
   await prompt(page).getByRole("button", { name: "Apply", exact: true }).press("Escape");
   await limit(machine(section, "defaults"), "CPU warning (%)").fill("1");
   await inspector(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  expect(await inspector(page).evaluate((el) => el.scrollTop > 0)).toBe(true);
   await tileApply(page).click();
-  await expect(machine(section, "defaults").locator(".db-action-error")).toBeInViewport();
+  await expect(machine(section, "defaults").locator(".db-action-error")).toBeInViewport({ ratio: 1 });
 });
