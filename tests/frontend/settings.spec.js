@@ -2223,6 +2223,47 @@ test("an added source finishes from the pick step: unticking Billed to you is th
   ]);
 });
 
+/** Billed to you has a last read, in Rust's words; Personal has none. */
+const billedRefused = (settings) => {
+  withCopilotRow(settings);
+  partOf(catalogEntry(settings, "copilot"), "billed").lastRead = {
+    text: "GitHub refused the token for this account.",
+    attention: true,
+    detail: "Last read OK 2h ago",
+  };
+};
+
+test("a part's last read shows under its summary on the pick row, and only where one was recorded", async ({
+  page,
+  baseURL,
+}) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, billedRefused);
+  await page.locator('.connection-row[data-kind="copilot"]').click();
+  const billed = pick(page, "billed");
+  await expect(billed.locator(".walk-pick-lastread")).toHaveText(
+    "GitHub refused the token for this account. Last read OK 2h ago",
+  );
+  await expect(billed.locator(".walk-pick-lastread"), "an error takes the problem colour").toHaveClass(/walk-problem/);
+  await expect(pick(page, "personal").locator(".walk-pick-lastread"), "Personal was not read").toHaveCount(0);
+  await expect(pick(page, "org").locator(".walk-pick-lastread")).toHaveCount(0);
+  await expect(page.locator(".walk-pick", { hasText: /\bOK\b/ }), "only the part Rust gave a lastRead paints a line; the page adds no OK of its own").toHaveCount(1);
+  await expect(page.locator(".walk-pick", { hasText: /\bOK\b/ })).toHaveAttribute("data-part", "billed");
+});
+
+test("a part's last read shows on its own step, above the field", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, billedRefused);
+  await page.locator('.connection-row[data-kind="copilot"]').click();
+  await pick(page, "personal").locator("input").uncheck();
+  await next(page);
+  const line = page.locator(".walk-lastread");
+  await expect(line).toHaveText("GitHub refused the token for this account. Last read OK 2h ago");
+  const [lineBox, fieldBox] = await Promise.all([
+    line.boundingBox(),
+    page.locator("#walk-username").boundingBox(),
+  ]);
+  expect(lineBox.y, "the line sits above the field").toBeLessThan(fieldBox.y);
+});
+
 test("Finish is offered on a part step too, and follows what is typed", async ({ page, baseURL }) => {
   await openSettings(page, baseURL, undefined, undefined, undefined, withCopilotRow);
   await page.locator('.connection-row[data-kind="copilot"]').click();

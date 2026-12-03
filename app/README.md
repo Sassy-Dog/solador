@@ -719,6 +719,36 @@ empty), and removing the source forgets both. The row reads `Organization needed
 `Token needed` with only the organization saved. Ready offers the
 one Actions billing tile. The walk is in [docs/github-setup.md](../docs/github-setup.md).
 
+**Each part's last read** is a `lastRead` line on that part of a source's steps,
+painted under the part's summary on the pick step and above its field on its own
+step (a part folded into another's step is named). A row's status stays
+configuration only (`Configured`, `Token needed`): the line is what the polling
+loops last recorded, never a new request, so opening Settings reads nothing and
+a subscription part's line stays behind its opt-in. Rust builds it
+(`settings::last_read_line`) and the page only paints it: an error is the stored
+`crates/fault` sentence as it is, in the problem colour, with the age of the last
+good read beside it when there was one; a success is `Read OK` and its age. The
+age is frozen when the payload is built: `settings_view` is fetched when Settings
+opens and on navigation to a route, the payload comes back with a mutation's
+reply, and a plain repaint (a walk step) reuses the cached payload, so the age is
+as old as that payload and nothing refreshes it on a timer. A part with no
+success or error recorded yet (never read, its first read still in flight, off,
+or no credential) has **no** `lastRead` key. A re-read keeps the previous
+record, so its last line stays. Copilot's Organization part, like Actions
+billing's, drops it on the next pass after the Actions billing organization
+changes; Personal and Billed to you drop theirs after the Copilot username
+changes, on the first pass that can read their token; every other part keeps it
+until the next read lands. A credential-store refusal is cleared
+when the next read begins, except on Sentry Crons, which keeps it until that
+read lands. A part with no key says nothing: unread is never painted as
+OK. A part whose module keeps no
+last read gets none either: GitHub's Token and Organizations, Azure's Monthly
+budget, This machine and Service health. Neon's line reports a failure of its
+consumption or its invoice read, and Actions billing's a failure of its usage or
+its budget read. A read that answered but measured nothing shares its explanation
+with a failure (`ProviderState::succeeded`'s `error`), so it paints as that
+sentence beside the age of its last good read.
+
 No key is saved by a button on its step: keys and IDs are written at
 **Finish**, so Back and Cancel leave no key, no ID and no tile. Nothing is applied until **Finish**, which
 sends everything in one `settings_save_source` call, so Cancel has nothing to

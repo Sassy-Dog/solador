@@ -1074,3 +1074,27 @@ fn values_below_the_thresholds_agree_with_the_detail() {
         assert_eq!(compact_minutes(m), minutes(m), "{m}");
     }
 }
+
+#[test]
+fn the_last_read_is_either_halfs_failure_and_nothing_without_a_token() {
+    let mut state = ActionsBillingState::new();
+    assert_eq!(state.last_read(), None, "not looked at yet");
+    state.begin("acme");
+    assert_eq!(state.last_read(), None, "in flight, nothing recorded");
+    // Only the budget half fails: still the part's failure.
+    state.budget.failed("budget refused".into());
+    let read = state.last_read().expect("a recorded failure");
+    assert_eq!(read.last_error.as_deref(), Some("budget refused"));
+    // Only the usage half fails: also the part's failure.
+    let mut usage_only = ActionsBillingState::new();
+    usage_only.begin("acme");
+    usage_only.usage.failed("usage refused".into());
+    let read = usage_only.last_read().expect("a recorded failure");
+    assert_eq!(read.last_error.as_deref(), Some("usage refused"));
+    // An error still held under an absent token says nothing.
+    state.usage.configured = crate::panel::Configured::Absent;
+    state.budget.configured = crate::panel::Configured::Absent;
+    assert_eq!(state.last_read(), None);
+    state.unconfigure();
+    assert_eq!(state.last_read(), None);
+}

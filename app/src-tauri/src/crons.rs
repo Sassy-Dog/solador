@@ -145,6 +145,16 @@ impl CronsState {
         }
     }
 
+    /// What the last read left, for Settings: `None` unless a token is read for
+    /// this part (not set up, off, or not looked at yet).
+    #[must_use]
+    pub fn last_read(&self) -> Option<crate::settings::PartRead> {
+        if !self.token.is_present() {
+            return None;
+        }
+        crate::settings::PartRead::recorded(self.last_updated, self.last_error.clone())
+    }
+
     /// A token is configured and a read is in flight.
     ///
     /// Called **before** the request, not after it: the panel is what tells the
@@ -1066,5 +1076,25 @@ mod tests {
             assert!(payload["rows"].is_array(), "{kind:?}");
             assert!(payload["loading"].is_boolean(), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn a_read_is_reported_only_for_a_configured_token_and_carries_its_own_error() {
+        assert_eq!(CronsState::new().last_read(), None, "not looked at yet");
+        let mut state = CronsState::new();
+        state.begin();
+        assert_eq!(state.last_read(), None, "in flight, nothing recorded");
+        state.failed("crons refused".into());
+        let read = state.last_read().expect("a recorded failure");
+        assert_eq!(read.last_error.as_deref(), Some("crons refused"));
+        // An error still held under an absent token says nothing.
+        let absent = CronsState {
+            token: Configured::Absent,
+            last_error: Some("old error".into()),
+            ..CronsState::default()
+        };
+        assert_eq!(absent.last_read(), None);
+        state.unconfigure_part();
+        assert_eq!(state.last_read(), None, "the part was switched off");
     }
 }

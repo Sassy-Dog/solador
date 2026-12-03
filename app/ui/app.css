@@ -817,6 +817,10 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .walk-pick-copy { min-width:0; }
 .walk-pick-title { display:block; font-size:12px; }
 .walk-pick-summary { display:block; color:var(--muted); font-size:11px; margin-top:4px; }
+.walk-pick-lastread { display:block; color:var(--muted); font-size:11px; margin-top:4px; }
+.walk-pick-lastread.walk-problem { color:var(--amber); }
+.walk .walk-lastread-row { margin:0; }
+.walk .walk-lastread.walk-problem { color:var(--amber); }
 .walk-pick:has(input:disabled) { cursor:default; }
 .walk-pick-blocked { display:block; margin-top:8px; }
 .walk .help { font-size:11px; }
