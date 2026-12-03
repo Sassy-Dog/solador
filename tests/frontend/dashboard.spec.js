@@ -5114,13 +5114,17 @@ async function editRunnersThenLeave(page, baseURL, leave) {
   await expect(prompt(page)).toContainText(`Discard changes to ${before}?`);
   await expect(inspector(page)).toBeVisible();
   expect(await commandArgs(page, "dashboard_save")).toEqual([]);
+  return before;
 }
 
 for (const [how, leave] of EXITS) {
   test(`${how} on an edited Configure asks first, and Discard continues without saving (#852)`, async ({ page, baseURL }) => {
-    await editRunnersThenLeave(page, baseURL, leave);
+    const before = await editRunnersThenLeave(page, baseURL, leave);
     await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
     expect(await commandArgs(page, "dashboard_save")).toEqual([]);
+    // The title is the one it was opened on, on the tile and in a reopened Configure.
+    await expect(tile(page, "ghRunners")).toContainText(before);
+    await expect(tile(page, "ghRunners")).not.toContainText("Renamed runners");
     if (how === "another tile's Configure") await expect(inspector(page).locator("h3").first()).toHaveText("Machines");
     else await expect(inspector(page)).toBeHidden();
   });
@@ -5173,4 +5177,79 @@ test("an untouched Add-tile draft closes with no prompt, an edited one asks (#85
   await page.locator("#dashboard-title").fill("Another name");
   await inspector(page).getByRole("button", { name: "Close", exact: true }).click();
   await expect(prompt(page)).toBeVisible();
+});
+
+test("emptying a typed cadence lets the tile's Apply save (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await configureRunners(page);
+  const section = page.locator('[data-cadence="github"]');
+  await section.locator("input").fill("300");
+  await tileApply(page).click();
+  await expect(section.locator("> .db-action-error")).toBeVisible();
+  await section.locator("input").fill("");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+  expect(await commandArgs(page, "panel_interval_save")).toEqual([]);
+});
+
+test("emptying an invalid limit lets the tile's Apply save (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  const section = await configureMachines(page);
+  const field = limit(machine(section, "defaults"), "RAM warning (%)");
+  await field.fill("150");
+  await tileApply(page).click();
+  await expect(machine(section, "defaults").locator(".db-action-error")).toBeVisible();
+  await field.fill("");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+  expect(await commandArgs(page, "machine_save_alerts")).toEqual([]);
+});
+
+test("View → Configure on another tile asks before replacing an edited Configure (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await configureRunners(page);
+  await page.locator("#dashboard-title").fill("Renamed runners");
+  await viewButton(page, "hosts").click();
+  await page.getByRole("menuitem", { name: "Configure", exact: true }).click();
+  await expect(prompt(page)).toBeVisible();
+  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
+  await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(inspector(page).locator("h3").first()).toHaveText("Machines");
+});
+
+test("an edit-strip control and Undo ask before they close an edited Configure (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  // One saved change, so Undo is live.
+  await configureMachines(page);
+  await page.locator("#dashboard-title").fill("Machines now");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
+  await page.locator("#dashboard-title").fill("Renamed runners");
+  await tile(page, "ghRunners").locator('[data-action="width"][data-width="wide"]').click();
+  await expect(prompt(page)).toBeVisible();
+  expect(await commandArgs(page, "dashboard_save")).toHaveLength(1);
+  await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(2);
+  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
+  await page.locator("#dashboard-title").fill("Renamed runners");
+  await action(page, "undo").click();
+  await expect(prompt(page)).toBeVisible();
+  expect(await commandArgs(page, "dashboard_save")).toHaveLength(2);
+  await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(3);
+});
+
+test("the discard question and the unapplied-shared sentence scroll into view in a scrolled sheet (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  const section = await configureMachines(page);
+  await page.locator("#dashboard-title").fill("Machines now");
+  await inspector(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.locator("#dashboard-title").press("Escape");
+  await expect(prompt(page)).toBeInViewport({ ratio: 1 });
+  await prompt(page).getByRole("button", { name: "Apply", exact: true }).press("Escape");
+  await limit(machine(section, "defaults"), "CPU warning (%)").fill("1");
+  await inspector(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await tileApply(page).click();
+  await expect(machine(section, "defaults").locator(".db-action-error")).toBeInViewport();
 });

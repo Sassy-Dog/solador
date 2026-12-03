@@ -1260,7 +1260,9 @@
   // to how it is typed (#860) is a one-place edit.
   function cadenceUnsaved(box) {
     const input = box.querySelector("input");
-    return !!input && !!box.saved && input.value.trim() !== String(JSON.parse(box.saved)[1]);
+    const typed = input?.value.trim();
+    // An emptied box is nothing typed: that is how the hold is let go.
+    return !!typed && !!box.saved && typed !== String(JSON.parse(box.saved)[1]);
   }
   // The first shared control in the open Configure holding a value that is not
   // saved: a cadence, a machine's limits, or text left in the group-label box.
@@ -1478,7 +1480,11 @@
     block.unsaved = () => {
       if (inherit && inherit.checked !== g.inherited) return true;
       if (inherit?.checked) return false;
-      return g.fields.some((entry) => inputs.get(entry.id).value !== String(entry.value));
+      // An emptied field is nothing typed, so clearing an invalid limit lets go.
+      return g.fields.some((entry) => {
+        const typed = inputs.get(entry.id).value.trim();
+        return typed !== "" && typed !== String(entry.value);
+      });
     };
     block.refreshDefaults = (next) => {
       const before = block.alertDefaults;
@@ -1939,7 +1945,16 @@
   // inspector. `via` is the control that was pressed; it is kept as a detached
   // copy and pressed again once the operator has chosen.
   const GUARDED_EXITS = new Set(["close", "edit", "configure", "add", "duplicate", "preset",
-    "catalog", "hidden", "attention", "attentionAll"]);
+    "catalog", "hidden", "attention", "attentionAll",
+    // Everything else that replaces the sheet or closes it through save():
+    // the edit strip, Undo, and the openers that stay clickable in edit mode.
+    "earlier", "later", "width", "hide", "undo", "row", "runner-group", "details"]);
+  // A press that leaves the sheet: not a link-out, and not a view menu item
+  // that opens nothing.
+  function leavesConfigure(b, action) {
+    if (action === "row" && source(b.dataset.source)?.rows.find((r) => r.id === b.dataset.id)?.approvalUrl) return false;
+    return GUARDED_EXITS.has(action) || action.startsWith("view-");
+  }
   function askDiscard(via) {
     const box = q(".db-inspector");
     box.querySelector(".db-discard")?.remove();
@@ -1950,10 +1965,16 @@
     prompt.setAttribute("role", "alertdialog");
     prompt.setAttribute("aria-labelledby", message.id);
     prompt.exit = via.cloneNode(false);
+    // The copy is detached: keep what the handlers read from its tile.
+    const owner = via.closest("[data-tile]")?.dataset.tile;
+    if (owner) prompt.exit.dataset.fromTile = owner;
     actions.append(apply, button(L("discard"), "discard-confirm"));
     prompt.append(message, actions);
     box.querySelector(".db-inspector-head").after(prompt);
     apply.focus({ preventScroll: true });
+    // The sheet scrolls on its own; the question must not sit above its fold.
+    prompt.scrollIntoView({ block: "nearest" });
+    if (via.closest(".db-view-menu")) closeViewMenu();
   }
   function dismissDiscard() {
     const prompt = q(".db-discard");
@@ -2646,6 +2667,8 @@
     if (unsaved) {
       status(L("unappliedShared"), true, unsaved.anchor, unsaved.scope);
       q(unsaved.anchor)?.focus({ preventScroll: true });
+      // The sheet scrolls on its own: bring the sentence into view in it.
+      feedbackNotice?.scrollIntoView({ block: "nearest" });
       return false;
     }
     let next;
@@ -2739,7 +2762,7 @@
     if (!b || (!event.discarded && !root.contains(b) && !appChrome?.contains(b))) return;
     const action = b.dataset.action,
       id = b.dataset.id;
-    if (GUARDED_EXITS.has(action) && !event.discarded && configureUnapplied()) {
+    if (!event.discarded && leavesConfigure(b, action) && configureUnapplied()) {
       askDiscard(b);
       return;
     }
@@ -2783,12 +2806,12 @@
         return;
       }
       // `fromTile`, not `tile`: `tile` changes which rows Detail selects.
-      openInspector({ kind: "details", source: b.dataset.source, row: id, fromTile: b.closest("[data-tile]")?.dataset.tile });
+      openInspector({ kind: "details", source: b.dataset.source, row: id, fromTile: b.closest("[data-tile]")?.dataset.tile ?? b.dataset.fromTile });
       return;
     }
     if (action === "runner-group") {
       const group = model.tiles.find(t => t.id === b.dataset.tileId)?.rows.find(r => r.id === id);
-      if (group) openInspector({ kind: "details", source: b.dataset.source, group: {id, label:group.label}, fromTile: b.closest("[data-tile]")?.dataset.tile });
+      if (group) openInspector({ kind: "details", source: b.dataset.source, group: {id, label:group.label}, fromTile: b.closest("[data-tile]")?.dataset.tile ?? b.dataset.fromTile });
       return;
     }
     if (action === "details") {

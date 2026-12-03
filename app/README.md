@@ -656,12 +656,17 @@ button (**Save cadence now**, **Save thresholds now**, the group labels'
 actions, billing alerts, volume ticks). Rust words it in `configure.applyNote`.
 The tile's **Apply** never saves a shared control, so while a cadence, a
 machine's limits or text in the **Group by labels** box is typed but not saved
-it refuses to save the tile, keeps the Configure open and says so inside that
-section (`labels.unappliedShared`). Billing alerts and container rules save on
+it refuses to save the tile, keeps the Configure open, scrolls the sentence into
+view and says so inside that section (`labels.unappliedShared`). Saving the
+value with its own button, or emptying the field (the box, or a cadence or limit
+field), releases the hold; emptying never saves anything, and **Use default**
+is what clears a saved cadence. Billing alerts and container rules save on
 `change`, so there is nothing typed-but-unsaved to hold. Leaving a Configure
 whose own fields were edited (**Close**, Escape, **Done editing**, another
-Configure, **Add tile**, a preset, **Hidden tiles**, Needs Attention) asks
-inside the sheet `Discard changes to <tile>?` with **Apply** (the draft's own
+Configure by its button or the tile's **View** menu, **Add tile**, a preset,
+**Hidden tiles**, Needs Attention, a tile's Detail or a row, the edit strip's
+arrows, width buttons and **Hide**, and **Undo**) asks
+inside the sheet (scrolled into view) `Discard changes to <tile>?` with **Apply** (the draft's own
 **Add tile** label for a draft) and **Discard**; Escape on that question keeps
 the edit. An untouched Configure or Add-tile draft closes without asking, and a
 shared value typed but not saved does not count toward that question.
