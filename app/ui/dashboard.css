@@ -352,13 +352,14 @@
   line-height: 16.5px;
   position: relative;
 }
-/* The button's hit area is a pseudo-element, which takes no layout: 44px tall
-   (the 16.5px line plus 21.5px above and 6px below), for every pointer. It stops
-   6px under the line, the gap above the first row, so it never covers a row. */
+/* The button's hit area is a pseudo-element, which takes no layout, for every
+   pointer. Its inset counts from the button's padding edge, inside the 1px
+   border, so it renders 44px tall: 22.5px above the button and 5px below it. It
+   ends 1px above the first row (6px under the line), so it never covers a row. */
 #dashboardOverview .db-tile-subtitle > .db-warning-action::after {
   content: "";
   position: absolute;
-  inset: -21.5px -8px -6px;
+  inset: -23.5px -8px -6px;
 }
 #dashboardOverview .db-tile-subtitle:has(.db-warning) .db-tile-note {
   visibility: hidden;

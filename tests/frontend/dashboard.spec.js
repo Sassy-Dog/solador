@@ -5334,13 +5334,14 @@ test("a tile with warnings and rows has a Manage source button that opens its ow
   // Its enlarged hit area stays in the header: the top of the first row, under
   // the button, is the row's, not the button's.
   await link.scrollIntoViewIfNeeded();
-  const onButton = await own.evaluate((el) => {
+  const hitArea = await own.evaluate((el) => {
     const b = el.querySelector(".db-warning-action").getBoundingClientRect();
     const first = el.querySelector(".db-tile-rows").firstElementChild.getBoundingClientRect();
     const hit = document.elementFromPoint(b.left + b.width / 2, first.top + 1);
-    return !!hit?.closest(".db-warning-action");
+    const a = getComputedStyle(el.querySelector(".db-warning-action"), "::after");
+    return { height: a.height, onButton: !!hit?.closest(".db-warning-action") };
   });
-  expect(onButton).toBe(false);
+  expect(hitArea).toEqual({ height: "44px", onButton: false });
   // Beside the warnings line, not inside the clipped block.
   expect(await own.locator(".db-warnings .db-warning-action").count()).toBe(0);
   // A tile with no warnings has none.
