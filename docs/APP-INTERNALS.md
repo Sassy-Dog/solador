@@ -161,7 +161,11 @@
   Win32 calls a thin layer around it. **No reply carries a token** on either. `host pair` probes the address
   itself, pins only if that equals `--fingerprint`, proves the token over the
   pinned connection (`/v1/health`) before saving, and reads the token from
-  stdin only. `hostsetup::pairing::decide` refuses a second row for one machine
+  stdin only. Settings' Add Host and Save changes go the other way round (#856):
+  they save first, then run the Test button's probe (`probe_saved_host`, the same
+  `agent_client` and `HostKey`) and append its line to the status
+  (`settings::host_saved_status`); a down host is still saved, and a host with no
+  stored token is not probed. `hostsetup::pairing::decide` refuses a second row for one machine
   (same address, paired or not, or the same certificate elsewhere) unless
   `--replace`, and `Pairing::confirm` asks it again under the store's lock
   just before the write, so a Settings edit during the network checks is

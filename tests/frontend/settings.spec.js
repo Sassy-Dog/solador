@@ -1235,6 +1235,18 @@ test("a long save-and-probe status is fully visible after Save changes", async (
     await status.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
     "the status is clipped or needs scrolling"
   ).toBe(true);
+  // A wrapped status grows the bar; it must not run under the panel below,
+  // at the narrowest width the layout specs use as well as the default.
+  for (const width of [1024, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    const clear = await page.evaluate(() => {
+      const bar = document.querySelector("#settings > .topbar").getBoundingClientRect();
+      const text = document.querySelector("#settingsStatus").getBoundingClientRect();
+      const shell = document.querySelector("#settings > .settings-shell").getBoundingClientRect();
+      return text.bottom <= bar.bottom + 0.5 && bar.bottom <= shell.top + 0.5;
+    });
+    expect(clear, `status overlaps the panel at ${width}px`).toBe(true);
+  }
 });
 
 test("Add Host waits for a name and an address, and keeps the token out of the DOM", async ({ page, baseURL }) => {

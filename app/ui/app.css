@@ -969,7 +969,11 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 #reposHealth[hidden] { display:block !important; visibility:hidden; }
 .svc-state { width:18ch; text-align:right; overflow:hidden; text-overflow:ellipsis; }
 .cont-status { width:16ch; text-align:right; overflow:hidden; text-overflow:ellipsis; }
-.settings .status { min-width:0; max-width:50%; white-space:nowrap; overflow:auto; }
+/* Rust's sentence can be any length (Add Host's is the save, then the Test
+   line, and the not-paired one runs past a hundred characters), so it wraps in
+   its half of the bar. The bar has a min-height, so a wrapped status grows it
+   instead of scrolling sideways or overlapping the panel below. */
+.settings .status { min-width:0; max-width:50%; white-space:normal; overflow-wrap:anywhere; padding:4px 0; }
 /* A status is Rust's sentence and can be any length (a disconnected OpenClaw
    gateway says why), so it wraps instead of being clipped. A fixed, right-aligned
    slot overflowed off its LEFT edge, which no scrollbar reaches: "awaiting device
