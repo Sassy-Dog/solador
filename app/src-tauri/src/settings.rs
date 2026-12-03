@@ -1634,8 +1634,9 @@ fn connections_summary(count: usize, attention: usize) -> String {
 /// OpenClaw has live facts here; other sources say only what this snapshot knows.
 /// The one qualification is a remote host's row (#857): a changed certificate
 /// or a refused plain-HTTP dial is a configuration fault whose fix is in
-/// Settings, so the row says "Re-pair needed" or "Not paired \u{2014} not polled" when the live
-/// flag says so (never by inference), with attention. "Paused" still wins.
+/// Settings, so the row says "Re-pair needed" or "Not paired — not polled"
+/// when the live flag says so (never by inference), with attention. "Paused"
+/// still wins.
 ///
 /// What each part's last read returned is not here either: it is a `lastRead`
 /// line on that part of the source's walk ([`attach_last_reads`]), under the

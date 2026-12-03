@@ -1094,14 +1094,17 @@ test("the Sources badge shows the payload's attention count and the host editor 
   // `a_host_row_says_re_pair_needed_or_not_paired_from_the_live_flags`, not here.
   const WORDS = "Re-pair needed";
   let host;
+  let count;
   await openSettings(page, baseURL, undefined, undefined, undefined, (settings) => {
     host = settings.hosts.rows[0];
     const row = settings.connections.rows.find((item) => item.id === `host:${host.id}`);
     row.status = { text: WORDS, attention: true, color: "#f0b400" };
     const attention = settings.connections.rows.filter((item) => item.status.attention).length;
-    settings.connections.attentionCount = String(attention);
+    count = String(attention);
+    settings.connections.attentionCount = count;
   });
-  await expect(page.locator('.tab[data-tab="connections"] .connection-count')).toHaveText(/^[1-9]\d*$/);
+  await expect(page.locator('.tab[data-tab="connections"] .connection-count')).toHaveText(count);
+  expect(Number(count), "a zero count draws no badge").toBeGreaterThan(0);
   await tab(page, "connections").click();
   await expect(page.locator(`[data-connection="host:${host.id}"] .connection-state`)).toHaveText(WORDS);
   await openConnection(page, `host:${host.id}`);
