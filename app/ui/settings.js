@@ -1708,7 +1708,29 @@ function connectionsTab(t) {
   add.addEventListener("click", () => { S.catalog = true; render(); });
   heading.appendChild(add);
   const list = node("div", "connection-list");
-  for (const entry of rows) list.appendChild(connectionButton(entry, "connection-row"));
+  if (S.route) {
+    // A tile's own Manage source list: one tile, so a heading would repeat the
+    // page's own.
+    for (const entry of rows) list.appendChild(connectionButton(entry, "connection-row"));
+  } else {
+    // Rust decides the groups, their words and their order; this paints them.
+    const byId = new Map(t.rows.map(row => [row.id, row]));
+    for (const group of t.groups) {
+      const section = node("div", "connection-group");
+      section.dataset.group = group.id;
+      section.appendChild(node("h3", null, group.heading));
+      for (const id of group.rows) {
+        if (byId.has(id)) section.appendChild(connectionButton(byId.get(id), "connection-row"));
+      }
+      if (section.childElementCount > 1) list.appendChild(section);
+    }
+    // A row no group names is still a source: it is painted after the groups,
+    // under no heading, rather than dropped from the page.
+    const grouped = new Set(t.groups.flatMap(group => group.rows));
+    for (const entry of rows) {
+      if (!grouped.has(entry.id)) list.appendChild(connectionButton(entry, "connection-row"));
+    }
+  }
   if (!rows.length) list.appendChild(help(t.empty));
   const page = [heading, list];
   if (S.view.accounts.unattributed.length && matches({kind:"account"})) {

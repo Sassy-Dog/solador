@@ -46,7 +46,7 @@ pub const SOURCES: [(&str, &str); 11] = [
 
 // Preserve brand/acronym casing, but capitalize every word in saved custom
 // titles as well as defaults. Presentation only: never rewrite stored names.
-fn title_case(title: &str) -> String {
+pub(crate) fn title_case(title: &str) -> String {
     let mut start = true;
     title
         .chars()

@@ -735,8 +735,12 @@ does not fit it yet:
 
 Settings opens on **Sources**, with one entry per GitHub account, remote
 host, usage provider, Azure export, Actions billing org, OpenClaw gateway, custom status page and
-each of the sources below that you have added. Each entry names the panels it
-feeds. GitHub repos and runners share the account editor; Sentry usage and
+each of the sources below that you have added. Entries are grouped under the
+tile they feed (GitHub, Machines, Usage, AI Usage, Azure Cost, Actions Billing,
+Service Health, OpenClaw), in that fixed order; Rust decides the headings and
+the grouping, and a source that feeds several tiles is listed once, under its
+first. A tile's **Manage source** list is not grouped. Each entry names the
+panels it feeds. GitHub repos and runners share the account editor; Sentry usage and
 scheduled jobs share Sentry's steps. **Add source** lists every source there
 is, and nothing is built in: a fresh store has no sources and reads nothing. A
 store written before these existed reads This machine, Service health and Claude

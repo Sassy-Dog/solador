@@ -1706,6 +1706,70 @@ fn plain_refused_for(host: &Host, plain_refused: &[Uuid]) -> bool {
     host.tls_fingerprint.is_none() && plain_refused.contains(&host.id)
 }
 
+/// The tile each Sources group is named for, and the row kinds listed under
+/// it, in the order the page paints them. A source that feeds several tiles is
+/// listed once, under its primary tile (`SourceSpec::tile_source`), so a row
+/// never moves between groups when a part is ticked. `host`, `vendor` and
+/// `openclaw` have no save-table spec, so this table is the only place their
+/// group is named; the drift tests keep the rest in step with
+/// `store::source_save::SOURCES` and `connection_route`.
+const SOURCE_GROUPS: [(&str, &[&str]); 8] = [
+    ("ghWorkflows", &["account"]),
+    ("hosts", &["host", "local"]),
+    ("usage", &["neon", "sentry", "vercel"]),
+    ("aiUsage", &["anthropic", "openai", "copilot"]),
+    ("azureCost", &["azure"]),
+    ("actionsBilling", &["actionsBilling"]),
+    ("services", &["services", "vendor"]),
+    ("openclawAgents", &["openclaw"]),
+];
+
+/// A group's heading: its tile's default name as the overview paints it. GitHub
+/// names no one tile (an account feeds Repos and Runners), so it is the source's
+/// own title.
+fn group_heading(tile_source: &str) -> String {
+    if tile_source == "ghWorkflows" {
+        return store::source_save::GITHUB_TITLE.to_owned();
+    }
+    crate::dashboard::SOURCES
+        .iter()
+        .find(|(id, _)| *id == tile_source)
+        .map(|(_, title)| crate::dashboard::title_case(title))
+        .unwrap_or_default()
+}
+
+/// Sort `rows` into [`SOURCE_GROUPS`]: the groups that have a row, each with
+/// its row ids, and the flat rows in that same order. Rows within a group keep
+/// the order they were pushed in. A row whose kind no group names is never
+/// dropped (it is counted, so it must stay openable): it follows the grouped
+/// rows in push order, and no group lists it.
+fn group_rows(rows: Vec<Value>) -> (Vec<Value>, Vec<Value>) {
+    let mut groups = Vec::new();
+    let mut ordered = Vec::with_capacity(rows.len());
+    for (tile_source, kinds) in SOURCE_GROUPS {
+        let members: Vec<&Value> = rows
+            .iter()
+            .filter(|r| r["kind"].as_str().is_some_and(|k| kinds.contains(&k)))
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        groups.push(json!({
+            "id": tile_source,
+            "heading": group_heading(tile_source),
+            "rows": members.iter().map(|r| r["id"].clone()).collect::<Vec<_>>(),
+        }));
+        ordered.extend(members.into_iter().cloned());
+    }
+    let named = |r: &Value| {
+        SOURCE_GROUPS
+            .iter()
+            .any(|(_, kinds)| r["kind"].as_str().is_some_and(|k| kinds.contains(&k)))
+    };
+    ordered.extend(rows.iter().filter(|r| !named(r)).cloned());
+    (groups, ordered)
+}
+
 /// The Sources page's one-line count.
 fn connections_summary(count: usize, attention: usize) -> String {
     match attention {
@@ -2101,6 +2165,7 @@ fn connections_section(
         .filter(|r| r["status"]["attention"] == true)
         .count();
     let count = rows.len();
+    let (groups, rows) = group_rows(rows);
     let mut catalog = json!([
             {"kind":"account", "title":"GitHub", "feeds":"Repositories and self-hosted runners",
                 "walk": account_walk(None, StoredKey::Absent, None, tile_sources)},
@@ -2143,6 +2208,7 @@ fn connections_section(
         "heading": SOURCES_LABEL,
         "summary": connections_summary(count, attention),
         "attentionCount": if attention == 0 { String::new() } else { attention.to_string() },
+        "groups": groups,
         "rows": rows,
         "empty": "Add a source to start monitoring.",
         "addLabel": ADD_SOURCE_LABEL,
@@ -4903,6 +4969,213 @@ mod tests {
         )
     }
 
+    /// A store with every source kind added, built from the same pieces the
+    /// settings dump uses.
+    fn every_source_view() -> Value {
+        let settings = Settings {
+            neon_org_id: "org-abc".into(),
+            vercel_team_id: "team-abc".into(),
+            sentry_org_slug: "acme".into(),
+            sentry_usage_enabled: true,
+            azure_storage_account: "acmestorage".into(),
+            azure_cost_container: "cost-exports".into(),
+            actions_billing_org: "acme".into(),
+            copilot_org_enabled: true,
+            openclaw_gateway_url: "ws://gateway.invalid".into(),
+            local_monitoring_enabled: true,
+            service_health_enabled: true,
+            claude_local_logs_enabled: true,
+            codex_plan_usage_enabled: true,
+            ..Settings::default()
+        };
+        let hosts = [Host::new("ubu-01", "100.100.100.100")];
+        let accounts = crate::dump_accounts();
+        let vendors = crate::dump_status_vendors();
+        view(
+            StoreSections {
+                accounts: &accounts,
+                vendors: &vendors,
+                ..sections(&settings, &hosts, &[])
+            },
+            &StoredSecrets::default(),
+            &facts(),
+            CrashFacts::default(),
+            no_updates(),
+        )
+    }
+
+    fn group_kinds(vm: &Value, group: &Value) -> Vec<String> {
+        group["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| {
+                let row = vm["connections"]["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| &r["id"] == id)
+                    .expect("a group names a row that exists");
+                row["kind"].as_str().unwrap().to_owned()
+            })
+            .collect()
+    }
+
+    /// The Sources list is painted under one heading per tile, in a fixed order,
+    /// each row once, and the flat `rows` agree with the painted order.
+    #[test]
+    fn sources_are_grouped_under_the_tile_they_feed_in_a_fixed_order() {
+        let vm = every_source_view();
+        let groups = vm["connections"]["groups"].as_array().unwrap();
+        let headings: Vec<_> = groups
+            .iter()
+            .map(|g| g["heading"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            headings,
+            [
+                "GitHub",
+                "Machines",
+                "Usage",
+                "AI Usage",
+                "Azure Cost",
+                "Actions Billing",
+                "Service Health",
+                "OpenClaw"
+            ]
+        );
+        let expected: [&[&str]; 8] = [
+            &["account"],
+            &["host", "local"],
+            &["neon", "sentry", "vercel"],
+            &["anthropic", "openai", "copilot"],
+            &["azure"],
+            &["actionsBilling"],
+            &["services", "vendor"],
+            &["openclaw"],
+        ];
+        for (group, wanted) in groups.iter().zip(expected) {
+            let mut kinds = group_kinds(&vm, group);
+            kinds.dedup();
+            assert_eq!(kinds, wanted, "{}", group["heading"]);
+        }
+        let rows = vm["connections"]["rows"].as_array().unwrap();
+        let grouped: Vec<&Value> = groups
+            .iter()
+            .flat_map(|g| g["rows"].as_array().unwrap())
+            .collect();
+        let flat: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
+        assert_eq!(grouped, flat, "every row is in exactly one group, in order");
+        let summary = vm["connections"]["summary"].as_str().unwrap();
+        assert!(
+            summary.starts_with(&format!("{} configured", rows.len())),
+            "{summary}"
+        );
+        assert_eq!(empty_view()["connections"]["groups"], json!([]));
+    }
+
+    /// A row whose kind no group names is kept: it is counted, so it must stay
+    /// on the page, after the grouped rows and under no heading.
+    #[test]
+    fn a_row_of_an_unknown_kind_is_kept_after_the_groups() {
+        let row = |id: &str, kind: &str| json!({"id": id, "kind": kind});
+        let input = vec![row("x", "mystery"), row("a", "account"), row("h", "host")];
+        let (groups, rows) = group_rows(input.clone());
+        assert_eq!(rows.len(), input.len());
+        let ids: Vec<_> = rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["a", "h", "x"]);
+        assert!(groups
+            .iter()
+            .all(|g| !g["rows"].as_array().unwrap().contains(&json!("x"))));
+    }
+
+    /// A row's group is fixed by its source's primary tile, not by which parts
+    /// are on: a Sentry with only Scheduled jobs on stays under Usage.
+    #[test]
+    fn a_sentry_with_only_scheduled_jobs_on_stays_under_usage() {
+        let settings = Settings {
+            sentry_org_slug: "acme".into(),
+            sentry_crons_enabled: true,
+            ..Settings::default()
+        };
+        let accounts = crate::dump_accounts();
+        let stored = StoredSecrets {
+            sentry: StoredKey::Stored,
+            ..StoredSecrets::default()
+        };
+        let vm = view(
+            StoreSections {
+                accounts: &accounts,
+                ..sections(&settings, &[], &[])
+            },
+            &stored,
+            &facts(),
+            CrashFacts::default(),
+            no_updates(),
+        );
+        let groups = vm["connections"]["groups"].as_array().unwrap();
+        let of = |kind: &str| {
+            groups
+                .iter()
+                .find(|g| group_kinds(&vm, g).iter().any(|k| k == kind))
+                .map(|g| g["id"].as_str().unwrap().to_owned())
+        };
+        assert_eq!(of("sentry").as_deref(), Some("usage"));
+        assert_eq!(of("account").as_deref(), Some("ghWorkflows"));
+        assert_eq!(row_of(&vm, "sentry").unwrap()["feeds"], "Scheduled jobs");
+    }
+
+    /// Each fails when a source or a tile is renamed or added without the group
+    /// table following.
+    #[test]
+    fn the_source_groups_cannot_drift_from_the_catalog_the_save_table_or_the_routes() {
+        let vm = every_source_view();
+        let group_of = |kind: &str| -> Vec<&str> {
+            SOURCE_GROUPS
+                .iter()
+                .filter(|(_, kinds)| kinds.contains(&kind))
+                .map(|(tile, _)| *tile)
+                .collect()
+        };
+        for entry in vm["connections"]["catalog"].as_array().unwrap() {
+            let kind = entry["kind"].as_str().unwrap();
+            assert_eq!(group_of(kind).len(), 1, "{kind} is in exactly one group");
+        }
+        for spec in &store::source_save::SOURCES {
+            assert_eq!(group_of(spec.kind), [spec.tile_source], "{}", spec.kind);
+        }
+        let data = store::StoreData::default();
+        for (tile_source, kinds) in SOURCE_GROUPS {
+            let route = connection_route(
+                &ConnectionRoute {
+                    source: tile_source.into(),
+                    scope: "all".into(),
+                },
+                &data,
+            );
+            let listed: Vec<&str> = route["kinds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|k| k.as_str().unwrap())
+                .collect();
+            for kind in kinds {
+                assert!(listed.contains(kind), "{tile_source} route lacks {kind}");
+            }
+            if tile_source != "ghWorkflows" {
+                let title = crate::dashboard::SOURCES
+                    .iter()
+                    .find(|(id, _)| *id == tile_source)
+                    .map(|(_, title)| crate::dashboard::title_case(title))
+                    .expect("a group's tile source is a dashboard source");
+                assert_eq!(group_heading(tile_source), title);
+            }
+        }
+        assert_eq!(
+            group_heading("ghWorkflows"),
+            store::source_save::GITHUB_TITLE
+        );
+    }
     fn catalog_entry(vm: &Value, kind: &str) -> Value {
         vm["connections"]["catalog"]
             .as_array()
