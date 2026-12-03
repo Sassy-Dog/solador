@@ -590,10 +590,14 @@ function hostsTab(t, options = {}) {
   // Built before `submit` exists on purpose: it does not call back while it
   // first paints, and `syncAdd` below runs once everything does.
   const pair = pairing(t, "add", address, port, { onChange: () => syncAdd() });
+  // The editor's names (#864); the example and hint ride as placeholders.
+  name.placeholder = t.add.namePlaceholder;
+  address.placeholder = t.add.addressPlaceholder;
+  const names = S.view.connections;
   add.append(
-    field("host-name", t.add.nameLabel, name),
-    field("host-address", t.add.addressLabel, address),
-    field("host-port", t.add.portLabel, port),
+    field("host-name", names.hostNameLabel, name),
+    field("host-address", names.hostAddressLabel, address),
+    field("host-port", names.hostPortLabel, port),
     field("host-token", t.add.tokenLabel, token),
     pair.node
   );

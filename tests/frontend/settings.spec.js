@@ -1201,6 +1201,17 @@ test("a long Test result wraps across the whole row instead of scrolling, and th
   }
 });
 
+test("Add Host names its three fields with the editor's labels (#864)", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await addConnection(page, "host");
+  // The strings `connections.hostNameLabel` / `hostAddressLabel` /
+  // `hostPortLabel` carry, which the host's editor paints too.
+  await expect(page.locator("#host-name")).toHaveAccessibleName("Source name");
+  await expect(page.locator("#host-address")).toHaveAccessibleName("Address");
+  await expect(page.locator("#host-port")).toHaveAccessibleName("Agent port");
+  await expect(page.locator("#host-name")).toHaveAttribute("placeholder", /ubu-01/);
+});
+
 test("Add Host waits for a name and an address, and keeps the token out of the DOM", async ({ page, baseURL }) => {
   await openSettings(page, baseURL);
   await addConnection(page, "host");
