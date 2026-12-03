@@ -223,47 +223,6 @@ impl StoredSecrets {
     }
 }
 
-/// The credentials the Settings surface can write on the spot, as the frontend
-/// names them. Every source with steps writes its key at Finish instead, with the
-/// flags it goes with, so only OpenClaw's bearer token is left.
-///
-/// A closed set mapped to [`SecretKey`], so an unknown key from the webview is
-/// a rejected command rather than a silently-ignored save.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SecretField {
-    /// The OpenClaw gateway's *bearer* token, which is optional — most gateways
-    /// authenticate by device pairing instead. Deliberately not the device key:
-    /// that is 32 raw bytes minted by this app, never typed by a human, and it
-    /// has no field on this surface for exactly that reason.
-    OpenClaw,
-}
-
-impl SecretField {
-    /// The identifier the payload carries and the frontend sends back.
-    #[must_use]
-    pub const fn id(self) -> &'static str {
-        match self {
-            SecretField::OpenClaw => "openclaw",
-        }
-    }
-
-    /// The credential-store key this field writes.
-    #[must_use]
-    pub const fn key(self) -> SecretKey {
-        match self {
-            SecretField::OpenClaw => SecretKey::OpenClawBearerToken,
-        }
-    }
-
-    /// Parses the identifier the frontend sent.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        [SecretField::OpenClaw]
-            .into_iter()
-            .find(|field| field.id() == raw)
-    }
-}
-
 /// `HostOverflowMode.displayName` (ported).
 #[must_use]
 pub const fn host_overflow_label(mode: HostOverflowMode) -> &'static str {
@@ -776,8 +735,7 @@ pub const fn rule_action_label(action: ContainerRuleAction) -> &'static str {
 /// `WritableKeyPath`s the original's bindings are built over.
 ///
 /// A closed set, mapped from the identifier the frontend sends, so an unknown
-/// field is a rejected command rather than a silently-ignored edit. Same rule
-/// as [`SecretField`].
+/// field is a rejected command rather than a silently-ignored edit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuleField {
     Action,
@@ -1453,7 +1411,7 @@ pub fn view(
             &settings.machine_alerts,
         ),
         "services": services_tab(vendors),
-        "openclaw": openclaw_tab(settings, stored, openclaw),
+        "openclaw": openclaw_tab(openclaw),
         "about": about_tab(updates),
     })
 }
@@ -1661,6 +1619,7 @@ pub const ADD_SOURCE_LABEL: &str = "Add source";
 
 // The names of a source's parts, on its steps and on its row.
 const API_PART_TITLE: &str = "API key";
+const OPENCLAW_PART_TITLE: &str = "Gateway";
 const API_PART_UNREAD_TITLE: &str = "API key not read";
 const SENTRY_USAGE_PART_TITLE: &str = "Usage";
 const SENTRY_CRONS_PART_TITLE: &str = "Scheduled jobs";
@@ -1709,8 +1668,8 @@ fn plain_refused_for(host: &Host, plain_refused: &[Uuid]) -> bool {
 /// The tile each Sources group is named for, and the row kinds listed under
 /// it, in the order the page paints them. A source that feeds several tiles is
 /// listed once, under its primary tile (`SourceSpec::tile_source`), so a row
-/// never moves between groups when a part is ticked. `host`, `vendor` and
-/// `openclaw` have no save-table spec, so this table is the only place their
+/// never moves between groups when a part is ticked. `host` and
+/// `vendor` have no save-table spec, so this table is the only place their
 /// group is named; the drift tests keep the rest in step with
 /// `store::source_save::SOURCES` and `connection_route`.
 const SOURCE_GROUPS: [(&str, &[&str]); 8] = [
@@ -2179,7 +2138,7 @@ fn connections_section(
             vercel_entry(s, stored, tile_sources),
             azure_entry(s, tile_sources),
             actions_billing_entry(s, stored, tile_sources),
-            {"kind":"openclaw", "title":"OpenClaw", "feeds":"Gateway activity and device pairing"},
+            openclaw_entry(s, stored, tile_sources),
             services_entry(s, tile_sources),
             {"kind":"vendor", "title":"Status page", "feeds":"A custom service and its component"},
     ]);
@@ -2380,6 +2339,7 @@ fn stored_there(stored: &StoredSecrets, key: SecretKey) -> bool {
         SecretKey::AnthropicAdminKey => stored.anthropic_admin != StoredKey::Absent,
         SecretKey::OpenAiAdminKey => stored.openai_admin != StoredKey::Absent,
         SecretKey::CopilotPersonalToken => stored.copilot_personal != StoredKey::Absent,
+        SecretKey::OpenClawBearerToken => stored.openclaw != StoredKey::Absent,
         _ => false,
     }
 }
@@ -2514,6 +2474,12 @@ fn walk_input(id: &str, label: &str, value: &str, rate: bool, advanced: bool) ->
     })
 }
 
+/// `input` with the format hint its field shows while empty.
+fn with_placeholder(mut input: Value, placeholder: &str) -> Value {
+    input["placeholder"] = json!(placeholder);
+    input
+}
+
 /// Puts on a source's steps the sentences its save table refuses with: each
 /// input's `required` (the sentence, or null when an empty value is fine) and
 /// each key's `secret.missing`. They are the table's own words, so the step
@@ -2536,7 +2502,13 @@ fn stamp_from_save_table(kind: &str, walk: &mut Value) {
             continue;
         };
         if let (Some(key), true) = (&saved.key, part["secret"].is_object()) {
-            part["secret"]["missing"] = json!(key.missing);
+            // An optional key is never refused for being absent, so the step
+            // has no sentence to show for it.
+            part["secret"]["missing"] = if key.optional {
+                Value::Null
+            } else {
+                json!(key.missing)
+            };
         }
         let Some(inputs) = part["inputs"].as_array_mut() else {
             continue;
@@ -2881,6 +2853,52 @@ fn vercel_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
 /// organization is required of a ticked part (`store::source_save`): the steps
 /// carry the table's sentence, so Next and Finish refuse a blank one in the
 /// same words.
+/// OpenClaw's steps: one part, the gateway. The requirement an operator needs
+/// (the gateway's `controlUi.allowedOrigins`, and that most gateways pair by
+/// device) is the part's own help, painted above the URL field, because the
+/// bearer token is optional and an operator who correctly skips it must still
+/// read it. The token's help says only what the token is. The live status and
+/// Device Pairing group are not a step: they are session state, in
+/// [`openclaw_tab`], and the page paints them below the steps.
+fn openclaw_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -> Value {
+    let mut part = with_secret(
+        with_need(walk_part(
+            "gateway",
+            OPENCLAW_PART_TITLE,
+            "Gateway activity and device pairing",
+            // Mirrors the Sources row: a saved URL or a stored token is a
+            // source that exists.
+            !s.openclaw_gateway_url.is_empty() || stored.openclaw != StoredKey::Absent,
+            "Gateway activity",
+            "Solador monitors an OpenClaw agent farm over a WebSocket. The gateway\u{2019}s controlUi.allowedOrigins must permit this host, or it refuses Solador. Most gateways authenticate by device pairing, which is shown below once Solador connects; approve this device on the gateway host.",
+        ),
+            "The gateway\u{2019}s ws:// or wss:// address, from a gateway whose controlUi.allowedOrigins permits this host.",
+        ),
+        stored.openclaw,
+        "Bearer token (optional)",
+        "",
+        "token",
+    );
+    part["secret"]["help"] = json!(
+        "Only needed if the gateway requires a bearer token. It is kept in your OS credential store."
+    );
+    part["inputs"] = json!([with_placeholder(
+        walk_input(
+            "gatewayUrl",
+            "Gateway URL",
+            &s.openclaw_gateway_url,
+            false,
+            false
+        ),
+        "ws://host:7878  or  wss://host",
+    )]);
+    json!({
+        "kind": "openclaw", "title": store::source_save::OPENCLAW_TITLE,
+        "feeds": "Gateway activity and device pairing",
+        "walk": {"parts": [part], "tile": tile_offer("openclawAgents", tile_sources)},
+    })
+}
+
 fn actions_billing_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -> Value {
     let key = stored.actions_billing;
     let mut part = with_secret(
@@ -3200,30 +3218,6 @@ fn plan_usage_section(settings: &Settings) -> Value {
             "Codex",
             "Off by default. When on, Solador reads Codex's saved ChatGPT sign-in on each poll ($CODEX_HOME/auth.json, else ~/.codex/auth.json), sends one read-only request for the plan's limits to ChatGPT, and drops the token. It never stores, refreshes or changes the sign-in, and never starts Codex. A Codex set to keep its sign-in in the OS keyring has no file, and reads as not signed in. The endpoint is undocumented and may change.",
         ),
-    })
-}
-
-/// The shared shape of every credential section: one field, Save, Clear, and a
-/// badge that says whether something is stored — never what. A store that would
-/// not answer ([`StoredKey::Unread`]) is a third state: `stored` is false, `unread`
-/// is true, and the section claims neither a token nor the lack of one.
-fn secret_section(
-    field: SecretField,
-    label: &str,
-    state: StoredKey,
-    badge: &str,
-    help: &str,
-) -> Value {
-    json!({
-        "key": field.id(),
-        "fieldLabel": label,
-        "saveLabel": "Save",
-        "clearLabel": "Clear",
-        "storedLabel": badge,
-        "stored": state == StoredKey::Stored,
-        "unread": state == StoredKey::Unread,
-        "notReadLabel": NOT_READ_LABEL,
-        "help": help,
     })
 }
 
@@ -3944,35 +3938,17 @@ pub fn openclaw_status(connection: &openclaw::RuntimeConnectionState) -> (String
     }
 }
 
-/// The OpenClaw tab: the gateway URL, the optional bearer token, and the device
-/// pairing block.
+/// The live half of OpenClaw: the status row and the Device Pairing block, which
+/// the page paints below the source's steps (the gateway URL and the optional
+/// bearer token are the steps, [`openclaw_entry`]).
 ///
 /// The pairing block is the reason this tab is worth having a live half at all.
 /// Without it an operator is told the gateway rejected them and left to find the
 /// device id and the approve command themselves — which is the fingerprint of
 /// the very key this app minted and never showed anyone.
-fn openclaw_tab(
-    settings: &Settings,
-    stored: &StoredSecrets,
-    facts: &openclaw::SettingsFacts,
-) -> Value {
+fn openclaw_tab(facts: &openclaw::SettingsFacts) -> Value {
     let (status_text, status_color) = openclaw_status(&facts.connection);
     json!({
-        "heading": "OpenClaw Gateway",
-        "gateway": {
-            "label": "Gateway URL",
-            // The original field's placeholder, which doubles as the format hint.
-            "placeholder": "ws://host:7878  or  wss://host",
-            "value": settings.openclaw_gateway_url,
-            "saveLabel": "Save",
-        },
-        "secret": secret_section(
-            SecretField::OpenClaw,
-            "Bearer token (optional)",
-            stored.openclaw,
-            "Token stored",
-            "Solador monitors an OpenClaw agent farm over a WebSocket. Most gateways authenticate via device pairing (below); a bearer token is only needed if the gateway requires one. The gateway's controlUi.allowedOrigins must permit this host. Stored in your OS credential store.",
-        ),
         "pairingHeading": "Device Pairing",
         "statusLabel": "Status",
         "status": { "text": status_text, "color": color::hex(status_color) },
@@ -5703,7 +5679,7 @@ mod tests {
                 if let Some(key) = &part.key {
                     assert_eq!(
                         drawn["secret"]["missing"].as_str(),
-                        Some(key.missing),
+                        (!key.optional).then_some(key.missing),
                         "{} {}",
                         spec.kind,
                         part.id
@@ -5805,30 +5781,80 @@ mod tests {
         assert_eq!(status(&absent_host), row_status("Token needed", true));
     }
 
-    /// An unread token paints `unread`, not `stored`, in the OpenClaw token field.
+    /// An unread bearer token is neither "a token is stored" nor "no token" on
+    /// the gateway step: it says the store did not answer, and that leaving the
+    /// field empty keeps whatever it holds.
     #[test]
     fn openclaws_token_field_claims_neither_a_token_nor_its_absence_when_unread() {
-        let (settings, _, _, _) = sample();
-        let section = |key: StoredKey| {
+        let (settings, hosts, repos, _) = sample();
+        let secret = |key: StoredKey| {
             let stored = StoredSecrets {
                 openclaw: key,
                 ..StoredSecrets::default()
             };
-            openclaw_tab(&settings, &stored, &facts())["secret"].clone()
+            let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
+            walk_part_of(&vm, "openclaw", "gateway")["secret"].clone()
         };
-        let unread = section(StoredKey::Unread);
-        assert_eq!(unread["stored"], json!(false));
-        assert_eq!(unread["unread"], json!(true));
-        assert_eq!(unread["notReadLabel"], json!("Not read"));
-        let stored = section(StoredKey::Stored);
+        let unread = secret(StoredKey::Unread);
+        assert!(unread["storedLabel"]
+            .as_str()
+            .is_some_and(|label| label.contains("didn\u{2019}t answer")));
+        let stored = secret(StoredKey::Stored);
+        assert_eq!(stored["stored"], json!(true));
         assert_eq!(
-            (stored["stored"].clone(), stored["unread"].clone()),
-            (json!(true), json!(false))
+            stored["storedLabel"],
+            json!("A token is stored. Leave this empty to keep it.")
         );
-        let absent = section(StoredKey::Absent);
+        assert_eq!(secret(StoredKey::Absent)["stored"], json!(false));
+    }
+
+    /// OpenClaw is on the steps (#867): one `gateway` part with a required URL
+    /// and an optional bearer token, a tile offer, and the requirement on the
+    /// part's own help (above the URL field) rather than on the token's.
+    #[test]
+    fn openclaw_has_steps_with_a_required_url_an_optional_token_and_the_requirement_on_the_part() {
+        let (mut settings, hosts, repos, stored) = sample();
+        settings.openclaw_gateway_url = "ws://gateway.invalid".into();
+        let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
+        let entry = catalog_entry(&vm, "openclaw");
+        assert_eq!(part_ids(&entry), ["gateway"]);
         assert_eq!(
-            (absent["stored"].clone(), absent["unread"].clone()),
-            (json!(false), json!(false))
+            entry["walk"]["tile"]["source"],
+            json!("openclawAgents"),
+            "it offers the OpenClaw tile"
+        );
+        assert_eq!(
+            entry["walk"]["tile"]["label"],
+            json!("Add an OpenClaw tile")
+        );
+        assert_eq!(entry["walk"]["checkable"], json!(false));
+        let part = &entry["walk"]["parts"][0];
+        let inputs = part["inputs"].as_array().unwrap();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0]["id"], json!("gatewayUrl"));
+        assert_eq!(
+            inputs[0]["required"],
+            json!("Enter the gateway\u{2019}s ws:// or wss:// address."),
+            "the URL's refusal is the save table's own sentence"
+        );
+        assert!(part["secret"].is_object(), "the bearer token is asked");
+        assert!(
+            part["secret"]["missing"].is_null(),
+            "an optional token has no sentence refusing its absence"
+        );
+        assert!(part["help"]
+            .as_str()
+            .is_some_and(|help| help.contains("controlUi.allowedOrigins")));
+        assert!(part["secret"]["help"]
+            .as_str()
+            .is_some_and(|help| !help.contains("allowedOrigins") && !help.contains("pairing")));
+        // The same steps open from a configured source's row.
+        let row = row_of(&vm, "openclaw").expect("a saved URL is a row");
+        assert_eq!(row["kind"], json!("openclaw"));
+        assert_eq!(part["on"], json!(true));
+        assert_eq!(
+            part["inputs"][0]["value"],
+            json!(settings.openclaw_gateway_url)
         );
     }
 
@@ -6105,7 +6131,7 @@ mod tests {
             }
         }
         // Every part but the four above, so a new part cannot skip the rule.
-        assert_eq!(seen, 15);
+        assert_eq!(seen, 16);
     }
 
     fn tile(id: &str, title: &str, source: &str) -> OverviewTile {
@@ -7105,11 +7131,11 @@ mod tests {
             assert!(secret["missing"].as_str().is_some_and(|s| !s.is_empty()));
             assert!(secret["stored"].is_boolean());
         }
-        // …and OpenClaw's, which keeps its own form.
-        let secret = &vm["openclaw"]["secret"];
+        // …and OpenClaw's, which has the same shape plus its own help line.
+        let secret = &walk_part_of(&vm, "openclaw", "gateway")["secret"];
         let mut keys: Vec<&str> = secret
             .as_object()
-            .expect("a secret section")
+            .expect("a step's credential")
             .keys()
             .map(String::as_str)
             .collect();
@@ -7117,15 +7143,12 @@ mod tests {
         assert_eq!(
             keys,
             [
-                "clearLabel",
-                "fieldLabel",
                 "help",
-                "key",
-                "notReadLabel",
-                "saveLabel",
+                "label",
+                "missing",
+                "placeholder",
                 "stored",
-                "storedLabel",
-                "unread"
+                "storedLabel"
             ]
         );
         assert!(secret["stored"].is_boolean());
@@ -7171,7 +7194,6 @@ mod tests {
         );
         assert!(tab["pairing"].is_null());
         assert_eq!(tab["status"]["text"], "Idle");
-        assert_eq!(tab["gateway"]["value"], "");
     }
 
     /// The status row is amber for a disconnect where the *panel* is red. Two
@@ -7368,28 +7390,6 @@ mod tests {
             offered["updates"]["status"],
             about_tab(no_updates())["updates"]["status"]
         );
-    }
-
-    #[test]
-    fn every_secret_field_id_round_trips_and_maps_to_its_own_key() {
-        let fields = [SecretField::OpenClaw];
-        // Neon's, Sentry's and Vercel's keys are written and deleted only at
-        // Finish, with their flags: no command takes them by name.
-        for retired in ["neon", "sentry", "vercel"] {
-            assert_eq!(SecretField::parse(retired), None, "{retired}");
-        }
-        for field in fields {
-            assert_eq!(SecretField::parse(field.id()), Some(field));
-        }
-        assert_eq!(SecretField::parse(""), None);
-        // The device key is minted, never typed, so it is deliberately not a
-        // writable field — a webview asking to set one is a rejected command.
-        assert_eq!(SecretField::parse("openclaw_device_key"), None);
-
-        let mut accounts: Vec<String> = fields.iter().map(|f| f.key().account()).collect();
-        accounts.sort();
-        accounts.dedup();
-        assert_eq!(accounts.len(), fields.len(), "two fields share one key");
     }
 
     // MARK: - adding a status vendor by probing it

@@ -358,8 +358,8 @@ impl PanelInterval {
     ///
     /// Matched against [`IntervalSpec::key`] — the on-disk key doubles as the
     /// wire identifier — so an unrecognised string is a *rejected* command
-    /// rather than a silently-ignored save, the same closed-set treatment
-    /// `SecretField::parse` gives credentials in the shell.
+    /// rather than a silently-ignored save, the same closed-set treatment the
+    /// shell's `RuleField` gives a container rule's fields.
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
         PanelInterval::ALL

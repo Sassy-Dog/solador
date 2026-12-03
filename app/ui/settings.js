@@ -336,66 +336,6 @@ function renderTabs() {
   }
 }
 
-/** One credential: a password field, Save, Clear, and a badge that says
- *  whether something is stored -- never what. The value is cleared from the
- *  field the moment it is handed to Rust, and no payload ever brings one
- *  back, so a stored credential has no path into the DOM. */
-function secretControls(box, secret) {
-  box.dataset.secret = secret.key;
-  const labels = S.view.connections;
-  const summary = node("div", "credential-summary row");
-  summary.append(node("span", "lbl", secret.fieldLabel), node("span", "grow"));
-  // Three answers: a store that would not answer is neither of the others.
-  if (secret.unread) summary.appendChild(node("span", "badge-dim", secret.notReadLabel));
-  else if (secret.stored) summary.appendChild(node("span", "badge-ok", secret.storedLabel));
-  const replace = button(secret.stored || secret.unread ? labels.replaceLabel : labels.addCredentialLabel, "replace-secret");
-  const edit = node("div", "credential-editor stack");
-  edit.hidden = true;
-  const input = textInput("", "password");
-  input.autocomplete = "new-password";
-  edit.appendChild(field(`secret-${secret.key}`, secret.fieldLabel, input));
-  replace.addEventListener("click", () => {
-    edit.hidden = false;
-    replace.hidden = true;
-    input.focus();
-  });
-
-  const row = node("div", "row");
-  const save = button(secret.saveLabel, "save");
-  const clear = button(secret.clearLabel, "clear");
-  save.disabled = true;
-  // Clear stays live when unread: a token may be there.
-  clear.disabled = !secret.stored && !secret.unread;
-  input.addEventListener("input", () => {
-    save.disabled = input.value.length === 0;
-  });
-  save.addEventListener("click", () => {
-    const value = input.value;
-    input.value = "";
-    save.disabled = true;
-    mutate("settings_save_secret", { key: secret.key, value });
-  });
-  clear.addEventListener("click", () => mutate("settings_clear_secret", { key: secret.key }));
-  row.append(save, clear, node("span", "grow"));
-  const cancel = button(labels.cancelLabel, "credential-cancel");
-  cancel.addEventListener("click", () => {
-    input.value = "";
-    edit.hidden = true;
-    replace.hidden = false;
-    replace.focus();
-  });
-  row.append(cancel);
-  summary.append(replace);
-  edit.append(row, help(secret.help));
-  box.append(summary, edit);
-  return box;
-}
-
-/** A group that holds nothing but one credential. */
-function secretGroup(heading, secret) {
-  return secretControls(group(heading), secret);
-}
-
 function generalTab(g) {
   return [cadenceIndexGroup(g.cadences), crashReportingGroup(g.crashReporting), windowSizeGroup(g.windowSize)];
 }
@@ -1456,31 +1396,16 @@ function servicesTab(t, options = {}) {
 }
 
 /**
- * The OpenClaw tab: the gateway URL, the optional bearer token, and the device
- * pairing block.
+ * OpenClaw's live half: the status row and the Device Pairing block, painted
+ * below the source's steps (the gateway URL and the optional bearer token are
+ * the steps; see `walkEditor`).
  *
- * The pairing block is the only part of Settings built from *live* session
- * state, which is why every mutation here re-renders from the `{status,
- * settings}` answer like the rest of the surface — saving a URL restarts the
- * session, and the status row has to show what that produced.
+ * This is the only part of Settings built from *live* session state, which is
+ * why every mutation re-renders from the `{status, settings}` answer like the
+ * rest of the surface -- saving a URL restarts the session, and the status row
+ * has to show what that produced.
  */
-function openclawTab(t) {
-  const gateway = group(t.heading);
-  const url = textInput(t.gateway.value);
-  url.placeholder = t.gateway.placeholder;
-  gateway.appendChild(field("openclaw-gateway", t.gateway.label, url));
-
-  const save = button(t.gateway.saveLabel, "apply");
-  const submitUrl = () => mutate("settings_save_openclaw", { gatewayUrl: url.value });
-  save.addEventListener("click", submitUrl);
-  url.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") submitUrl();
-  });
-  gateway.appendChild(actionRow(save));
-  // The bearer token rides the shared credential controls, so it is stored,
-  // cleared and badged exactly like every other secret on this surface.
-  secretControls(gateway, t.secret);
-
+function openclawPairing(t) {
   const pairing = group(t.pairingHeading);
 
   const status = node("div", "row");
@@ -1520,7 +1445,7 @@ function openclawTab(t) {
     pairing.appendChild(block);
   }
 
-  return [gateway, pairing];
+  return pairing;
 }
 
 /** How often the About tab re-asks Rust where the update stands.
@@ -1981,7 +1906,7 @@ function walkCanFinish(entryWalk, walk) {
   return pickedParts(parts, walk).every(part => {
     const inputs = part.inputs || [];
     if (!part.secret && !inputs.length) return part.on;
-    const keyed = !part.secret || part.secret.stored || walk.secret.trim() !== "";
+    const keyed = !part.secret || !part.secret.missing || part.secret.stored || walk.secret.trim() !== "";
     return keyed && inputs.filter(input => input.required)
       .every(input => String(walk.inputs[input.id] ?? "").trim() !== "");
   });
@@ -1996,6 +1921,7 @@ const walkInputsEdited = walk =>
  *  Rust's sentence under it. */
 function walkInput(item, walk, onEnter, onEdit = () => {}) {
   const input = item.number ? numberInput(walk.inputs[item.id], 0) : textInput(walk.inputs[item.id]);
+  if (item.placeholder) input.placeholder = item.placeholder;
   // Rates are fractional; the default step of 1 would flag 0.106 invalid.
   if (item.number) input.step = "any";
   input.addEventListener("input", () => { walk.inputs[item.id] = input.value; onEdit(); });
@@ -2092,6 +2018,7 @@ function walkPartStep(part, walk, labels, onEnter, onEdit = () => {}, folded = [
     input.addEventListener("input", () => { walk.secret = input.value; onEdit(); });
     input.addEventListener("keydown", event => { if (event.key === "Enter") onEnter(); });
     content.push(field("walk-secret", part.secret.label, input));
+    if (part.secret.help) content.push(help(part.secret.help));
     if (part.secret.stored) content.push(node("p", "help walk-stored", part.secret.storedLabel));
     if (walk.problem) content.push(node("p", "help walk-problem", walk.problem));
   }
@@ -2315,7 +2242,8 @@ function walkEditor(entry) {
 
   const advance = () => {
     // Rust's own sentences: the key's, and each blank required input's.
-    const problem = part?.secret && !part.secret.stored && !walk.secret.trim() ? part.secret.missing : "";
+    // An optional key has no `missing` sentence, so it is never refused.
+    const problem = part?.secret?.missing && !part.secret.stored && !walk.secret.trim() ? part.secret.missing : "";
     const problems = Object.fromEntries((part?.inputs || [])
       .filter(item => item.required && String(walk.inputs[item.id] ?? "").trim() === "")
       .map(item => [item.id, item.required]));
@@ -2406,7 +2334,9 @@ function walkEditor(entry) {
     if (page.contains(document.activeElement)) return;
     page.querySelector("[data-walk-focus]")?.focus();
   });
-  return [page];
+  // OpenClaw's status and Device Pairing are live session state, not a step:
+  // they sit below the steps whichever step is open.
+  return entry.kind === "openclaw" ? [page, openclawPairing(S.view.openclaw)] : [page];
 }
 
 function connectionEditor() {
@@ -2443,8 +2373,7 @@ function connectionEditor() {
     const hosts = S.view.hosts;
     content = hostsTab({ ...hosts, rows: hosts.rows.filter(h => h.id === entry.entityId) },
       { edit: !!entry.entityId, addOnly: !entry.entityId });
-  } else if (entry.kind === "openclaw") content = openclawTab(S.view.openclaw);
-  else if (entry.kind === "vendor") {
+  } else if (entry.kind === "vendor") {
     const services = S.view.services;
     content = servicesTab({ ...services, rows: services.rows.filter(v => v.id === entry.entityId) },
       { edit: !!entry.entityId, addOnly: !entry.entityId });
@@ -2466,7 +2395,6 @@ function renderBody() {
     accounts: accountsTab,
     hosts: hostsTab,
     services: servicesTab,
-    openclaw: openclawTab,
     about: aboutTab,
   }[S.tab];
   body.replaceChildren(...(build ? build(S.view[S.tab]) : []));

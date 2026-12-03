@@ -50,7 +50,7 @@ use crons::CronsState;
 use github::GitHubState;
 use local::LocalHostState;
 use openclaw::OpenClawState;
-use settings::{SecretField, StoredSecrets};
+use settings::StoredSecrets;
 use update::UpdateState;
 use usage::UsageState;
 
@@ -5600,6 +5600,12 @@ fn wake_source_loops(app: &App, wake: store::source_save::SourceWake) {
         // reach the loop leaves the panels fetching with the previous set
         // for a full GitHub cadence.
         SourceWake::Accounts => wake_github(app),
+        // The URL is what the session connects to, and the bearer token is
+        // folded into the signed connect payload, so neither can be swapped on a
+        // live socket: the session is torn down and re-handshaked, which is what
+        // this wake does. Validation of the URL stays the session's
+        // (`upgrade_request`); the save table adds no second rule.
+        SourceWake::OpenClaw => wake_openclaw(app),
         SourceWake::StatusPagesOnly => {}
     }
 }
@@ -7266,24 +7272,6 @@ fn settings_set_account_enabled(
     settings_response(&state, status)
 }
 
-/// The OpenClaw gateway URL. Validation is deliberately the *session's*, not
-/// this command's: `upgrade_request` is the one place that decides what a usable
-/// `ws(s)://` address is, and a second rule here could reject a URL the client
-/// would have accepted — or accept one it then refuses, with the panel left to
-/// explain a failure Settings had already blessed.
-#[tauri::command]
-fn settings_save_openclaw(gateway_url: String, state: tauri::State<'_, Arc<App>>) -> Value {
-    let status = {
-        let mut store = state.store.lock().expect("store poisoned");
-        store.settings_mut().openclaw_gateway_url = gateway_url.trim().to_owned();
-        save_status(&store, "Saved.")
-    };
-    // The URL *is* what the session connects to, so a save that does not reach
-    // the loop leaves a live socket pointed at the previous gateway.
-    wake_openclaw(&state);
-    settings_response(&state, status)
-}
-
 /// The pairing block's "Retry now": reconnect immediately instead of waiting out
 /// the 15s pairing backoff.
 ///
@@ -7384,64 +7372,6 @@ fn settings_remove_status_vendor(id: String, state: tauri::State<'_, Arc<App>>) 
     };
     wake_services(&state);
     settings_response(&state, status)
-}
-
-#[tauri::command]
-fn settings_save_secret(key: String, value: String, state: tauri::State<'_, Arc<App>>) -> Value {
-    let Some(field) = SecretField::parse(&key) else {
-        return settings_response(&state, Some("Skipped — unknown credential.".into()));
-    };
-    // An empty Save would store an empty credential that reads as "configured"
-    // everywhere downstream. Clear is the way to remove one.
-    if value.is_empty() {
-        return settings_response(&state, Some("Skipped — nothing to save.".into()));
-    }
-    let status = match state.credentials.set_secret(field.key(), &value) {
-        Ok(()) => "Saved.".to_owned(),
-        // `SecretError` carries the account name and never the value; still,
-        // this string reaches the window, so it says what failed, not what was
-        // being written.
-        Err(e) => {
-            eprintln!("could not store a credential: {e}");
-            "Failed to save — the credential store rejected the write.".to_owned()
-        }
-    };
-    wake_for(&state, field);
-    settings_response(&state, Some(status))
-}
-
-#[tauri::command]
-fn settings_clear_secret(key: String, state: tauri::State<'_, Arc<App>>) -> Value {
-    let Some(field) = SecretField::parse(&key) else {
-        return settings_response(&state, Some("Skipped — unknown credential.".into()));
-    };
-    let status = match state.credentials.delete_secret(field.key()) {
-        Ok(()) => "Cleared.".to_owned(),
-        Err(e) => {
-            eprintln!("could not clear a credential: {e}");
-            "Failed to clear — the credential store rejected the delete.".to_owned()
-        }
-    };
-    // Clearing matters as much as saving: a panel must drop back to its
-    // zero-credential state now, not on the next cadence, or a revoked token
-    // keeps painting data it can no longer refresh.
-    wake_for(&state, field);
-    settings_response(&state, Some(status))
-}
-
-/// Wakes exactly the loop a credential feeds.
-///
-/// Each panel has its own poll pass and its own cadence, and a wake spends one:
-/// nudging the GitHub loop after a Neon save would burn a full portfolio fetch
-/// on a credential it has no use for. The host token is the exception with no
-/// loop to wake — its caller reconciles poll *tasks* instead.
-fn wake_for(app: &App, field: SecretField) {
-    match field {
-        // The bearer token is folded into the *signed connect payload*, so it
-        // cannot be swapped on a live socket — the session has to be torn down
-        // and re-handshaked, which is exactly what this wake does.
-        SecretField::OpenClaw => wake_openclaw(app),
-    }
 }
 
 /// Test-fixture generation only, decoupled from the live-agent path below
@@ -9178,14 +9108,11 @@ fn main() {
             settings_search_repos,
             settings_set_account_enabled,
             settings_set_account_org,
-            settings_save_openclaw,
             settings_openclaw_retry,
             settings_probe_status_vendor,
             settings_save_status_vendor,
             settings_set_status_vendor_enabled,
             settings_remove_status_vendor,
-            settings_save_secret,
-            settings_clear_secret,
             window_fit::window_fit_height,
             title_bar::window_chrome,
         ])
