@@ -5311,3 +5311,49 @@ test("the discard question and the unapplied-shared sentence scroll into view in
   await tileApply(page).click();
   await expect(machine(section, "defaults").locator(".db-action-error")).toBeInViewport({ ratio: 1 });
 });
+
+// A tile's warnings link to its source (#845). The warning text is Rust's own,
+// off the stale Usage fixture (`--dump-usage --stale`); the button's words and
+// action are the `warningAction` Rust's `tile_view` sends, which the overview
+// double carries through from the tile Rust dumped, so it is set on that tile.
+async function staleWarnings(baseURL) {
+  const stale = await (await fetch(`${baseURL}/sample-usage-stale.json`)).json();
+  return [stale.footer, stale.freshness].map((w) => ({ text: w.text, color: w.color }));
+}
+
+test("a tile with warnings and rows has a Manage source button that opens its own source and scope", async ({ page, baseURL }) => {
+  const warningText = await staleWarnings(baseURL);
+  const model = await openDashboard(page, baseURL, false, (view) => {
+    view.sources.find((s) => s.id === "services").warnings = warningText;
+    view.tiles.find((t) => t.source === "services").warningAction = { action: "manage", source: "services", label: view.labels.manage };
+  });
+  const own = tile(page, "services");
+  expect(await own.locator(".db-warning").count()).toBeGreaterThan(0);
+  const link = own.locator(".db-tile-head").getByRole("button", { name: model.labels.manage, exact: true });
+  await expect(link).toBeVisible();
+  // Beside the warnings line, not inside the clipped block.
+  expect(await own.locator(".db-warnings .db-warning-action").count()).toBe(0);
+  // A tile with no warnings has none.
+  await expect(tile(page, "hosts").locator(".db-warning-action")).toHaveCount(0);
+  await link.click();
+  await expect(page.locator("#settings")).toBeVisible();
+  const route = await page.evaluate(() => window.__CALLS__.filter((c) => c.command === "settings_view").at(-1).args.route);
+  expect(route).toEqual({ source: "services", scope: "all" });
+});
+
+test("a failing source with no rows says its sentence once on the tile", async ({ page, baseURL }) => {
+  const sentence = "Stand-in failure sentence";
+  await openDashboard(page, baseURL, false, (view) => {
+    const source = view.sources.find((s) => s.id === "services");
+    source.rows = [];
+    source.message = sentence;
+    source.warnings = [{ text: sentence, color: "#e5534b" }];
+    // Rust's card for it: the sentence is `empty`, so its warnings leave it out.
+    const card = view.tiles.find((t) => t.source === "services");
+    card.cardWarnings = [];
+    card.warningAction = null;
+  });
+  const own = tile(page, "services");
+  await expect(own.getByText(sentence)).toHaveCount(1);
+  await expect(own.locator(".db-warning-action")).toHaveCount(0);
+});

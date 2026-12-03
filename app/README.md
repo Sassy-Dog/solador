@@ -475,8 +475,15 @@ subtitle in the same fixed-height line, leaving only a 6px gap before the conten
 The scope and presentation remain in the heading's accessible description and hover
 title; long diagnostics are abbreviated visually, with complete accessible text and
 their own hover title retained. Healthy tiles and previews reserve no separate
-warning row. Status values use fixed columns, and machine metric slots show `—`
-while disconnected. Tile headings
+warning row. A tile that has warnings also carries a **Manage source** button
+beside that line, outside its clipped text (`warningAction` from `tile_view`, label
+and source from Rust, `null` when the tile has no warnings): it opens the same
+Settings route as every Manage source (`manage` with the tile's own source and
+scope), the tile's source, not the editor a single warning names. A source that
+failed with no rows says its sentence once on its tile (the empty-state line):
+`tile_warnings_shown` leaves that red `message` out of the tile's warnings, while the
+source's own `warnings`, the chip, Detail and Full view still carry it. Status values
+use fixed columns, and machine metric slots show `—` while disconnected. Tile headings
 capitalize each word, preserving brand/acronym casing, including saved names.
 
 Tile bodies, hidden previews, the Detail inspector, full panels and host

@@ -331,11 +331,19 @@
 /* Scope and warnings share one subtitle line, so poll failures do not move rows. */
 #dashboardOverview .db-tile-subtitle {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 6px;
   margin-top: 2px;
 }
 #dashboardOverview .db-tile-subtitle > * {
   grid-area: 1 / 1;
   min-width: 0;
+}
+/* Manage source sits beside the clipped warnings line, never inside it. */
+#dashboardOverview .db-tile-subtitle > .db-warning-action {
+  grid-area: 1 / 2;
+  white-space: nowrap;
 }
 #dashboardOverview .db-tile-subtitle:has(.db-warning) .db-tile-note {
   visibility: hidden;
