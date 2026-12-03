@@ -10326,7 +10326,7 @@ mod tests {
         assert!(app.store.lock().unwrap().settings().copilot_org_enabled);
 
         // Before any pass: the row reads a dash with its reason, on this frame.
-        let said = "copilot-org: Actions billing isn't set up";
+        let said = "Additional usage: Actions billing isn't set up";
         let check = |card: &Value| {
             assert_eq!(copilot_ids(card), ["copilot-org"]);
             let row = &copilot_halves(card)[0];
@@ -10386,7 +10386,7 @@ mod tests {
         assert!(card["footer"]["text"]
             .as_str()
             .unwrap()
-            .contains("copilot-org"));
+            .contains("Additional usage"));
 
         save_source_in(&app, "copilot", &parts(&[]), None, false).unwrap();
         assert_eq!(
@@ -10423,10 +10423,9 @@ mod tests {
         app.store.lock().unwrap().settings_mut().copilot_org_enabled = true;
         rt.block_on(poll_copilot_org(&app));
         let card = copilot_card(&app);
-        assert!(card["footer"]["text"]
-            .as_str()
-            .unwrap()
-            .contains(&format!("copilot-org: {CREDENTIAL_UNREADABLE_MESSAGE}")));
+        assert!(card["footer"]["text"].as_str().unwrap().contains(&format!(
+            "Additional usage: {CREDENTIAL_UNREADABLE_MESSAGE}"
+        )));
         assert!(card["message"].is_null());
     }
 
@@ -10482,12 +10481,12 @@ mod tests {
         let footer = card["footer"]["text"].as_str().unwrap();
         assert!(
             footer.contains(&format!(
-                "copilot-personal: {CREDENTIAL_UNREADABLE_MESSAGE}"
+                "Additional usage \u{b7} billed to you: {CREDENTIAL_UNREADABLE_MESSAGE}"
             )),
             "{footer}"
         );
         assert!(
-            footer.contains(&format!("copilot-plan: {CREDENTIAL_UNREADABLE_MESSAGE}")),
+            footer.contains(&format!("Copilot: {CREDENTIAL_UNREADABLE_MESSAGE}")),
             "{footer}"
         );
     }
@@ -10509,8 +10508,11 @@ mod tests {
             .as_str()
             .unwrap()
             .to_owned();
-        assert!(footer.contains("copilot-plan: "), "{footer}");
-        assert!(!footer.contains("copilot-personal: "), "{footer}");
+        assert!(footer.contains("\u{26a0} Copilot"), "{footer}");
+        assert!(
+            !footer.contains("Additional usage \u{b7} billed to"),
+            "{footer}"
+        );
         // The part that is off holds no refusal to show when ticked again.
         assert!(app
             .usage
@@ -10531,8 +10533,11 @@ mod tests {
         rt.block_on(poll_copilot_personal(&app));
         let card = copilot_card(&app);
         let footer = card["footer"]["text"].as_str().unwrap().to_owned();
-        assert!(footer.contains("copilot-personal: "), "{footer}");
-        assert!(!footer.contains("copilot-plan: "), "{footer}");
+        assert!(
+            footer.contains("Additional usage \u{b7} billed to"),
+            "{footer}"
+        );
+        assert!(!footer.contains("\u{26a0} Copilot"), "{footer}");
         assert_ne!(
             card["message"]["text"],
             settings::none_added_message(),
@@ -10623,7 +10628,9 @@ mod tests {
         assert_eq!(seat, 1);
         assert!(billing > 0);
         let card = copilot_card(&app);
-        assert!(footer(&card).unwrap().contains("copilot-personal: "));
+        assert!(footer(&card)
+            .unwrap()
+            .contains("Additional usage \u{b7} billed to"));
         assert_eq!(card["plans"][0]["metrics"][0]["value"], seat_value);
 
         // Billed to you unticked: its warning goes on this frame, before any
@@ -10658,7 +10665,7 @@ mod tests {
         assert!(card["plans"][0]["metrics"].as_array().unwrap().is_empty());
         assert_eq!(copilot_ids(&card), ["copilot-personal"]);
         let footer_text = footer(&card).unwrap();
-        assert!(!footer_text.contains("copilot-plan: "), "{footer_text}");
+        assert!(!footer_text.contains("\u{26a0} Copilot"), "{footer_text}");
 
         // Neither: nothing is asked and nothing is said.
         set(false, false);
@@ -10688,7 +10695,9 @@ mod tests {
         assert!(billing > 0);
         let card = copilot_card(&app);
         assert_eq!(card["plans"][0]["metrics"][0]["value"], seat_value);
-        assert!(footer(&card).unwrap().contains("copilot-personal: "));
+        assert!(footer(&card)
+            .unwrap()
+            .contains("Additional usage \u{b7} billed to"));
     }
 
     /// Billed to you unticked at Finish while its request is in flight: the
@@ -11291,8 +11300,11 @@ mod tests {
         assert!(plan_warning(&card).is_none());
         // The billing read failed on its own: its warning is its own.
         let footer = card["footer"]["text"].as_str().unwrap();
-        assert!(footer.contains("copilot-personal: "), "{footer}");
-        assert!(!footer.contains("copilot-plan: "), "{footer}");
+        assert!(
+            footer.contains("Additional usage \u{b7} billed to"),
+            "{footer}"
+        );
+        assert!(!footer.contains("\u{26a0} Copilot"), "{footer}");
 
         // 500: says nothing about the figure, so it stays beside the warning.
         *seat.lock().unwrap() = (500, "");

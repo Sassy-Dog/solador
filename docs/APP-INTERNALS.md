@@ -380,7 +380,7 @@
   `projects`, `machineHeading`), `trailing`
   (`Claude Code · 1.2M today`), `claudeToday` (the bare figure the overview's
   Claude Code row paints), `message`, `footer`, `freshness` and `loading`. The
-  source ids (the header lines' and `lines`' names, and what a scope speaks for)
+  source ids (the keys of `lines`, and what a scope speaks for; the header lines are named by the words their block shows on the card, `usage::section_name`, never by an id, #846)
   are `claude-plan`, `codex-plan`, `copilot-plan`, `anthropic-api`,
   `openai-api`, `copilot-org`, `copilot-personal` and `claude-today`; the tile's
   rows are all of them but the two Copilot halves, which the card carries. The Anthropic and OpenAI
@@ -394,12 +394,12 @@
   so that arm is what keeps a vendor-scoped tile from showing the other
   vendor's figures. **A scope picks figures only.** The payload's `footer`, the
   merged all-rows `⚠` line (all three plans, both API rows, both Copilot billing halves,
-  `claude-today`, each labelled with its row id, wording and colour as the
+  `claude-today`, each named by its card's words (`Claude · Ultra`, `Anthropic API spend`, `Additional usage · {owner}`, `Claude Code`), wording and colour as the
   `all` tile's), is on every AI Usage tile, and an overview card's `⚠` entry is
   the source's for every scope; the card's clock entry is the kept rows' clocks,
   the same line its Full view paints (`dashboard::tile_warnings`). A key the
   credential store would not read has no section, so
-  `ai_usage_view` gives its row a `⚠ anthropic-api: <reason>` segment itself; a
+  `ai_usage_view` gives its row a `⚠ Anthropic API spend: <reason>` segment itself; a
   key merely unread warns of nothing. The payload also carries `lines` (always
   the eight row ids in body order, each `{id, on, warning, clock, loading,
   undecided, unreadable}`: `on` is the part being set up; `warning` its `⚠`

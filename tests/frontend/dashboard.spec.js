@@ -1024,14 +1024,14 @@ test('a narrowed AI Usage tile\'s Detail paints the source\'s warnings, not its 
   await openDashboard(page, baseURL, false, (view) => {
     withAiUsageTile(view);
     view.layout.tiles.find(t => t.id === 'overview-aiUsage').scope = 'anthropic';
-    view.sources.find(s => s.id === 'aiUsage').warnings = [{text: 'codex-plan: as of 20m ago', color: '#e0a03a'}];
+    view.sources.find(s => s.id === 'aiUsage').warnings = [{text: 'Codex \u00b7 Plus: as of 20m ago', color: '#e0a03a'}];
     // Rust's card for this tile: nothing to say.
     view.tiles.push({id: 'overview-aiUsage', source: 'aiUsage', cardWarnings: []});
   });
   await expect(tile(page, 'aiUsage')).toBeVisible();
-  await expect(tile(page, 'aiUsage').locator('.db-warnings')).not.toContainText('codex-plan');
+  await expect(tile(page, 'aiUsage').locator('.db-warnings')).not.toContainText('Codex');
   await openDetail(page, 'aiUsage');
-  await expect(page.locator('#dashboardInspector')).toContainText('codex-plan: as of 20m ago');
+  await expect(page.locator('#dashboardInspector')).toContainText('Codex \u00b7 Plus: as of 20m ago');
 });
 
 test('a Machines tile can drop its Disk strip, and only Machines tiles offer it', async ({page,baseURL}) => {

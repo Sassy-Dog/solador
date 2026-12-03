@@ -220,7 +220,9 @@ fn a_narrowed_tile_with_an_empty_card_is_still_the_chips_target() {
         .map(|w| string(w, "text"))
         .collect();
     assert!(
-        detail.iter().any(|t| t.contains("codex-plan")),
+        detail
+            .iter()
+            .any(|t| t.contains(&crate::usage::fixture_name("codex-plan"))),
         "the source's warnings carry the codex-plan clock"
     );
 }

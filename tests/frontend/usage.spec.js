@@ -61,7 +61,7 @@ const section = (page, id) => page.locator(`#usageBody .pv-section[data-provider
  * for the moment a vendor returned a paragraph again.
  */
 const LONG_WARNING =
-  "⚠ neon: the vendor answered with a paragraph rather than a sentence, and " +
+  "⚠ Neon: the vendor answered with a paragraph rather than a sentence, and " +
   "this is what a paragraph looks like on a card that is authored one quarter " +
   "of a cockpit row wide — which is exactly why the containment asserted here " +
   "cannot be left to depend on how long the message happens to be today " +
@@ -78,7 +78,7 @@ const LONG_WARNING =
  * inside the tile rather than a pathological one.
  */
 const THREE_CLOCKS =
-  "neon: as of 23h ago · sentry: as of 23h ago · vercel: as of 23h ago";
+  "Neon: as of 23h ago · Sentry: as of 23h ago · Vercel: as of 23h ago";
 
 /** How wide an element got, and whether its text had to be cut to fit. */
 const fit = (page, selector) =>
@@ -153,7 +153,8 @@ test("a measured provider shows its figures and an unmeasured one shows an em da
   // made the card grow and shove the rest of the cockpit around.
   await expect(section(page, "neon").locator(".pv-footer")).toHaveCount(0);
   await expect(page.locator("#usageStale")).toHaveText(unmeasured.footer.text);
-  expect(unmeasured.footer.text, "the warning names the section").toContain("neon:");
+  expect(unmeasured.footer.text, "the warning names the section").toContain("Neon:");
+  expect(unmeasured.footer.text, "and never by its id").not.toContain("neon:");
 });
 
 test("the Sentry quota bar is drawn only when the count is known", async ({ page, baseURL }) => {
@@ -173,7 +174,7 @@ test("the Sentry quota bar is drawn only when the count is known", async ({ page
 
 test("a stale metered section is dated and warned about in the header, on two separate lines", async ({ page, baseURL }) => {
   // The two clocks, answering different questions, in two different elements —
-  // both in the header now. The `.panel-asof` line dates the figures ("neon: as
+  // both in the header now. The `.panel-asof` line dates the figures ("Neon: as
   // of 23h ago"); `.panel-stale` says the poller is late. Neither may sit
   // beside the rows it describes: both are absent while the section is healthy,
   // so each made the card taller the moment it fired and `.panel-row` stretched
@@ -217,10 +218,17 @@ test("a stale metered section is dated and warned about in the header, on two se
   await expect(warning).toHaveText(stale.footer.text);
   await expect(warning).toHaveAttribute("title", stale.footer.text);
 
-  for (const provider of stale.providers) {
-    expect(stale.freshness.text, "the clock names its section").toContain(`${provider.id}:`);
-    expect(stale.footer.text, "and so does the warning").toContain(`${provider.id}:`);
+  // Each is named by Rust's words for its block (its source title), never its id.
+  const names = (text) => [...text.matchAll(/(?:^|[⚠·] ?)([A-Z]\w+): /g)].map((m) => m[1]);
+  for (const text of [stale.freshness.text, stale.footer.text]) {
+    const named = names(text);
+    expect(named, "one name per section").toHaveLength(stale.providers.length);
+    expect(new Set(named).size, "and no two alike").toBe(named.length);
+    for (const provider of stale.providers) {
+      expect(text, "never by its id").not.toContain(`${provider.id}:`);
+    }
   }
+  expect(names(stale.freshness.text), "the clock and the warning agree").toEqual(names(stale.footer.text));
   // …and the clock is not the warning wearing a different class: two elements,
   // two strings, two questions. Sharing a header is not being folded together.
   expect(stale.freshness.text).not.toBe(stale.footer.text);

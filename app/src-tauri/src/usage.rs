@@ -158,6 +158,10 @@ pub const EMPTY_MESSAGE: &str = "no Claude usage in the last 7 days";
 /// string and not the crate's.
 pub const NO_LOG_ROOT_MESSAGE: &str = "no ~/.claude/projects";
 
+/// The rollups' name on the overview tile and in Detail (their row's label, and the
+/// `trailing` prefix), and so the name their header lines carry (#846).
+pub const CLAUDE_CODE_LABEL: &str = "Claude Code";
+
 /// The heading over this machine's token rollups, below the plan meters.
 pub const MACHINE_HEADING: &str = "THIS MACHINE";
 
@@ -167,28 +171,22 @@ const QUOTA_AMBER_AT: f64 = 0.9;
 /// Red threshold: at quota, not past it.
 const QUOTA_RED_AT: f64 = 1.0;
 
-// The metered sections' ids — **and their names in the panel header**, on both
-// hoisted lines.
-//
-// One constant serving all of them, deliberately. A hoisted line's whole job is
-// to send a reader to a block on the card, so `⚠ neon: stale · updated 23h ago`
-// — or `neon: as of 23h ago` — above a section the payload keys as something
-// else would be an attribution pointing at nothing. Two strings could drift
-// apart; one cannot.
+// The metered sections' ids: keys, scopes (`item:…`) and line matching, never
+// words. A hoisted `⚠` warning or `as of` clock is named by what its block
+// shows on the card instead: `section_name` maps each id to that name, and
+// every `attributed_*` call site goes through it (#846).
 const NEON_ID: &str = "neon";
 const SENTRY_ID: &str = "sentry";
 const VERCEL_ID: &str = "vercel";
-/// API spend's ids, on the same terms: each is the section's name in the header
-/// line and its row on the tile.
+/// API spend's ids, on the same terms: each is the row's key on the tile.
 pub const ANTHROPIC_API_ID: &str = "anthropic-api";
 pub const OPENAI_API_ID: &str = "openai-api";
 /// Month to date, like every other cost figure in the app. The vendor is in the
 /// label because one panel holds both vendors' spend.
 pub const ANTHROPIC_API_LABEL: &str = "Anthropic API spend (MTD)";
 pub const OPENAI_API_LABEL: &str = "OpenAI API spend (MTD)";
-/// GitHub Copilot's two billing halves, on the same terms: each id is the
-/// source's name in the header line (its `⚠` warning and clock), and both
-/// answer to the `copilot` scope. They are not rows of their own: each is one
+/// GitHub Copilot's two billing halves, on the same terms: each id keys the
+/// half, and both answer to the `copilot` scope. They are not rows of their own: each is one
 /// of the Copilot card's `halves` ([`COPILOT_PLAN_ID`]).
 pub const COPILOT_ORG_ID: &str = "copilot-org";
 pub const COPILOT_PERSONAL_ID: &str = "copilot-personal";
@@ -244,6 +242,109 @@ pub const COPILOT_HALF_LABEL: &str = "Additional usage";
 /// every GitHub product billed in credits, Copilot among them, so the words
 /// name the bill and never one product.
 const COPILOT_BILLED_TO: &str = "billed to";
+/// What [`section_name`] needs beyond the id: the words some blocks take from
+/// the reading they show.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NameOf<'a> {
+    /// The plan's name, for the plan blocks' `Claude · Ultra` title.
+    pub plan: Option<&'a str>,
+    /// The Copilot half's account login, for its owner line.
+    pub login: &'a str,
+}
+
+/// The suffix API spend's card label carries and its header name drops.
+const MTD_SUFFIX: &str = " (MTD)";
+
+/// Whose bill a Copilot half is, as its `owner` line says it: the person's half
+/// `billed to you` (or `billed to {login}`), the organization's half its login.
+/// `None` when no login is known: the half says nothing rather than guess.
+fn copilot_owner(id: &str, login: &str) -> Option<String> {
+    match (id, login.is_empty()) {
+        // Usage billed to the account, which an employer's seat is not: said so
+        // the `$0.00` an employer seat reads here cannot pass for "used nothing"
+        // beside the seat's meter.
+        (COPILOT_PERSONAL_ID, true) => Some(format!("{COPILOT_BILLED_TO} you")),
+        (COPILOT_PERSONAL_ID, false) => Some(format!("{COPILOT_BILLED_TO} {login}")),
+        (_, true) => None,
+        (_, false) => Some(login.to_owned()),
+    }
+}
+
+/// The name a section's hoisted `⚠` warning and `as of` clock carry: words the
+/// section's block already shows on the card (#846). The ids stay keys; this is
+/// the one place an id becomes words, so a name cannot drift from its block.
+///
+/// - Neon, Sentry, Vercel: the source's title.
+/// - API spend: the row's label without ` (MTD)`.
+/// - A Copilot half: `Additional usage · {owner}`, so the two never read alike.
+/// - The plan blocks: the title the card shows, built by `provider_label`.
+/// - `claude-today`: `Claude Code` ([`CLAUDE_CODE_LABEL`]), the label of the tile's row for
+///   the rollups and the prefix of `trailing`; the Full view's `THIS MACHINE` heading
+///   is not its name.
+///
+/// An id nothing names falls back to itself rather than to nothing.
+#[must_use]
+pub fn section_name(id: &str, of: NameOf<'_>) -> String {
+    use crate::plan_usage::{plain_name, CLAUDE_ID, CODEX_ID, COPILOT_NAME};
+    let plan_title = |provider: &str| viewmodel::plan_usage::provider_label(provider, of.plan);
+    match id {
+        NEON_ID => crate::settings::NEON_TITLE.to_owned(),
+        SENTRY_ID => crate::settings::SENTRY_TITLE.to_owned(),
+        VERCEL_ID => crate::settings::VERCEL_TITLE.to_owned(),
+        ANTHROPIC_API_ID => api_spend_name(ANTHROPIC_API_LABEL),
+        OPENAI_API_ID => api_spend_name(OPENAI_API_LABEL),
+        COPILOT_ORG_ID | COPILOT_PERSONAL_ID => match copilot_owner(id, of.login) {
+            Some(owner) => format!("{COPILOT_HALF_LABEL} \u{b7} {owner}"),
+            None => COPILOT_HALF_LABEL.to_owned(),
+        },
+        CLAUDE_ID => plan_title(plain_name(Provider::Claude)),
+        CODEX_ID => plan_title(plain_name(Provider::Codex)),
+        COPILOT_PLAN_ID => plan_title(COPILOT_NAME),
+        crate::dashboard::CLAUDE_TODAY_ID => CLAUDE_CODE_LABEL.to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// A Copilot half's naming input: its account login.
+fn half_of(login: &str) -> NameOf<'_> {
+    NameOf { plan: None, login }
+}
+
+/// The Copilot seat block's naming input: the plan its title shows.
+fn seat_of(read: &ProviderState<::copilotusage::Seat>) -> NameOf<'_> {
+    NameOf {
+        plan: read.summary.as_ref().and_then(|seat| seat.plan.as_deref()),
+        login: "",
+    }
+}
+
+/// The name `id` carries over the sample fixtures' readings (an Ultra, a Plus
+/// and a business seat; `example-org` and `example-user`), for tests that look
+/// for a section's name in the header. Built by [`section_name`], never typed.
+#[cfg(test)]
+pub(crate) fn fixture_name(id: &str) -> String {
+    section_name(
+        id,
+        NameOf {
+            plan: match id {
+                "claude-plan" => Some("ultra"),
+                "codex-plan" => Some("plus"),
+                COPILOT_PLAN_ID => Some("business"),
+                _ => None,
+            },
+            login: if id == COPILOT_ORG_ID {
+                "example-org"
+            } else {
+                "example-user"
+            },
+        },
+    )
+}
+
+fn api_spend_name(label: &str) -> String {
+    label.strip_suffix(MTD_SUFFIX).unwrap_or(label).to_owned()
+}
+
 /// The product line for items whose `product` GitHub left absent or blank. It is
 /// never attributed to a product GitHub did not name.
 const PRODUCT_NOT_NAMED: &str = "Product not named";
@@ -991,13 +1092,14 @@ struct ProviderView {
 /// fires once the poller looks stuck — which is the window neither field can
 /// express alone.
 fn provider_freshness<S>(
-    source: &str,
+    id: &str,
+    of: NameOf<'_>,
     state: &ProviderState<S>,
     cadence_secs: u64,
     now: u64,
 ) -> Value {
     attributed_freshness_payload(
-        source,
+        &section_name(id, of),
         Freshness::classify(
             state.last_updated.map(|at| now.saturating_sub(at)),
             cadence_secs,
@@ -1052,7 +1154,7 @@ fn neon_section(
         // and consumption is the age that matters here since the invoice is a
         // slow-moving monthly figure anyway.
         warning: attributed_status_footer(
-            NEON_ID,
+            &section_name(NEON_ID, NameOf::default()),
             state.last_updated,
             state
                 .last_error
@@ -1064,7 +1166,7 @@ fn neon_section(
         // Consumption's clock too, because it is this section's primary
         // content. The invoice is a monthly figure whose own age says nothing a
         // reader can act on.
-        freshness: provider_freshness(NEON_ID, state, cadence_secs, now),
+        freshness: provider_freshness(NEON_ID, NameOf::default(), state, cadence_secs, now),
     }
 }
 
@@ -1098,13 +1200,13 @@ fn sentry_section(
             "bar": bar,
         }),
         warning: attributed_status_footer(
-            SENTRY_ID,
+            &section_name(SENTRY_ID, NameOf::default()),
             state.last_updated,
             state.last_error.as_deref(),
             now,
             provider_stale_after_secs(cadence_secs),
         ),
-        freshness: provider_freshness(SENTRY_ID, state, cadence_secs, now),
+        freshness: provider_freshness(SENTRY_ID, NameOf::default(), state, cadence_secs, now),
     }
 }
 
@@ -1159,13 +1261,13 @@ fn vercel_section(
             "bar": Value::Null,
         }),
         warning: attributed_status_footer(
-            VERCEL_ID,
+            &section_name(VERCEL_ID, NameOf::default()),
             state.last_updated,
             state.last_error.as_deref(),
             now,
             provider_stale_after_secs(cadence_secs),
         ),
-        freshness: provider_freshness(VERCEL_ID, state, cadence_secs, now),
+        freshness: provider_freshness(VERCEL_ID, NameOf::default(), state, cadence_secs, now),
     }
 }
 
@@ -1384,13 +1486,13 @@ fn api_section(
     Some(ProviderView {
         section,
         warning: attributed_status_footer(
-            id,
+            &section_name(id, NameOf::default()),
             state.last_updated,
             state.last_error.as_deref(),
             now,
             provider_stale_after_secs(cadence_secs),
         ),
-        freshness: provider_freshness(id, state, cadence_secs, now),
+        freshness: provider_freshness(id, NameOf::default(), state, cadence_secs, now),
     })
 }
 
@@ -1453,17 +1555,7 @@ fn copilot_section(
         return None;
     }
     let summary = state.read.summary.as_ref();
-    // `None` when no login is known: the half says nothing about whose bill it
-    // is rather than guess.
-    let owner = match (id, state.login.is_empty()) {
-        // Usage billed to the account, which an employer's seat is not: said so
-        // the `$0.00` an employer seat reads here cannot pass for "used nothing"
-        // beside the seat's meter.
-        (COPILOT_PERSONAL_ID, true) => Some(format!("{COPILOT_BILLED_TO} you")),
-        (COPILOT_PERSONAL_ID, false) => Some(format!("{COPILOT_BILLED_TO} {}", state.login)),
-        (_, true) => None,
-        (_, false) => Some(state.login.clone()),
-    };
+    let owner = copilot_owner(id, &state.login);
     let mut section = provider_row(
         COPILOT_HALF_LABEL.to_owned(),
         usd(summary.and_then(|s| s.credits.billed_usd)),
@@ -1492,13 +1584,13 @@ fn copilot_section(
     Some(ProviderView {
         section,
         warning: attributed_status_footer(
-            id,
+            &section_name(id, half_of(&state.login)),
             state.read.last_updated,
             state.read.last_error.as_deref(),
             now,
             provider_stale_after_secs(cadence_secs),
         ),
-        freshness: provider_freshness(id, &state.read, cadence_secs, now),
+        freshness: provider_freshness(id, half_of(&state.login), &state.read, cadence_secs, now),
     })
 }
 
@@ -1517,13 +1609,19 @@ fn copilot_seat_view(
     Some(ProviderView {
         section: crate::plan_usage::copilot_seat_section(state, now),
         warning: attributed_status_footer(
-            COPILOT_PLAN_ID,
+            &section_name(COPILOT_PLAN_ID, seat_of(&state.read)),
             state.read.last_updated,
             state.read.last_error.as_deref(),
             now,
             provider_stale_after_secs(cadence_secs),
         ),
-        freshness: provider_freshness(COPILOT_PLAN_ID, &state.read, cadence_secs, now),
+        freshness: provider_freshness(
+            COPILOT_PLAN_ID,
+            seat_of(&state.read),
+            &state.read,
+            cadence_secs,
+            now,
+        ),
     })
 }
 
@@ -1649,12 +1747,12 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     let trailing = if claude_today.is_empty() {
         String::new()
     } else {
-        format!("Claude Code \u{00b7} {claude_today}")
+        format!("{CLAUDE_CODE_LABEL} \u{00b7} {claude_today}")
     };
 
-    // Header lines in body order: plans, API spend, then the rollups last under
-    // their own row id (`claude-today`), so a warning about the logs does not
-    // read as one about Claude's plan. Each is kept with its row id in `lines`.
+    // Header lines in body order: plans, API spend, then the rollups last, as the
+    // `claude-today` row (named `Claude Code` by `section_name`), so a warning about
+    // the logs does not read as one about Claude's plan. Each is kept with its row id in `lines`.
     // `footer` is the merged all-rows warning line every AI Usage tile carries;
     // a tile scoped to one vendor rebuilds only `freshness`, `loading` and
     // `message` from its own rows (`tile_scope::ai_header`).
@@ -1694,7 +1792,7 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
         None => (
             false,
             attributed_status_footer(
-                COPILOT_PLAN_ID,
+                &section_name(COPILOT_PLAN_ID, seat_of(plan_read)),
                 None,
                 plan_key.error.as_deref(),
                 now,
@@ -1726,12 +1824,12 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
                 (v.warning, v.freshness)
             }
             // A key the credential store would not hand over has no section,
-            // so nothing else would say so: it warns under its own row id, in
-            // the shape a section's own warning has. A key merely unread warns
+            // so nothing else would say so: it warns, named by `section_name` (the id
+            // still scopes it), in the shape a section's own warning has. A key merely unread warns
             // of nothing; it is loading.
             None => (
                 attributed_status_footer(
-                    id,
+                    &section_name(id, NameOf::default()),
                     None,
                     read.error.as_deref(),
                     now,
@@ -1744,7 +1842,7 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     }
     // Copilot's billing halves, after API spend: a half that is not set up is
     // no entry and says nothing. A configured half's failure, stale clock and
-    // unreadable key are warnings under its own row id, as for the Admin keys,
+    // unreadable key are warnings named by `section_name`, as for the Admin keys,
     // and a half never asks for attention. The halves ride the Copilot card.
     let mut halves: Vec<Value> = Vec::new();
     for (id, half, gated, flagged, view) in copilot_views {
@@ -1771,7 +1869,7 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
             }
             None if gated => (
                 attributed_status_footer(
-                    id,
+                    &section_name(id, half_of(&half.login)),
                     None,
                     read.error.as_deref(),
                     now,
@@ -1785,7 +1883,7 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     }
     let rollups_warning = if logs_on {
         attributed_status_footer(
-            crate::dashboard::CLAUDE_TODAY_ID,
+            &section_name(crate::dashboard::CLAUDE_TODAY_ID, NameOf::default()),
             state.claude_succeeded,
             state.claude_error.as_deref(),
             now,
@@ -2438,7 +2536,7 @@ mod tests {
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
-            assert!(text.contains("neon: stale"), "{cadence}: {text}");
+            assert!(text.contains("Neon: stale"), "{cadence}: {text}");
         }
     }
 
@@ -2460,7 +2558,7 @@ mod tests {
             .to_owned();
         assert_eq!(
             text,
-            "⚠ neon: stale · updated 10m ago ⚠ sentry: stale · updated 10m ago"
+            "⚠ Neon: stale · updated 10m ago ⚠ Sentry: stale · updated 10m ago"
         );
     }
 
@@ -2552,14 +2650,11 @@ mod tests {
         let codex = &v["plans"][1];
         assert_eq!(codex["value"], viewmodel::plan_usage::NO_READING_VALUE);
         assert_eq!(codex["metrics"], json!([]));
-        assert!(v["footer"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("codex-plan: "));
+        assert!(v["footer"]["text"].as_str().unwrap().contains("Codex: "));
     }
 
     /// The header reads in body order: the plans lead and the Claude Code logs
-    /// come last, under their own row id.
+    /// come last, named `Claude Code` (the id only scopes the line).
     #[test]
     fn a_plan_warning_leads_and_the_rollups_warning_is_last() {
         let mut state = fixture_state(Fixture::Empty, NOW, NOW);
@@ -2576,8 +2671,8 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "⚠ claude-plan: Claude Code's sign-in has expired \
-                 ⚠ claude-today: {NO_LOG_ROOT_MESSAGE}"
+                "⚠ Claude: Claude Code's sign-in has expired \
+                 ⚠ Claude Code: {NO_LOG_ROOT_MESSAGE}"
             )
         );
     }
@@ -2635,17 +2730,23 @@ mod tests {
 
         let usage = view(&state, QUOTA, RATES, CADENCE, NOW);
         let line = usage["footer"]["text"].as_str().unwrap();
-        assert!(line.contains("neon: Neon API request failed"), "{line}");
+        assert!(line.contains("Neon: Neon API request failed"), "{line}");
         assert!(!line.contains(NO_LOG_ROOT_MESSAGE), "{line}");
-        assert!(!line.contains("codex-plan"), "{line}");
+        assert!(
+            !line.contains(&section_name("codex-plan", NameOf::default())),
+            "{line}"
+        );
 
         let ai = ai_usage_view(&state, on, NOW);
         let line = ai["footer"]["text"].as_str().unwrap();
-        assert!(line.contains("codex-plan: Codex's sign-in"), "{line}");
-        assert!(!line.contains("neon"), "{line}");
+        assert!(line.contains("Codex: Codex's sign-in"), "{line}");
+        assert!(
+            !line.contains(&section_name(NEON_ID, NameOf::default())),
+            "{line}"
+        );
     }
 
-    /// Each vendor warns under its own row id, so a line about one is never read
+    /// Each vendor's line is named by `section_name`, so a line about one is never read
     /// as about another, and they come in body order with Claude Code last.
     #[test]
     fn each_vendor_warns_under_its_own_row_id_in_body_order() {
@@ -2671,11 +2772,11 @@ mod tests {
         assert_eq!(
             payload["footer"]["text"],
             format!(
-                "⚠ claude-plan: Claude Code's sign-in has expired \
-                 ⚠ codex-plan: Codex's sign-in has expired \
-                 ⚠ anthropic-api: Anthropic rejected it \
-                 ⚠ openai-api: OpenAI rejected it \
-                 ⚠ claude-today: {NO_LOG_ROOT_MESSAGE}"
+                "⚠ Claude: Claude Code's sign-in has expired \
+                 ⚠ Codex: Codex's sign-in has expired \
+                 ⚠ Anthropic API spend: Anthropic rejected it \
+                 ⚠ OpenAI API spend: OpenAI rejected it \
+                 ⚠ Claude Code: {NO_LOG_ROOT_MESSAGE}"
             )
         );
     }
@@ -2687,15 +2788,27 @@ mod tests {
         let state = fixture_state(Fixture::Measured, NOW, NOW - 7 * 3_600);
         let line = |v: Value| v["freshness"]["text"].as_str().unwrap_or("").to_owned();
         let usage = line(view(&state, QUOTA, RATES, CADENCE, NOW));
-        assert!(usage.contains("neon"), "{usage}");
-        assert!(!usage.contains("plan"), "{usage}");
-        assert!(!usage.contains("-api"), "{usage}");
+        assert!(usage.contains("Neon"), "{usage}");
+        for id in [
+            "claude-plan",
+            "codex-plan",
+            COPILOT_PLAN_ID,
+            ANTHROPIC_API_ID,
+            OPENAI_API_ID,
+        ] {
+            assert!(!usage.contains(&fixture_name(id)), "{id} in {usage}");
+        }
         let ai = line(ai_on(&state));
-        assert!(!ai.contains("neon"), "{ai}");
-        let at: Vec<usize> = ["claude-plan", "codex-plan", "anthropic-api", "openai-api"]
-            .iter()
-            .map(|id| ai.find(id).unwrap_or_else(|| panic!("{id} in {ai}")))
-            .collect();
+        assert!(!ai.contains("Neon"), "{ai}");
+        let at: Vec<usize> = [
+            "Claude \u{b7} Ultra",
+            "Codex \u{b7} Plus",
+            "Anthropic API spend",
+            "OpenAI API spend",
+        ]
+        .iter()
+        .map(|id| ai.find(id).unwrap_or_else(|| panic!("{id} in {ai}")))
+        .collect();
         assert!(at.windows(2).all(|w| w[0] < w[1]), "{ai}");
     }
 
@@ -2896,7 +3009,7 @@ mod tests {
         assert!(payload["message"].is_null());
         assert_eq!(
             payload["footer"]["text"],
-            "⚠ anthropic-api: keychain locked"
+            "⚠ Anthropic API spend: keychain locked"
         );
         assert_eq!(payload["loading"], false);
 
@@ -2906,7 +3019,10 @@ mod tests {
         state.copilot_personal_unconfigure();
         let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
         assert!(payload["message"].is_null());
-        assert_eq!(payload["footer"]["text"], "⚠ openai-api: keychain locked");
+        assert_eq!(
+            payload["footer"]["text"],
+            "⚠ OpenAI API spend: keychain locked"
+        );
 
         // Both unreadable: each warns, in body order.
         let mut state = UsageState::new();
@@ -2915,7 +3031,7 @@ mod tests {
         let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
         assert_eq!(
             payload["footer"]["text"],
-            "⚠ anthropic-api: first ⚠ openai-api: second"
+            "⚠ Anthropic API spend: first ⚠ OpenAI API spend: second"
         );
 
         // A key still unread is loading and warns of nothing, but a failure
@@ -2937,7 +3053,7 @@ mod tests {
         assert_eq!(payload["loading"], true);
         assert_eq!(
             payload["footer"]["text"],
-            "⚠ anthropic-api: keychain locked"
+            "⚠ Anthropic API spend: keychain locked"
         );
         // The mirror: OpenAI's failure, Anthropic's key unread.
         let mut state = UsageState::new();
@@ -2945,7 +3061,10 @@ mod tests {
         let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
         assert_eq!(payload["message"]["text"], PROVIDERS_LOADING_MESSAGE);
         assert_eq!(payload["loading"], true);
-        assert_eq!(payload["footer"]["text"], "⚠ openai-api: keychain locked");
+        assert_eq!(
+            payload["footer"]["text"],
+            "⚠ OpenAI API spend: keychain locked"
+        );
     }
 
     /// A walk still running is not a verdict: the rollups may yet have rows.
@@ -3046,8 +3165,8 @@ mod tests {
         let payload = ai_usage_view(&state, PlanInputs::OFF, NOW);
         assert_eq!(api(&payload, ANTHROPIC_API_ID)["value"], "$9.00");
         let text = payload["footer"]["text"].as_str().unwrap();
-        assert!(text.contains("anthropic-api"), "{text}");
-        assert!(!text.contains("openai-api"), "{text}");
+        assert!(text.contains("Anthropic API spend"), "{text}");
+        assert!(!text.contains("OpenAI API spend"), "{text}");
     }
 
     #[test]
@@ -3058,7 +3177,7 @@ mod tests {
         assert!(payload["freshness"]["text"]
             .as_str()
             .unwrap()
-            .contains("openai-api"));
+            .contains("OpenAI API spend"));
     }
 
     #[test]
@@ -3300,11 +3419,15 @@ mod tests {
         // No `· last ok 0s ago`. There is no log root, so no walk has ever
         // succeeded, and the suffix used to be a reassurance about a reading
         // that never happened — restated on every pass, forever.
-        // Under its own row id: the rollups are the `claude-today` row, and a
-        // line about them must not read as one about Claude's plan.
+        // Named `Claude Code` (#846), which is the label of the tile's Claude Code
+        // row and so a row this state does not have: with no summary the tile
+        // paints `message` (`no usage data`) and no row, so the name points at
+        // no block here. A known gap, said in the docs rather than hidden. The
+        // line is the `claude-today` row's, so it never reads as the plan's.
+        assert!(payload["machineHeading"].is_null());
         assert_eq!(
             payload["footer"]["text"],
-            format!("⚠ claude-today: {NO_LOG_ROOT_MESSAGE}")
+            format!("⚠ Claude Code: {NO_LOG_ROOT_MESSAGE}")
         );
     }
 
@@ -3419,7 +3542,7 @@ mod tests {
             .as_str()
             .expect("a header line")
             .contains(&format!(
-                "⚠ neon: {NEON_NO_CONSUMPTION_MESSAGE} · last ok 0s ago"
+                "⚠ Neon: {NEON_NO_CONSUMPTION_MESSAGE} · last ok 0s ago"
             )));
 
         let sentry = section(&payload, "sentry").expect("sentry section");
@@ -3510,7 +3633,7 @@ mod tests {
             !text.contains("404"),
             "the invoice's error text must be absent when consumption's error wins: {text}"
         );
-        assert!(text.contains("neon:"), "and it says whose failure it is");
+        assert!(text.contains("Neon:"), "and it says whose failure it is");
     }
 
     /// When consumption is healthy but the invoice read failed, the invoice's
@@ -3608,7 +3731,7 @@ mod tests {
         let stale = view(&measured(), QUOTA, RATES, CADENCE, at);
         assert_eq!(
             stale["freshness"]["text"],
-            "neon: as of 1h ago · sentry: as of 1h ago"
+            "Neon: as of 1h ago · Sentry: as of 1h ago"
         );
         assert_eq!(stale["freshness"]["color"], color::hex(color::AMBER));
         // …and the *warning* has not fired: the window is 90m, the cadence an
@@ -3633,11 +3756,11 @@ mod tests {
         let payload = view(&measured(), QUOTA, RATES, CADENCE, at);
         assert_eq!(
             payload["footer"]["text"],
-            "⚠ neon: stale · updated 23h ago ⚠ sentry: stale · updated 23h ago"
+            "⚠ Neon: stale · updated 23h ago ⚠ Sentry: stale · updated 23h ago"
         );
         assert_eq!(
             payload["freshness"]["text"],
-            "neon: as of 23h ago · sentry: as of 23h ago"
+            "Neon: as of 23h ago · Sentry: as of 23h ago"
         );
         for id in [NEON_ID, SENTRY_ID] {
             let provider = section(&payload, id).expect(id);
@@ -3679,12 +3802,12 @@ mod tests {
         let neon = section(&payload, "neon").expect("neon");
         assert_eq!(neon["rows"][0]["value"], "12.4 CU-h", "last good is kept");
         assert_eq!(
-            payload["freshness"]["text"], "neon: as of 1h ago · sentry: as of 1h ago",
+            payload["freshness"]["text"], "Neon: as of 1h ago · Sentry: as of 1h ago",
             "both sections are dated; only one of them failed"
         );
         assert_eq!(
             payload["footer"]["text"],
-            "⚠ neon: Neon API request failed (HTTP 500) · last ok 1h ago"
+            "⚠ Neon: Neon API request failed (HTTP 500) · last ok 1h ago"
         );
         assert_ne!(payload["freshness"]["text"], payload["footer"]["text"]);
     }
@@ -3700,7 +3823,7 @@ mod tests {
         let payload = view(&measured(), QUOTA, RATES, CADENCE, NOW + two_hours);
         assert_eq!(
             payload["freshness"]["text"],
-            "neon: as of 2h ago · sentry: as of 2h ago"
+            "Neon: as of 2h ago · Sentry: as of 2h ago"
         );
     }
 
@@ -3714,7 +3837,10 @@ mod tests {
         let payload = view(&measured(), QUOTA, RATES, CADENCE, at);
         let line = payload["freshness"]["text"].as_str().expect("a clock line");
         for id in [NEON_ID, SENTRY_ID] {
-            assert!(line.contains(&format!("{id}: ")), "{id} is named");
+            assert!(
+                line.contains(&format!("{}: ", section_name(id, NameOf::default()))),
+                "{id} is named"
+            );
             assert!(
                 section(&payload, id).is_some(),
                 "{id} is named after a section that exists"
@@ -3740,7 +3866,7 @@ mod tests {
         }
         assert_eq!(
             ai_usage_view(&measured(), LOGS_ONLY, later)["footer"]["text"],
-            "⚠ claude-today: stale · updated 10m ago"
+            "⚠ Claude Code: stale · updated 10m ago"
         );
     }
 
@@ -3755,7 +3881,7 @@ mod tests {
         let payload = view(&measured(), QUOTA, RATES, CADENCE, at);
         assert_eq!(
             payload["footer"]["text"],
-            "⚠ neon: stale · updated 23h ago ⚠ sentry: stale · updated 23h ago"
+            "⚠ Neon: stale · updated 23h ago ⚠ Sentry: stale · updated 23h ago"
         );
         for id in [NEON_ID, SENTRY_ID] {
             assert!(
@@ -3776,7 +3902,7 @@ mod tests {
         assert_eq!(neon["rows"][0]["value"], "12.4 CU-h", "last good is kept");
         assert_eq!(
             payload["footer"]["text"],
-            "⚠ neon: Neon API request failed (HTTP 500) · last ok 5m ago"
+            "⚠ Neon: Neon API request failed (HTTP 500) · last ok 5m ago"
         );
     }
 
@@ -3823,7 +3949,7 @@ mod tests {
         assert_eq!(neon["rows"][0]["value"], "12.4 CU-h", "last good is kept");
         assert_eq!(
             payload["footer"]["text"],
-            "⚠ neon: couldn't read the credential store · last ok 2m ago"
+            "⚠ Neon: couldn't read the credential store · last ok 2m ago"
         );
     }
 
@@ -3947,7 +4073,7 @@ mod tests {
                 "{id} must not carry a line of its own"
             );
             assert!(
-                unmeasured_line.contains(&format!("⚠ {id}: ")),
+                unmeasured_line.contains(&format!("⚠ {}: ", section_name(id, NameOf::default()))),
                 "{id} explains why it is blank, and says it is {id}: {unmeasured_line}"
             );
             assert_eq!(s["rows"][0]["value"], "—");
@@ -4254,7 +4380,7 @@ mod tests {
         assert_eq!(row["value"], "\u{2014}");
         assert_eq!(
             payload["footer"]["text"],
-            "\u{26a0} copilot-org: Actions billing isn't set up"
+            "\u{26a0} Additional usage \u{b7} example-org: Actions billing isn't set up"
         );
         assert_eq!(payload["message"], Value::Null);
     }
@@ -4273,7 +4399,7 @@ mod tests {
         assert!(on["footer"]["text"]
             .as_str()
             .unwrap()
-            .contains("copilot-org"));
+            .contains("Additional usage"));
         let off = ai_usage_view(&state, PERSONAL_ON, NOW);
         assert!(copilot_row(&off, COPILOT_ORG_ID).is_none());
         assert!(off["footer"].is_null());
@@ -4350,8 +4476,8 @@ mod tests {
             .starts_with("premium requests: "));
     }
 
-    /// The personal token the store would not read has no section, so it warns
-    /// under its own row id and is not the tile's message.
+    /// The personal token the store would not read has no section, so it warns,
+    /// named by `section_name`, and is not the tile's message.
     #[test]
     fn an_unreadable_copilot_token_warns_once_and_is_not_the_setup_sentence() {
         let mut state = nothing_added();
@@ -4364,7 +4490,7 @@ mod tests {
         assert!(payload["message"].is_null());
         assert_eq!(
             payload["footer"]["text"],
-            "\u{26a0} copilot-personal: keychain locked"
+            "\u{26a0} Additional usage \u{b7} billed to you: keychain locked"
         );
         assert!(copilot_row(&payload, COPILOT_PERSONAL_ID).is_none());
     }
@@ -4412,7 +4538,10 @@ mod tests {
             assert!(payload["message"].is_null(), "{id}: {payload}");
             assert_eq!(
                 payload["footer"]["text"],
-                format!("\u{26a0} {id}: keychain locked"),
+                format!(
+                    "\u{26a0} {}: keychain locked",
+                    section_name(id, NameOf::default())
+                ),
                 "{id}"
             );
         }
@@ -4471,7 +4600,7 @@ mod tests {
     }
 
     /// Copilot is the stale clock's too: its freshness is dated against the
-    /// metered cadence, under its own id.
+    /// metered cadence, named by `section_name`.
     #[test]
     fn a_stale_copilot_reading_dates_itself_under_its_own_id() {
         let mut state = nothing_added();
@@ -4485,11 +4614,11 @@ mod tests {
         assert!(payload["footer"]["text"]
             .as_str()
             .unwrap()
-            .starts_with("\u{26a0} copilot-personal: "));
+            .starts_with("\u{26a0} Additional usage \u{b7} billed to example-user: "));
         assert!(payload["freshness"]["text"]
             .as_str()
             .unwrap()
-            .contains("copilot-personal"));
+            .contains("Additional usage \u{b7} billed to example-user"));
     }
 
     // ---- the Copilot plan row (the owner's own limit) ----
@@ -4857,7 +4986,7 @@ mod tests {
         assert!(line(&payload, COPILOT_PLAN_ID)["warning"]["text"]
             .as_str()
             .unwrap()
-            .starts_with("\u{26a0} copilot-plan: "));
+            .starts_with("\u{26a0} Copilot \u{b7} Business: "));
         assert!(line(&payload, COPILOT_PERSONAL_ID)["warning"].is_null());
         let billed = copilot_row(&payload, COPILOT_PERSONAL_ID).expect("billing half");
         assert_eq!(billed["value"], "$1.00", "the billing figure is intact");
@@ -4878,7 +5007,7 @@ mod tests {
         assert!(line(&payload, COPILOT_PERSONAL_ID)["warning"]["text"]
             .as_str()
             .unwrap()
-            .starts_with("\u{26a0} copilot-personal: "));
+            .starts_with("\u{26a0} Additional usage \u{b7} billed to example-user: "));
         assert!(line(&payload, COPILOT_PLAN_ID)["warning"].is_null());
         assert!(plan_row_of(&payload).unwrap()["metrics"][0]["value"]
             .as_str()
@@ -4899,12 +5028,12 @@ mod tests {
         assert!(line(&payload, COPILOT_PLAN_ID)["clock"]["text"]
             .as_str()
             .unwrap()
-            .contains("copilot-plan"));
+            .contains("Copilot"));
         assert!(line(&payload, COPILOT_PERSONAL_ID)["warning"].is_null());
         assert!(!line(&payload, COPILOT_PERSONAL_ID)["clock"]["text"]
             .as_str()
             .unwrap_or_default()
-            .contains("copilot-plan"));
+            .contains("Copilot"));
     }
 
     /// A failure that says the response no longer means what it did takes the
@@ -4933,7 +5062,7 @@ mod tests {
             let warning = line(&payload, COPILOT_PLAN_ID)["warning"]["text"]
                 .as_str()
                 .unwrap();
-            assert!(warning.starts_with("\u{26a0} copilot-plan: "), "{kind:?}");
+            assert!(warning.starts_with("\u{26a0} Copilot: "), "{kind:?}");
             assert!(
                 warning.contains("GitHub") || warning.contains("Copilot plan"),
                 "{kind:?}: the vocabulary's vendor"
@@ -4983,7 +5112,7 @@ mod tests {
         assert!(state.copilot_plan.login.is_empty());
     }
 
-    /// A key the store would not hand over is a warning under the row's own id,
+    /// A key the store would not hand over is a warning named by `section_name`,
     /// not an absent key and not the setup sentence.
     #[test]
     fn an_unreadable_token_warns_under_the_plan_row_too() {
@@ -5000,8 +5129,169 @@ mod tests {
         assert!(line(&payload, COPILOT_PLAN_ID)["warning"]["text"]
             .as_str()
             .unwrap()
-            .contains("copilot-plan: keychain locked"));
+            .contains("Copilot: keychain locked"));
         assert_eq!(line(&payload, COPILOT_PLAN_ID)["unreadable"], true);
         assert!(payload["message"].is_null());
+    }
+
+    /// Every internal id a header line used to be named by (#846).
+    const INTERNAL_IDS: [&str; 11] = [
+        "claude-plan",
+        "codex-plan",
+        "copilot-plan",
+        "anthropic-api",
+        "openai-api",
+        "copilot-org",
+        "copilot-personal",
+        "claude-today",
+        "neon:",
+        "sentry:",
+        "vercel:",
+    ];
+
+    /// The failing and stale fixture for the AI Usage panel: every plan, key
+    /// and Copilot part failed, and the rollups stale.
+    fn every_ai_line_firing() -> Value {
+        let mut state = fixture_state(Fixture::Measured, NOW - 3_600, NOW - 7 * 3_600);
+        state
+            .plan_mut(Provider::Claude)
+            .state
+            .failed("Claude failed".into());
+        state
+            .plan_mut(Provider::Codex)
+            .state
+            .failed("Codex failed".into());
+        state.anthropic_api_mut().failed("Anthropic failed".into());
+        state.openai_api_mut().failed("OpenAI failed".into());
+        state.copilot_org_mut().read.failed("Org failed".into());
+        state
+            .copilot_personal_mut()
+            .read
+            .failed("Billing failed".into());
+        state.copilot_plan_mut().read.failed("Seat failed".into());
+        ai_on(&state)
+    }
+
+    #[test]
+    fn no_ai_usage_warning_or_clock_carries_an_internal_id_and_each_begins_with_its_name() {
+        let payload = every_ai_line_firing();
+        let mut seen = 0;
+        for l in payload["lines"].as_array().unwrap() {
+            let id = l["id"].as_str().unwrap();
+            let name = fixture_name(id);
+            for (key, lead) in [
+                ("warning", format!("\u{26a0} {name}: ")),
+                ("clock", format!("{name}: ")),
+            ] {
+                let Some(text) = l[key]["text"].as_str() else {
+                    continue;
+                };
+                seen += 1;
+                assert!(text.starts_with(&lead), "{id} {key} begins with its name");
+                for internal in INTERNAL_IDS {
+                    assert!(!text.contains(internal), "{id} {key} names an internal id");
+                }
+            }
+        }
+        assert!(seen >= 8, "the fixture fires warnings and clocks: {seen}");
+        for key in ["footer", "freshness"] {
+            let text = payload[key]["text"].as_str().unwrap();
+            for internal in INTERNAL_IDS {
+                assert!(!text.contains(internal), "the merged {key} names an id");
+            }
+        }
+    }
+
+    #[test]
+    fn no_usage_warning_or_clock_carries_an_internal_id_and_each_begins_with_its_name() {
+        let state = fixture_state(Fixture::Measured, NOW, NOW - 7 * 3_600);
+        let payload = view(&state, QUOTA, RATES, CADENCE, NOW);
+        let footer = payload["footer"]["text"].as_str().expect("stale warnings");
+        let clock = payload["freshness"]["text"].as_str().expect("stale clocks");
+        assert!(footer.starts_with("\u{26a0} Neon: "), "{footer}");
+        assert!(footer.contains("\u{26a0} Sentry: "), "{footer}");
+        assert!(clock.starts_with("Neon: "), "{clock}");
+        assert!(clock.contains("Sentry: "), "{clock}");
+        for text in [footer, clock] {
+            for internal in INTERNAL_IDS {
+                assert!(!text.contains(internal), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_copilot_halves_are_named_apart_and_every_section_name_is_text_on_its_card() {
+        let payload = every_ai_line_firing();
+        let org = fixture_name(COPILOT_ORG_ID);
+        let personal = fixture_name(COPILOT_PERSONAL_ID);
+        assert_ne!(org, personal, "the two halves never read the same");
+        // A half's name is its label and its owner line, as the card paints them.
+        for (id, name) in [(COPILOT_ORG_ID, &org), (COPILOT_PERSONAL_ID, &personal)] {
+            let half = copilot_row(&payload, id).expect("half");
+            let painted = format!(
+                "{} \u{b7} {}",
+                half["label"].as_str().unwrap(),
+                half["owner"].as_str().unwrap()
+            );
+            assert_eq!(&painted, name, "{id}");
+        }
+        // The API spend rows are named by their label without the suffix.
+        for (id, label) in [
+            (ANTHROPIC_API_ID, ANTHROPIC_API_LABEL),
+            (OPENAI_API_ID, OPENAI_API_LABEL),
+        ] {
+            let shown = api(&payload, id)["label"].as_str().unwrap().to_owned();
+            assert_eq!(shown, label);
+            assert!(shown.starts_with(&fixture_name(id)), "{id}");
+        }
+        // The plan blocks are named by the title their card shows.
+        for id in ["claude-plan", "codex-plan", COPILOT_PLAN_ID] {
+            let card = payload["plans"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == id)
+                .expect("plan card");
+            assert_eq!(card["label"], json!(fixture_name(id)), "{id}");
+        }
+        // Neon, Sentry and Vercel: the vendor leads each section's first row label,
+        // in capitals (`NEON COMPUTE (MTD)`), so the name is on the card too.
+        let usage = view(
+            &fixture_state(Fixture::Showcase, NOW, NOW),
+            QUOTA,
+            RATES,
+            CADENCE,
+            NOW,
+        );
+        for id in [NEON_ID, SENTRY_ID, VERCEL_ID] {
+            let first = section(&usage, id).expect("section")["rows"][0]["label"]
+                .as_str()
+                .unwrap()
+                .to_uppercase();
+            let name = section_name(id, NameOf::default()).to_uppercase();
+            assert!(first.starts_with(&name), "{id}");
+        }
+    }
+
+    /// `claude-today` is named `Claude Code`: the label of the tile's row for it
+    /// (`dashboard`'s `claude-today` row) and the prefix of `trailing`, both built
+    /// from `CLAUDE_CODE_LABEL`. The Full view's `THIS MACHINE` heading is not its name.
+    #[test]
+    fn the_rollups_name_is_the_label_the_tile_and_trailing_show_with_data() {
+        let state = fixture_state(Fixture::Measured, NOW - 3_600, NOW);
+        let payload = ai_on(&state);
+        let name = fixture_name("claude-today");
+        assert!(payload["trailing"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{name} \u{b7} ")));
+        assert_ne!(payload["machineHeading"], json!(name));
+        let warning = line(&payload, "claude-today")["warning"]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            warning.starts_with("\u{26a0} Claude Code: stale"),
+            "{warning}"
+        );
     }
 }
