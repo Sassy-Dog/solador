@@ -115,14 +115,49 @@ pub fn parse_tart_list(output: &str) -> Vec<wire::Container> {
         .collect()
 }
 
+/// Why one runtime could not be read, decided from the process outcome alone.
+///
+/// **Never from the tool's own text.** stderr is discarded (`Stdio::null()` in
+/// [`super::local`]), so no tool output, path or environment value can reach a
+/// sentence built from this. The cost, accepted on purpose: `ExitedWithError`
+/// does not say the Docker daemon is stopped, the commonest cause, because
+/// matching stderr phrases would be brittle across Docker, Podman and OrbStack
+/// versions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadFailure {
+    /// Spawning the tool failed because it was not found.
+    NotInstalled,
+    /// The tool ran and exited with a non-zero status.
+    ExitedWithError,
+    /// The tool exited cleanly but its stdout was not UTF-8.
+    UnreadableOutput,
+    /// Spawning failed for a reason none of the above names (permission denied,
+    /// say). Kept as its own state rather than rounded to the nearest class.
+    Unexpected,
+}
+
+impl ReadFailure {
+    /// The clause for one runtime: `docker exited with an error`.
+    pub fn clause(self, runtime: LocalRuntime) -> String {
+        let tool = runtime.id();
+        match self {
+            ReadFailure::NotInstalled => format!("{tool} is not installed"),
+            ReadFailure::ExitedWithError => format!("{tool} exited with an error"),
+            ReadFailure::UnreadableOutput => format!("{tool}'s output could not be read"),
+            ReadFailure::Unexpected => viewmodel::fault::Fault::Unexpected.message(tool),
+        }
+    }
+}
+
 /// What one merge pass produced.
 pub struct MergeOutcome {
     /// Every container to render, fresh and retained alike.
     pub merged: Vec<wire::Container>,
     /// The last-known map to carry into the next poll.
     pub last_known: BTreeMap<LocalRuntime, Vec<wire::Container>>,
-    /// Runtimes whose poll failed, in poll order — the footer names them.
-    pub errored: Vec<&'static str>,
+    /// Runtimes whose poll failed, in poll order, with why — the footer names
+    /// both.
+    pub errored: Vec<(LocalRuntime, ReadFailure)>,
     /// Runtimes that actually answered. Presence clocks may only advance for
     /// these: a failed source proves nothing about a container's absence.
     pub succeeded: BTreeSet<LocalRuntime>,
@@ -130,9 +165,20 @@ pub struct MergeOutcome {
 
 impl MergeOutcome {
     /// The footer's error line, or `None` when every attempted runtime
-    /// answered. the original: `"couldn't read \(errored.joined(separator: ", "))"`.
+    /// answered: the machine, then each failing runtime with its cause, e.g.
+    /// `this machine: docker exited with an error, tart is not installed`.
+    ///
+    /// Local-only by construction: this merge only ever sees this machine's
+    /// tools, so the subject is `LOCAL_HOST_SCOPE` and not a parameter.
     pub fn error_message(&self) -> Option<String> {
-        (!self.errored.is_empty()).then(|| format!("couldn't read {}", self.errored.join(", ")))
+        (!self.errored.is_empty()).then(|| {
+            let clauses: Vec<String> = self
+                .errored
+                .iter()
+                .map(|(runtime, failure)| failure.clause(*runtime))
+                .collect();
+            format!("{}: {}", store::LOCAL_HOST_SCOPE, clauses.join(", "))
+        })
     }
 }
 
@@ -144,7 +190,7 @@ impl MergeOutcome {
 /// did. A runtime that was not attempted at all (not installed) keeps whatever
 /// cache it has and contributes nothing.
 pub fn merge(
-    results: Vec<(LocalRuntime, Option<Vec<wire::Container>>)>,
+    results: Vec<(LocalRuntime, Result<Vec<wire::Container>, ReadFailure>)>,
     mut last_known: BTreeMap<LocalRuntime, Vec<wire::Container>>,
 ) -> MergeOutcome {
     let mut merged = Vec::new();
@@ -153,7 +199,7 @@ pub fn merge(
 
     for (runtime, containers) in results {
         match containers {
-            Some(fresh) => {
+            Ok(fresh) => {
                 merged.extend(fresh.iter().cloned());
                 // Wholesale replacement, not a union: a container that is gone
                 // must disappear, and merging the old list in would make
@@ -161,9 +207,9 @@ pub fn merge(
                 last_known.insert(runtime, fresh);
                 succeeded.insert(runtime);
             }
-            None => {
+            Err(failure) => {
                 merged.extend(last_known.get(&runtime).cloned().unwrap_or_default());
-                errored.push(runtime.id());
+                errored.push((runtime, failure));
             }
         }
     }
@@ -269,7 +315,7 @@ mod tests {
         let outcome = merge(
             vec![(
                 LocalRuntime::Docker,
-                Some(vec![container("web", LocalRuntime::Docker)]),
+                Ok(vec![container("web", LocalRuntime::Docker)]),
             )],
             BTreeMap::new(),
         );
@@ -289,7 +335,10 @@ mod tests {
             LocalRuntime::Tart,
             vec![container("vm-1", LocalRuntime::Tart)],
         )]);
-        let outcome = merge(vec![(LocalRuntime::Tart, None)], last_known);
+        let outcome = merge(
+            vec![(LocalRuntime::Tart, Err(ReadFailure::ExitedWithError))],
+            last_known,
+        );
         assert_eq!(
             names(&outcome.merged),
             vec!["vm-1"],
@@ -299,19 +348,28 @@ mod tests {
             names(&outcome.last_known[&LocalRuntime::Tart]),
             vec!["vm-1"]
         );
-        assert_eq!(outcome.errored, vec!["tart"]);
+        assert_eq!(
+            outcome.errored,
+            vec![(LocalRuntime::Tart, ReadFailure::ExitedWithError)]
+        );
         assert_eq!(
             outcome.error_message().as_deref(),
-            Some("couldn't read tart")
+            Some("this machine: tart exited with an error")
         );
         assert!(outcome.succeeded.is_empty());
     }
 
     #[test]
     fn a_failure_with_no_history_contributes_nothing() {
-        let outcome = merge(vec![(LocalRuntime::Docker, None)], BTreeMap::new());
+        let outcome = merge(
+            vec![(LocalRuntime::Docker, Err(ReadFailure::NotInstalled))],
+            BTreeMap::new(),
+        );
         assert!(outcome.merged.is_empty());
-        assert_eq!(outcome.errored, vec!["docker"]);
+        assert_eq!(
+            outcome.errored,
+            vec![(LocalRuntime::Docker, ReadFailure::NotInstalled)]
+        );
     }
 
     #[test]
@@ -323,7 +381,7 @@ mod tests {
         let outcome = merge(
             vec![(
                 LocalRuntime::Docker,
-                Some(vec![container("new", LocalRuntime::Docker)]),
+                Ok(vec![container("new", LocalRuntime::Docker)]),
             )],
             last_known,
         );
@@ -350,14 +408,17 @@ mod tests {
             vec![
                 (
                     LocalRuntime::Docker,
-                    Some(vec![container("web", LocalRuntime::Docker)]),
+                    Ok(vec![container("web", LocalRuntime::Docker)]),
                 ),
-                (LocalRuntime::Tart, None),
+                (LocalRuntime::Tart, Err(ReadFailure::UnreadableOutput)),
             ],
             last_known,
         );
         assert_eq!(names(&outcome.merged), vec!["web", "vm-1"]);
-        assert_eq!(outcome.errored, vec!["tart"]);
+        assert_eq!(
+            outcome.errored,
+            vec![(LocalRuntime::Tart, ReadFailure::UnreadableOutput)]
+        );
         assert_eq!(outcome.succeeded, BTreeSet::from([LocalRuntime::Docker]));
     }
 
@@ -370,7 +431,7 @@ mod tests {
         let outcome = merge(
             vec![(
                 LocalRuntime::Docker,
-                Some(vec![container("web", LocalRuntime::Docker)]),
+                Ok(vec![container("web", LocalRuntime::Docker)]),
             )],
             last_known,
         );
@@ -380,6 +441,50 @@ mod tests {
             vec!["pod-1"]
         );
         assert!(outcome.errored.is_empty());
+    }
+
+    #[test]
+    fn each_cause_has_its_own_sentence_naming_the_machine_and_the_runtime() {
+        let line = |failure| {
+            merge(vec![(LocalRuntime::Docker, Err(failure))], BTreeMap::new())
+                .error_message()
+                .expect("a failed runtime has a line")
+        };
+        assert_eq!(
+            line(ReadFailure::NotInstalled),
+            "this machine: docker is not installed"
+        );
+        assert_eq!(
+            line(ReadFailure::ExitedWithError),
+            "this machine: docker exited with an error"
+        );
+        assert_eq!(
+            line(ReadFailure::UnreadableOutput),
+            "this machine: docker's output could not be read"
+        );
+        assert_eq!(
+            line(ReadFailure::Unexpected),
+            format!(
+                "this machine: {}",
+                viewmodel::fault::Fault::Unexpected.message("docker")
+            ),
+            "an unclassified failure keeps the vocabulary's own word"
+        );
+    }
+
+    #[test]
+    fn two_failing_runtimes_each_carry_their_own_cause() {
+        let outcome = merge(
+            vec![
+                (LocalRuntime::Docker, Err(ReadFailure::ExitedWithError)),
+                (LocalRuntime::Tart, Err(ReadFailure::NotInstalled)),
+            ],
+            BTreeMap::new(),
+        );
+        assert_eq!(
+            outcome.error_message().as_deref(),
+            Some("this machine: docker exited with an error, tart is not installed")
+        );
     }
 
     #[test]

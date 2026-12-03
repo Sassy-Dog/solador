@@ -9,7 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::parse::{merge, parse_ps_output, parse_tart_list, LocalRuntime, MergeOutcome};
+use super::parse::{
+    merge, parse_ps_output, parse_tart_list, LocalRuntime, MergeOutcome, ReadFailure,
+};
 
 /// `docker ps` / `podman ps`, formatted into the pipe-delimited shape
 /// [`parse_ps_output`] reads. `-a` so stopped containers are listed too: an
@@ -103,9 +105,9 @@ pub struct LocalPoll {
     /// makes the panel say "no container runtimes" rather than "no containers"
     /// — a machine with no tooling is not a machine with nothing running.
     pub detected: Vec<LocalRuntime>,
-    /// Per-runtime result; `None` is a failed invocation, which
+    /// Per-runtime result; `Err` is a failed invocation, with why, which
     /// [`merge`] answers with that runtime's last-known list.
-    pub results: Vec<(LocalRuntime, Option<Vec<wire::Container>>)>,
+    pub results: Vec<(LocalRuntime, Result<Vec<wire::Container>, ReadFailure>)>,
 }
 
 impl LocalPoll {
@@ -122,7 +124,7 @@ impl LocalPoll {
 ///
 /// Blocking (it spawns processes and waits), so callers run it off the async
 /// executor. Never fails as a whole: a missing tool is skipped and an erroring
-/// one contributes `None`, which the merge turns into last-known rows rather
+/// one contributes its [`ReadFailure`], which the merge turns into last-known rows rather
 /// than a blank panel.
 pub fn poll() -> LocalPoll {
     let mut detected = Vec::new();
@@ -148,13 +150,15 @@ pub fn poll() -> LocalPoll {
     LocalPoll { detected, results }
 }
 
-/// Runs a tool and captures stdout. `None` on any failure — a spawn error, a
-/// non-zero exit, or output that is not UTF-8.
+/// Runs a tool and captures stdout. `Err` on any failure, classified by the
+/// process outcome `run` can see: a spawn error, a non-zero exit, or output
+/// that is not UTF-8. Never by the tool's output text.
 ///
 /// stderr is discarded rather than surfaced: `docker ps` against a stopped
 /// daemon writes a multi-line diagnostic that would swamp a one-line panel
-/// footer, and the footer already says which tool could not be read.
-fn run(executable: &Path, arguments: &[&str]) -> Option<String> {
+/// footer, and a tool's text could carry a path or an environment value. The
+/// footer names the machine, the tool and the [`ReadFailure`] class instead.
+fn run(executable: &Path, arguments: &[&str]) -> Result<String, ReadFailure> {
     let mut command = Command::new(executable);
     command
         .args(arguments)
@@ -169,11 +173,22 @@ fn run(executable: &Path, arguments: &[&str]) -> Option<String> {
         command.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let output = command.output().ok()?;
+    let output = command.output().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            ReadFailure::NotInstalled
+        } else {
+            // The kind only: the error's text can carry the tool's path.
+            eprintln!(
+                "local container tool could not be spawned: {:?}",
+                error.kind()
+            );
+            ReadFailure::Unexpected
+        }
+    })?;
     if !output.status.success() {
-        return None;
+        return Err(ReadFailure::ExitedWithError);
     }
-    String::from_utf8(output.stdout).ok()
+    String::from_utf8(output.stdout).map_err(|_| ReadFailure::UnreadableOutput)
 }
 
 #[cfg(test)]
@@ -226,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_invocation_reads_as_none_rather_than_empty_output() {
+    fn a_failed_invocation_reads_as_an_error_rather_than_empty_output() {
         // `false`-style exit codes must not read as "this runtime has no
         // containers" — that is the difference between retaining rows and
         // blanking them.
@@ -243,7 +258,55 @@ mod tests {
         } else {
             vec!["-c", "exit 1"]
         };
-        assert_eq!(run(&shell, &args), None);
+        assert_eq!(run(&shell, &args), Err(ReadFailure::ExitedWithError));
+    }
+
+    #[test]
+    fn a_binary_that_is_gone_reads_as_not_installed() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let missing = dir.path().join(if cfg!(windows) {
+            "docker.exe"
+        } else {
+            "docker"
+        });
+        assert_eq!(run(&missing, &[]), Err(ReadFailure::NotInstalled));
+    }
+
+    #[cfg(unix)]
+    fn fake_tool(dir: &Path, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("fake-tool");
+        std::fs::write(&path, script).expect("write");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_that_prints_bytes_that_are_not_utf8_reads_as_unreadable_output() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let tool = fake_tool(dir.path(), "#!/bin/sh\nprintf '\\377\\376'\n");
+        assert_eq!(run(&tool, &[]), Err(ReadFailure::UnreadableOutput));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_tools_stderr_never_reaches_the_footer() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let tool = fake_tool(
+            dir.path(),
+            "#!/bin/sh\necho 'fixture-credential /home/fixture/path' >&2\nexit 3\n",
+        );
+        let failure = run(&tool, &[]).expect_err("exits non-zero");
+        assert_eq!(failure, ReadFailure::ExitedWithError);
+        let line = merge(
+            vec![(LocalRuntime::Docker, Err(failure))],
+            Default::default(),
+        )
+        .error_message()
+        .expect("a failed runtime has a line");
+        assert_eq!(line, "this machine: docker exited with an error");
+        assert!(!line.contains("fixture"));
     }
 
     #[test]

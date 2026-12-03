@@ -111,7 +111,7 @@ pub struct ContainersState {
     /// Separate from `local_last_updated` because [`crate::panel::status_footer`]
     /// renders its argument as `last ok {age}`. Feeding it "when we last looked"
     /// made a Docker that had never once answered report
-    /// `⚠ couldn't read docker · last ok 0s ago` — a reassurance about a reading
+    /// `⚠ this machine: docker exited with an error · last ok 0s ago` — a reassurance about a reading
     /// that never happened.
     local_last_success: Option<u64>,
     local_error: Option<String>,
@@ -545,6 +545,7 @@ pub fn showcase_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use parse::ReadFailure;
 
     const NOW: u64 = 1_700_000_000;
 
@@ -662,7 +663,7 @@ mod tests {
         let mut with_runtime = ContainersState::new();
         with_runtime.apply_local(
             vec![LocalRuntime::Docker],
-            parse::merge(vec![(LocalRuntime::Docker, Some(vec![]))], BTreeMap::new()),
+            parse::merge(vec![(LocalRuntime::Docker, Ok(vec![]))], BTreeMap::new()),
             NOW,
         );
         with_runtime.apply_remote("ubu-01".to_owned(), vec![container("web", true)]);
@@ -687,7 +688,7 @@ mod tests {
         state.apply_local(
             vec![LocalRuntime::Docker],
             parse::merge(
-                vec![(LocalRuntime::Docker, Some(vec![container("local-1", true)]))],
+                vec![(LocalRuntime::Docker, Ok(vec![container("local-1", true)]))],
                 BTreeMap::new(),
             ),
             NOW,
@@ -712,7 +713,7 @@ mod tests {
             parse::merge(
                 vec![(
                     LocalRuntime::Docker,
-                    Some(vec![
+                    Ok(vec![
                         container("ghcr.io/base", false),
                         container("web", true),
                         container("db", true),
@@ -821,7 +822,7 @@ mod tests {
         let mut state = ContainersState::new();
         state.apply_local(
             vec![LocalRuntime::Docker],
-            parse::merge(vec![(LocalRuntime::Docker, Some(vec![]))], BTreeMap::new()),
+            parse::merge(vec![(LocalRuntime::Docker, Ok(vec![]))], BTreeMap::new()),
             NOW,
         );
         let mut rule = ContainerGroupRule::new(
@@ -924,8 +925,8 @@ mod tests {
             vec![LocalRuntime::Docker, LocalRuntime::Tart],
             parse::merge(
                 vec![
-                    (LocalRuntime::Docker, Some(vec![container("web", true)])),
-                    (LocalRuntime::Tart, Some(vec![container("vm-1", true)])),
+                    (LocalRuntime::Docker, Ok(vec![container("web", true)])),
+                    (LocalRuntime::Tart, Ok(vec![container("vm-1", true)])),
                 ],
                 BTreeMap::new(),
             ),
@@ -937,8 +938,8 @@ mod tests {
             vec![LocalRuntime::Docker, LocalRuntime::Tart],
             parse::merge(
                 vec![
-                    (LocalRuntime::Docker, Some(vec![container("web", true)])),
-                    (LocalRuntime::Tart, None),
+                    (LocalRuntime::Docker, Ok(vec![container("web", true)])),
+                    (LocalRuntime::Tart, Err(ReadFailure::ExitedWithError)),
                 ],
                 last_known,
             ),
@@ -952,7 +953,7 @@ mod tests {
         // reported itself as freshly ok on every single poll.
         assert_eq!(
             payload["footer"]["text"],
-            "⚠ couldn't read tart · last ok 1m ago"
+            "⚠ this machine: tart exited with an error · last ok 1m ago"
         );
         let names: Vec<&str> = rows(&payload["sections"][0])
             .iter()
@@ -971,7 +972,7 @@ mod tests {
         state.apply_local(
             vec![LocalRuntime::Docker],
             parse::merge(
-                vec![(LocalRuntime::Docker, Some(vec![container("local-1", true)]))],
+                vec![(LocalRuntime::Docker, Ok(vec![container("local-1", true)]))],
                 BTreeMap::new(),
             ),
             NOW,
@@ -999,11 +1000,17 @@ mod tests {
         let mut state = ContainersState::new();
         state.apply_local(
             vec![LocalRuntime::Docker],
-            parse::merge(vec![(LocalRuntime::Docker, None)], BTreeMap::new()),
+            parse::merge(
+                vec![(LocalRuntime::Docker, Err(ReadFailure::NotInstalled))],
+                BTreeMap::new(),
+            ),
             NOW,
         );
         let payload = view(&state, &[], &BTreeMap::new(), NOW, POLL_INTERVAL_SECS);
-        assert_eq!(payload["footer"]["text"], "⚠ couldn't read docker");
+        assert_eq!(
+            payload["footer"]["text"],
+            "⚠ this machine: docker is not installed"
+        );
         assert_eq!(
             payload["loading"], false,
             "the pass completed — it just did not go well"

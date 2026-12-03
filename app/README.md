@@ -1443,6 +1443,7 @@ await window.__TAURI__.core.invoke("containers");
     }]
   }],
   "footer": null                     // or {"text": "⚠ stale · updated 2m ago", "color": …}
+                                     // or "⚠ this machine: docker exited with an error · last ok 1m ago"
                                      // staleAfter 2.5 cadence cycles, never under 30s
 }
 ```
@@ -1454,7 +1455,14 @@ Three sources feed it, all in [`src-tauri/src/containers/`](src-tauri/src/contai
   inherits a `launchd` environment whose `PATH` has none of them; on Windows it
   is a `PATH` lookup and tart is skipped. A runtime whose invocation fails
   contributes its **last-known list**, so one transient `tart list` failure
-  cannot blank every VM row.
+  cannot blank every VM row, and the footer names this machine, the runtime and
+  one of three causes taken from the process outcome alone (`parse::ReadFailure`):
+  `docker is not installed` (spawning it found no binary), `docker exited with an
+  error` (non-zero exit), `docker's output could not be read` (not UTF-8). A spawn
+  failure of any other kind keeps `Fault::Unexpected`'s sentence. stderr is
+  discarded, so no tool text, path or environment value reaches the line; the cost
+  is that `exited with an error` does not say the Docker daemon is stopped, the
+  commonest cause. Local-only: a remote host's reachability is the Hosts panel's.
 - **Each host with a token** — `agentclient::containers()`, one in-flight
   request each. A failed fetch leaves that section's previous rows alone.
 - **Grouping rules + presence**, from [`crates/store`](../crates/store). Rules
@@ -4323,7 +4331,7 @@ side by side above ~1816pt of window (2 × 900 + 16) and stacked below it.
 | The cards paint, but clicking **Settings** does nothing and `settings: first frontend request …` never prints. | The cockpit half of the boundary is fine and the settings half is not: an unregistered `settings_view`, or a script error in `settings.js` that stopped it before it wired the button. Check the webview console. |
 | Settings opens with no tabs and no controls, or the button carries no label.                   | `settings_view` answered with something that isn't a settings payload — or the dashboard labels carry no `settings`. Regenerate the fixtures and check the payload shape, not the ACL. |
 | The cards paint but there is no **Containers / VMs** panel at all, and `containers: first frontend request …` never prints. | The containers half of the boundary is broken: an unregistered `containers` command, or a script error in `containers.js`. The panel stays hidden until a payload arrives — deliberately, so a broken boundary cannot masquerade as an idle machine. Check the webview console. |
-| The panel renders but every section says `no containers` on a machine that is definitely running some. | The boundary is fine; the *discovery* is not. The tools are resolved by absolute path (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`) — a docker installed anywhere else is invisible. A failing tool would instead name itself in the footer (`⚠ couldn't read docker`). |
+| The panel renders but every section says `no containers` on a machine that is definitely running some. | The boundary is fine; the *discovery* is not. The tools are resolved by absolute path (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`) — a docker installed anywhere else is invisible. A failing tool would instead name the machine, itself and why in the footer (`⚠ this machine: docker exited with an error`; the other causes are `is not installed` and `'s output could not be read`). It never says the daemon is stopped, the commonest cause: stderr is discarded, so the cause comes only from the process outcome. |
 | The **Repos** or **GitHub Runners** panel is missing entirely, and its `first frontend request …` line never prints. | That half of the boundary is broken: an unregistered `repos`/`runners` command, or a script error in `github.js`. Both panels stay hidden until a payload arrives, so this cannot be mistaken for "no token configured" — that state renders a visible panel with one sentence in it. Check the webview console. |
 | Both panels render, but every LOCAL and WT cell is `—` on a machine that definitely has the repos checked out. | The boundary is fine; the *scan* is not. It looks only under `~/Repos`, three levels deep, and joins by name with punctuation and case stripped — a checkout somewhere else is invisible, and a directory renamed away from its slug will not match. `—` is the honest answer to both, which is why it is not a zero. |
 | The Runners panel shows `⚠ couldn't read runners — token needs org self-hosted runners (read)`. | Not a boundary failure — the round-trip worked and that string is `github::RUNNERS_ERROR_MESSAGE`. The PAT is missing the org self-hosted-runners read permission, which is a separate grant from the repo-scoped ones. The Repos panel beside it should still be populated. A different footer, `couldn't read runners — GitHub has more than this build will count — …`, means the org registers more runners than the walk will read (`RUNNERS_PAGE_CAP` x 100); the token is fine and the rows are the last good fetch. |

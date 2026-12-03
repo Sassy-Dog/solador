@@ -137,7 +137,7 @@ pub fn stale_after_for_slow_cadence(cadence_secs: u64) -> u64 {
 /// error arm renders it as `last ok {age}`, which is a promise about this
 /// argument that only the caller can keep. Two callers used to pass "when we
 /// last looked" — a Docker daemon that had never once answered reported
-/// `⚠ couldn't read docker · last ok 0s ago`, a reassurance about a reading
+/// `⚠ this machine: docker exited with an error · last ok 0s ago`, a reassurance about a reading
 /// that never existed. A panel that needs both clocks keeps them as separate
 /// fields and passes the success one here. `None` means nothing has ever
 /// succeeded, and the suffix is dropped rather than guessed.

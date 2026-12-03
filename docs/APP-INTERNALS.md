@@ -302,11 +302,22 @@
 - **`status_footer`'s `last_updated` is the last success, not the last attempt.**
   It renders `last ok {age}`, which is a promise only the caller can keep.
   Containers and Usage passed "when we last looked", so a Docker daemon that had
-  never once answered reported `⚠ couldn't read docker · last ok 0s ago` — on
+  never once answered reported `⚠ this machine: docker exited with an error · last ok 0s ago` — on
   every poll, forever. A panel needing both clocks keeps them as separate fields
   (`local_last_updated` vs `local_last_success`).
 
 ### Containers
+- **The footer names the machine, the runtime and why, from the process outcome
+  alone (#848).** `local::run` returns `Result<String, parse::ReadFailure>`:
+  not installed (spawn found no binary), exited with an error (non-zero status),
+  output could not be read (not UTF-8), plus `Unexpected` for any other spawn
+  error, which keeps `Fault::Unexpected`'s sentence rather than being rounded to
+  a neighbour. `merge` carries the class per runtime and `error_message` renders
+  `this machine: docker exited with an error`. stderr stays `Stdio::null()`, so
+  no tool text, path or environment value can reach the payload; the accepted
+  cost is that the commonest cause, a stopped Docker daemon, reads as "exited
+  with an error", because matching stderr phrases is brittle across Docker,
+  Podman and OrbStack versions. Local-only by design.
 - **No seeded grouping rules.** A store that has never configured any starts
   with none, deliberately: the rules that used to ship named one operator's
   machines, and a shipped example rule silently groups a stranger's containers
