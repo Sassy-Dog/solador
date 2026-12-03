@@ -4013,6 +4013,19 @@ test("a typed Billing alerts value survives the dashboard's repaint (#770)", asy
   await expect(floor).toHaveValue("777");
 });
 
+test("a shared cadence is labelled per tile and only a metered one carries the spend sentence (#859)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const find = (source, id) => cadencesOf(model, source).find(c => c.id === id);
+  expect(find("aiUsage", "usage_providers").label).toMatch(/^API spend and Copilot .* also polls Neon, Sentry and Vercel for Usage/);
+  expect(find("usage", "usage_providers").label).toMatch(/^Neon, Sentry and Vercel .* also polls API spend and Copilot for AI Usage/);
+  const unmetered = new Set(["containers", "services", "claude_rollups"]);
+  for (const id of CADENCE_SOURCES) {
+    for (const c of cadencesOf(model, id)) {
+      expect(c.help.includes("spend decision"), c.id).toBe(!unmetered.has(c.id));
+    }
+  }
+});
+
 test("a valid cadence saves through panel_interval_save on the click, never through the tile's Apply (#614)", async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const [c] = cadencesOf(model, "containers");

@@ -28,8 +28,8 @@ use store::settings::{interval_label, PanelInterval, Settings};
 /// pass is both the Repos tile and the GitHub Runners tile, one plan poll reads
 /// both Claude's and Codex's, and the metered pass also reads both vendors' API
 /// spend, which the AI Usage tile shows beside the Usage tile's own figures, so
-/// each group shares one cadence and each tile shows the same control with the
-/// same value.
+/// each group shares one cadence: every tile shows a control for the same
+/// value, worded for that tile (`reach`) where the tiles move different things.
 pub fn source_ids(panel: PanelInterval) -> &'static [&'static str] {
     match panel {
         PanelInterval::Containers => &["containers"],
@@ -44,6 +44,61 @@ pub fn source_ids(panel: PanelInterval) -> &'static [&'static str] {
     }
 }
 
+/// What a cadence that more than one tile hosts means on each of those tiles,
+/// as `(source id, what it moves here, what else the same poll reads, and the
+/// source that else belongs to)`. The tile's name comes from [`source_title`].
+/// The label leads with the first and names the second as also polled, so an
+/// operator in either tile reads the cadence by what it refreshes in front of
+/// them (#859). Exhaustive on the panel, like [`source_ids`], so a new panel
+/// cannot be added without stating whether it needs per-tile wording. A panel
+/// with no entry for a source is worded by its `IntervalSpec` `label` alone: it
+/// moves the same thing everywhere it is shown.
+type Reach = (&'static str, &'static str, &'static str, &'static str);
+
+fn reach(panel: PanelInterval) -> &'static [Reach] {
+    match panel {
+        PanelInterval::UsageProviders => &[
+            (
+                "usage",
+                "Neon, Sentry and Vercel",
+                "API spend and Copilot",
+                "aiUsage",
+            ),
+            (
+                "aiUsage",
+                "API spend and Copilot",
+                "Neon, Sentry and Vercel",
+                "usage",
+            ),
+        ],
+        PanelInterval::Containers
+        | PanelInterval::GitHub
+        | PanelInterval::Services
+        | PanelInterval::ClaudeRollups
+        | PanelInterval::AzureCost
+        | PanelInterval::ActionsBilling
+        | PanelInterval::Crons
+        | PanelInterval::PlanUsage => &[],
+    }
+}
+
+/// The cadence's label on one tile: what it moves there, then what else it
+/// polls; the spec's general name when the panel has nothing to tell apart.
+fn label_for(panel: PanelInterval, source_id: Option<&str>) -> String {
+    let name = source_id
+        .and_then(|id| reach(panel).iter().find(|(source, ..)| *source == id))
+        .map_or_else(
+            || panel.spec().label.to_owned(),
+            |(_, moves, also, also_source)| {
+                format!(
+                    "{moves} \u{2014} also polls {also} for {}",
+                    source_title(also_source)
+                )
+            },
+        );
+    format!("{name} (seconds)")
+}
+
 /// Attaches each source's cadence sections to its payload (matched by `id`),
 /// as `cadences` in [`PanelInterval::ALL`]'s order. A source no cadence feeds
 /// gets no key at all. Used by both `dashboard_view` and the `--dump-dashboard`
@@ -54,7 +109,7 @@ pub fn attach(payloads: &mut [Value], settings: &Settings) {
         let titles: Vec<&str> = ids.iter().map(|id| source_title(id)).collect();
         for id in ids {
             if let Some(payload) = payloads.iter_mut().find(|p| p["id"] == *id) {
-                let section = section(settings, panel, &titles);
+                let section = section_for(settings, panel, Some(id), &titles);
                 match payload["cadences"].as_array_mut() {
                     Some(list) => list.push(section),
                     None => payload["cadences"] = json!([section]),
@@ -85,15 +140,30 @@ fn tiles_sentence(titles: &[&str]) -> String {
     }
 }
 
+/// Closes the help of a cadence that spends something (`IntervalSpec::metered`).
+const SPEND_SENTENCE: &str = " A cadence on a metered source is a spend decision, so a value below the floor is refused rather than rounded up.";
+
+/// Test helper: [`section_for`] with the spec's general name, no tile.
+#[cfg(test)]
+pub fn section(settings: &Settings, panel: PanelInterval, titles: &[&str]) -> Value {
+    section_for(settings, panel, None, titles)
+}
+
 /// One panel's cadence control. `titles` are the tiles of every source the
-/// cadence feeds, which the shared note names.
+/// cadence feeds, which the shared note names, and `source_id` is the tile it is
+/// worded for (`None`: the spec's general name).
 ///
 /// `status` distinguishes the two states a bare number cannot: an override that
 /// happens to equal today's constant, and a panel nobody has ever configured.
 /// They render identically in the input and behave differently forever after —
 /// the second follows the constant if it moves, the first pins the panel to
 /// today's number — so the control says which one it is.
-pub fn section(settings: &Settings, panel: PanelInterval, titles: &[&str]) -> Value {
+fn section_for(
+    settings: &Settings,
+    panel: PanelInterval,
+    source_id: Option<&str>,
+    titles: &[&str],
+) -> Value {
     let spec = panel.spec();
     let secs = settings.panel_interval_secs(panel);
     let configured = settings.panel_interval_is_configured(panel);
@@ -101,7 +171,7 @@ pub fn section(settings: &Settings, panel: PanelInterval, titles: &[&str]) -> Va
         "id": spec.key,
         "heading": "Poll cadence",
         "shared": format!("Shared \u{b7} saved immediately \u{b7} applies to {} and their Full views.", tiles_sentence(titles)),
-        "label": format!("{} (seconds)", spec.label),
+        "label": label_for(panel, source_id),
         "value": secs,
         // The input's own floor, so the browser marks a refusable value. It is a
         // courtesy and not the enforcement point: `PanelInterval::check_secs`
@@ -114,9 +184,10 @@ pub fn section(settings: &Settings, panel: PanelInterval, titles: &[&str]) -> Va
             format!("Using the default, {}.", interval_label(secs))
         },
         "help": format!(
-            "No faster than {} \u{2014} {}. A cadence on a metered source is a spend decision, so a value below the floor is refused rather than rounded up.",
+            "No faster than {} \u{2014} {}.{}",
             interval_label(spec.floor_secs),
             spec.floor_reason,
+            if spec.metered { SPEND_SENTENCE } else { "" },
         ),
         "applyLabel": "Save cadence now",
         "resetLabel": "Use default",
@@ -218,7 +289,11 @@ mod tests {
             .contains("applies to every AI Usage tile and"));
         // The metered pass moves the Usage tile and the AI Usage tile alike.
         let metered = section("aiUsage", "usage_providers");
-        assert_eq!(metered, section("usage", "usage_providers"));
+        // The same cadence (key, value, floor, shared note), worded per tile.
+        let mut on_usage = section("usage", "usage_providers");
+        assert_ne!(metered["label"], on_usage["label"]);
+        on_usage["label"] = metered["label"].clone();
+        assert_eq!(metered, on_usage);
         assert!(metered["shared"]
             .as_str()
             .unwrap()
@@ -283,6 +358,91 @@ mod tests {
             assert!(help.contains(&interval_label(spec.floor_secs)), "{help}");
             assert!(help.contains(spec.floor_reason), "{help}");
             assert!(s["shared"].as_str().unwrap().contains("every Tile tile"));
+        }
+    }
+
+    /// #859: the metered cadence is worded per tile. AI Usage's leads with API
+    /// spend and Copilot, Usage's with Neon, Sentry and Vercel, and each names
+    /// the other's reads as also polled. Every other cadence keeps the spec's name.
+    #[test]
+    fn a_shared_cadence_is_worded_by_what_it_moves_on_each_tile() {
+        let mut all = payloads();
+        attach(&mut all, &Settings::default());
+        let label = |source: &str, key: &str| -> String {
+            all.iter().find(|p| p["id"] == source).unwrap()["cadences"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["id"] == key)
+                .unwrap()["label"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let ai = label("aiUsage", "usage_providers");
+        assert!(ai.starts_with("API spend and Copilot"), "{ai}");
+        assert!(
+            ai.contains("also polls Neon, Sentry and Vercel for Usage"),
+            "{ai}"
+        );
+        let usage = label("usage", "usage_providers");
+        assert!(usage.starts_with("Neon, Sentry and Vercel"), "{usage}");
+        assert!(
+            usage.contains("also polls API spend and Copilot for AI Usage"),
+            "{usage}"
+        );
+        assert_ne!(ai, usage);
+        // Cadences with nothing to tell apart keep the spec's general name.
+        assert_eq!(
+            label("aiUsage", "plan_usage"),
+            "Claude and Codex plan limits (seconds)"
+        );
+        assert_eq!(label("ghRunners", "github"), label("ghWorkflows", "github"));
+        // Every source a cadence is worded for is a source it is attached to.
+        for panel in PanelInterval::ALL {
+            for (source, _, _, also_source) in reach(panel) {
+                assert!(source_ids(panel).contains(source), "{panel:?}: {source}");
+                assert!(source_ids(panel).contains(also_source), "{panel:?}");
+            }
+            // And the other direction: worded for none of a cadence's tiles or
+            // for every one, so a tile added to a shared cadence must say what
+            // it moves rather than fall back to the general name.
+            let worded = reach(panel).len();
+            assert!(
+                worded == 0 || worded == source_ids(panel).len(),
+                "{panel:?}: {worded} of {} tiles worded",
+                source_ids(panel).len()
+            );
+            for source in source_ids(panel) {
+                let has = reach(panel).iter().any(|(s, ..)| s == source);
+                assert_eq!(has, worded > 0, "{panel:?}: {source}");
+            }
+        }
+    }
+
+    /// #859: the spend sentence closes the help of exactly the metered cadences.
+    #[test]
+    fn the_spend_sentence_closes_the_help_of_exactly_the_metered_cadences() {
+        let unmetered = [
+            PanelInterval::Containers,
+            PanelInterval::Services,
+            PanelInterval::ClaudeRollups,
+        ];
+        for panel in PanelInterval::ALL {
+            let help = section(&Settings::default(), panel, &["T"])["help"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            assert_eq!(
+                panel.spec().metered,
+                !unmetered.contains(&panel),
+                "{panel:?}"
+            );
+            assert_eq!(
+                help.contains("spend decision"),
+                panel.spec().metered,
+                "{panel:?}: {help}"
+            );
         }
     }
 
