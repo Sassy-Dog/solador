@@ -4988,7 +4988,7 @@ test("an arrow keeps focus on the moved tile's arrow, then the other arrow at th
   expect(await focused()).toEqual({ tile: first, action: "earlier" });
 });
 
-test("a failed arrow save moves focus nowhere new and leaves the order alone (#869)", async ({ page, baseURL }) => {
+test("a failed arrow save does not send focus to Configure and leaves the order alone (#869)", async ({ page, baseURL }) => {
   const original = await openDashboard(page, baseURL);
   await action(page, "edit").click();
   const id = original.layout.tiles.find((t) => !t.hidden).id;
