@@ -788,7 +788,7 @@ function withAnthropic(settings) {
     id: "anthropic",
     kind: "anthropic",
     title: entry.title,
-    feeds: "API key · Subscription",
+    feeds: "API key · Plan limits",
     status: { text: "Configured", attention: false, color: "#8090ac" },
   });
 }
@@ -962,7 +962,7 @@ test("reopening a source reads back its choices, says a key exists, and keeps it
   const settings = await openSettings(page, baseURL, undefined, undefined, undefined, withAnthropic);
   const entry = catalogEntry(settings, "anthropic");
   const row = page.locator('.connection-row[data-kind="anthropic"]');
-  await expect(row.locator(".connection-feeds")).toHaveText("API key · Subscription");
+  await expect(row.locator(".connection-feeds")).toHaveText("API key · Plan limits");
   await row.click();
 
   await expect(pick(page, "api").locator("input")).toBeChecked();
@@ -2841,7 +2841,7 @@ const anthropicWith = (subscription) => (settings) => {
   partOf(entry, "subscription").on = subscription;
 };
 
-test("a Subscription part that is off is never turned on by the early Finish", async ({ page, baseURL }) => {
+test("a Plan limits part that is off is never turned on by the early Finish", async ({ page, baseURL }) => {
   await openSettings(page, baseURL, undefined, undefined, undefined, anthropicWith(false));
   await page.locator('.connection-row[data-kind="anthropic"]').click();
   await expect(page.locator(".walk-finish-early"), "api alone is covered").toBeVisible();
@@ -2851,7 +2851,7 @@ test("a Subscription part that is off is never turned on by the early Finish", a
   await expect(page.locator(".walk-finish-early"), "nor on the api step").toBeHidden();
 });
 
-test("a Subscription part that is already on can finish early", async ({ page, baseURL }) => {
+test("a Plan limits part that is already on can finish early", async ({ page, baseURL }) => {
   await openSettings(page, baseURL, undefined, undefined, undefined, anthropicWith(true));
   await page.locator('.connection-row[data-kind="anthropic"]').click();
   await expect(page.locator(".walk-finish-early")).toBeVisible();
@@ -3382,6 +3382,61 @@ test("Services lists every watched status page with the component it watches", a
   expect(await calls(page, "settings_remove_status_vendor")).toEqual([
     { command: "settings_remove_status_vendor", args: { id: t.rows[0].id } },
   ]);
+});
+
+test("a status page's Change component probes its stored address and saves over the same row", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, {
+    baseUrl: "https://status.example.org",
+    components: [
+      { id: "k8w3r06qmzrp", name: "API" },
+      { id: "3f2p8q1x7z0d", name: "Dashboard" },
+    ],
+    reason: null,
+  });
+  const row = settings.services.rows[0];
+  await openConnection(page, `vendor:${row.id}`);
+
+  // Nothing is offered until it is asked for, and no Add form shares the page.
+  await expect(page.locator("#vendor-change-component")).toHaveCount(0);
+  await expect(page.locator("#vendor-url")).toHaveCount(0);
+  await expect(page.locator(".btn.vendor-change")).toHaveText(settings.services.change.label);
+  await page.locator(".btn.vendor-change").click();
+
+  // The stored address was probed: nothing was typed.
+  expect(await calls(page, "settings_probe_status_vendor")).toEqual([
+    { command: "settings_probe_status_vendor", args: { baseUrl: row.baseUrl } },
+  ]);
+  await expect(page.locator("#vendor-change-component option")).toHaveText(["API", "Dashboard"]);
+  await expect(page.locator("#vendor-change-name")).toHaveValue(row.label);
+  await expect(page.locator("#vendor-url")).toHaveCount(0);
+
+  await page.locator("#vendor-change-component").selectOption("3f2p8q1x7z0d");
+  await page.locator("#vendor-change-name").fill("Example Dashboard");
+  await page.locator(".btn.vendor-change-save").click();
+  expect(await calls(page, "settings_save_status_vendor")).toEqual([
+    {
+      command: "settings_save_status_vendor",
+      args: {
+        id: row.id,
+        baseUrl: row.baseUrl,
+        label: "Example Dashboard",
+        componentId: "3f2p8q1x7z0d",
+        componentLabel: "Dashboard",
+      },
+    },
+  ]);
+});
+
+test("a status page's Change component shows a failed probe's reason and offers nothing to pick", async ({ page, baseURL }) => {
+  const reason = "couldn't reach that host";
+  const settings = await openSettings(page, baseURL, { baseUrl: "https://x.example", components: null, reason });
+  await openConnection(page, `vendor:${settings.services.rows[0].id}`);
+  await page.locator(".btn.vendor-change").click();
+  await expect(page.locator(".vendor-change-form .reason")).toHaveText(reason);
+  await expect(page.locator("#vendor-change-component")).toHaveCount(0);
+  await page.locator(".btn.vendor-change-cancel").click();
+  await expect(page.locator(".vendor-change-form")).toHaveCount(0);
+  expect(await calls(page, "settings_save_status_vendor")).toEqual([]);
 });
 
 test("a host's Remove asks first, sits with Save and not Test, and only the confirm removes it", async ({ page, baseURL }) => {

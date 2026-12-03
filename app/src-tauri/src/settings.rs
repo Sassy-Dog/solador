@@ -24,7 +24,8 @@ use store::machine_alerts::MachineAlerts;
 use store::settings::{interval_label, PanelInterval};
 use store::{
     ContainerGroupRule, ContainerRuleAction, Host, HostOverflowMode, SecretKey, Settings,
-    StatusVendor, TrackedRepo, VendorAccount, VendorKind, DEFAULT_AGENT_PORT, LOCAL_HOST_SCOPE,
+    StatusVendor, Store, TrackedRepo, VendorAccount, VendorKind, DEFAULT_AGENT_PORT,
+    LOCAL_HOST_SCOPE,
 };
 use uuid::Uuid;
 use viewmodel::color;
@@ -1625,7 +1626,7 @@ const SENTRY_USAGE_PART_TITLE: &str = "Usage";
 const SENTRY_CRONS_PART_TITLE: &str = "Scheduled jobs";
 const AZURE_EXPORT_PART_TITLE: &str = "Cost export";
 const AZURE_BUDGET_PART_TITLE: &str = "Monthly budget";
-const SUBSCRIPTION_PART_TITLE: &str = "Subscription";
+const SUBSCRIPTION_PART_TITLE: &str = "Plan limits";
 const COPILOT_ORG_PART_TITLE: &str = "Organization";
 const COPILOT_PERSONAL_PART_TITLE: &str = "Personal";
 const COPILOT_BILLED_PART_TITLE: &str = "Billed to you";
@@ -2943,7 +2944,7 @@ fn subscription_part(plan: &Value, on: bool, summary: &str, need: &str, help: &s
             SUBSCRIPTION_PART_TITLE,
             summary,
             on,
-            "Plan limits",
+            SUBSCRIPTION_PART_TITLE,
             help,
         ),
         need,
@@ -3150,6 +3151,17 @@ fn copilot_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) 
     })
 }
 
+/// The This machine part's help: what it samples, and where the two settings
+/// that are not on the steps live. The Volumes label and the tile's name are
+/// the dashboard's own words, so the two cannot drift.
+fn local_help() -> String {
+    format!(
+        "Samples this computer every second and lists its local containers. Container group rules live in the Containers tile\u{2019}s Configure. Hidden volumes live in the {} tile\u{2019}s Configure, under {}.",
+        group_heading("hosts"),
+        crate::dashboard::HIDDEN_VOLUMES_LABEL,
+    )
+}
+
 fn local_entry(s: &Settings, tile_sources: &[String]) -> Value {
     json!({
         "kind": "local", "title": LOCAL_TITLE,
@@ -3161,7 +3173,7 @@ fn local_entry(s: &Settings, tile_sources: &[String]) -> Value {
                 "Metrics and containers",
                 s.local_monitoring_enabled,
                 "Metrics and containers",
-                "Samples this computer every second and lists its local containers. Container group rules live in the Containers tile\u{2019}s Configure.",
+                &local_help(),
             )],
             "tile": tile_offer("hosts", tile_sources),
         },
@@ -3876,6 +3888,52 @@ pub fn validated_vendor(
     ))
 }
 
+/// Stores the status page the form describes: a new row, or, when `id` names a
+/// stored one, that row with its component and name changed.
+///
+/// A change keeps the row's `id`, its `enabled` flag and its address: the page
+/// is the same page, watched through another component, and a paused one stays
+/// paused. The replacement is built from the stored row rather than from
+/// [`StatusVendor::new`], which would mint a new id and re-enable it. The
+/// address is the stored one, so a change never repoints a row; `base_url` is
+/// read only for an add.
+///
+/// An `id` that is not a stored row is refused before anything is written.
+///
+/// # Errors
+/// The status line to show, already worded as one.
+pub fn save_status_vendor(
+    store: &mut Store,
+    id: Option<&str>,
+    label: &str,
+    base_url: &str,
+    component_id: &str,
+    component_label: &str,
+) -> Result<String, String> {
+    const UNKNOWN: &str = "Skipped \u{2014} unknown status page.";
+    let Some(id) = id else {
+        let vendor = validated_vendor(label, base_url, component_id, component_label)?;
+        let name = vendor.label.clone();
+        store.upsert_status_vendor(vendor);
+        return Ok(format!("Added {name}."));
+    };
+    let id = Uuid::parse_str(id).map_err(|_| UNKNOWN.to_owned())?;
+    let stored = store
+        .status_vendors()
+        .iter()
+        .find(|v| v.id == id)
+        .cloned()
+        .ok_or_else(|| UNKNOWN.to_owned())?;
+    let edited = validated_vendor(label, &stored.base_url, component_id, component_label)?;
+    let name = edited.label.clone();
+    store.upsert_status_vendor(StatusVendor {
+        id: stored.id,
+        enabled: stored.enabled,
+        ..edited
+    });
+    Ok(format!("Saved {name}."))
+}
+
 /// The Services tab: the status pages this cockpit watches, and the two-step
 /// form that adds another.
 ///
@@ -3891,6 +3949,14 @@ fn services_tab(vendors: &[StatusVendor]) -> Value {
         "empty": "No status pages added yet. Add one below by its address.",
         "componentLabel": "Watching",
         "removeLabel": REMOVE_LABEL,
+        "change": {
+            "label": "Change component\u{2026}",
+            "probingLabel": "Looking\u{2026}",
+            "componentSelectLabel": "Component to watch",
+            "nameLabel": "Name",
+            "saveLabel": "Save",
+            "cancelLabel": "Cancel",
+        },
         "rows": vendors
             .iter()
             .map(|vendor| json!({
@@ -3901,6 +3967,7 @@ fn services_tab(vendors: &[StatusVendor]) -> Value {
                 // beside the id that is actually polled. When the two stop
                 // agreeing, the disagreement is what shows.
                 "component": vendor.component_label,
+                "componentId": vendor.component_id,
                 "enabled": vendor.enabled,
                 "removePrompt": vendor_remove_prompt(vendor),
             }))
@@ -5578,7 +5645,7 @@ mod tests {
         };
         let vm = view_of(&settings, &[], &[], &StoredSecrets::default(), &facts());
         let row = row_of(&vm, "anthropic").expect("a row");
-        assert_eq!(row["feeds"], "Subscription");
+        assert_eq!(row["feeds"], "Plan limits");
         assert_eq!(row["status"]["text"], "Configured");
         assert!(row["entityId"].is_null());
         assert!(row_of(&vm, "openai").is_none());
@@ -5596,7 +5663,7 @@ mod tests {
         let vm = view_of(&settings, &[], &[], &stored, &facts());
         assert_eq!(
             row_of(&vm, "anthropic").unwrap()["feeds"],
-            "API key \u{b7} Subscription \u{b7} Local usage"
+            "API key \u{b7} Plan limits \u{b7} Local usage"
         );
         assert_eq!(row_of(&vm, "openai").unwrap()["feeds"], "API key");
     }
@@ -7524,6 +7591,150 @@ mod tests {
         );
     }
 
+    #[test]
+    fn this_machine_help_names_where_hidden_volumes_live_in_the_dashboards_words() {
+        let vm = view_of(
+            &Settings::default(),
+            &[],
+            &[],
+            &StoredSecrets::default(),
+            &facts(),
+        );
+        let part = catalog_entry(&vm, "local")["walk"]["parts"][0].clone();
+        let help = part["help"].as_str().unwrap();
+        // The words are the dashboard's own, read from the labels it ships to
+        // the Configure page, so renaming the setting there fails here.
+        let setting = crate::dashboard::labels()["hiddenVolumes"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(setting, crate::dashboard::HIDDEN_VOLUMES_LABEL);
+        let machines = crate::dashboard::SOURCES
+            .iter()
+            .find(|(id, _)| *id == "hosts")
+            .map(|(_, title)| *title)
+            .unwrap();
+        assert!(
+            help.contains(&format!(
+                "{machines} tile\u{2019}s Configure, under {setting}"
+            )),
+            "the help does not point at the Machines tile's setting"
+        );
+    }
+
+    #[test]
+    fn the_plan_opt_in_has_one_name_on_its_step_and_its_section() {
+        let vm = view_of(
+            &Settings::default(),
+            &[],
+            &[],
+            &StoredSecrets::default(),
+            &facts(),
+        );
+        for kind in ["anthropic", "openai"] {
+            let part = catalog_entry(&vm, kind)["walk"]["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == "subscription")
+                .cloned()
+                .unwrap();
+            assert_eq!(part["title"], "Plan limits");
+            assert_eq!(part["ready"], "Plan limits");
+        }
+        assert_eq!(
+            plan_usage_section(&Settings::default())["heading"],
+            "Plan limits"
+        );
+    }
+
+    fn store_with_one_status_page(enabled: bool) -> (tempfile::TempDir, Store, Uuid) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open_in(dir.path(), false).unwrap();
+        let mut vendor =
+            StatusVendor::new("Railway", "https://status.railway.app", "abc123", "API");
+        vendor.enabled = enabled;
+        let id = vendor.id;
+        store.upsert_status_vendor(vendor);
+        (dir, store, id)
+    }
+
+    #[test]
+    fn a_status_page_change_replaces_the_component_and_name_and_keeps_the_rest() {
+        let (_dir, mut store, id) = store_with_one_status_page(false);
+        let before = store.status_vendors().len();
+
+        let said = save_status_vendor(
+            &mut store,
+            Some(&id.to_string()),
+            " Railway Builds ",
+            // A different address is ignored: a change never repoints a row.
+            "https://elsewhere.example.com",
+            "def456",
+            "Builds",
+        )
+        .expect("a change");
+        assert_eq!(said, "Saved Railway Builds.");
+
+        let vendors = store.status_vendors();
+        assert_eq!(vendors.len(), before, "replaced, not appended");
+        assert_eq!(vendors[0].id, id);
+        assert_eq!(vendors[0].label, "Railway Builds");
+        assert_eq!(vendors[0].component_id, "def456");
+        assert_eq!(vendors[0].component_label, "Builds");
+        assert_eq!(vendors[0].base_url, "https://status.railway.app");
+        assert!(!vendors[0].enabled, "a paused page stays paused");
+    }
+
+    #[test]
+    fn a_status_page_change_with_an_unknown_id_is_refused_and_writes_nothing() {
+        let (_dir, mut store, id) = store_with_one_status_page(true);
+        let before = store.status_vendors().to_vec();
+
+        for unknown in [Uuid::new_v4().to_string(), "not-a-uuid".to_owned()] {
+            let refused = save_status_vendor(
+                &mut store,
+                Some(&unknown),
+                "Other",
+                "https://status.railway.app",
+                "def456",
+                "Builds",
+            );
+            assert_eq!(
+                refused,
+                Err("Skipped \u{2014} unknown status page.".to_owned())
+            );
+        }
+        assert_eq!(store.status_vendors(), before.as_slice());
+        assert_eq!(store.status_vendors()[0].id, id);
+    }
+
+    #[test]
+    fn a_status_page_change_still_needs_a_name_and_a_component() {
+        let (_dir, mut store, id) = store_with_one_status_page(true);
+        let before = store.status_vendors().to_vec();
+        let id = id.to_string();
+        assert!(save_status_vendor(&mut store, Some(&id), " ", "", "def456", "Builds").is_err());
+        assert!(save_status_vendor(&mut store, Some(&id), "Railway", "", "", "").is_err());
+        assert_eq!(store.status_vendors(), before.as_slice());
+    }
+
+    #[test]
+    fn a_status_page_with_no_id_is_added_under_a_new_one() {
+        let (_dir, mut store, id) = store_with_one_status_page(true);
+        let said = save_status_vendor(
+            &mut store,
+            None,
+            "Neon",
+            "https://neonstatus.com",
+            "x1",
+            "Compute",
+        )
+        .expect("an add");
+        assert_eq!(said, "Added Neon.");
+        assert_eq!(store.status_vendors().len(), 2);
+        assert_ne!(store.status_vendors()[1].id, id);
+    }
     #[test]
     fn a_vendor_needs_a_name_a_component_and_an_https_url() {
         let vendor = validated_vendor(

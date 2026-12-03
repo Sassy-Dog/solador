@@ -101,7 +101,7 @@
   shown (nor one that states no reset, once the file is as old as the window: 5
   hours for `5h`, 7 days for `Week`), a file older than a day is not used, and
   the next successful read replaces them (`docs/APP-INTERNALS.md` has the snippet and the rules).
-  Turning Subscription off and on again clears the count and the wait and reads at
+  Turning Plan limits off and on again clears the count and the wait and reads at
   once (any toggle resets the provider); a relaunch does not.
   A plan is one row named by its provider and plan (`Claude · Ultra`,
   `Codex · Plus`; the name is the one the tool itself displays, never mapped from

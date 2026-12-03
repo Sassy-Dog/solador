@@ -44,7 +44,7 @@ the source's only typed key, kept while either part is ticked.
 ### Borrowed sign-ins (read, never stored)
 
 The **plan limits** on the AI Usage tile are off until you pick
-**Subscription** in that source's steps (Settings → Sources → Add source) and
+**Plan limits** in that source's steps (Settings → Sources → Add source) and
 press Finish. While one is on, each poll
 reads that tool's *own* saved sign-in, sends one read-only request, and drops
 the token. Nothing is copied into Solador's credential store, and the sign-in
