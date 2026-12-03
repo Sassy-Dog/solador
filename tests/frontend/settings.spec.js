@@ -259,6 +259,34 @@ test("Sources is the landing page and each saved source has one editor", async (
   expect(await calls(page, "settings_save_secret")).toEqual([]);
 });
 
+test("Sources groups its rows under Rust's headings, in Rust's order", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const { groups } = settings.connections;
+  expect(groups.length).toBeGreaterThan(0);
+  const painted = page.locator(".connection-list > .connection-group");
+  await expect(painted).toHaveCount(groups.length);
+  await expect(painted.locator("> h3")).toHaveText(groups.map(g => g.heading));
+  for (const group of groups) {
+    const section = page.locator(`.connection-group[data-group="${group.id}"]`);
+    const ids = await section.locator(".connection-row").evaluateAll(rows => rows.map(r => r.dataset.connection));
+    expect(ids).toEqual(group.rows);
+  }
+  // The page's own title is the one h2 above the group headings.
+  await expect(page.locator(".connection-heading h2")).toHaveCount(1);
+});
+
+test("a tile's Manage source list has no group headings", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, settings => {
+    settings.connectionRoute = { editor: null, kinds: ["host", "local"], heading: "Machine sources", help: "" };
+  });
+  await page.evaluate(() => window.__SOLADOR_SETTINGS_TEST__.open({ source: "hosts", scope: "all" }));
+  await expect(page.locator(".all-connections")).toBeVisible();
+  await expect(page.locator(".connection-row").first()).toBeVisible();
+  await expect(page.locator(".connection-group")).toHaveCount(0);
+  const kinds = await page.locator(".connection-row").evaluateAll(rows => rows.map(r => r.dataset.kind));
+  expect(kinds.every(k => ["host", "local"].includes(k))).toBe(true);
+});
+
 test("leaving or closing an editor protects typed fields and explicitly discards secrets", async ({ page, baseURL }) => {
   await openSettings(page, baseURL);
   await tab(page, "usage").click();
