@@ -5669,3 +5669,35 @@ test("a row-less tile whose card carries no warnings paints the source's sentenc
   await expect(own.getByText(sentence)).toHaveCount(1);
   await expect(own.locator(".db-warning-action")).toHaveCount(0);
 });
+
+// WebKit (the macOS webview) clears focus on a mousedown over a button, even
+// the focused one. Chromium does not, so replay that order by hand on the
+// second press (#854): an armed button must still send exactly one call.
+async function webkitSecondPress(button) {
+  await button.evaluate((el) => {
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    el.dispatchEvent(down);
+    if (!down.defaultPrevented) document.activeElement?.blur();
+    el.click();
+  });
+}
+
+test("a rule's armed Delete survives WebKit's mousedown and deletes once (#854)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  const section = await configureContainers(page);
+  const remove = section.locator('[data-container-rule="0"] [data-action="container-rule-remove"]');
+  await remove.click();
+  await webkitSecondPress(remove);
+  await expect.poll(() => commandArgs(page, "container_rule_remove"))
+    .toEqual([{ index: 0, width: expect.any(Number) }]);
+});
+
+test("a label's armed Remove survives WebKit's mousedown and removes once (#854)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  const section = await configureRunners(page);
+  const remove = section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]');
+  await remove.click();
+  await webkitSecondPress(remove);
+  await expect.poll(() => commandArgs(page, "runner_group_label_remove"))
+    .toEqual([{ label: "runner-large", width: expect.any(Number) }]);
+});

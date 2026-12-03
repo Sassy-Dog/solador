@@ -3293,6 +3293,14 @@
     if (footer && e.composedPath().includes(footer)) return;
     closeViewMenu();
   });
+  // WebKit clears focus on a mousedown over a button, even the one holding it,
+  // which would disarm the armed button before its click lands. Refusing the
+  // default keeps focus there; only an armed button, so the first press is as
+  // before (#854).
+  root.addEventListener("mousedown", (e) => {
+    const b = e.target?.closest?.("[data-remove-key]");
+    if (b?.dataset.armed === "true") e.preventDefault();
+  });
   // Focus leaving an armed Delete / Remove puts its first wording back (#854).
   root.addEventListener("focusout", (e) => {
     const b = e.target;
