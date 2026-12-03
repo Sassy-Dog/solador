@@ -884,6 +884,11 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
    explanation below it. Brighter than `.help` because it is the sentence that
    changes, and the one an operator checks. */
 .crash-status { color:var(--ink); font-weight:600; }
+/* Preferences' read-only cadence index (#858): a name, Rust's status sentence
+   and its link(s) on one wrapping line per cadence. */
+.cadence-rows { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+.cadence-row { display:flex; align-items:center; gap:4px 12px; flex-wrap:wrap; }
+.cadence-name { min-width:200px; }
 /* Where this build stands against the update feed. Weighted like
    `.crash-status` because it is the sentence that
    changes -- but with NO colour here: green (up to date), amber (an update is

@@ -362,12 +362,46 @@ function secretGroup(heading, secret) {
 }
 
 function generalTab(g) {
-  const box = group(g.heading);
+  return [cadenceIndexGroup(g.cadences), crashReportingGroup(g.crashReporting), windowSizeGroup(g.windowSize)];
+}
 
-  // Where the shared Refresh Interval went (#615): Rust says, this paints.
-  box.append(help(g.cadenceNote));
+/** Preferences -> the read-only index of every poll cadence (#858). Rust names
+ *  the rows, the wording and each link; this paints them. Nothing here edits a
+ *  cadence: a link closes Settings and opens the owning tile's Configure at it. */
+function cadenceIndexGroup(c) {
+  const box = group(c.heading);
+  box.classList.add("cadence-index");
+  box.append(help(c.help));
+  const rows = node("ul", "cadence-rows");
+  for (const row of c.rows) {
+    const item = node("li", "cadence-row");
+    item.dataset.cadence = row.id;
+    item.append(node("span", "lbl cadence-name", row.name), node("span", "help cadence-status", row.status));
+    for (const link of row.links) {
+      const open = button(link.label, "open-configure");
+      open.setAttribute("aria-label", link.ariaLabel);
+      open.dataset.tile = link.tile;
+      open.addEventListener("click", () => openCadence(link));
+      item.append(open);
+    }
+    if (row.note) item.append(node("span", "help cadence-note", row.note));
+    rows.append(item);
+  }
+  box.append(rows, help(c.hostNote));
+  return box;
+}
 
-  return [box, crashReportingGroup(g.crashReporting), windowSizeGroup(g.windowSize)];
+/** Closes Settings and opens the tile's Configure at the cadence. It goes
+ *  through `navigate`, so an unsaved editor asks first. When the dashboard
+ *  cannot open a Configure (a save in flight, or no Tauri), Settings stays. */
+function openCadence(link) {
+  const dashboard = () => window.soladorDashboard;
+  if (!dashboard()?.canConfigure(link.tile)) return;
+  navigate(async () => {
+    if (!dashboard()?.canConfigure(link.tile)) return;
+    await finishCloseSettings();
+    await dashboard().openCadence(link.tile, link.cadence);
+  });
 }
 
 /** Preferences → Show the window size. Saves on `change`, like the crash box:

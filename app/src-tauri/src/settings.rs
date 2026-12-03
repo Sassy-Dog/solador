@@ -961,6 +961,10 @@ pub struct OverviewTile {
     pub id: String,
     pub title: String,
     pub source: String,
+    /// Hidden from the overview. A hidden tile still counts for a source's
+    /// "Add a tile" offer, but it has no Configure to open from the cadence
+    /// index (#858).
+    pub hidden: bool,
 }
 
 /// Everything [`view`] reads out of `store.json`, borrowed under one lock.
@@ -1418,7 +1422,7 @@ pub fn view(
         repos,
         vendors,
         accounts,
-        tiles: _,
+        tiles,
         certificate_changed,
         plain_refused,
         agent_versions,
@@ -1435,7 +1439,7 @@ pub fn view(
             { "id": "about", "title": "About" },
         ],
         "connections": connections_section(store, stored, openclaw),
-        "general": general_tab(settings, crash),
+        "general": general_tab(settings, tiles, crash),
         "accounts": accounts_tab(accounts, repos, stored),
         "hosts": hosts_tab(
             hosts,
@@ -2171,13 +2175,11 @@ fn connections_section(
     })
 }
 
-fn general_tab(settings: &Settings, crash: CrashFacts) -> Value {
+fn general_tab(settings: &Settings, tiles: &[OverviewTile], crash: CrashFacts) -> Value {
     json!({
-        "heading": "Preferences",
-        // Where the shared Refresh Interval went (#615), said once so an
-        // operator who looks for it is told rather than left to wonder. Each
-        // source polls on its own cadence, edited in its tile's Configure.
-        "cadenceNote": "Poll cadences are set per source, in the Configure of the tile it feeds (GitHub Repos and Runners, Service Health, AI Usage, Usage, Containers, Azure Cost, Sentry Crons). Host metrics poll every second regardless — that cadence is the charts' time axis.",
+        // Where each poll cadence is, and its value (#858). Read-only: a cadence
+        // is edited in the Configure of the tile it feeds, which each row opens.
+        "cadences": crate::cadence::index(settings, tiles),
         "crashReporting": crash_reporting_section(settings, crash),
         "windowSize": window_size_section(settings),
     })
@@ -5687,6 +5689,7 @@ mod tests {
             id: id.to_owned(),
             title: title.to_owned(),
             source: source.to_owned(),
+            hidden: false,
         }
     }
 
@@ -5961,9 +5964,11 @@ mod tests {
         // The shared Refresh Interval is gone from Preferences (#615): each
         // source's cadence is in its tile's Configure, and this says so.
         assert!(general["refreshInterval"].is_null());
-        assert!(general["cadenceNote"]
-            .as_str()
-            .is_some_and(|note| note.contains("Configure")));
+        assert!(general["cadenceNote"].is_null());
+        assert_eq!(
+            general["cadences"]["rows"].as_array().map(Vec::len),
+            Some(store::settings::PanelInterval::ALL.len())
+        );
         // CPU core rows and Row spacing left Preferences for each tile's
         // Configure (#647); nothing here may offer them, or it would write a
         // setting nothing reads.

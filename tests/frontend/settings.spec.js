@@ -505,20 +505,132 @@ test("General holds no view settings: they moved to each tile's Configure (#647)
   await expect(page.locator("#general-overflow")).toHaveCount(0);
   // Nothing in this tab is saved with Apply, so there is no Apply to press.
   await expect(page.locator(".btn.apply")).toHaveCount(0);
-  // The shared Refresh Interval left this tab (#615): no picker, and a note
-  // from Rust saying where the cadences went.
+  // The shared Refresh Interval left this tab (#615): no picker, and Rust's
+  // read-only index says where each cadence is (#858).
   await expect(page.locator("#general-interval")).toHaveCount(0);
   expect(g.refreshInterval).toBeUndefined();
-  await expect(page.getByText(g.cadenceNote)).toBeVisible();
+  expect(g.cadenceNote).toBeUndefined();
+  await expect(page.getByText(g.cadences.hostNote)).toBeVisible();
 });
 
 test("Settings no longer carries the panel poll cadences (#614)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   await tab(page, "general").click();
-  // They live in each tile's Configure now; see dashboard.spec.js.
+  // They live in each tile's Configure now; see dashboard.spec.js. Settings
+  // only lists them (#858), and nothing in that list can edit one.
   expect(settings.general.panelIntervals).toBeUndefined();
   await expect(page.locator(".cadence-item")).toHaveCount(0);
   await expect(page.getByText("Panel Poll Cadence")).toHaveCount(0);
+  await expect(page.locator(".cadence-index input, .cadence-index select")).toHaveCount(0);
+  const buttons = page.locator(".cadence-index button");
+  expect(await buttons.count()).toBeGreaterThan(0);
+  for (const cls of await buttons.evaluateAll((all) => all.map((b) => b.className))) {
+    expect(cls).toContain("open-configure");
+  }
+});
+
+// The overview's Configure sheet, which a cadence link opens.
+const SHEET = ".db-inspector";
+
+test("Preferences lists all nine cadences in Rust's words, and a cadence with no tile has no link (#858)", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  await tab(page, "general").click();
+  const index = settings.general.cadences;
+  expect(index.rows).toHaveLength(9);
+  expect(index.rows.map((r) => r.id)).toContain("actions_billing");
+  const rows = page.locator(".cadence-row");
+  await expect(rows).toHaveCount(9);
+  for (const [i, row] of index.rows.entries()) {
+    await expect(rows.nth(i).locator(".cadence-name")).toHaveText(row.name);
+    await expect(rows.nth(i).locator(".cadence-status")).toHaveText(row.status);
+    await expect(rows.nth(i).locator(".open-configure")).toHaveCount(row.links.length);
+  }
+  // The sample layout has no Containers tile: the row says so and has no link.
+  const containers = page.locator('.cadence-row[data-cadence="containers"]');
+  await expect(containers.locator(".open-configure")).toHaveCount(0);
+  await expect(containers.locator(".cadence-note")).toHaveText(
+    index.rows.find((r) => r.id === "containers").note
+  );
+  // GitHub has two owning tiles, so two links.
+  await expect(page.locator('.cadence-row[data-cadence="github"] .open-configure')).toHaveCount(2);
+  await expect(page.getByText(index.hostNote)).toBeVisible();
+});
+
+test("a cadence link closes Settings and opens that tile's Configure with the cadence focused (#858)", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await tab(page, "general").click();
+  await page.locator('.cadence-row[data-cadence="github"] .open-configure').first().click();
+  await expect(page.locator("#settings")).toBeHidden();
+  await expect(page.locator(SHEET)).toBeVisible();
+  await expect(page.locator(SHEET)).toHaveAttribute("data-kind", "configure");
+  await expect(page.locator(`${SHEET} h3`).first()).toHaveText("GitHub Repos");
+  const input = page.locator("#dashboard-cadence-github");
+  await expect(input).toBeFocused();
+  await expect(input).toBeInViewport();
+});
+
+test("a cadence link from a tile's Full view returns to the overview first (#858)", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await page.locator("#settingsClose").click();
+  await expect(page.locator("#settings")).toBeHidden();
+  await openTileFull(page, "hosts", "overview-hosts");
+  await page.locator(SETTINGS_BUTTON).click();
+  await expect(page.locator("#settings")).toBeVisible();
+  await tab(page, "general").click();
+  await page.locator('.cadence-row[data-cadence="services"] .open-configure').click();
+  await expect(page.locator("#settings")).toBeHidden();
+  await expect(page.locator("#fullView")).toBeHidden();
+  await expect(page.locator(SHEET)).toHaveAttribute("data-kind", "configure");
+  await expect(page.locator("#dashboard-cadence-services")).toBeFocused();
+});
+
+test("a cadence link asks before leaving an unsaved Settings editor (#858)", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  await tab(page, "general").click();
+  // Preferences has no editor of its own, and leaving another tab already asks,
+  // so the dirty state `navigate` reads is planted: a typed, unsaved password.
+  await page.evaluate(() => {
+    const typed = document.createElement("input");
+    typed.type = "password";
+    typed.value = "typed-but-unsaved";
+    document.querySelector("#settings").append(typed);
+  });
+  await page.locator('.cadence-row[data-cadence="services"] .open-configure').click();
+  await expect(page.locator("#settingsConfirm h2")).toHaveText(settings.connections.unsavedHeading);
+  await expect(page.locator("#settings")).toBeVisible();
+  await expect(page.locator(SHEET)).toBeHidden();
+  await page.locator("#settingsConfirm .primary").click();
+  await expect(page.locator("#settings")).toBeVisible();
+  await page.locator('.cadence-row[data-cadence="services"] .open-configure').click();
+  await page.locator("#settingsConfirm .discard").click();
+  await expect(page.locator("#settings")).toBeHidden();
+  await expect(page.locator("#dashboard-cadence-services")).toBeFocused();
+});
+
+test("a cadence link asks before discarding an edited Configure it would replace (#858, #890)", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await page.locator("#settingsClose").click();
+  await page.locator('[data-tile="overview-ghWorkflows"]').getByRole("button", { name: "View", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Configure", exact: true }).click();
+  await page.locator("#dashboard-title").fill("Renamed, not applied");
+  await page.locator(SETTINGS_BUTTON).click();
+  await tab(page, "general").click();
+  await page.locator('.cadence-row[data-cadence="services"] .open-configure').click();
+  await expect(page.locator("#settings")).toBeHidden();
+  // Not replaced yet: the dashboard's own question comes first.
+  await expect(page.locator(".db-discard")).toBeVisible();
+  await expect(page.locator("#dashboard-title")).toHaveValue("Renamed, not applied");
+  await page.locator('.db-discard [data-action="discard-confirm"]').click();
+  await expect(page.locator("#dashboard-cadence-services")).toBeFocused();
+});
+
+test("a cadence link leaves Settings open when the dashboard cannot open a Configure (#858)", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await tab(page, "general").click();
+  await page.evaluate(() => { delete window.__TAURI__; });
+  await page.locator('.cadence-row[data-cadence="services"] .open-configure').click();
+  await expect(page.locator("#settings")).toBeVisible();
+  await expect(page.locator(SHEET)).toBeHidden();
 });
 
 test("the crash-reporting toggle saves on the spot and paints Rust's sentence", async ({
