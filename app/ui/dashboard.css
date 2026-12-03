@@ -344,6 +344,20 @@
 #dashboardOverview .db-tile-subtitle > .db-warning-action {
   grid-area: 1 / 2;
   white-space: nowrap;
+  /* Fits the 16.5px subtitle line, coarse pointers included, so a tile that
+     gains a warning does not grow its header and move the rows. */
+  min-height: 0;
+  height: 16.5px;
+  padding: 0 4px;
+  line-height: 16.5px;
+  position: relative;
+}
+/* A coarse pointer keeps a 44px target without growing layout: the hit area
+   is a pseudo-element, which takes no space. */
+#dashboardOverview .db-tile-subtitle > .db-warning-action::after {
+  content: "";
+  position: absolute;
+  inset: -14px -8px;
 }
 #dashboardOverview .db-tile-subtitle:has(.db-warning) .db-tile-note {
   visibility: hidden;

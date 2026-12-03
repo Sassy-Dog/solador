@@ -475,9 +475,9 @@ subtitle in the same fixed-height line, leaving only a 6px gap before the conten
 The scope and presentation remain in the heading's accessible description and hover
 title; long diagnostics are abbreviated visually, with complete accessible text and
 their own hover title retained. Healthy tiles and previews reserve no separate
-warning row. A tile that has warnings also carries a **Manage source** button
+warning row. A tile on the overview that has warnings also carries a **Manage source** button
 beside that line, outside its clipped text (`warningAction` from `tile_view`, label
-and source from Rust, `null` when the tile has no warnings): it opens the same
+and source from Rust, `null` when the tile has no warnings; Configure's preview card paints the warnings without it): it opens the same
 Settings route as every Manage source (`manage` with the tile's own source and
 scope), the tile's source, not the editor a single warning names. A source that
 failed with no rows says its sentence once on its tile (the empty-state line):

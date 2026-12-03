@@ -5341,19 +5341,22 @@ test("a tile with warnings and rows has a Manage source button that opens its ow
   expect(route).toEqual({ source: "services", scope: "all" });
 });
 
-test("a failing source with no rows says its sentence once on the tile", async ({ page, baseURL }) => {
-  const sentence = "Stand-in failure sentence";
+// The dedupe itself is Rust's (`tile_warnings_shown`, covered by its Rust test);
+// this pins that the page paints a row-less failing tile's sentence once, and no
+// button, when Rust sends no card warnings.
+test("a row-less tile whose card carries no warnings paints the source's sentence once and no button", async ({ page, baseURL }) => {
+  const crons = await (await fetch(`${baseURL}/sample-crons-error.json`)).json();
+  const sentence = crons.message.text;
   await openDashboard(page, baseURL, false, (view) => {
-    const source = view.sources.find((s) => s.id === "services");
+    const source = view.sources.find((s) => s.id === "sentryCrons");
     source.rows = [];
     source.message = sentence;
-    source.warnings = [{ text: sentence, color: "#e5534b" }];
-    // Rust's card for it: the sentence is `empty`, so its warnings leave it out.
-    const card = view.tiles.find((t) => t.source === "services");
+    source.warnings = [{ text: sentence, color: crons.message.color }];
+    const card = view.tiles.find((t) => t.source === "sentryCrons");
     card.cardWarnings = [];
     card.warningAction = null;
   });
-  const own = tile(page, "services");
+  const own = tile(page, "sentryCrons");
   await expect(own.getByText(sentence)).toHaveCount(1);
   await expect(own.locator(".db-warning-action")).toHaveCount(0);
 });
