@@ -2944,7 +2944,8 @@ Repos tile's grouping, `owner · count`), each row with a **Polled** checkbox (`
 caption and accessible name; unticked, the repo stays listed but is skipped) and
 its Configure…. A Configure the operator opened stays open across the saves made
 inside it and across other rows' saves (`S.openRepos`, keyed by repo slug and
-cleared when the operator leaves the card; Delete and re-homing drop the entry).
+cleared when the operator leaves the card, and pruned on each save to the repos the
+payload still lists, so a deleted or untracked repo comes back closed).
 Below
 them, **Add a repo** is one search box. Opening the account starts the
 `settings_discover_repos` walk **once** — the box is disabled and says it is

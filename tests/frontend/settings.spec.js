@@ -91,15 +91,26 @@ async function stubIpc(page, cockpit, settings, probe, updates, discover, search
               next.general.windowSize.readout = args.enabled ? { label: "Window size" } : null;
               return { status: "Saved.", settings: next };
             }
+            // A test can queue the next repo mutation's answer (#862).
+            if (command.startsWith("settings_set_repo_") || command === "settings_remove_repo") {
+              if (window.__ANSWER__) {
+                const answer = window.__ANSWER__;
+                window.__ANSWER__ = null;
+                return answer;
+              }
+            }
             // Answers as Rust would after a workflows save (#862): the repo
-            // carries what was saved, in the rows and in the owner groups.
+            // carries the list as `parse_workflows` / `workflows_text` leave
+            // it (split on comma or newline, trim, drop empties, join with
+            // ", "), in the rows, the owner groups and the unattributed list.
             if (command === "settings_set_repo_workflows") {
               const next = structuredClone(settings);
-              for (const account of next.accounts.rows) {
-                for (const repo of [...account.repos, ...account.repoGroups.flatMap((g) => g.repos)]) {
-                  if (repo.slug === args.slug) repo.workflows = args.workflows;
-                }
-              }
+              const text = args.workflows.split(/[,\n]/).map((p) => p.trim()).filter(Boolean).join(", ");
+              const repos = [
+                ...next.accounts.rows.flatMap((a) => [...a.repos, ...a.repoGroups.flatMap((g) => g.repos)]),
+                ...next.accounts.unattributed,
+              ];
+              for (const repo of repos) if (repo.slug === args.slug) repo.workflows = text;
               return { status: "Saved.", settings: next };
             }
             return { status: "Saved.", settings };
@@ -1413,11 +1424,12 @@ test("a watched repo's checkbox is named, and its Configure stays open across sa
   const configA = rowA.locator('[data-disclosure="configure"]');
   await rowA.locator(".btn.configure").click();
   await expect(configA).toBeVisible();
-  await configA.locator("input.input").fill("release.yml");
+  await configA.locator("input.input").fill("release.yml,deploy.yml");
   await configA.locator("input.input").blur();
   expect(await calls(page, "settings_set_repo_workflows")).toHaveLength(1);
   await expect(configA).toBeVisible();
-  await expect(configA.locator("input.input")).toHaveValue("release.yml");
+  // Rust's form of the list, not the typed text.
+  await expect(configA.locator("input.input")).toHaveValue("release.yml, deploy.yml");
 
   // Another repo's checkbox saves too, and A stays open.
   await rowB.getByRole("checkbox", { name: label }).click();
@@ -1430,6 +1442,54 @@ test("a watched repo's checkbox is named, and its Configure stays open across sa
   await expect(configA).toBeHidden();
   await rowB.getByRole("checkbox", { name: label }).click();
   await expect(configA).toBeHidden();
+});
+
+test("a repo that left the list comes back with Configure closed (#862)", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, null, null, null, (s) => {
+    const owning = s.accounts.rows.find((row) => row.repos.length > 0);
+    const rocket = { slug: "globex/rocket", enabled: true, workflows: "", accountMissing: false };
+    owning.repos.push(rocket);
+    owning.repoGroups.push({ owner: "globex", label: "globex · 1", repos: [rocket] });
+  });
+  const { owning, card } = await openRepos(page, settings);
+  const a = owning.repoGroups[0].repos[0].slug;
+  const rowA = card.locator(`.repo-row[data-repo="${a}"]`);
+  const configA = rowA.locator('[data-disclosure="configure"]');
+  await rowA.locator(".btn.configure").click();
+  await expect(configA).toBeVisible();
+
+  // The payload without A, as after a Delete (or an untrack from the search).
+  const without = structuredClone(settings);
+  const row = without.accounts.rows.find((r) => r.id === owning.id);
+  row.repos = row.repos.filter((r) => r.slug !== a);
+  row.repoGroups.forEach((g) => { g.repos = g.repos.filter((r) => r.slug !== a); });
+  row.repoGroups = row.repoGroups.filter((g) => g.repos.length > 0);
+  await page.evaluate((answer) => { window.__ANSWER__ = answer; }, { status: "Saved.", settings: without });
+  await configA.locator(".repo-delete").click();
+  await expect(rowA).toHaveCount(0);
+
+  // It returns: closed, not remembered as open.
+  await page.evaluate((answer) => { window.__ANSWER__ = answer; }, { status: "Saved.", settings });
+  await card.locator('.repo-row[data-repo="globex/rocket"]').getByRole("checkbox").click();
+  await expect(rowA).toHaveCount(1);
+  await expect(configA).toBeHidden();
+});
+
+test("an unattributed repo's Configure stays open across its saves (#862)", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const orphan = settings.accounts.unattributed[0];
+  expect(orphan, "the fixture has no unattributed repo").toBeTruthy();
+  await tab(page, "connections").click();
+  await page.locator(".connection-orphans").click();
+  const row = page.locator(`.repo-row[data-repo="${orphan.slug}"]`);
+  const config = row.locator('[data-disclosure="configure"]');
+  await row.locator(".btn.configure").click();
+  await expect(config).toBeVisible();
+  await config.locator("input.input").fill("a.yml,b.yml");
+  await config.locator("input.input").blur();
+  expect(await calls(page, "settings_set_repo_workflows")).toHaveLength(1);
+  await expect(config).toBeVisible();
+  await expect(config.locator("input.input")).toHaveValue("a.yml, b.yml");
 });
 
 /**

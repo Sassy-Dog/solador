@@ -34,8 +34,10 @@ const S = {
   walk: null,
   /** Slugs of the watched repos whose Configure is open (#862). Held here, not
    *  in the DOM, because every save re-renders the card and the disclosure is
-   *  built fresh; keyed by slug so a repo leaving the list takes its entry
-   *  with it. Cleared wherever `search` is. */
+   *  built fresh; keyed by slug. `apply()` drops any slug the new payload no
+   *  longer lists (on an account's card or unattributed), so a repo that was
+   *  deleted, re-homed or untracked is closed if it comes back. Cleared
+   *  wherever `search` is. */
   openRepos: new Set(),
   status: "",
   /** Host id -> its last Test result line. Survives a re-render. */
@@ -228,6 +230,11 @@ async function apply(result) {
   const refocus = focused?.dataset?.keepFocus === "true" ? focused.id : null;
   S.view = result.settings;
   S.status = result.status || "";
+  const listed = new Set([
+    ...S.view.accounts.rows.flatMap(row => row.repos),
+    ...S.view.accounts.unattributed,
+  ].map(repo => repo.slug));
+  for (const slug of S.openRepos) if (!listed.has(slug)) S.openRepos.delete(slug);
   render();
   restoreEdits(edits);
   document.querySelectorAll("#settingsBody .connection-advanced").forEach((el, index) => { el.open = expanded[index] || false; });
@@ -731,6 +738,9 @@ function repoConfig(t, account, repo) {
   const workflows = textInput(repo.workflows);
   workflows.disabled = !repo.enabled;
   // `change`, not `input`: a per-keystroke save re-renders under the caret.
+  // `saveOnChange`: the re-render paints Rust's normalised list, not the typed
+  // text `unappliedEdits` would otherwise carry across it.
+  workflows.dataset.saveOnChange = "true";
   workflows.addEventListener("change", () =>
     mutate("settings_set_repo_workflows", { slug: repo.slug, workflows: workflows.value })
   );
@@ -738,15 +748,12 @@ function repoConfig(t, account, repo) {
   if (t.accountOptions.length > 0) {
     const picker = select(t.accountOptions, account ? account.id : "", { saveOnChange: true });
     picker.addEventListener("change", () => {
-      // Re-homed, the repo leaves this card: its open entry goes with it.
-      S.openRepos.delete(repo.slug);
       mutate("settings_set_repo_account", { slug: repo.slug, accountId: picker.value || null });
     });
     box.appendChild(field(`repo-account-${repo.slug}`, t.accountLabel, picker));
   }
   const remove = button(t.deleteLabel, "repo-delete");
   remove.addEventListener("click", () => {
-    S.openRepos.delete(repo.slug);
     mutate("settings_remove_repo", { slug: repo.slug });
   });
   box.appendChild(actionRow(remove));
