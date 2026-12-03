@@ -164,6 +164,13 @@ pub struct IntervalSpec {
     /// below says the same thing to whoever edits the floor, and this says it to
     /// whoever hits it.
     pub floor_reason: &'static str,
+    /// Whether a pass on this cadence spends something an operator would count:
+    /// a vendor's rate-limit budget or a bill. `false` only for the polls that
+    /// read local disk, a local container runtime or public status pages, where
+    /// the "spend decision" sentence in a cadence's help would be untrue.
+    /// GitHub, Sentry Crons, Actions billing and the plan limits stay `true`:
+    /// they have rate-limit budgets even where they carry no bill.
+    pub metered: bool,
 }
 
 impl PanelInterval {
@@ -220,6 +227,7 @@ impl PanelInterval {
                 label: "Containers/VMs",
                 floor_reason:
                     "every pass shells out to docker, podman and tart, and a container list changes on human timescales",
+                metered: false,
             },
             // The retired shared Refresh Interval (#615) drove this poll, the
             // Services pass and the Claude rollups from one number; it is three
@@ -236,6 +244,7 @@ impl PanelInterval {
                 label: "GitHub \u{2014} Repos and Runners",
                 floor_reason:
                     "every pass spends several requests per tracked repo plus the org's runner list against one token's hourly rate-limit budget",
+                metered: true,
             },
             // Status pages are public and need no credential, but they are
             // someone else's servers: five or so vendors per pass, each its own
@@ -248,6 +257,7 @@ impl PanelInterval {
                 label: "Services",
                 floor_reason:
                     "every pass asks each watched vendor's public status page, and those are other people's servers that update on the order of minutes",
+                metered: false,
             },
             // A walk of `~/.claude/projects` on local disk: it costs no money,
             // only a read of every session log, and the logs grow with every
@@ -260,6 +270,7 @@ impl PanelInterval {
                 label: "Claude Code \u{2014} token rollups",
                 floor_reason:
                     "every pass re-reads every session log under ~/.claude/projects, which grow with each conversation",
+                metered: false,
             },
             // `app/src-tauri/src/usage.rs`'s `PROVIDER_POLL_INTERVAL_SECS = 60 * 60`.
             // Floor 300s: up to eight vendor APIs (Neon, Sentry, Vercel, both
@@ -271,9 +282,10 @@ impl PanelInterval {
                 key: "usage_providers",
                 default_secs: 60 * 60,
                 floor_secs: 300,
-                label: "Metered usage — Neon, Sentry, Vercel, API spend, Copilot",
+                label: "Copilot plan and usage, API spend, Neon, Sentry errors, Vercel",
                 floor_reason:
                     "up to eight vendor APIs answer on one pass (Copilot's organization, personal and seat reads among them), each against a rate-limit budget, and consumption figures move on the order of hours",
+                metered: true,
             },
             // `crates/azurecost/src/lib.rs`'s `POLL_INTERVAL = 4 * 60 * 60`.
             // Floor 3600s, and this is the floor that exists to stop a spend
@@ -288,6 +300,7 @@ impl PanelInterval {
                 label: "Azure Cost",
                 floor_reason:
                     "the export is published about once a day, and every poll mints a SAS and may pull the whole blob, so a shorter cadence buys nothing and moves real egress",
+                metered: true,
             },
             // New with the source, so there is no older constant to mirror; the
             // figures are `UsageProviders`', for the same reason. Two reads per
@@ -302,6 +315,7 @@ impl PanelInterval {
                 label: "Actions billing",
                 floor_reason:
                     "two billing reads answer on one pass against a rate-limit budget, and the figures move on the order of hours",
+                metered: true,
             },
             // Crons has **no constant of its own today**: `crons_loop` in
             // `app/src-tauri/src/main.rs` sleeps on `usage`'s
@@ -319,6 +333,7 @@ impl PanelInterval {
                 label: "Sentry Crons",
                 floor_reason:
                     "it shares Sentry's rate-limit budget with the Usage panel's read, and a monitor's health is a persistence watch rather than a real-time alarm",
+                metered: true,
             },
             // New with the source, so there is no older constant to mirror.
             // Both numbers are orca's (`main/rate-limits/service/service-types.ts:96-100`):
@@ -331,9 +346,10 @@ impl PanelInterval {
                 key: "plan_usage",
                 default_secs: 15 * 60,
                 floor_secs: 300,
-                label: "Claude and Codex — plan limits",
+                label: "Claude and Codex plan limits",
                 floor_reason:
                     "both plan endpoints are private and answer polling with rate limits, and a plan window moves over hours",
+                metered: true,
             },
         }
     }
@@ -1684,6 +1700,28 @@ mod tests {
                     .contains(spec.label),
                 "{panel:?}: a refusal must name the panel it is about"
             );
+        }
+    }
+
+    /// #859: the two renamed labels, and a below-floor refusal still names the
+    /// cadence by its `spec.label`.
+    #[test]
+    fn the_metered_and_plan_cadences_are_named_by_what_they_refresh() {
+        assert_eq!(
+            PanelInterval::UsageProviders.spec().label,
+            "Copilot plan and usage, API spend, Neon, Sentry errors, Vercel"
+        );
+        assert_eq!(
+            PanelInterval::PlanUsage.spec().label,
+            "Claude and Codex plan limits"
+        );
+        for panel in [PanelInterval::UsageProviders, PanelInterval::PlanUsage] {
+            let spec = panel.spec();
+            let message = panel
+                .check_secs(u64::from(spec.floor_secs - 1))
+                .expect_err("below the floor")
+                .user_message();
+            assert!(message.contains(spec.label), "{message}");
         }
     }
 

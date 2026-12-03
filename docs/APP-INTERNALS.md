@@ -496,7 +496,13 @@
   answering with the re-rendered dashboard), not with the tile's Apply. It shows
   its floor *and why that floor exists* (`app/src-tauri/src/cadence.rs`), and a
   below-floor value is **refused with that reason** rather than clamped to a
-  number the operator did not choose. A value over the
+  number the operator did not choose. The label is Rust's and is worded per
+  tile where one cadence is shared (#859): the metered providers' reads as
+  "API spend and Copilot — also polls Neon, Sentry and Vercel for Usage" on AI
+  Usage and the reverse on Usage (`cadence::reach`, an exhaustive `match`), and
+  the help ends with the "spend decision" sentence only when the cadence's
+  `IntervalSpec::metered` is set, which Containers, Services and the Claude
+  rollups leave off. A value over the
   largest storable cadence (`u32::MAX` seconds) is refused too, in Rust's own
   sentence: `panel_interval_save` takes `secs` as a `u64` so the refusal is not
   an IPC decode failure in serde's words (#649). `set_panel_interval_secs` still clamps and
