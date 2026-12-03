@@ -83,6 +83,8 @@ for (const width of [375, 1024, 1600]) {
     failed.attention = failed.sources.map(s => ({ source:s.id, label:`${s.title} · 999 need attention`, color:'#ff9384' }));
     for (const tile of failed.tiles) {
       tile.warnings = [{ text:'Refresh failed: ' + 'long diagnostic explanation '.repeat(12), color:'#ff9384' }];
+      // What Rust sends with any warning, so the anchored-layout checks cover the button.
+      tile.warningAction = { action:'manage', source:tile.source, label:frames.dashboard_view.labels.manage };
       for (const row of tile.rows) {
         row.value = 'Stale / unavailable';
         for (const metric of row.metrics || []) metric.value = null;

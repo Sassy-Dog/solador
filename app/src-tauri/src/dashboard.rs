@@ -1782,6 +1782,28 @@ fn tile_warnings(tile: &DashboardTile, source: &Value) -> Value {
     json!(warnings)
 }
 
+/// [`tile_warnings`] for a tile that shows no rows and whose `empty` sentence
+/// is the source's own red `message`: that one entry is left out, so the error
+/// shows once. The source's `warnings` are untouched (the Needs Attention
+/// chip, the trouble panel, Detail and Full view still carry it). With rows
+/// shown the message stays, and so does any other warning.
+fn tile_warnings_shown(tile: &DashboardTile, source: &Value, no_rows: bool, empty: &str) -> Value {
+    let warnings = tile_warnings(tile, source);
+    if !no_rows || empty.is_empty() || empty != string(source, "message") {
+        return warnings;
+    }
+    let kept: Vec<Value> = warnings
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .filter(|w| !(w["text"] == empty && red(&w["color"])))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    json!(kept)
+}
+
 /// `source` with an AI Usage tile's own `loading` and `message`, when its scope
 /// narrows it (`tile_scope::ai_header`): the one function the Full view and the
 /// overview's empty text both ask, so they cannot say different things. `None`
@@ -1888,6 +1910,12 @@ fn tile_view(tile: &DashboardTile, source: &Value) -> Value {
         narrowed.as_ref().unwrap_or(source),
         matching.is_empty(),
     );
+    let warnings = tile_warnings_shown(tile, source, shown.is_empty(), empty);
+    let warning_action = if warnings.as_array().is_some_and(|w| !w.is_empty()) {
+        json!({"action":"manage","source":tile.source,"label":MANAGE_LABEL})
+    } else {
+        Value::Null
+    };
     let footer = if grouped {
         let noun = if shown.len() == 1 { "group" } else { "groups" };
         format!(
@@ -1905,8 +1933,8 @@ fn tile_view(tile: &DashboardTile, source: &Value) -> Value {
     let (owner_groups, card_order, card_columns) = by_owner
         .map(|o| (json!(o.groups), json!(o.card_order), json!(o.card_columns)))
         .unwrap_or((Value::Null, Value::Null, Value::Null));
-    json!({"ownerGroups":owner_groups,"cardOrder":card_order,"cardColumns":card_columns,"cardCounts":card_counts,
-        "id":tile.id,"source":tile.source,"title":title_case(&tile.title),"width":tile.width,"presentation":tile.presentation,"scopeLabel":scope_label,"rows":shown,"empty":empty,"emptyAction":empty_action,"warnings":tile_warnings(tile, source),"moreLabel":more,"moreCount":hidden,"footer":footer,
+    let mut view = json!({"ownerGroups":owner_groups,"cardOrder":card_order,"cardColumns":card_columns,"cardCounts":card_counts,
+        "id":tile.id,"source":tile.source,"title":title_case(&tile.title),"width":tile.width,"presentation":tile.presentation,"scopeLabel":scope_label,"rows":shown,"empty":empty,"emptyAction":empty_action,"warnings":warnings,"moreLabel":more,"moreCount":hidden,"footer":footer,
         "rowLimit":tile.row_limit,"runnerView":tile.runner_view,"showDisk":tile.show_disk,"sortBy":tile.sort_by,"sortDescending":tile.sort_descending,"selectedRepos":tile.selected_repos,
         "coreRowSpan":tile.core_row_span,"hostOverflow":tile.host_overflow.as_str(),"rowGapPx":tile.row_gap_px,"detailView":tile.detail_view,"runnerFullView":tile.runner_full_view,"repoLayout":tile.repo_layout,
         "fullLoading":FULL_LOADING,"views":TILE_VIEWS.iter().chain(std::iter::once(&CONFIGURE_ACTION)).map(|(id, label)| json!({"id":id,"label":label})).collect::<Vec<_>>(),"fullNote":full_note,
@@ -1914,7 +1942,10 @@ fn tile_view(tile: &DashboardTile, source: &Value) -> Value {
             {"key":"name","label":"Repo","header":null},{"key":"issues","label":"Issues","header":crate::github::COL_ISSUES},
             {"key":"ready","label":"Ready","header":crate::github::COL_READY},{"key":"prs","label":"PRs","header":crate::github::COL_PRS},
             {"key":"dependabot","label":"Dep","header":crate::github::COL_DEP},{"key":"status","label":"Status","header":null}
-        ]) } else {json!([])}})
+        ]) } else {json!([])}});
+    // Set apart: one more key in the literal passes `json!`'s recursion limit.
+    view["warningAction"] = warning_action;
+    view
 }
 
 /// The counts a narrow Repos card keeps, by slot (`cardCounts`): the spec's
@@ -4936,6 +4967,50 @@ mod tests {
             assert!(source["attentionCount"].as_u64().unwrap() > 0);
             assert_eq!(source["attentionColor"], color::hex(severity));
         }
+    }
+
+    /// A failing source with no rows says its error once on the tile (the
+    /// sentence is `empty`), and the source keeps it; with rows it stays a
+    /// warning. `warningAction` follows the tile's own warnings.
+    #[test]
+    fn a_failing_source_says_its_error_once_and_a_warning_links_to_its_source() {
+        let red = json!({"text":"Token rejected","color":color::hex(color::RED)});
+        let failed = json!({"message":red,"rows":[]});
+        let source = source_view("services", "Services", &failed);
+        let t = default_layout().tiles.remove(3);
+        let tile = tile_view(&t, &source);
+        assert_eq!(tile["empty"], "Token rejected");
+        assert!(list(&tile, "warnings").is_empty());
+        assert_eq!(tile["warningAction"], Value::Null);
+        assert_eq!(list(&source, "warnings").len(), 1);
+        assert_eq!(source["attentionColor"], color::hex(color::RED));
+        let (count, tint) = (
+            source["attentionCount"].clone(),
+            source["attentionColor"].clone(),
+        );
+
+        let mut with_rows = source.clone();
+        with_rows["rows"] = json!([row(
+            "a",
+            "Vendor",
+            "Status",
+            json!(color::hex(color::GREEN)),
+            false
+        )]);
+        let tile = tile_view(&t, &with_rows);
+        assert_eq!(list(&tile, "warnings").len(), 1);
+        // Only the tile's copy changed; the source's own counts did not.
+        assert_eq!(
+            (
+                source["attentionCount"].clone(),
+                source["attentionColor"].clone()
+            ),
+            (count, tint)
+        );
+        assert_eq!(
+            tile["warningAction"],
+            json!({"action":"manage","source":t.source,"label":"Manage source"})
+        );
     }
 
     #[test]

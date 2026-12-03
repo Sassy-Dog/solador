@@ -331,11 +331,36 @@
 /* Scope and warnings share one subtitle line, so poll failures do not move rows. */
 #dashboardOverview .db-tile-subtitle {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 6px;
   margin-top: 2px;
 }
 #dashboardOverview .db-tile-subtitle > * {
   grid-area: 1 / 1;
   min-width: 0;
+}
+/* Manage source sits beside the clipped warnings line, never inside it. */
+#dashboardOverview .db-tile-subtitle > .db-warning-action {
+  grid-area: 1 / 2;
+  white-space: nowrap;
+  /* Fits the 16.5px subtitle line, coarse pointers included, so a tile that
+     gains a warning does not grow its header and move the rows. */
+  min-height: 0;
+  height: 16.5px;
+  padding: 0 4px;
+  line-height: 16.5px;
+  position: relative;
+}
+/* The button's hit area is a pseudo-element, which takes no layout, for every
+   pointer. Its inset counts from the button's padding edge, inside the 1px
+   border, so it renders 44px tall: 22.5px above the button and 5px below it. It
+   ends 5px under the line, 1px above the first row (further when a
+   coarse-pointer Configure makes the header taller), so it never covers a row. */
+#dashboardOverview .db-tile-subtitle > .db-warning-action::after {
+  content: "";
+  position: absolute;
+  inset: -23.5px -8px -6px;
 }
 #dashboardOverview .db-tile-subtitle:has(.db-warning) .db-tile-note {
   visibility: hidden;

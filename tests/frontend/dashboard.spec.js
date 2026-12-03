@@ -5311,3 +5311,63 @@ test("the discard question and the unapplied-shared sentence scroll into view in
   await tileApply(page).click();
   await expect(machine(section, "defaults").locator(".db-action-error")).toBeInViewport({ ratio: 1 });
 });
+
+// A tile's warnings link to its source (#845). The warning text is Rust's own,
+// off the stale Usage fixture (`--dump-usage --stale`); the button's words and
+// action are the `warningAction` Rust's `tile_view` sends, which the overview
+// double carries through from the tile Rust dumped, so it is set on that tile.
+async function staleWarnings(baseURL) {
+  const stale = await (await fetch(`${baseURL}/sample-usage-stale.json`)).json();
+  return [stale.footer, stale.freshness].map((w) => ({ text: w.text, color: w.color }));
+}
+
+test("a tile with warnings and rows has a Manage source button that opens its own source and scope", async ({ page, baseURL }) => {
+  const warningText = await staleWarnings(baseURL);
+  const model = await openDashboard(page, baseURL, false, (view) => {
+    view.sources.find((s) => s.id === "services").warnings = warningText;
+    view.tiles.find((t) => t.source === "services").warningAction = { action: "manage", source: "services", label: view.labels.manage };
+  });
+  const own = tile(page, "services");
+  expect(await own.locator(".db-warning").count()).toBeGreaterThan(0);
+  const link = own.locator(".db-tile-head").getByRole("button", { name: model.labels.manage, exact: true });
+  await expect(link).toBeVisible();
+  // Its enlarged hit area stays in the header: the top of the first row, under
+  // the button, is the row's, not the button's.
+  await link.scrollIntoViewIfNeeded();
+  const hitArea = await own.evaluate((el) => {
+    const b = el.querySelector(".db-warning-action").getBoundingClientRect();
+    const first = el.querySelector(".db-tile-rows").firstElementChild.getBoundingClientRect();
+    const hit = document.elementFromPoint(b.left + b.width / 2, first.top + 1);
+    const a = getComputedStyle(el.querySelector(".db-warning-action"), "::after");
+    return { height: a.height, onButton: !!hit?.closest(".db-warning-action") };
+  });
+  expect(hitArea).toEqual({ height: "44px", onButton: false });
+  // Beside the warnings line, not inside the clipped block.
+  expect(await own.locator(".db-warnings .db-warning-action").count()).toBe(0);
+  // A tile with no warnings has none.
+  await expect(tile(page, "hosts").locator(".db-warning-action")).toHaveCount(0);
+  await link.click();
+  await expect(page.locator("#settings")).toBeVisible();
+  const route = await page.evaluate(() => window.__CALLS__.filter((c) => c.command === "settings_view").at(-1).args.route);
+  expect(route).toEqual({ source: "services", scope: "all" });
+});
+
+// The dedupe itself is Rust's (`tile_warnings_shown`, covered by its Rust test);
+// this pins that the page paints a row-less failing tile's sentence once, and no
+// button, when Rust sends no card warnings.
+test("a row-less tile whose card carries no warnings paints the source's sentence once and no button", async ({ page, baseURL }) => {
+  const crons = await (await fetch(`${baseURL}/sample-crons-error.json`)).json();
+  const sentence = crons.message.text;
+  await openDashboard(page, baseURL, false, (view) => {
+    const source = view.sources.find((s) => s.id === "sentryCrons");
+    source.rows = [];
+    source.message = sentence;
+    source.warnings = [{ text: sentence, color: crons.message.color }];
+    const card = view.tiles.find((t) => t.source === "sentryCrons");
+    card.cardWarnings = [];
+    card.warningAction = null;
+  });
+  const own = tile(page, "sentryCrons");
+  await expect(own.getByText(sentence)).toHaveCount(1);
+  await expect(own.locator(".db-warning-action")).toHaveCount(0);
+});

@@ -338,12 +338,27 @@
       wrap.append(colored("p", "db-warning", v.text, v.color));
     return wrap;
   }
-  function tileHeading(t, tag) {
+  // The header's route from a warning to its source: Rust's `warningAction`
+  // (label and source), carrying this tile's own source and scope so a press
+  // never falls back to an open Configure's draft. Placed beside the warnings,
+  // outside the clipped line. Repainted with them; absent when Rust sent null.
+  function warningLink(t, subtitle) {
+    subtitle.querySelector(".db-warning-action")?.remove();
+    const a = t.warningAction;
+    const own = tile(t.id);
+    if (!a || !own) return;
+    const b = button(a.label, a.action, t.id, "db-warning-action");
+    b.dataset.source = a.source;
+    b.dataset.scope = own.scope;
+    subtitle.append(b);
+  }
+  function tileHeading(t, tag, link = true) {
     const heading = node("div", "db-tile-heading");
     const context = `${t.scopeLabel} · ${L(t.presentation)}`;
     heading.title = context;
     const subtitle = node("div", "db-tile-subtitle");
     subtitle.append(node("p", "db-tile-note", context), warnings(t.warnings));
+    if (link) warningLink(t, subtitle);
     const title = node(tag, "db-tile-title", t.title);
     title.setAttribute("aria-description", context);
     heading.append(title, subtitle);
@@ -661,6 +676,7 @@
       }
       if (force || fresh || (!editing && !dragged)) {
         warnings(t.warnings, el.querySelector(".db-tile-head .db-warnings"));
+        warningLink(t, el.querySelector(".db-tile-head .db-tile-subtitle"));
         const content = el.querySelector(".db-tile-content");
         content.tabIndex = 0;
         content.setAttribute("role", "region");
@@ -1903,7 +1919,7 @@
     card.dataset.scope = t.scopeLabel;
     card.dataset.options = JSON.stringify([t.rowLimit, t.runnerView, t.selectedRepos, t.showDisk]);
     const head = node("header", "db-tile-head");
-    head.append(tileHeading(t, "h3"));
+    head.append(tileHeading(t, "h3", false));
     const content = node("div", "db-tile-content");
     content.tabIndex = 0;
     content.setAttribute("role", "region");
