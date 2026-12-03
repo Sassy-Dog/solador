@@ -704,6 +704,15 @@
   font-size: 11px;
   min-height: 27px;
 }
+#dashboardOverview .db-tools .db-width {
+  display: inline-flex;
+  gap: 2px;
+}
+#dashboardOverview .db-tools .db-width button[aria-pressed="true"] {
+  border-color: var(--db-blue);
+  color: var(--db-blue);
+  font-weight: 600;
+}
 #dashboardOverview .db-tools .db-drag {
   -webkit-user-select: none;
   user-select: none;

@@ -4953,3 +4953,73 @@ test("the success note does not cover the tile Apply scrolls to", async ({ page,
   await expect(page.locator("#settings")).toBeVisible();
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--note-height").trim())).toBe("");
 });
+
+test("an arrow keeps focus on the moved tile's arrow, then the other arrow at the end (#869)", async ({ page, baseURL }) => {
+  const original = await openDashboard(page, baseURL);
+  const visible = original.layout.tiles.filter((t) => !t.hidden);
+  expect(visible.length).toBeGreaterThanOrEqual(3);
+  const first = visible[0].id;
+  const el = page.locator(`[data-tile="${first}"]`);
+  await action(page, "edit").click();
+  const focused = () =>
+    page.evaluate(() => {
+      const a = document.activeElement;
+      return { tile: a.closest("[data-tile]")?.dataset.tile, action: a.dataset.action };
+    });
+  const order = async () => (await savedLayout(page)).tiles.filter((t) => !t.hidden).map((t) => t.id);
+  // The first tile has no earlier place; walk it later one press at a time.
+  await expect(el.locator('[data-action="earlier"]')).toBeDisabled();
+  await el.locator('[data-action="later"]').focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(order).toEqual([visible[1].id, first, ...visible.slice(2).map((t) => t.id)]);
+  expect(await focused()).toEqual({ tile: first, action: "later" });
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await order()).indexOf(first)).toBe(2);
+  expect(await focused()).toEqual({ tile: first, action: "later" });
+  // Walk to the last place: the arrow disables, so focus moves to the other one.
+  for (let i = 2; i < visible.length - 1; i++) {
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await order()).indexOf(first)).toBe(i + 1);
+  }
+  await expect(el.locator('[data-action="later"]')).toBeDisabled();
+  expect(await focused()).toEqual({ tile: first, action: "earlier" });
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await order()).indexOf(first)).toBe(visible.length - 2);
+  expect(await focused()).toEqual({ tile: first, action: "earlier" });
+});
+
+test("a failed arrow save does not send focus to Configure and leaves the order alone (#869)", async ({ page, baseURL }) => {
+  const original = await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  const id = original.layout.tiles.find((t) => !t.hidden).id;
+  const order = () => page.locator(".db-grid .db-tile").evaluateAll((els) => els.map((e) => e.dataset.tile));
+  const before = await order();
+  await page.evaluate(() => { window.__FAIL_SAVE__ = true; });
+  await page.locator(`[data-tile="${id}"] [data-action="later"]`).click();
+  await expect(page.locator(".db-live-note")).toContainText("Could not save");
+  expect(await savedLayout(page)).toBeNull();
+  expect(await order()).toEqual(before);
+  await expect(page.locator(`[data-tile="${id}"] [data-action="configure"]`)).not.toBeFocused();
+});
+
+test("the edit strip's width control saves one width change and Undo restores it (#869)", async ({ page, baseURL }) => {
+  const original = await openDashboard(page, baseURL);
+  const target = original.layout.tiles.find((t) => !t.hidden && t.width !== "wide");
+  const el = page.locator(`[data-tile="${target.id}"]`);
+  await action(page, "edit").click();
+  const group = el.getByRole("group", { name: /^Width/ });
+  const label = (w) => w[0].toUpperCase() + w.slice(1);
+  await expect(group.getByRole("button", { name: label(target.width), exact: true })).toHaveAttribute("aria-pressed", "true");
+  const before = (await commandArgs(page, "dashboard_save")).length;
+  await group.getByRole("button", { name: "Wide", exact: true }).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(before + 1);
+  const saved = (await commandArgs(page, "dashboard_save")).at(-1);
+  expect(saved.layout.tiles).toEqual(
+    original.layout.tiles.map((t) => (t.id === target.id ? { ...t, width: "wide" } : t)),
+  );
+  await expect(group.getByRole("button", { name: "Wide", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(group.getByRole("button", { name: label(target.width), exact: true })).toHaveAttribute("aria-pressed", "false");
+  await action(page, "undo").click();
+  await expect.poll(async () => (await savedLayout(page)).tiles.find((t) => t.id === target.id).width).toBe(target.width);
+  await expect(group.getByRole("button", { name: label(target.width), exact: true })).toHaveAttribute("aria-pressed", "true");
+});
