@@ -113,6 +113,11 @@ async function stubIpc(page, cockpit, settings, probe, updates, discover, search
               for (const repo of repos) if (repo.slug === args.slug) repo.workflows = text;
               return { status: "Saved.", settings: next };
             }
+            // Add Host and Save changes answer with the save's sentence and the
+            // probe's line (#856); a test can set the whole status.
+            if ((command === "settings_add_host" || command === "settings_save_host") && window.__HOST_STATUS__) {
+              return { status: window.__HOST_STATUS__, settings };
+            }
             return { status: "Saved.", settings };
           },
         },
@@ -1210,6 +1215,38 @@ test("Add Host names its three fields with the editor's labels (#864)", async ({
   await expect(page.locator("#host-address")).toHaveAccessibleName("Address");
   await expect(page.locator("#host-port")).toHaveAccessibleName("Agent port");
   await expect(page.locator("#host-name")).toHaveAttribute("placeholder", /ubu-01/);
+});
+
+// The words are Rust's (`settings::host_saved_status`): the save's sentence,
+// then the Test line. The longest line `health_result` has is the not-paired one.
+const LONG_HOST_STATUS =
+  "Saved. ✗ not paired — the cockpit sends the token over plain HTTP only to loopback or " +
+  "Tailscale addresses; check this host's certificate and trust it";
+
+test("a long save-and-probe status is fully visible after Save changes", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const host = settings.hosts.rows[0];
+  await page.evaluate((status) => { window.__HOST_STATUS__ = status; }, LONG_HOST_STATUS);
+  await openConnection(page, `host:${host.id}`);
+  await page.locator(".host-save").click();
+  const status = page.locator("#settingsStatus");
+  await expect(status).toHaveText(LONG_HOST_STATUS);
+  expect(
+    await status.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
+    "the status is clipped or needs scrolling"
+  ).toBe(true);
+  // A wrapped status grows the bar; it must not run under the panel below,
+  // at the narrowest width the layout specs use as well as the default.
+  for (const width of [1024, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    const clear = await page.evaluate(() => {
+      const bar = document.querySelector("#settings > .topbar").getBoundingClientRect();
+      const text = document.querySelector("#settingsStatus").getBoundingClientRect();
+      const shell = document.querySelector("#settings > .settings-shell").getBoundingClientRect();
+      return text.bottom <= bar.bottom + 0.5 && bar.bottom <= shell.top + 0.5;
+    });
+    expect(clear, `status overlaps the panel at ${width}px`).toBe(true);
+  }
 });
 
 test("Add Host waits for a name and an address, and keeps the token out of the DOM", async ({ page, baseURL }) => {

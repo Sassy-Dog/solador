@@ -313,6 +313,22 @@ pub fn health_result(result: &Result<wire::Health, AgentError>) -> String {
     }
 }
 
+/// What Add Host and Save changes say: the save's own sentence, then the line
+/// the Test button would print for the host just saved.
+///
+/// The save already happened and is never rolled back by the probe: this is an
+/// answer, not a gate, because the operator may be adding a host that is down.
+/// `probe` is `None` when nothing was asked (no token to ask with), and then
+/// the save's sentence stands alone. The probe's words are
+/// [`health_result`]'s, unchanged: there is no second vocabulary.
+#[must_use]
+pub fn host_saved_status(saved: &str, probe: Option<&str>) -> String {
+    match probe {
+        Some(line) => format!("{saved} {line}"),
+        None => saved.to_owned(),
+    }
+}
+
 /// The pairing step's answer for one address (#448), in the shape the Add and
 /// Edit forms paint: `status` is `tls` / `no-tls` / `failed`, `fingerprint` is
 /// set only for `tls`, and `message` is Rust's own sentence for what was found.
@@ -3828,6 +3844,34 @@ mod tests {
             health_result(&Ok(unversioned)),
             "✓ ubu-01 · agent version —"
         );
+    }
+
+    /// #856: Add Host and Save changes say the save, then exactly the line the
+    /// Test button prints, for every outcome the probe has.
+    #[test]
+    fn a_saved_host_status_is_the_save_then_the_test_line() {
+        let results = [
+            Ok(health("ubu-01", "0.4.0", Some(false))),
+            Err(AgentError::AuthFailed),
+            Err(AgentError::Unreachable("refused".into())),
+            Err(AgentError::CertificateChanged),
+            Err(AgentError::PlainHttpRefused(agentclient::Refused::new(
+                Some("nas.example".into()),
+                vec![],
+            ))),
+        ];
+        for result in &results {
+            let line = health_result(result);
+            assert_eq!(
+                host_saved_status("Added box.", Some(&line)),
+                format!("Added box. {line}")
+            );
+            assert_eq!(
+                host_saved_status("Saved.", Some(&line)),
+                format!("Saved. {line}")
+            );
+        }
+        assert_eq!(host_saved_status("Saved.", None), "Saved.");
     }
 
     #[test]

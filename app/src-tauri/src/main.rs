@@ -5895,6 +5895,130 @@ mod account_org_tests {
         v["status"].as_str().expect("a status")
     }
 
+    /// A loopback port nothing listens on: a plain-HTTP probe is allowed there
+    /// and is refused by the OS, which is `Unreachable`.
+    fn closed_loopback_port() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        listener.local_addr().expect("addr").port().to_string()
+    }
+
+    const UNREACHABLE: &str = "✗ unreachable — host down or agent stopped";
+
+    /// #856: Add Host answers with the Test line, and a host that is down is
+    /// still saved: the probe is an answer, not a gate.
+    #[test]
+    fn add_host_to_an_unreachable_port_still_saves_and_says_so() {
+        let f = fixture(vec![]);
+        let port = closed_loopback_port();
+        let status = f
+            ._rt
+            .block_on(add_host_in(&f.app, "box", "127.0.0.1", &port, "tok", None));
+        assert_eq!(status, format!("Added box. {UNREACHABLE}"));
+        assert_eq!(f.app.store.lock().unwrap().hosts().len(), 1);
+        assert_store_free(&f.app);
+    }
+
+    /// No token typed and none stored is the existing "Token needed" row: the
+    /// save's sentence alone, nothing probed.
+    #[test]
+    fn add_host_without_a_token_says_nothing_extra() {
+        let f = fixture(vec![]);
+        let port = closed_loopback_port();
+        let status = f
+            ._rt
+            .block_on(add_host_in(&f.app, "box", "127.0.0.1", &port, "", None));
+        assert_eq!(status, "Added box.");
+    }
+
+    /// A save that failed probes nothing: its message is returned as it is.
+    #[test]
+    fn a_failed_add_probes_nothing() {
+        let f = fixture(vec![]);
+        let status = f
+            ._rt
+            .block_on(add_host_in(&f.app, " ", "127.0.0.1", "1", "tok", None));
+        assert_eq!(status, "Skipped — name and address are required.");
+        assert!(f.app.store.lock().unwrap().hosts().is_empty());
+    }
+
+    #[test]
+    fn save_host_probes_after_a_successful_save_only() {
+        let f = fixture(vec![]);
+        let port = closed_loopback_port();
+        let rt = &f._rt;
+        rt.block_on(add_host_in(&f.app, "box", "127.0.0.1", &port, "tok", None));
+        let id = f.app.store.lock().unwrap().hosts()[0].id;
+        let saved = rt.block_on(save_host_in(
+            &f.app,
+            id,
+            ("renamed", "127.0.0.1", &port),
+            "",
+            None,
+        ));
+        assert_eq!(saved, format!("Saved. {UNREACHABLE}"));
+        let refused = rt.block_on(save_host_in(&f.app, id, ("renamed", "", &port), "", None));
+        assert!(
+            !refused.contains('✗') && !refused.starts_with("Saved."),
+            "{refused}"
+        );
+        let unknown = rt.block_on(save_host_in(
+            &f.app,
+            Uuid::new_v4(),
+            ("x", "127.0.0.1", &port),
+            "tok",
+            None,
+        ));
+        assert_eq!(unknown, "Skipped — unknown host.");
+    }
+
+    /// A credential store that refuses every string read (`secret`).
+    struct Refusing;
+    impl CredentialStore for Refusing {
+        fn secret(&self, key: SecretKey) -> Result<Option<String>, store::SecretError> {
+            Err(store::SecretError::CorruptBlob {
+                account: key.account(),
+            })
+        }
+        fn set_secret(&self, _: SecretKey, _: &str) -> Result<(), store::SecretError> {
+            Ok(())
+        }
+        fn delete_secret(&self, _: SecretKey) -> Result<(), store::SecretError> {
+            Ok(())
+        }
+        fn secret_bytes(&self, _: SecretKey) -> Result<Option<Vec<u8>>, store::SecretError> {
+            Ok(None)
+        }
+        fn set_secret_bytes(&self, _: SecretKey, _: &[u8]) -> Result<(), store::SecretError> {
+            Ok(())
+        }
+    }
+
+    /// An unreadable keychain is not "no token": the status says so, in the
+    /// poll loop's words, and the host is still saved.
+    #[test]
+    fn an_unreadable_credential_store_is_said_not_rounded_to_no_token() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::open_in(dir.path(), false).expect("open");
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let reporting = start_crash_reporting(&store);
+        let app = new_app(store, Refusing, rt.handle().clone(), reporting);
+        let port = closed_loopback_port();
+        let status = rt.block_on(add_host_in(&app, "box", "127.0.0.1", &port, "tok", None));
+        assert_eq!(
+            status,
+            format!("Added box. {HOST_TOKEN_UNREADABLE_MESSAGE}")
+        );
+        let id = app.store.lock().unwrap().hosts()[0].id;
+        let saved = rt.block_on(save_host_in(
+            &app,
+            id,
+            ("box", "127.0.0.1", &port),
+            "",
+            None,
+        ));
+        assert_eq!(saved, format!("Saved. {HOST_TOKEN_UNREADABLE_MESSAGE}"));
+    }
+
     #[test]
     fn an_org_another_account_watches_is_refused_and_wakes_nothing() {
         let (a, b) = (account("a", Some(vec!["acme"])), account("b", None));
@@ -6010,7 +6134,7 @@ mod account_org_tests {
     }
 }
 #[tauri::command]
-fn settings_add_host(
+async fn settings_add_host(
     name: String,
     address: String,
     port: String,
@@ -6021,37 +6145,88 @@ fn settings_add_host(
     // value, and nothing is pinned by a probe alone.
     tls_fingerprint: Option<String>,
     state: tauri::State<'_, Arc<App>>,
-) -> Value {
+) -> Result<Value, String> {
     let name = name.trim().to_owned();
     let address = address.trim().to_owned();
     if name.is_empty() || address.is_empty() {
-        return settings_response(
+        return Ok(settings_response(
             &state,
             Some("Skipped — name and address are required.".into()),
-        );
+        ));
     }
     let pin = match tls_fingerprint.as_deref().map(settings::validated_pin) {
         Some(Ok(pin)) => Some(pin),
-        Some(Err(reason)) => return settings_response(&state, Some(reason.into())),
+        Some(Err(reason)) => return Ok(settings_response(&state, Some(reason.into()))),
         None => None,
     };
 
-    let status = {
-        let mut store = state.store.lock().expect("store poisoned");
-        match add_host_connection(
-            &mut store,
-            state.credentials.as_ref(),
-            (&name, &address, settings::parse_port(&port)),
-            &token,
-            pin,
-        ) {
-            Ok(_) => format!("Added {name}."),
-            Err(message) => message,
-        }
-    };
+    let status = add_host_in(&state, &name, &address, &port, &token, pin).await;
+    Ok(settings_response(&state, Some(status)))
+}
 
-    reload_hosts(&state);
-    settings_response(&state, Some(status))
+/// [`settings_add_host`] past its argument checks, apart from the Tauri state
+/// so a test can drive it: save the row, then answer with the save's sentence
+/// and the probe's line ([`settings::host_saved_status`]). A failed save probes
+/// nothing, and the probe never undoes a save that happened.
+async fn add_host_in(
+    app: &App,
+    name: &str,
+    address: &str,
+    port: &str,
+    token: &str,
+    pin: Option<String>,
+) -> String {
+    // Scoped so the store lock is gone before the probe awaits.
+    let added = {
+        let mut store = app.store.lock().expect("store poisoned");
+        add_host_connection(
+            &mut store,
+            app.credentials.as_ref(),
+            (name, address, settings::parse_port(port)),
+            token,
+            pin,
+        )
+    };
+    reload_hosts(app);
+    match added {
+        Ok(host) => {
+            let probe = probe_saved_host(app, host.id).await;
+            settings::host_saved_status(&format!("Added {name}."), probe.as_deref())
+        }
+        Err(message) => message,
+    }
+}
+
+/// The `/v1/health` line for a host that was just saved, or `None` when there
+/// is nothing to ask with: the host is gone, or no token is stored, which is
+/// the existing "Token needed" row and says nothing extra. A credential store
+/// that will not answer yields the poll loop's own sentence
+/// ([`HOST_TOKEN_UNREADABLE_MESSAGE`]) in place of a probe line.
+///
+/// The same client the Test button builds — [`agent_client`] over the same
+/// [`HostKey`] — so the transport rule (a paired host over its pinned
+/// certificate, an unpaired one over plain HTTP on loopback or Tailscale only)
+/// holds here without a second path. The token is read from the credential
+/// store and handed to the client; it is never formatted.
+async fn probe_saved_host(app: &App, id: Uuid) -> Option<String> {
+    // Scoped so no lock is alive across the await below.
+    let key = {
+        let store = app.store.lock().expect("store poisoned");
+        store.host(id).map(|host| HostKey {
+            id: host.id,
+            base_url: host.base_url(),
+            tls_fingerprint: host.tls_fingerprint.clone(),
+        })?
+    };
+    // `read_credential`, as the poll loop reads it: a store that would not
+    // answer is said, never rounded to "no token".
+    let token = match read_credential(app.credentials.as_ref(), SecretKey::HostToken(id)) {
+        Credential::Present(token) => token,
+        Credential::Absent => return None,
+        Credential::Unreadable => return Some(HOST_TOKEN_UNREADABLE_MESSAGE.to_owned()),
+    };
+    let result = agent_client(&key, token).health().await;
+    Some(settings::health_result(&result))
 }
 
 /// A new host row, saved, with its token stored under the id the store minted.
@@ -6116,7 +6291,7 @@ async fn settings_probe_host_certificate(address: String, port: String) -> Value
 }
 
 #[tauri::command]
-fn settings_save_host(
+async fn settings_save_host(
     id: String,
     name: String,
     address: String,
@@ -6128,29 +6303,50 @@ fn settings_save_host(
     // Trust button can change it.
     tls_fingerprint: Option<String>,
     state: tauri::State<'_, Arc<App>>,
-) -> Value {
+) -> Result<Value, String> {
     let Ok(id) = Uuid::parse_str(&id) else {
-        return settings_response(&state, Some("Skipped — unknown host.".into()));
+        return Ok(settings_response(
+            &state,
+            Some("Skipped — unknown host.".into()),
+        ));
     };
+    let status = save_host_in(
+        &state,
+        id,
+        (&name, &address, &port),
+        &token,
+        tls_fingerprint.as_deref(),
+    )
+    .await;
+    Ok(settings_response(&state, Some(status)))
+}
+
+/// [`settings_save_host`] past its id check, apart from the Tauri state so a
+/// test can drive it. Same shape as [`add_host_in`]: a failed save probes
+/// nothing, and the probe never undoes a save.
+async fn save_host_in(
+    app: &App,
+    id: Uuid,
+    fields: (&str, &str, &str),
+    token: &str,
+    pin: Option<&str>,
+) -> String {
+    // Scoped so the store lock is gone before the probe awaits.
     let result = {
-        let mut store = state.store.lock().expect("store poisoned");
-        save_host_connection(
-            &mut store,
-            state.credentials.as_ref(),
-            id,
-            (&name, &address, &port),
-            &token,
-            tls_fingerprint.as_deref(),
-        )
+        let mut store = app.store.lock().expect("store poisoned");
+        save_host_connection(&mut store, app.credentials.as_ref(), id, fields, token, pin)
     };
     if result == Ok(true) {
-        restart_host_task(&state, id);
+        restart_host_task(app, id);
     }
-    reload_hosts(&state);
-    settings_response(
-        &state,
-        Some(result.map_or_else(|message| message, |_| "Saved.".into())),
-    )
+    reload_hosts(app);
+    match result {
+        Ok(_) => {
+            let probe = probe_saved_host(app, id).await;
+            settings::host_saved_status("Saved.", probe.as_deref())
+        }
+        Err(message) => message,
+    }
 }
 
 /// Drops host `id`'s poll task, so the next [`reload_hosts`] starts a fresh one.
