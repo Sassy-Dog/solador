@@ -1401,6 +1401,12 @@ test("GitHub tile row limits and runner grouping are saved independently", async
 
 const commandArgs = (page, command) =>
   page.evaluate((c) => window.__CALLS__.filter(call => call.command === c).map(call => call.args), command);
+// A rule's Delete and a label's Remove ask first (#854): the first press only
+// turns the button into Rust's confirm wording; the second sends.
+async function pressTwice(button) {
+  await button.click();
+  await button.click();
+}
 async function configureRunners(page) {
   await page.locator('#dashboardOverview [data-action="edit"]').click();
   await tile(page, "ghRunners").locator('[data-action="configure"]').click();
@@ -1449,7 +1455,7 @@ test("group label buttons round-trip through Rust and save on the click", async 
   await section.locator('[data-action="group-label-seen"]', { hasText: "xcode-16" }).click();
   await expect.poll(async () => (await commandArgs(page, "runner_group_label_add")).at(-1))
     .toEqual({ label: "xcode-16", width: expect.any(Number) });
-  await section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]').click();
+  await pressTwice(section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]'));
   await expect.poll(() => commandArgs(page, "runner_group_label_remove"))
     .toEqual([{ label: "runner-large", width: expect.any(Number) }]);
   await expect(names).toHaveText(["gpu", "xcode-16"]);
@@ -1457,7 +1463,31 @@ test("group label buttons round-trip through Rust and save on the click", async 
   expect(await commandArgs(page, "dashboard_save")).toEqual([]);
 });
 
-test("moving a group label to an end keeps keyboard focus in its row", async ({ page, baseURL }) => {
+test("a group label's Remove asks first, in Rust's words, and disarms when focus leaves (#854)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const editor = model.sources.find(s => s.id === "ghRunners").groupLabels;
+  expect(editor.removeConfirmLabel).toBeTruthy();
+  const section = await configureRunners(page);
+  const remove = section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]');
+  await expect(remove).toHaveText(editor.removeLabel);
+  await remove.click();
+  await expect(remove).toHaveText(editor.removeConfirmLabel);
+  await expect(remove).toBeFocused();
+  expect(await commandArgs(page, "runner_group_label_remove")).toEqual([]);
+  // Focus away: the first wording is back and nothing was sent.
+  await page.locator("#dashboard-group-label").focus();
+  await expect(remove).toHaveText(editor.removeLabel);
+  expect(await commandArgs(page, "runner_group_label_remove")).toEqual([]);
+  // Armed again, a second press sends exactly one call.
+  await remove.click();
+  await expect(remove).toHaveText(editor.removeConfirmLabel);
+  await remove.click();
+  await expect.poll(() => commandArgs(page, "runner_group_label_remove"))
+    .toEqual([{ label: "runner-large", width: expect.any(Number) }]);
+  await expect(section.locator("[data-group-label]")).toHaveCount(0);
+});
+
+test("moving a group label to an end keeps keyboard focus in its row",async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   const section = await configureRunners(page);
   await page.locator("#dashboard-group-label").fill("gpu");
@@ -1482,7 +1512,7 @@ test("label edits keep the Configure draft and refresh the preview", async ({ pa
   await page.locator("#dashboard-width").selectOption("wide");
   await expect.poll(async () => (await previews()).at(-1)).toMatchObject({ title: "Build fleet", width: "wide" });
   const before = (await previews()).length;
-  await section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]').click();
+  await pressTwice(section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]'));
   await expect(section.locator("[data-group-label]")).toHaveCount(0);
   await expect(page.locator("#dashboard-title")).toHaveValue("Build fleet");
   await expect(page.locator("#dashboard-width")).toHaveValue("wide");
@@ -1503,14 +1533,14 @@ test("a failed label save says so beside the section, for remove and add (#623)"
   await openDashboard(page, baseURL);
   await page.evaluate(() => { window.__FAIL_GROUP_LABEL__ = true; });
   const section = await configureRunners(page);
-  await section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]').click();
+  await pressTwice(section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]'));
   await expectNoticeBesideSection(section, "Could not save the group labels.");
   await section.locator("#dashboard-group-label").fill("another");
   await section.locator('[data-action="group-label-add"]').click();
   await expectNoticeBesideSection(section, "Could not save the group labels.");
   await expect(section.locator("[data-group-label]")).toHaveCount(1);
   await page.evaluate(() => { window.__FAIL_GROUP_LABEL__ = false; });
-  await section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]').click();
+  await pressTwice(section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]'));
   await expect(section.locator("[data-group-label]")).toHaveCount(0);
   await expect(section.locator(".db-action-error")).toHaveCount(0);
 });
@@ -1581,18 +1611,42 @@ test("a container rule edits one field at a time, adds and deletes, saving on th
   await section.locator('[data-action="container-rule-add"]').click();
   await expect.poll(() => commandArgs(page, "container_rule_add")).toEqual([{ width }]);
   await expect(section.locator("[data-container-rule]")).toHaveCount(before + 1);
-  await section.locator(`[data-container-rule="${collapse.index}"] [data-action="container-rule-remove"]`).click();
+  await pressTwice(section.locator(`[data-container-rule="${collapse.index}"] [data-action="container-rule-remove"]`));
   await expect.poll(() => commandArgs(page, "container_rule_remove")).toEqual([{ index: collapse.index, width }]);
   await expect(section.locator("[data-container-rule]")).toHaveCount(before);
   expect(await commandArgs(page, "dashboard_save")).toEqual([]);
 });
 
-test("a failed container rule save says so beside the section (#613)", async ({ page, baseURL }) => {
+test("a rule's Delete asks first, in Rust's words, and disarms when focus leaves (#854)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const t = model.sources.find(s => s.id === "containers").ruleEditor;
+  expect(t.deleteConfirmLabel).toBeTruthy();
+  const section = await configureContainers(page);
+  const remove = section.locator('[data-container-rule="0"] [data-action="container-rule-remove"]');
+  await expect(remove).toHaveText(t.deleteLabel);
+  await remove.click();
+  await expect(remove).toHaveText(t.deleteConfirmLabel);
+  await expect(remove).toBeFocused();
+  expect(await commandArgs(page, "container_rule_remove")).toEqual([]);
+  // Focus away: the first wording is back and nothing was sent.
+  await section.locator('[data-action="container-rule-add"]').focus();
+  await expect(remove).toHaveText(t.deleteLabel);
+  expect(await commandArgs(page, "container_rule_remove")).toEqual([]);
+  // Armed again, a second press sends exactly one call.
+  await remove.click();
+  await expect(remove).toHaveText(t.deleteConfirmLabel);
+  await remove.click();
+  await expect.poll(() => commandArgs(page, "container_rule_remove"))
+    .toEqual([{ index: 0, width: expect.any(Number) }]);
+  await expect(section.locator("[data-container-rule]")).toHaveCount(t.rows.length - 1);
+});
+
+test("a failed container rule save says so beside the section (#613)",async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const t = model.sources.find(s => s.id === "containers").ruleEditor;
   await page.evaluate(() => { window.__FAIL_CONTAINER_RULE__ = true; });
   const section = await configureContainers(page);
-  await section.locator('[data-container-rule="0"] [data-action="container-rule-remove"]').click();
+  await pressTwice(section.locator('[data-container-rule="0"] [data-action="container-rule-remove"]'));
   await expectNoticeBesideSection(section, "Could not save the container rules.");
   await expect(section.locator("[data-container-rule]")).toHaveCount(t.rows.length);
   // An add anchors on the Add rule button: its label must stay its label.
@@ -1698,7 +1752,7 @@ test("the container rule header hides with no rules (#832)", async ({ page, base
   await expect(section.locator(".db-rule-head")).toBeVisible();
   const remove = section.locator('[data-action="container-rule-remove"]').first();
   for (let left = await section.locator("[data-container-rule]").count(); left > 0; left--) {
-    await remove.click();
+    await pressTwice(remove);
     await expect(section.locator("[data-container-rule]")).toHaveCount(left - 1);
   }
   await expect(section.locator(".db-rule-head")).toBeHidden();

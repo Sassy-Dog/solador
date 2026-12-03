@@ -1054,6 +1054,44 @@
   // never reads the list into the draft, and each edit saves on the click.
   // Only the list and the seen labels are repainted, so a poll cannot clear
   // what is being typed.
+  // A rule's Delete and a label's Remove ask first (#854): the first press turns
+  // the button into Rust's confirm wording, the second sends, and focus leaving
+  // it puts the first wording back. The armed key lives here, not on the
+  // button, so a forced repaint rebuilds the button still armed (and puts focus
+  // back on it); `repainting` keeps the blur a rebuild may fire from disarming.
+  let armedRemove = null, repainting = false;
+  function removeButton(label, confirmLabel, action, key, disabled) {
+    const armed = armedRemove === key && !disabled,
+      b = button(armed ? confirmLabel : label, action);
+    b.dataset.removeKey = key;
+    b.dataset.rest = label;
+    b.dataset.confirm = confirmLabel;
+    b.dataset.armed = String(armed);
+    return b;
+  }
+  // An armed button survives a repaint only while it holds focus: one that lost
+  // focus some other way is disarmed here rather than left armed out of sight.
+  function repaintKeepingArmed(box, prefix, rebuild) {
+    const ours = armedRemove?.startsWith(prefix),
+      held = ours && document.activeElement?.dataset?.removeKey === armedRemove;
+    if (ours && !held) armedRemove = null;
+    repainting = true;
+    try { rebuild(); } finally { repainting = false; }
+    if (held) {
+      const armed = box.querySelector('[data-armed="true"]');
+      if (armed) armed.focus({ preventScroll: true });
+      else armedRemove = null;
+    }
+  }
+  function setRemoveArmed(b, armed) {
+    armedRemove = armed ? b.dataset.removeKey : null;
+    b.dataset.armed = String(armed);
+    const title = b.getAttribute("aria-label")?.slice(b.textContent.length) ?? "";
+    text(b, armed ? b.dataset.confirm : b.dataset.rest);
+    b.setAttribute("aria-label", `${b.textContent}${title}`);
+    // WebKit does not focus a clicked button; the blur that disarms needs it.
+    if (armed) b.focus({ preventScroll: true });
+  }
   function fillGroupLabels(box, s) {
     const g = s?.groupLabels;
     if (!box || !g) return;
@@ -1099,7 +1137,7 @@
     const empty = box.querySelector(".db-group-labels-empty");
     text(empty, g.empty);
     empty.hidden = g.rows.length > 0;
-    box.querySelector(".db-group-label-rows").replaceChildren(...g.rows.map((row) => {
+    repaintKeepingArmed(box, "label:", () => box.querySelector(".db-group-label-rows").replaceChildren(...g.rows.map((row) => {
       const item = node("li", "db-group-label");
       item.dataset.groupLabel = row.label;
       const controls = [
@@ -1113,13 +1151,14 @@
         b.disabled = disabled || edge;
         return b;
       });
-      const remove = actionLabel(button(g.removeLabel, "group-label-remove"), row.label);
+      const remove = actionLabel(removeButton(g.removeLabel, g.removeConfirmLabel, "group-label-remove",
+        `label:${row.label}`, disabled), row.label);
       remove.dataset.label = row.label;
       remove.disabled = disabled;
       item.append(node("span", "db-group-label-name", row.label),
         node("span", "db-muted db-group-label-carriers", row.carriers), ...controls, remove);
       return item;
-    }));
+    })));
     const seen = box.querySelector(".db-group-label-seen");
     seen.hidden = !g.seen.length;
     seen.replaceChildren(node("span", "db-muted", g.seenLabel), ...g.seen.map((label) => {
@@ -1192,7 +1231,7 @@
       }
       return field(el, title, name);
     };
-    box.querySelector(".db-rule-rows").replaceChildren(...r.rows.map((rule) => {
+    repaintKeepingArmed(box, "rule:", () => box.querySelector(".db-rule-rows").replaceChildren(...r.rows.map((rule) => {
       const row = node("div", "db-rule-row");
       row.dataset.containerRule = String(rule.index);
       const set = (name, control) => control.addEventListener("change", async () => {
@@ -1226,7 +1265,8 @@
       }
       const host = picker(rule.hostOptions, rule.host, r.hostLabel, "host");
       set("host", host);
-      const remove = actionLabel(button(r.deleteLabel, "container-rule-remove"), r.heading);
+      const remove = actionLabel(removeButton(r.deleteLabel, r.deleteConfirmLabel, "container-rule-remove",
+        `rule:${rule.index}`, disabled), r.heading);
       remove.dataset.index = String(rule.index);
       remove.disabled = disabled;
       const moves = [
@@ -1242,7 +1282,7 @@
       });
       row.append(...controls, host, ...moves, remove);
       return row;
-    }));
+    })));
     const add = button(r.addLabel, "container-rule-add");
     add.disabled = disabled;
     box.querySelector(".db-rule-actions").replaceChildren(add);
@@ -2985,6 +3025,12 @@
         `${moved}[data-direction="${b.dataset.direction}"]`, `${moved}[data-direction="${up ? "down" : "up"}"]`);
       return;
     }
+    if ((action === "container-rule-remove" || action === "group-label-remove") && b.dataset.armed === "false") {
+      // The first press only asks; the second (still focused) sends.
+      setRemoveArmed(b, true);
+      return;
+    }
+    if (action === "container-rule-remove" || action === "group-label-remove") armedRemove = null;
     if (action === "container-rule-remove") {
       await containerRuleChange("container_rule_remove", { index: Number(b.dataset.index) },
         '[data-action="container-rule-add"]');
@@ -3246,6 +3292,13 @@
     // detaches the very button that was clicked.
     if (footer && e.composedPath().includes(footer)) return;
     closeViewMenu();
+  });
+  // Focus leaving an armed Delete / Remove puts its first wording back (#854).
+  root.addEventListener("focusout", (e) => {
+    const b = e.target;
+    if (repainting || b?.dataset?.armed !== "true") return;
+    if (armedRemove === b.dataset.removeKey) armedRemove = null;
+    if (b.isConnected) setRemoveArmed(b, false);
   });
   root.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !active) return;

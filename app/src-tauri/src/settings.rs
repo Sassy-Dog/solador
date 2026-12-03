@@ -3496,6 +3496,9 @@ pub(crate) fn rules_section(rules: &[ContainerGroupRule], hosts: &[Host]) -> Val
         "firstMatch": "Order is the contract: the first rule that matches a container decides what happens to it, so a Hide rule above a Collapse rule changes what the panel shows.",
         "addLabel": "Add Rule",
         "deleteLabel": "Delete",
+        // The button's own wording after one press: it deletes on the next, and
+        // loses the question when focus leaves it (#854).
+        "deleteConfirmLabel": "Delete this rule?",
         "actionLabel": RULE_ACTION_LABEL,
         "actions": ContainerRuleAction::ALL
             .into_iter()
@@ -6429,6 +6432,14 @@ mod tests {
         let only = rules_section(&rules()[..1], &[]);
         assert_eq!(only["rows"][0]["first"], true);
         assert_eq!(only["rows"][0]["last"], true);
+    }
+
+    /// A rule's Delete asks first, in Rust's words (#854).
+    #[test]
+    fn the_rules_section_words_the_delete_confirm() {
+        let section = rules_section(&rules(), &[]);
+        assert_eq!(section["deleteLabel"], "Delete");
+        assert_eq!(section["deleteConfirmLabel"], "Delete this rule?");
     }
 
     /// **Add Rule** appends a blank Collapse rule, and its empty pattern is
