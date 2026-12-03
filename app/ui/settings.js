@@ -1626,7 +1626,11 @@ function connectionButton(entry, cls) {
     state.style.color = entry.status.color;
     b.appendChild(state);
   }
-  b.addEventListener("click", () => openConnection(entry));
+  // A saved account's row lands on its card (repos, pause, organizations); the
+  // card's own "Token and organizations…" opens the steps. The catalog option
+  // has no entityId and keeps opening blank steps.
+  const opensCard = entry.kind === "account" && entry.entityId;
+  b.addEventListener("click", () => openConnection(opensCard ? { ...entry, walk: undefined, card: true } : entry));
   return b;
 }
 

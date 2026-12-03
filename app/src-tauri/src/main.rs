@@ -1545,6 +1545,15 @@ const ACCOUNT_DISABLED_MESSAGE: &str = "disabled in Settings";
 /// Why an enabled account with an empty credential fetched nothing.
 const ACCOUNT_TOKEN_MISSING_MESSAGE: &str = "no token saved — add one in Settings";
 
+/// The same finding, worded for Settings' repo discovery: the operator is
+/// already in Settings, so the sentence names the card's button instead.
+fn account_token_missing_in_settings_message() -> String {
+    format!(
+        "No token saved for this account — add one with {}.",
+        settings::ACCOUNT_EDIT_LABEL
+    )
+}
+
 /// Why an account whose [`VendorAccount::secret_account`] this build cannot
 /// resolve fetched nothing. See [`account_secret_key`] for the refusal.
 const ACCOUNT_CREDENTIAL_UNKNOWN_MESSAGE: &str =
@@ -6811,7 +6820,9 @@ async fn settings_discover_repos(
         Some(key) => match read_credential(&*state.credentials, key) {
             Credential::Present(token) => token,
             Credential::Absent => {
-                return Ok(json!({ "id": id, "reason": ACCOUNT_TOKEN_MISSING_MESSAGE }))
+                return Ok(
+                    json!({ "id": id, "reason": account_token_missing_in_settings_message() }),
+                )
             }
             Credential::Unreadable => {
                 return Ok(json!({ "id": id, "reason": CREDENTIAL_UNREADABLE_MESSAGE }))
@@ -15498,6 +15509,15 @@ mod tests {
             ),
             "{pass:?}"
         );
+    }
+
+    /// Settings' repo discovery already sits in Settings, so its no-token
+    /// sentence points at the card's button, not at "Settings".
+    #[test]
+    fn discovery_no_token_reason_names_the_cards_button() {
+        let reason = account_token_missing_in_settings_message();
+        assert_ne!(reason, ACCOUNT_TOKEN_MISSING_MESSAGE);
+        assert!(reason.contains(settings::ACCOUNT_EDIT_LABEL), "{reason}");
     }
 
     /// A disabled account is not polled — and its repos are still named, so

@@ -208,10 +208,15 @@ async function openConnection(page, id) {
   await page.locator(`[data-connection="${id}"]`).click();
 }
 
-/** An account's card: its row opens the steps, and the steps lead to the card. */
+/** An account's card: a saved account's row opens it directly. */
 async function openAccountCard(page, id) {
   await openConnection(page, `account:${id}`);
-  await page.locator(".walk-card").click();
+}
+
+/** An account's steps: its row opens the card, and the card's button leads to them. */
+async function openAccountSteps(page, id) {
+  await openAccountCard(page, id);
+  await page.locator(".edit-account").click();
 }
 
 async function addConnection(page, kind) {
@@ -232,8 +237,7 @@ const tab = (page, id) => ({ click: async () => {
   const row = page.locator(`.connection-row[data-kind="${kind}"]`).first();
   if (await row.count()) {
     await row.click();
-    // An account's row opens its steps; its card is one button away.
-    if (kind === "account") await page.locator(".walk-card").click();
+    // An account's row opens its card.
   } else await addConnection(page, kind);
 } });
 
@@ -1914,7 +1918,7 @@ const walkWrites = async (page) =>
 test("removing an account that repos depend on names them and waits for Remove", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   const { owning, spare } = accountsOf(settings);
-  await openConnection(page, `account:${owning.id}`);
+  await openAccountSteps(page, owning.id);
   await page.locator(".walk-remove").click();
   await expect(stepHeading(page)).toHaveText(removeHeading(settings.connections.walkLabels, accountRow(settings, owning.id).walk.removeName));
   // Rust's sentence, verbatim — this file writes none of it.
@@ -1935,7 +1939,7 @@ test("removing an account that repos depend on names them and waits for Remove",
 test("an account nothing depends on is removed with the plain sentence", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   const { spare } = accountsOf(settings);
-  await openConnection(page, `account:${spare.id}`);
+  await openAccountSteps(page, spare.id);
   await page.locator(".walk-remove").click();
   await expect(page.locator(".walk")).toContainText(settings.connections.walkLabels.removeHelp);
   await page.locator(".walk-finish").click();
@@ -1999,7 +2003,7 @@ test("Back and Cancel leave nothing written for a new account or an existing one
   await page.locator("#settingsConfirm .discard").click();
   await expect(page.locator(".walk")).toHaveCount(0);
 
-  await openConnection(page, `account:${owning.id}`);
+  await openAccountSteps(page, owning.id);
   await page.locator("#walk-name").fill("renamed");
   await next(page);
   await page.locator("#walk-orgs").fill("someone-elses");
@@ -2012,11 +2016,11 @@ test("Back and Cancel leave nothing written for a new account or an existing one
   expect(await calls(page, "settings_set_account_org")).toEqual([]);
 });
 
-test("an existing account's row opens its own steps, filled from that account only", async ({ page, baseURL }) => {
+test("an existing account's row opens its own card; Token and organizations… opens steps filled from that account only", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   const { owning, spare } = accountsOf(settings);
 
-  await openConnection(page, `account:${owning.id}`);
+  await openAccountSteps(page, owning.id);
   await expect(page.locator("#walk-name")).toHaveValue(owning.label);
   await expect(page.locator(".walk-stored")).toBeVisible();
   await expect(page.locator(".walk-remove")).toBeVisible();
@@ -2035,7 +2039,7 @@ test("an existing account's row opens its own steps, filled from that account on
   // afterwards starts from that account, not from the draft just finished.
   await expect(page.locator(`.group[data-account="${owning.id}"]`)).toBeVisible();
   await page.locator(".connection-back").click();
-  await openConnection(page, `account:${spare.id}`);
+  await openAccountSteps(page, spare.id);
   await expect(page.locator("#walk-name")).toHaveValue(spare.label);
   await expect(page.locator(".walk-stored"), "this account has no token").toHaveCount(0);
   await page.locator("#walk-secret").fill("ghp_spare");
@@ -2106,11 +2110,26 @@ test("the card's token badge says Not read when the credential store did not ans
   await expect(card).not.toContainText(settings.accounts.noTokenLabel);
 });
 
+test("a saved account's row opens its card, and pausing from it is two clicks", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const { owning } = accountsOf(settings);
+  await openConnection(page, `account:${owning.id}`);
+  const card = page.locator(`.group[data-account="${owning.id}"]`);
+  await expect(card).toBeVisible();
+  await expect(page.locator(".walk")).toHaveCount(0);
+  for (const repo of owning.repos) await expect(card).toContainText(repo.slug);
+  const monitor = card.getByLabel(settings.connections.monitorLabel);
+  await expect(monitor).toBeVisible();
+  await monitor.click();
+  expect(await calls(page, "settings_set_account_enabled")).toEqual([
+    { command: "settings_set_account_enabled", args: { id: owning.id, enabled: false } },
+  ]);
+});
+
 test("the card keeps repo tracking and reaches the steps and back", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   const { owning } = accountsOf(settings);
   await openConnection(page, `account:${owning.id}`);
-  await page.locator(".walk-card").click();
   const card = page.locator(`.group[data-account="${owning.id}"]`);
   await expect(card).toBeVisible();
   // What the steps own is not editable here.
@@ -2118,6 +2137,9 @@ test("the card keeps repo tracking and reaches the steps and back", async ({ pag
   await expect(card.locator(`#account-org-${owning.id}`)).toHaveCount(0);
   await card.locator(".edit-account").click();
   await expect(page.locator("#walk-name")).toHaveValue(owning.label);
+  await page.locator(".walk-card").click();
+  await expect(card).toBeVisible();
+  await expect(page.locator(".walk")).toHaveCount(0);
 });
 
 // MARK: Azure Cost's steps: two parts, no key, and inputs a ticked part must have
