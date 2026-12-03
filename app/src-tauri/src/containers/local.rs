@@ -185,8 +185,12 @@ fn run(executable: &Path, arguments: &[&str]) -> Result<String, ReadFailure> {
             ReadFailure::Unexpected
         }
     })?;
-    if !output.status.success() {
-        return Err(ReadFailure::ExitedWithError);
+    // `code()` is `None` for a process killed by a signal: it never exited, so
+    // it is not "exited with an error". (On Windows it is always `Some`.)
+    match output.status.code() {
+        Some(0) => {}
+        Some(_) => return Err(ReadFailure::ExitedWithError),
+        None => return Err(ReadFailure::Unexpected),
     }
     String::from_utf8(output.stdout).map_err(|_| ReadFailure::UnreadableOutput)
 }
@@ -287,6 +291,14 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let tool = fake_tool(dir.path(), "#!/bin/sh\nprintf '\\377\\376'\n");
         assert_eq!(run(&tool, &[]), Err(ReadFailure::UnreadableOutput));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_killed_by_a_signal_is_unexpected_not_an_exit() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let tool = fake_tool(dir.path(), "#!/bin/sh\nkill -9 $$\n");
+        assert_eq!(run(&tool, &[]), Err(ReadFailure::Unexpected));
     }
 
     #[cfg(unix)]

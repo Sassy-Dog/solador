@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use viewmodel::fault::Fault;
+
 /// A container runtime / VM manager this machine may have installed.
 ///
 /// Local only. A *remote* host's runtimes arrive as `wire::Container::runtime`
@@ -125,14 +127,18 @@ pub fn parse_tart_list(output: &str) -> Vec<wire::Container> {
 /// versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadFailure {
-    /// Spawning the tool failed because it was not found.
+    /// Spawning the tool failed because it was not found. `poll` only runs a
+    /// tool `tool_path` found executable, so this appears only when the tool
+    /// vanishes, or cannot be executed, after detection; an uninstalled runtime
+    /// is skipped with no footer at all.
     NotInstalled,
-    /// The tool ran and exited with a non-zero status.
+    /// The tool ran and exited with a non-zero status. A process killed by a
+    /// signal never exited and is [`ReadFailure::Unexpected`].
     ExitedWithError,
     /// The tool exited cleanly but its stdout was not UTF-8.
     UnreadableOutput,
     /// Spawning failed for a reason none of the above names (permission denied,
-    /// say). Kept as its own state rather than rounded to the nearest class.
+    /// say), or the tool was killed by a signal. Kept as its own state rather than rounded to the nearest class.
     Unexpected,
 }
 
@@ -141,10 +147,11 @@ impl ReadFailure {
     pub fn clause(self, runtime: LocalRuntime) -> String {
         let tool = runtime.id();
         match self {
-            ReadFailure::NotInstalled => format!("{tool} is not installed"),
+            ReadFailure::NotInstalled => Fault::ToolUnavailable.message(tool),
+            // The vocabulary has no word for "ran and failed": its own sentence.
             ReadFailure::ExitedWithError => format!("{tool} exited with an error"),
-            ReadFailure::UnreadableOutput => format!("{tool}'s output could not be read"),
-            ReadFailure::Unexpected => viewmodel::fault::Fault::Unexpected.message(tool),
+            ReadFailure::UnreadableOutput => Fault::Undecodable.message(tool),
+            ReadFailure::Unexpected => Fault::Unexpected.message(tool),
         }
     }
 }
@@ -166,7 +173,7 @@ pub struct MergeOutcome {
 impl MergeOutcome {
     /// The footer's error line, or `None` when every attempted runtime
     /// answered: the machine, then each failing runtime with its cause, e.g.
-    /// `this machine: docker exited with an error, tart is not installed`.
+    /// `this machine: docker exited with an error, tart not found — install it and sign in`.
     ///
     /// Local-only by construction: this merge only ever sees this machine's
     /// tools, so the subject is `LOCAL_HOST_SCOPE` and not a parameter.
@@ -452,7 +459,7 @@ mod tests {
         };
         assert_eq!(
             line(ReadFailure::NotInstalled),
-            "this machine: docker is not installed"
+            "this machine: docker not found — install it and sign in"
         );
         assert_eq!(
             line(ReadFailure::ExitedWithError),
@@ -460,14 +467,11 @@ mod tests {
         );
         assert_eq!(
             line(ReadFailure::UnreadableOutput),
-            "this machine: docker's output could not be read"
+            "this machine: couldn't read docker's response"
         );
         assert_eq!(
             line(ReadFailure::Unexpected),
-            format!(
-                "this machine: {}",
-                viewmodel::fault::Fault::Unexpected.message("docker")
-            ),
+            format!("this machine: {}", Fault::Unexpected.message("docker")),
             "an unclassified failure keeps the vocabulary's own word"
         );
     }
@@ -483,7 +487,9 @@ mod tests {
         );
         assert_eq!(
             outcome.error_message().as_deref(),
-            Some("this machine: docker exited with an error, tart is not installed")
+            Some(
+                "this machine: docker exited with an error, tart not found — install it and sign in"
+            )
         );
     }
 

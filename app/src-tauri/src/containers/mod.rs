@@ -111,8 +111,8 @@ pub struct ContainersState {
     /// Separate from `local_last_updated` because [`crate::panel::status_footer`]
     /// renders its argument as `last ok {age}`. Feeding it "when we last looked"
     /// made a Docker that had never once answered report
-    /// `⚠ this machine: docker exited with an error · last ok 0s ago` — a reassurance about a reading
-    /// that never happened.
+    /// `⚠ couldn't read docker · last ok 0s ago` (now `⚠ this machine: docker exited with
+    /// an error`) — a reassurance about a reading that never happened.
     local_last_success: Option<u64>,
     local_error: Option<String>,
     /// This machine is not a source, so it has no section.
@@ -1009,7 +1009,7 @@ mod tests {
         let payload = view(&state, &[], &BTreeMap::new(), NOW, POLL_INTERVAL_SECS);
         assert_eq!(
             payload["footer"]["text"],
-            "⚠ this machine: docker is not installed"
+            "⚠ this machine: docker not found — install it and sign in"
         );
         assert_eq!(
             payload["loading"], false,

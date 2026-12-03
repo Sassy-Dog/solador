@@ -302,17 +302,21 @@
 - **`status_footer`'s `last_updated` is the last success, not the last attempt.**
   It renders `last ok {age}`, which is a promise only the caller can keep.
   Containers and Usage passed "when we last looked", so a Docker daemon that had
-  never once answered reported `⚠ this machine: docker exited with an error · last ok 0s ago` — on
+  never once answered reported `⚠ couldn't read docker · last ok 0s ago` (now `⚠ this machine: docker exited with an error`) — on
   every poll, forever. A panel needing both clocks keeps them as separate fields
   (`local_last_updated` vs `local_last_success`).
 
 ### Containers
 - **The footer names the machine, the runtime and why, from the process outcome
   alone (#848).** `local::run` returns `Result<String, parse::ReadFailure>`:
-  not installed (spawn found no binary), exited with an error (non-zero status),
-  output could not be read (not UTF-8), plus `Unexpected` for any other spawn
-  error, which keeps `Fault::Unexpected`'s sentence rather than being rounded to
-  a neighbour. `merge` carries the class per runtime and `error_message` renders
+  not installed (spawn found no binary; `Fault::ToolUnavailable`'s sentence),
+  exited with an error (non-zero status; the vocabulary has no word, so its own
+  sentence), output could not be read (not UTF-8; `Fault::Undecodable`'s
+  sentence), plus `Unexpected` for any other spawn error or a signal kill, which
+  keeps `Fault::Unexpected`'s sentence rather than being rounded to a neighbour.
+  `poll` only runs a tool `tool_path` found executable, so "not installed"
+  appears only when the tool vanishes or cannot be executed after detection;
+  uninstalling a runtime skips it with no footer. `merge` carries the class per runtime and `error_message` renders
   `this machine: docker exited with an error`. stderr stays `Stdio::null()`, so
   no tool text, path or environment value can reach the payload; the accepted
   cost is that the commonest cause, a stopped Docker daemon, reads as "exited
