@@ -927,7 +927,8 @@ pub struct StoreSections<'a> {
     pub agent_release: &'a viewmodel::agent_release::Latest,
     /// Each part's last read (see [`PartReads`]). Live, like the lists above,
     /// and only ever shown on a source's walk: a Sources row's status stays
-    /// configuration alone.
+    /// configuration alone, apart from OpenClaw's session state and a remote
+    /// host's `certificate_changed` / `plain_refused` flags above (#857).
     pub part_reads: &'a PartReads,
 }
 
@@ -1601,6 +1602,24 @@ fn row_status_not_read() -> Value {
     row_status(NOT_READ_LABEL, true)
 }
 
+/// A host row's status when its pinned certificate changed (#857).
+const HOST_REPAIR_NEEDED_LABEL: &str = "Re-pair needed";
+/// A host row's status when the cockpit refuses to dial it over plain HTTP.
+const HOST_NOT_PAIRED_LABEL: &str = "Not paired \u{2014} not polled";
+
+/// The live `certificateChanged` flag, and only ever true for a pinned host:
+/// the one state in which a host offers to replace its pin. The Sources row
+/// and the editor body both read it here, so they cannot disagree.
+fn certificate_changed_for(host: &Host, certificate_changed: &[Uuid]) -> bool {
+    host.tls_fingerprint.is_some() && certificate_changed.contains(&host.id)
+}
+
+/// The live `plainRefused` flag, and only ever true for an UNPINNED host
+/// (#449): a pinned one is dialled over TLS, which the guard does not touch.
+fn plain_refused_for(host: &Host, plain_refused: &[Uuid]) -> bool {
+    host.tls_fingerprint.is_none() && plain_refused.contains(&host.id)
+}
+
 /// The Sources page's one-line count.
 fn connections_summary(count: usize, attention: usize) -> String {
     match attention {
@@ -1613,6 +1632,11 @@ fn connections_summary(count: usize, attention: usize) -> String {
 /// Configuration status is deliberately distinct from liveness. A saved token
 /// proves that setup exists, not that its provider accepted the last request.
 /// OpenClaw has live facts here; other sources say only what this snapshot knows.
+/// The one qualification is a remote host's row (#857): a changed certificate
+/// or a refused plain-HTTP dial is a configuration fault whose fix is in
+/// Settings, so the row says "Re-pair needed" or "Not paired — not polled"
+/// when the live flag says so (never by inference), with attention. "Paused"
+/// still wins.
 ///
 /// What each part's last read returned is not here either: it is a `lastRead`
 /// line on that part of the source's walk ([`attach_last_reads`]), under the
@@ -1675,7 +1699,12 @@ fn connections_section(
             host.name.clone(),
             "Machines · Containers / VMs",
             if !host.enabled {
+                // Paused wins: a paused host is not polled on purpose.
                 status("Paused", false)
+            } else if certificate_changed_for(host, store.certificate_changed) {
+                status(HOST_REPAIR_NEEDED_LABEL, true)
+            } else if plain_refused_for(host, store.plain_refused) {
+                status(HOST_NOT_PAIRED_LABEL, true)
             } else {
                 match stored.host_token(host.id) {
                     StoredKey::Stored => status("Configured", false),
@@ -3382,13 +3411,11 @@ fn hosts_tab(
                 "fingerprint": host.tls_fingerprint,
                 // Live, and only ever true for a pinned host: this is the one
                 // state in which the row offers to replace the pin.
-                "certificateChanged": host.tls_fingerprint.is_some()
-                    && certificate_changed.contains(&host.id),
+                "certificateChanged": certificate_changed_for(host, certificate_changed),
                 // Live, and only ever true for an UNPINNED host (#449): the
                 // pinned ones are dialled over TLS, which the guard does not
                 // touch. The row explains itself and points at Check.
-                "plainRefused": host.tls_fingerprint.is_none()
-                    && plain_refused.contains(&host.id),
+                "plainRefused": plain_refused_for(host, plain_refused),
                 // Live (#489): where this host's agent stands against the
                 // newest verified release. Present on every row — "unknown" is
                 // a line too, not an absence — so the frontend never decides
@@ -4031,6 +4058,85 @@ mod tests {
         );
         assert_eq!(calm["rows"][1]["plainRefused"], false);
         assert!(tab["pair"]["unpairedHelp"].is_string());
+    }
+
+    /// (#857) A host row reads the live flags the editor body reads, with
+    /// attention, and the Sources badge and summary count it.
+    #[test]
+    fn a_host_row_says_re_pair_needed_or_not_paired_from_the_live_flags() {
+        let (settings, mut hosts, repos, mut stored) = sample();
+        hosts[0].tls_fingerprint = Some("45:39:AF".into());
+        let unpinned = Host::new("ubu-02", "192.168.1.20");
+        stored.hosts.insert(unpinned.id);
+        hosts.push(unpinned);
+        let pinned_id = hosts[0].id;
+        let unpinned_id = hosts[2].id;
+        let connections = |changed: &[Uuid], refused: &[Uuid], hosts: &[Host]| {
+            let vm = view(
+                StoreSections {
+                    certificate_changed: changed,
+                    plain_refused: refused,
+                    ..sections(&settings, hosts, &repos)
+                },
+                &stored,
+                &facts(),
+                CrashFacts::default(),
+                no_updates(),
+            );
+            vm["connections"].clone()
+        };
+        let status_of = |c: &Value, id: Uuid| {
+            c["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == format!("host:{id}"))
+                .unwrap()["status"]
+                .clone()
+        };
+
+        let calm = connections(&[], &[], &hosts);
+        assert_eq!(status_of(&calm, pinned_id)["text"], "Configured");
+        assert_eq!(status_of(&calm, unpinned_id)["text"], "Configured");
+        // Some other row in the sample already needs attention.
+        let baseline: usize = calm["attentionCount"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap_or(0);
+
+        let c = connections(&[pinned_id], &[unpinned_id], &hosts);
+        let pinned = status_of(&c, pinned_id);
+        assert_eq!(pinned["text"], "Re-pair needed");
+        assert_eq!(pinned["attention"], true);
+        let unpaired = status_of(&c, unpinned_id);
+        assert_eq!(unpaired["text"], "Not paired \u{2014} not polled");
+        assert_eq!(unpaired["attention"], true);
+        let flagged = (baseline + 2).to_string();
+        assert_eq!(c["attentionCount"], flagged.as_str());
+        assert!(
+            c["summary"]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!("{flagged} need attention")),
+            "{}",
+            c["summary"]
+        );
+
+        // A flag that does not fit the host's pairing says nothing.
+        let wrong = connections(&[unpinned_id], &[pinned_id], &hosts);
+        assert_eq!(status_of(&wrong, pinned_id)["text"], "Configured");
+        assert_eq!(status_of(&wrong, unpinned_id)["text"], "Configured");
+
+        // Paused wins: a paused host is not being polled on purpose.
+        hosts[0].enabled = false;
+        hosts[2].enabled = false;
+        let paused = connections(&[pinned_id], &[unpinned_id], &hosts);
+        for id in [pinned_id, unpinned_id] {
+            let st = status_of(&paused, id);
+            assert_eq!(st["text"], "Paused");
+            assert_eq!(st["attention"], false);
+        }
     }
 
     /// The probe's plain-HTTP finding no longer suggests "add it as it is" as

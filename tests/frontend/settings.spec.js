@@ -1088,6 +1088,29 @@ test("the Hosts tab lists every host with its endpoint and token badge", async (
   }
 });
 
+test("the Sources badge shows the payload's attention count and the host editor header repeats the row's words (#857)", async ({ page, baseURL }) => {
+  // Rust words the status and counts the attention rows (settings.rs); the stub
+  // only stands in for its payload. The counting is proven by the Rust test
+  // `a_host_row_says_re_pair_needed_or_not_paired_from_the_live_flags`, not here.
+  const WORDS = "Re-pair needed";
+  let host;
+  let count;
+  await openSettings(page, baseURL, undefined, undefined, undefined, (settings) => {
+    host = settings.hosts.rows[0];
+    const row = settings.connections.rows.find((item) => item.id === `host:${host.id}`);
+    row.status = { text: WORDS, attention: true, color: "#f0b400" };
+    const attention = settings.connections.rows.filter((item) => item.status.attention).length;
+    count = String(attention);
+    settings.connections.attentionCount = count;
+  });
+  await expect(page.locator('.tab[data-tab="connections"] .connection-count')).toHaveText(count);
+  expect(Number(count), "a zero count draws no badge").toBeGreaterThan(0);
+  await tab(page, "connections").click();
+  await expect(page.locator(`[data-connection="host:${host.id}"] .connection-state`)).toHaveText(WORDS);
+  await openConnection(page, `host:${host.id}`);
+  await expect(page.locator(".connection-heading .connection-state")).toHaveText(WORDS);
+});
+
 test("Settings carries no machine alert limits or volume list: they moved to the Machines tile's Configure (#612)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   await tab(page, "general").click();
