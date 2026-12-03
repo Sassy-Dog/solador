@@ -1794,19 +1794,15 @@
       );
       if (!next.draft) actions.insertBefore(button(L("duplicate"), "duplicate", t.id), actions.children[1]);
       form.append(every, pagesBox, actions);
-      // Order of the sheet: the tile's own settings, Apply and Remove tile,
-      // then what every tile of the source shares, then the previews.
+      // Order of the sheet: the tile's own settings, Apply and Remove tile, the
+      // placement and tile previews (they answer the fields above), and last
+      // what every tile of the source shares.
       const sheetBody = box.querySelector(".db-inspector-body");
       sheetBody.append(form);
       if (!next.draft) {
         const removal = node("div", "db-removal");
         removal.append(button(L("remove"), "remove", t.id, "db-remove"), node("p", "db-sub", L("removeNote")));
         sheetBody.append(removal);
-      }
-      if (shared.children.length) {
-        const group = node("section", "db-shared-group");
-        group.append(node("h3", "db-sub", cfg.sharedHeading.replace("{source}", () => s.title)), shared);
-        sheetBody.append(group);
       }
       updatePlacementChoices(next.position || (next.draft ? "end" : "current"));
       const placementPreview = node("section", "db-placement-preview");
@@ -1823,6 +1819,11 @@
       preview.setAttribute("aria-label", L("tilePreview"));
       preview.append(node("h3", "", L("tilePreview")), node("p", "db-sub", next.draft ? L("previewHint") : s.title), node("div", "db-preview-grid"));
       box.querySelector(".db-inspector-body").append(preview);
+      if (shared.children.length) {
+        const group = node("section", "db-shared-group");
+        group.append(node("h3", "db-sub", cfg.sharedHeading.replace("{source}", () => s.title)), shared);
+        sheetBody.append(group);
+      }
       form.addEventListener("input", schedulePreview);
       schedulePreview();
       // What the form holds as opened, to tell an edit from an untouched one.

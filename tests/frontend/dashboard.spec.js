@@ -4488,6 +4488,8 @@ test("a Repos tile's Configure lists its repository checklist above the shared g
   await editTile(page, "overview-ghWorkflows");
   await expect(page.locator(".db-repo-selection")).toBeVisible();
   expect(await follows(page, ".db-repo-selection", ".db-shared-group")).toBe(true);
+  expect(await follows(page, ".db-placement-preview", ".db-shared-group")).toBe(true);
+  expect(await follows(page, ".db-preview", ".db-shared-group")).toBe(true);
   expect(await follows(page, '[data-action="apply"]', ".db-shared-group")).toBe(true);
   // The checklist stays in the tile's own group, not the shared one.
   await expect(page.locator(".db-shared-group .db-repo-selection")).toHaveCount(0);
@@ -4506,10 +4508,16 @@ test("only Machines and GitHub Runners get a Configure switch; every other sourc
   await expect(own.getByLabel("Presentation")).toBeVisible();
   // Rust's page labels head the two groups.
   await expect(own.locator(".db-config-subhead")).toHaveText(model.configure.pages.filter((p) => p.id !== model.configure.ownPage).map((p) => p.label));
-  // Apply still saves both.
+});
+
+test("a tile with no Configure switch saves its Detail and Full view fields on Apply", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await editTile(page, "overview-services");
+  const own = page.locator("#dashboardForm");
   await own.getByLabel(model.configure.detailView.label).selectOption("list");
   await own.getByLabel(model.configure.rowGapPx.label).fill("5");
-  await expect(own.getByLabel(model.configure.rowGapPx.label)).toHaveValue("5");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => savedTile(page, "overview-services")).toMatchObject({ detailView: "list", rowGapPx: 5 });
 });
 
 test("Edit from a single-page source's Full view lands on its Row spacing field", async ({ page, baseURL }) => {
@@ -5382,6 +5390,10 @@ test("text a number box cannot parse still holds the tile's Apply (#852)", async
 test("the discard question and the unapplied-shared sentence scroll into view in a scrolled sheet (#852)", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   const section = await configureMachines(page);
+  // The previews sit above the shared group and fill in after the sheet opens:
+  // let them take their height before the sheet is scrolled.
+  const previewSettled = () => expect(page.locator(".db-preview-grid")).not.toHaveAttribute("aria-busy", "true");
+  await previewSettled();
   await page.locator("#dashboard-title").fill("Machines now");
   // The sheet really overflows, and is scrolled away from the prompt's place.
   await inspector(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
@@ -5390,10 +5402,12 @@ test("the discard question and the unapplied-shared sentence scroll into view in
   await expect(prompt(page)).toBeInViewport({ ratio: 1 });
   await prompt(page).getByRole("button", { name: "Apply", exact: true }).press("Escape");
   await limit(machine(section, "defaults"), "CPU warning (%)").fill("1");
+  await previewSettled();
   await inspector(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
   expect(await inspector(page).evaluate((el) => el.scrollTop > 0)).toBe(true);
   await tileApply(page).click();
-  await expect(machine(section, "defaults").locator(".db-action-error")).toBeInViewport({ ratio: 1 });
+  // Flush against the sheet's edge, to within a fraction of a pixel.
+  await expect(machine(section, "defaults").locator(".db-action-error")).toBeInViewport({ ratio: 0.99 });
 });
 
 // A tile's warnings link to its source (#845). The warning text is Rust's own,
