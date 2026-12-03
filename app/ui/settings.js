@@ -23,6 +23,8 @@
 const S = {
   /** The last `settings_view` payload. Null until Settings is first opened. */
   view: null,
+  /** Finders for where focus lands after the next render (`focusAfter`). */
+  landFocus: null,
   tab: "connections",
   editor: null,
   catalog: false,
@@ -244,6 +246,33 @@ async function apply(result) {
     again.focus();
     again.setSelectionRange(again.value.length, again.value.length);
   }
+  landFocus();
+}
+
+/** Where keyboard focus goes after the next mutation's render.
+ *
+ *  A button that re-renders its own card is gone when the answer lands, and
+ *  WebKit (the macOS app's engine, unlike the Chromium the suite runs) also
+ *  clears focus on a mousedown over a button, so neither engine can be trusted
+ *  to leave it anywhere useful: it would fall back to `body`. An action that
+ *  removes or replaces its own control sets this to a function that finds the
+ *  deliberate place in the NEW page (the row's new state, the next sibling, or
+ *  the list's heading), tried in order. Consumed by one render. */
+function focusAfter(...finders) {
+  S.landFocus = finders;
+}
+
+function landFocus() {
+  const finders = S.landFocus;
+  S.landFocus = null;
+  for (const find of finders || []) {
+    const target = find();
+    if (!target) continue;
+    // A heading is not focusable until it is told it may be, programmatically.
+    if (target.tabIndex < 0 && !target.hasAttribute("tabindex")) target.tabIndex = -1;
+    target.focus();
+    return;
+  }
 }
 
 async function mutate(command, args, submitted = []) {
@@ -254,6 +283,9 @@ async function mutate(command, args, submitted = []) {
   let result;
   try { result = await callRust(command, args); }
   catch {
+    // No render is coming, so the landing this action asked for must not wait
+    // for an unrelated save's.
+    S.landFocus = null;
     S.status = S.view.connections.saveFailed;
     $s("settingsStatus").textContent = S.status;
     return;
@@ -860,19 +892,38 @@ function searchRow(t, account, entry) {
   const tracked = account.repos.some(
     (repo) => repo.slug.toLowerCase() === entry.slug.toLowerCase()
   );
+  // The answer's `trackedBy` is a snapshot from before any move; the live view
+  // is what says whether this account fetches the repo now. Read only while it
+  // does not, so the row repaints as "watching" the moment a move saves.
+  const fetchedBy = tracked ? null : entry.trackedBy;
   const box = checkbox(tracked);
   box.setAttribute("aria-label", entry.slug);
   head.append(box, matchedSlug(entry));
   if (tracked) head.appendChild(node("span", "badge-ok", t.watchingLabel));
   if (entry.archived) head.appendChild(node("span", "badge-dim", t.archivedLabel));
   if (!entry.granted) head.appendChild(node("span", "badge-dim", t.notGrantedLabel));
-  if (entry.trackedBy) {
+  let fetchHere = null;
+  if (fetchedBy) {
     // Two nodes, never a template literal: a composed sentence here would be
     // this file writing copy Rust did not.
-    head.append(node("span", "dim", t.fetchedByLabel), node("span", "dim", entry.trackedBy));
+    head.append(node("span", "dim", t.fetchedByLabel), node("span", "dim", fetchedBy));
     box.disabled = true;
+    // The one place another account's repo can be moved to this one without
+    // leaving the search: the same command as the per-repo picker.
+    fetchHere = button(t.fetchHereLabel, "fetch-here");
+    fetchHere.addEventListener("click", () => {
+      const live = () => searchPick(account.id, entry.slug);
+      // The row's new state: the box it now owns, or (the move refused) the
+      // button that asked.
+      focusAfter(
+        () => live()?.querySelector(".toggle:not(:disabled)"),
+        () => live()?.querySelector(".fetch-here")
+      );
+      mutate("settings_set_repo_account", { slug: entry.slug, accountId: account.id });
+    });
   }
   head.appendChild(node("span", "grow"));
+  if (fetchHere) head.appendChild(fetchHere);
 
   // The untrack consequence is Rust's sentence, shown verbatim before the
   // remove goes through — the account-delete confirm, one row down.
@@ -900,6 +951,13 @@ function searchRow(t, account, entry) {
   confirm.append(node("p", "confirm", entry.untrackPrompt || ""), actionRow(proceed, cancel));
   row.append(head, confirm);
   return row;
+}
+
+/** One rendered search row of an account's results, by slug. Compared as data
+ *  rather than spliced into a selector, so a slug never needs escaping. */
+function searchPick(accountId, slug) {
+  const rows = document.querySelectorAll(`[data-search-results="${accountId}"] .search-row`);
+  return Array.from(rows).find((row) => row.dataset.pick === slug) || null;
 }
 
 /** What sits under the search box for the newest answer: the rows, then how
@@ -1061,8 +1119,10 @@ function repoSearch(t, account) {
 
 /** The organizations the walk derived that this account doesn't watch yet,
  *  offered beside the ones it does. Which are watched reads the live view
- *  (`account.orgs`), so a Watch click stops the offer on the next render;
- *  who else watches one is the walk's. */
+ *  (`account.orgs`), so a Watch click stops the offer on the next render, and
+ *  an Unwatch on the card above puts an org back on offer; who else watches one
+ *  is the walk's. An organization the token cannot list is never offered, so
+ *  one dropped here is re-added only through the account's steps. */
 function discoveredOrgs(t, account) {
   const box = node("div", "stack");
   box.dataset.discoveredOrgs = account.id;
@@ -1090,10 +1150,12 @@ function discoveredOrgs(t, account) {
 }
 
 /** One vendor account as a card: identity and badge on top, the repos it
- *  fetches and the organizations it watches below. Its token, name and
- *  organizations are edited in the account's steps (Rust's `walk`), reached from
- *  the button here, and saved together at Finish; what stays on the card is what
- *  is per repo and repeatable. */
+ *  fetches and the organizations it watches below. Its token and name are
+ *  edited in the account's steps (Rust's `walk`), reached from the button here,
+ *  and saved together at Finish. What stays on the card is what is per repo and
+ *  repeatable: watching a discovered organization and dropping a watched one
+ *  (each saves at once), and moving another account's repo here from the
+ *  search. The steps still edit the organization list as a whole. */
 function accountCard(t, account) {
   const card = group(account.label);
   card.dataset.account = account.id;
@@ -1147,19 +1209,39 @@ function accountCard(t, account) {
   repos.appendChild(repoSearch(t, account));
   repos.appendChild(help(t.reposHelp));
 
-  // Runner organizations: the stored selection, read-only (it is edited in the
-  // steps), and the organizations the discovery derived that this account
-  // doesn't watch yet, offered with a Watch.
+  // Runner organizations: the stored selection, each with an Unwatch, and the
+  // organizations the discovery derived that this account doesn't watch yet,
+  // offered with a Watch.
   const orgs = node("div", "stack");
   orgs.dataset.orgs = account.id;
-  orgs.appendChild(node("span", "lbl", t.orgsHeading));
+  const orgsHeading = node("span", "lbl", t.orgsHeading);
+  orgsHeading.dataset.orgsHeading = account.id;
+  orgs.appendChild(orgsHeading);
   if (account.orgs.length === 0) {
     orgs.appendChild(node("span", "result", t.noOrgsLabel));
   }
   for (const org of account.orgs) {
     const orgRow = node("div", "row");
     orgRow.dataset.org = org;
-    orgRow.appendChild(node("span", "result", org));
+    orgRow.append(node("span", "result", org), node("span", "grow"));
+    const unwatch = button(t.orgRemoveButtonLabel, "org-unwatch");
+    unwatch.addEventListener("click", () => {
+      const names = account.orgs;
+      const at = names.indexOf(org);
+      const unwatchOf = (name) => () =>
+        Array.from(document.querySelectorAll(`[data-orgs="${account.id}"] [data-org]`))
+          .find((row) => row.dataset.org === name)?.querySelector(".org-unwatch");
+      // Focus stays in the list: the org that took this one's place, else the
+      // one before it, else (the list is empty) the heading above it. The org
+      // itself first, for a refusal that left it where it was.
+      focusAfter(
+        unwatchOf(org),
+        ...(at >= 0 ? [unwatchOf(names[at + 1]), unwatchOf(names[at - 1])] : []),
+        () => document.querySelector(`[data-orgs-heading="${account.id}"]`)
+      );
+      mutate("settings_set_account_org", { id: account.id, org, selected: false });
+    });
+    orgRow.appendChild(unwatch);
     orgs.appendChild(orgRow);
   }
   orgs.appendChild(discoveredOrgs(t, account));
@@ -1168,24 +1250,60 @@ function accountCard(t, account) {
   return card;
 }
 
+/** The repos no account fetches: each with its own Configure…, and above them
+ *  "Fetch all with…", which moves every one of them onto the account the
+ *  operator picks. The picker starts on Rust's placeholder, and the button
+ *  stays off until an account is chosen, even when there is only one: this file
+ *  never picks the owner. Rust decides which repos move, not this list. */
+function unattributedGroup(t) {
+  const orphans = group(t.unattributedHeading);
+  const heading = orphans.querySelector(".group-hdr");
+  heading.dataset.unattributedHeading = "true";
+  if (t.unattributed.length === 0) {
+    orphans.appendChild(help(t.unattributedEmptyLabel));
+    return orphans;
+  }
+  if (t.fetchAllOptions.length > 0) {
+    const picker = select(t.fetchAllOptions, "");
+    picker.id = "fetch-all-account";
+    picker.setAttribute("aria-label", t.accountLabel);
+    const fetchAll = button(t.fetchAllLabel, "fetch-all");
+    const sync = () => { fetchAll.disabled = !picker.value; };
+    // `input` as well as `change`: a render restores a carried pick by
+    // dispatching `input`, and the button has to follow it.
+    picker.addEventListener("change", sync);
+    picker.addEventListener("input", sync);
+    sync();
+    fetchAll.addEventListener("click", () => {
+      if (!picker.value) return;
+      // The list empties (every repo moves), so focus lands on its heading; a
+      // refusal leaves the list and the button where they were.
+      focusAfter(
+        () => document.querySelector("[data-unattributed-heading]"),
+      );
+      mutate("settings_set_repos_account", { accountId: picker.value });
+    });
+    orphans.appendChild(actionRow(picker, fetchAll));
+  }
+  for (const repo of t.unattributed) orphans.appendChild(repoRow(t, null, repo));
+  orphans.appendChild(help(t.unattributedHelp));
+  return orphans;
+}
+
 /**
  * The GitHub accounts' cards: one per account, and the unattributed repos no
  * card can claim. Creating, changing and removing an account are the steps'
- * (Add source, or the account's row), so nothing here writes a token, a name or
- * an organization list. Nothing here re-homes an orphaned repo onto a surviving
- * account — that would be this file inventing an owner, and Rust refuses to do
- * it for the same reason.
+ * (Add source, or the account's row), so nothing here writes a token or a name.
+ * Re-homing an orphaned repo is the operator's pick, never this file's guess:
+ * the per-repo "Fetched by" picker and "Fetch all with…" both send the account
+ * the operator chose, and Rust refuses one it does not know. Nothing is
+ * preselected, so the page never invents an owner, even for a lone account.
  */
 function accountsTab(t) {
   const out = [];
   for (const account of t.rows) out.push(accountCard(t, account));
 
-  if (t.unattributed.length > 0) {
-    const orphans = group(t.unattributedHeading);
-    for (const repo of t.unattributed) orphans.appendChild(repoRow(t, null, repo));
-    orphans.appendChild(help(t.unattributedHelp));
-    out.push(orphans);
-  }
+  if (t.unattributed.length > 0) out.push(unattributedGroup(t));
   return out;
 }
 
@@ -2321,11 +2439,7 @@ function connectionEditor() {
     content = servicesTab({ ...services, rows: services.rows.filter(v => v.id === entry.entityId) },
       { edit: !!entry.entityId, addOnly: !entry.entityId });
   } else if (entry.kind === "unattributed") {
-    const accounts = S.view.accounts;
-    const orphaned = group(accounts.unattributedHeading);
-    for (const repo of accounts.unattributed) orphaned.appendChild(repoRow(accounts, null, repo));
-    orphaned.appendChild(help(accounts.unattributedHelp));
-    content = [orphaned];
+    content = [unattributedGroup(S.view.accounts)];
   }
   return [back, heading, ...content];
 }

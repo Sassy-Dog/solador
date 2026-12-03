@@ -73,7 +73,9 @@ stay in the list and are simply skipped.
 
 Entries are annotated as you'd hope: `watching`, `archived`, `not in this
 token's grants` for a repo the token can no longer see, and the other account
-that fetches a repo another account already watches.
+that fetches a repo another account already watches. That row carries a **Fetch
+with this account** button, which moves the repo onto the account whose card you
+are on, at once.
 
 Each repo can name **watched workflows** (comma-separated, e.g. `release.yml`).
 Leave it blank for the default `ci.yml` view, or list the extra workflows whose
@@ -84,8 +86,10 @@ case-insensitively.
 
 On the account's steps, type the orgs into **Organizations**, separated by
 commas, and press **Finish**. Taking a name out of the list stops watching it.
-The card also offers the organizations it found from the repos your token can
-read, each with a **Watch** button. Watched orgs are polled with that account's
+The card also lists each organization it watches with an **Unwatch** button
+(saved at once), and offers the organizations it found from the repos your token
+can read, each with a **Watch** button. An organization your token cannot list
+is not offered back, so one you unwatch that way is re-added only in the steps. Watched orgs are polled with that account's
 token, which is why step 1.6's organization permission matters.
 
 An organization can be watched by exactly one account — if you add it to a

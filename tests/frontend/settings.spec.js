@@ -92,7 +92,8 @@ async function stubIpc(page, cockpit, settings, probe, updates, discover, search
               return { status: "Saved.", settings: next };
             }
             // A test can queue the next repo mutation's answer (#862).
-            if (command.startsWith("settings_set_repo_") || command === "settings_remove_repo") {
+            if (command.startsWith("settings_set_repo_") || command === "settings_remove_repo" ||
+                command === "settings_set_account_org" || command === "settings_set_repos_account") {
               if (window.__ANSWER__) {
                 const answer = window.__ANSWER__;
                 window.__ANSWER__ = null;
@@ -1978,6 +1979,128 @@ test("discovered organizations are offered on the card", async ({ page, baseURL 
   expect(await calls(page, "settings_set_account_org")).toEqual([
     { command: "settings_set_account_org", args: { id: owning.id, org: "beta", selected: true } },
   ]);
+});
+
+/** #863: another account's repo in this account's search moves here from the
+ *  row. The search answer is a snapshot that still says "fetched by personal"
+ *  after the move; the live view is what flips the row. */
+test("a repo another account fetches can be fetched with this account from its search row (#863)", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const { owning, card, field } = await openRepos(page, settings);
+  const t = settings.accounts;
+  expect(t.fetchHereLabel, "Rust words the button").toBeTruthy();
+
+  await field.fill("claims-web");
+  const row = card.locator('[data-pick="acme/claims-web"]');
+  await expect(row).toContainText(t.fetchedByLabel);
+  await expect(row.locator(".toggle")).toBeDisabled();
+  await expect(row.locator(".fetch-here")).toHaveText(t.fetchHereLabel);
+  // A row nobody fetches carries no such button.
+  await field.fill("claims-api");
+  await expect(card.locator('[data-pick="acme/claims-api"] .fetch-here')).toHaveCount(0);
+  await field.fill("claims-web");
+  await expect(row.locator(".fetch-here")).toBeVisible();
+
+  // Rust's answer: the repo is now this account's.
+  const moved = structuredClone(settings);
+  const mine = moved.accounts.rows.find((r) => r.id === owning.id);
+  const repo = { slug: "acme/claims-web", enabled: true, workflows: "", accountMissing: false };
+  mine.repos.push(repo);
+  mine.repoGroups.push({ owner: "acme", label: "acme · 1", repos: [repo] });
+  await page.evaluate((answer) => { window.__ANSWER__ = answer; }, { status: "Saved.", settings: moved });
+  await row.locator(".fetch-here").click();
+  expect(await calls(page, "settings_set_repo_account")).toEqual([
+    { command: "settings_set_repo_account", args: { slug: "acme/claims-web", accountId: owning.id } },
+  ]);
+
+  const after = card.locator('.search-row[data-pick="acme/claims-web"]');
+  await expect(after).toContainText(t.watchingLabel);
+  await expect(after).not.toContainText(t.fetchedByLabel);
+  await expect(after.locator(".toggle")).toBeEnabled();
+  await expect(after.locator(".toggle")).toBeChecked();
+  await expect(after.locator(".fetch-here")).toHaveCount(0);
+  // The button that asked is gone; focus goes to the row's new state rather
+  // than to the page (WebKit clears it on the press, and Chromium would not).
+  await expect(after.locator(".toggle")).toBeFocused();
+});
+
+/** #863: a watched organization is dropped from the card, and focus stays in
+ *  the list: the org that took its place, then the one before, then the
+ *  heading when none is left. */
+test("a watched organization is dropped from the card with Unwatch (#863)", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, null, null, null, (s) => {
+    const owning = s.accounts.rows.find((row) => row.repos.length > 0);
+    owning.orgs = ["acme", "beta", "gamma"];
+  });
+  const { owning, card } = await openRepos(page, settings);
+  const t = settings.accounts;
+  const orgs = card.locator(`[data-orgs="${owning.id}"]`);
+  const answer = (names) => {
+    const next = structuredClone(settings);
+    next.accounts.rows.find((r) => r.id === owning.id).orgs = names;
+    return page.evaluate((a) => { window.__ANSWER__ = a; }, { status: "Saved.", settings: next });
+  };
+  await expect(orgs.locator('[data-org="beta"] .org-unwatch')).toHaveText(t.orgRemoveButtonLabel);
+  // The existing guard on the other class names stays true.
+  await expect(card.locator(".org-add, .org-remove, .rename, .replace-token, .btn.remove-ask")).toHaveCount(0);
+
+  await answer(["acme", "gamma"]);
+  await orgs.locator('[data-org="beta"] .org-unwatch').click();
+  expect(await calls(page, "settings_set_account_org")).toEqual([
+    { command: "settings_set_account_org", args: { id: owning.id, org: "beta", selected: false } },
+  ]);
+  await expect(orgs.locator('[data-org="beta"]')).toHaveCount(0);
+  await expect(orgs.locator('[data-org="gamma"] .org-unwatch'), "the org that took its place").toBeFocused();
+
+  await answer(["acme"]);
+  await orgs.locator('[data-org="gamma"] .org-unwatch').click();
+  await expect(orgs.locator('[data-org="gamma"]')).toHaveCount(0);
+  await expect(orgs.locator('[data-org="acme"] .org-unwatch'), "the one before it, none after").toBeFocused();
+
+  await answer([]);
+  await orgs.locator('[data-org="acme"] .org-unwatch').click();
+  await expect(orgs.locator("[data-org]")).toHaveCount(0);
+  await expect(orgs).toContainText(t.noOrgsLabel);
+  await expect(orgs.locator(`[data-orgs-heading="${owning.id}"]`), "the heading when the list empties").toBeFocused();
+});
+
+/** #863: the bulk re-home. One command, off until the operator picks, and the
+ *  list empties on Rust's answer. */
+test("Fetch all with… re-homes the whole unattributed list in one call (#863)", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const t = settings.accounts;
+  expect(t.unattributed.length).toBeGreaterThan(0);
+  await tab(page, "connections").click();
+  await page.locator(".connection-orphans").click();
+
+  const picker = page.locator("#fetch-all-account");
+  const fetchAll = page.locator(".btn.fetch-all");
+  await expect(fetchAll).toHaveText(t.fetchAllLabel);
+  await expect(picker, "nothing is preselected").toHaveValue("");
+  await expect(picker.locator("option").first()).toHaveText(t.fetchAllOptions[0].label);
+  await expect(picker.locator("option")).toHaveCount(t.fetchAllOptions.length);
+  await expect(fetchAll).toBeDisabled();
+
+  const chosen = t.fetchAllOptions.find((option) => option.value);
+  await picker.selectOption(chosen.value);
+  await expect(fetchAll).toBeEnabled();
+  await picker.selectOption("");
+  await expect(fetchAll).toBeDisabled();
+  await picker.selectOption(chosen.value);
+
+  const moved = structuredClone(settings);
+  moved.accounts.unattributed = [];
+  await page.evaluate((a) => { window.__ANSWER__ = a; }, {
+    status: `Moved ${t.unattributed.length} repos to ${chosen.label}.`, settings: moved,
+  });
+  await fetchAll.click();
+  expect(await calls(page, "settings_set_repos_account")).toEqual([
+    { command: "settings_set_repos_account", args: { accountId: chosen.value } },
+  ]);
+  await expect(page.locator(".repo-row")).toHaveCount(0);
+  await expect(page.locator("#settingsStatus")).toHaveText(`Moved ${t.unattributed.length} repos to ${chosen.label}.`);
+  await expect(page.locator(".btn.fetch-all"), "nothing left to move").toHaveCount(0);
+  await expect(page.locator("[data-unattributed-heading]"), "the heading takes focus when the list empties").toBeFocused();
 });
 
 /**

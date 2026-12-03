@@ -3408,6 +3408,54 @@ fn repo_groups(mine: &[&TrackedRepo]) -> Vec<Value> {
         .collect()
 }
 
+/// What the bulk re-home answers when no repo is listed as needing an account.
+pub(crate) const NOTHING_TO_REHOME_MESSAGE: &str = "Skipped — no repo needs an account.";
+
+/// A repo no existing account claims: no account, or one that was removed.
+/// The one rule behind the "Repositories needing an account" list and the bulk
+/// re-home, so the button can never move a repo the page did not list.
+fn needs_account(repo: &TrackedRepo, accounts: &[VendorAccount]) -> bool {
+    !repo
+        .account_id
+        .is_some_and(|id| accounts.iter().any(|account| account.id == id))
+}
+
+/// Which repos "Fetch all with…" moves onto `account_id`: **every** repo
+/// [`accounts_tab`] lists as unattributed, decided here from the store's own
+/// repos rather than from the page's list, so a stale window cannot move a repo
+/// it never showed. Returns their slugs; the caller sets them under one store
+/// lock and saves once.
+///
+/// An id no account carries is refused with the unknown-account sentence, as
+/// the per-repo picker's command does, and so is an empty set: nothing is
+/// moved and the operator is told so rather than shown a bare `Saved.`.
+pub(crate) fn rehome_unattributed(
+    repos: &[TrackedRepo],
+    accounts: &[VendorAccount],
+    account_id: Uuid,
+) -> Result<Vec<String>, String> {
+    if !accounts.iter().any(|account| account.id == account_id) {
+        return Err(store::accounts::UNKNOWN_ACCOUNT.to_owned());
+    }
+    let slugs: Vec<String> = repos
+        .iter()
+        .filter(|repo| needs_account(repo, accounts))
+        .map(|repo| repo.slug.clone())
+        .collect();
+    if slugs.is_empty() {
+        return Err(NOTHING_TO_REHOME_MESSAGE.to_owned());
+    }
+    Ok(slugs)
+}
+
+/// The status after a bulk re-home: how many repos moved, and to whom.
+pub(crate) fn rehomed_status(count: usize, account_label: &str) -> String {
+    match count {
+        1 => format!("Moved 1 repo to {account_label}."),
+        n => format!("Moved {n} repos to {account_label}."),
+    }
+}
+
 /// The Accounts tab — the whole GitHub surface now: one card per *account*
 /// with the repos it fetches and the orgs it watches, the unattributed repos
 /// no card can claim, and the add form. The Portfolio tab retired into this
@@ -3434,17 +3482,25 @@ fn accounts_tab(
                 ))
                 .collect()
         };
+    // The bulk re-home's picker: no "Unattributed" entry (moving them to no
+    // account is a no-op) and the placeholder first, so nothing is preselected.
+    let fetch_all_options: Vec<Value> =
+        if accounts.is_empty() {
+            Vec::new()
+        } else {
+            std::iter::once(json!({ "value": "", "label": "Pick an account" }))
+                .chain(accounts.iter().map(
+                    |account| json!({ "value": account.id.to_string(), "label": account.label }),
+                ))
+                .collect()
+        };
     // Repos no existing account claims — deliberately including those whose
     // account was removed, distinguished per row: the operator did configure
     // an account once, and a row that silently forgets that reads as a bug in
     // the app rather than a consequence of the removal.
     let unattributed: Vec<Value> = repos
         .iter()
-        .filter(|repo| {
-            !repo
-                .account_id
-                .is_some_and(|id| accounts.iter().any(|account| account.id == id))
-        })
+        .filter(|repo| needs_account(repo, accounts))
         .map(|repo| {
             let mut row = repo_row(repo);
             row["accountMissing"] = json!(repo.account_id.is_some());
@@ -3515,6 +3571,7 @@ fn accounts_tab(
         "archivedLabel": "archived",
         "notGrantedLabel": "not in this token's grants",
         "fetchedByLabel": "fetched by",
+        "fetchHereLabel": "Fetch with this account",
         "watchedByLabel": "watched by",
         "reposHelp": "Drives the Repos and GitHub Runners panels. Type part of a repo's name to find it among everything this account's token can read, and tick it to watch it; a full owner/name the token can't list, such as a public repo you'd rather not grant, is added by name. Disabled repos stay in the list but are skipped. Watched workflows: leave blank for the default ci.yml view, or list extra workflows (e.g. release.yml) whose failures should redden the panel — matched by display name or filename, case-insensitive. The panel polls 4 requests per repo per pass against GitHub's 5,000/hour per-token budget — about 20 repos at the default 60s cadence, about 100 at 5 minutes.",
     });
@@ -3522,12 +3579,16 @@ fn accounts_tab(
         "orgsHeading": "Runner organizations",
         "noOrgsLabel": "No organizations watched",
         "orgAddButtonLabel": "Watch",
+        "orgRemoveButtonLabel": "Unwatch",
         "accountLabel": "Fetched by",
         "accountOptions": options,
         "missingAccountLabel": "Account removed — pick one",
         "unattributedHeading": "Unattributed repos",
+        "unattributedEmptyLabel": "No repo needs an account.",
         "unattributedHelp": "Tracked, but no account fetches them — their rows sit blank on the Repos panel until one is picked.",
         "unattributed": unattributed,
+        "fetchAllLabel": "Fetch all with…",
+        "fetchAllOptions": fetch_all_options,
         "rows": rows,
     });
     let (Some(map), Some(more)) = (tab.as_object_mut(), rest.as_object()) else {
@@ -7728,6 +7789,74 @@ mod tests {
             .expect("the account's row")["walk"]["removeHelp"]
             .as_str()
             .map(str::to_owned)
+    }
+
+    /// #863: the bulk re-home picks exactly what the unattributed list shows
+    /// (no account, or one that was removed) and nothing already attributed.
+    #[test]
+    fn rehome_unattributed_picks_exactly_the_listed_repos() {
+        let (work, mut repos) = one_account_and_two_repos();
+        let accounts = vec![work.clone(), account("personal")];
+        repos.push(TrackedRepo::new("acme/orphan"));
+        let mut gone = TrackedRepo::new("acme/removed");
+        gone.account_id = Some(Uuid::from_u128(404));
+        repos.push(gone);
+        let target = accounts[1].id;
+
+        let moved = rehome_unattributed(&repos, &accounts, target).expect("moves");
+        assert_eq!(
+            moved,
+            vec!["acme/orphan".to_owned(), "acme/removed".to_owned()]
+        );
+        let tab = accounts_tab(&accounts, &repos, &StoredSecrets::default());
+        assert_eq!(
+            tab["unattributed"].as_array().expect("rows").len(),
+            moved.len()
+        );
+    }
+
+    #[test]
+    fn rehome_unattributed_refuses_an_unknown_account_and_an_empty_list() {
+        let (work, mut repos) = one_account_and_two_repos();
+        repos.push(TrackedRepo::new("acme/orphan"));
+        assert_eq!(
+            rehome_unattributed(&repos, std::slice::from_ref(&work), Uuid::from_u128(1)),
+            Err(store::accounts::UNKNOWN_ACCOUNT.to_owned())
+        );
+        let (work, repos) = one_account_and_two_repos();
+        assert_eq!(
+            rehome_unattributed(&repos, std::slice::from_ref(&work), work.id),
+            Err(NOTHING_TO_REHOME_MESSAGE.to_owned())
+        );
+    }
+
+    /// #863: the card, the unwatch button and the bulk re-home are all worded
+    /// by Rust.
+    #[test]
+    fn the_accounts_tab_words_fetch_here_unwatch_and_fetch_all() {
+        let (work, repos) = one_account_and_two_repos();
+        let tab = accounts_tab(&[work], &repos, &StoredSecrets::default());
+        for field in ["fetchHereLabel", "orgRemoveButtonLabel", "fetchAllLabel"] {
+            assert!(
+                tab[field].as_str().is_some_and(|label| !label.is_empty()),
+                "{field} is empty"
+            );
+        }
+        let options = tab["fetchAllOptions"].as_array().expect("options");
+        assert_eq!(
+            options[0]["value"],
+            json!(""),
+            "the placeholder comes first"
+        );
+        assert!(options
+            .iter()
+            .all(|o| o["label"] != json!(UNATTRIBUTED_LABEL)));
+    }
+
+    #[test]
+    fn rehomed_status_counts() {
+        assert_eq!(rehomed_status(1, "work"), "Moved 1 repo to work.");
+        assert_eq!(rehomed_status(3, "work"), "Moved 3 repos to work.");
     }
 
     /// The reason this function exists at all: a repo whose account is removed
