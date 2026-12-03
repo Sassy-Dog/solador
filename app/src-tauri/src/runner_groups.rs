@@ -147,6 +147,9 @@ pub fn section(listed: &[String], runner_labels: Option<&[Vec<String>]>) -> Valu
         "inputLabel": "Runner label (e.g. runner-large)",
         "addLabel": "Add",
         "removeLabel": "Remove",
+        // The button's own wording after one press: it removes on the next, and
+        // loses the question when focus leaves it (#854).
+        "removeConfirmLabel": "Remove this label?",
         "upLabel": "Move up",
         "downLabel": "Move down",
         "seenLabel": "Seen on your runners",
@@ -279,6 +282,14 @@ mod tests {
             carriers(&section(&listed[..1], None)),
             vec![("runner-large".to_owned(), "runners not read yet".to_owned())]
         );
+    }
+
+    /// A label's Remove asks first, in Rust's words (#854).
+    #[test]
+    fn the_section_words_the_remove_confirm() {
+        let vm = section(&strings(&["a"]), None);
+        assert_eq!(vm["removeLabel"], "Remove");
+        assert_eq!(vm["removeConfirmLabel"], "Remove this label?");
     }
 
     #[test]
