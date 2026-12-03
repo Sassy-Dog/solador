@@ -1411,6 +1411,8 @@ test("the GitHub Runners Configure lists group labels with counts and the shared
   await page.getByLabel("Runner view", { exact: true }).selectOption("list");
   await expect(section).toBeVisible();
   await tile(page, "hosts").locator('[data-action="configure"]').click();
+  // The Runner view change is unapplied, so leaving asks first (#852).
+  await page.locator(".db-discard").getByRole("button", { name: "Discard", exact: true }).click();
   await expect(page.locator("[data-group-labels]")).toHaveCount(0);
 });
 
@@ -1633,7 +1635,7 @@ test("shared limits, a machine's override and its reset save on the click, never
   const shared = machine(section, "defaults");
   await limit(shared, "RAM warning (%)").fill("80");
   await limit(shared, "RAM critical (%)").fill("95");
-  await shared.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await shared.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(() => commandArgs(page, "machine_save_alerts")).toEqual([
     { hostId: null, thresholds: expect.objectContaining({ ramWarning: 80, ramCritical: 95 }), width: expect.any(Number) },
   ]);
@@ -1643,13 +1645,13 @@ test("shared limits, a machine's override and its reset save on the click, never
   await block.getByLabel("Use shared defaults", { exact: true }).uncheck();
   await limit(block, "RAM warning (%)").fill("50");
   await limit(block, "RAM critical (%)").fill("60");
-  await block.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(async () => (await commandArgs(page, "machine_save_alerts")).at(-1)).toEqual(
     { hostId: row.id, thresholds: expect.objectContaining({ ramWarning: 50, ramCritical: 60 }), width: expect.any(Number) },
   );
   await expect(block.getByLabel("Use shared defaults", { exact: true })).not.toBeChecked();
   await block.getByLabel("Use shared defaults", { exact: true }).check();
-  await block.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(async () => (await commandArgs(page, "machine_save_alerts")).at(-1))
     .toEqual({ hostId: row.id, thresholds: null, width: expect.any(Number) });
   await shared.getByRole("button", { name: "Reset defaults", exact: true }).click();
@@ -1668,7 +1670,7 @@ test("saving one machine's limits keeps another machine's unsaved draft", async 
   await limit(other, "RAM warning (%)").fill("42");
   const block = machine(section, first.id);
   await block.getByLabel("Use shared defaults", { exact: true }).uncheck();
-  await block.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(1);
   await expect(limit(other, "RAM warning (%)")).toHaveValue("42");
   await expect(other.getByLabel("Use shared defaults", { exact: true })).not.toBeChecked();
@@ -1684,7 +1686,7 @@ test("saving the shared limits keeps a machine's unsaved draft", async ({ page, 
   const shared = machine(section, "defaults");
   await limit(shared, "RAM warning (%)").fill("80");
   await limit(shared, "RAM critical (%)").fill("95");
-  await shared.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await shared.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(1);
   await shared.getByRole("button", { name: "Reset defaults", exact: true }).click();
   await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(2);
@@ -1693,19 +1695,22 @@ test("saving the shared limits keeps a machine's unsaved draft", async ({ page, 
   await expect(limit(other, "RAM warning (%)")).toBeEnabled();
 });
 
-test("an invalid unsaved limit does not block the tile's own Apply", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
+test("an invalid unsaved limit holds the tile's Apply, and the block's own button still gates it (#852)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
   const section = await configureMachines(page);
   const shared = machine(section, "defaults");
   await limit(shared, "RAM warning (%)").fill("150");
   await page.locator("#dashboard-title").fill("Machines now");
   await action(page, "apply").click();
-  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+  await expect(shared.locator(".db-action-error")).toHaveText(model.labels.unappliedShared);
+  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
   expect(await commandArgs(page, "machine_save_alerts")).toEqual([]);
-  // The block's own Apply is still what gates a limit.
+  // Reopened, the block's own button is still what gates a limit.
+  await page.locator(".db-inspector").getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator(".db-discard").getByRole("button", { name: "Discard", exact: true }).click();
   await tile(page, "hosts").locator('[data-action="configure"]').click();
   await limit(machine(page.locator("[data-machine-alerts]"), "defaults"), "RAM warning (%)").fill("150");
-  await machine(page.locator("[data-machine-alerts]"), "defaults").getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await machine(page.locator("[data-machine-alerts]"), "defaults").getByRole("button", { name: "Save thresholds now", exact: true }).click();
   expect(await commandArgs(page, "machine_save_alerts")).toEqual([]);
 });
 
@@ -1715,7 +1720,7 @@ test("a refused limits save says so beside the machine and keeps the draft", asy
   const section = await configureMachines(page);
   const shared = machine(section, "defaults");
   await limit(shared, "RAM warning (%)").fill("99");
-  await shared.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await shared.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect(section.locator(".db-action-error")).toHaveText("Could not save the machine alert limits.");
   await expect(limit(shared, "RAM warning (%)")).toHaveValue("99");
 });
@@ -1789,12 +1794,12 @@ test("after a shared save, unticking Use shared defaults prefills the new defaul
   await overridden.getByLabel("Use shared defaults", { exact: true }).uncheck();
   await limit(overridden, "RAM warning (%)").fill("50");
   await limit(overridden, "RAM critical (%)").fill("60");
-  await overridden.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await overridden.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(1);
   await overridden.getByLabel("Use shared defaults", { exact: true }).check();
   await limit(shared, "RAM warning (%)").fill("80");
   await limit(shared, "RAM critical (%)").fill("95");
-  await shared.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await shared.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(2);
   await expect(limit(overridden, "RAM warning (%)")).toHaveValue("80");
   await expect(limit(overridden, "RAM warning (%)")).toBeDisabled();
@@ -1802,10 +1807,10 @@ test("after a shared save, unticking Use shared defaults prefills the new defaul
   await expect(limit(inheriting, "RAM warning (%)")).toHaveValue("80");
   await expect(limit(inheriting, "RAM critical (%)")).toHaveValue("95");
   // Apply sends what is shown: nothing for the ticked block, 80/95 for the unticked.
-  await overridden.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await overridden.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(async () => (await commandArgs(page, "machine_save_alerts")).at(-1))
     .toEqual({ hostId: second.id, thresholds: null, width: expect.any(Number) });
-  await inheriting.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await inheriting.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(async () => (await commandArgs(page, "machine_save_alerts")).at(-1))
     .toEqual({ hostId: first.id, thresholds: expect.objectContaining({ ramWarning: 80, ramCritical: 95 }), width: expect.any(Number) });
   await overridden.getByLabel("Use shared defaults", { exact: true }).uncheck();
@@ -1892,7 +1897,7 @@ test("a focused limit field of a machine with a saved override keeps focus when 
   await block.getByLabel("Use shared defaults", { exact: true }).uncheck();
   await limit(block, "RAM warning (%)").fill("50");
   await limit(block, "RAM critical (%)").fill("60");
-  await block.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(1);
   const field = () => limit(machine(section, first.id), "RAM warning (%)");
   await expect(field()).toBeEnabled();
@@ -1939,14 +1944,14 @@ test("a saved override equal to a default keeps its stored value when the defaul
   await toggle.uncheck();
   await limit(block, "RAM warning (%)").fill("50");
   await limit(block, "RAM critical (%)").fill("60");
-  await block.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(1);
   await expect(limit(block, "RAM warning (%)")).toHaveValue("50");
   // Tick, unsaved; then the shared CPU warning moves.
   await toggle.check();
   const moved = String(Number(cpuDefault) + 10);
   await limit(shared, "CPU warning (%)").fill(moved);
-  await shared.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await shared.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(2);
   await expect(limit(block, "CPU warning (%)")).toHaveValue(moved);
   await afterRepaints(page);
@@ -1976,13 +1981,13 @@ test("a saved override survives a local tick, a repaint and untick, and Apply se
   await toggle.uncheck();
   await limit(block, "RAM warning (%)").fill("50");
   await limit(block, "RAM critical (%)").fill("60");
-  await block.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(1);
   await toggle.check();
   await afterRepaints(page);
   await toggle.uncheck();
   await expect(limit(block, "RAM warning (%)")).toHaveValue("50");
-  await block.getByRole("button", { name: "Apply thresholds", exact: true }).click();
+  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
   await expect.poll(async () => (await commandArgs(page, "machine_save_alerts")).at(-1)).toEqual(
     { hostId: first.id, thresholds: expect.objectContaining({ ramWarning: 50, ramCritical: 60 }), width: expect.any(Number) });
 });
@@ -3902,7 +3907,7 @@ test("a below-floor cadence is refused with the floor's reason, not clamped, and
   await expect(error).toContainText(`${c.min}s floor`);
   await expect(error).toContainText(c.help);
   await expect(page.locator("[data-cadence] button .db-action-error")).toHaveCount(0);
-  // The button reads a bare "Apply", like the tile's own; its accessible name
+  // The button reads its own verb, not the tile's "Apply"; its accessible name
   // adds the cadence it applies, so the two are never the same control by name.
   const apply = section.locator('[data-action="cadence-apply"]');
   await expect(apply).toHaveText(c.applyLabel);
@@ -5022,4 +5027,287 @@ test("the edit strip's width control saves one width change and Undo restores it
   await action(page, "undo").click();
   await expect.poll(async () => (await savedLayout(page)).tiles.find((t) => t.id === target.id).width).toBe(target.width);
   await expect(group.getByRole("button", { name: label(target.width), exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+// #852: one Apply per Configure, and an unapplied edit asks before it is lost.
+const tileApply = (page) => inspector(page).getByRole("button", { name: "Apply", exact: true });
+const prompt = (page) => page.locator(".db-discard");
+const savedTitle = async (page, source) => (await savedLayout(page)).tiles.find((t) => t.source === source).title;
+
+test("the tile's Apply holds a typed cadence instead of dropping it, then saves once it is saved (#852)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await configureRunners(page);
+  const section = page.locator('[data-cadence="github"]');
+  await section.locator("input").fill("300");
+  await tileApply(page).click();
+  await expect(section.locator("> .db-action-error")).toHaveText(model.labels.unappliedShared);
+  await expect(inspector(page)).toBeVisible();
+  await expect(section.locator("input")).toHaveValue("300");
+  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
+  expect(await commandArgs(page, "panel_interval_save")).toEqual([]);
+  await section.locator('[data-action="cadence-apply"]').click();
+  await expect.poll(() => commandArgs(page, "panel_interval_save")).toHaveLength(1);
+  await expect(section.locator(".db-cadence-status")).toContainText("Set to");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+  await expect(inspector(page)).toBeHidden();
+});
+
+test("the tile's Apply holds an unsaved Machines limit, and saves once it is put back (#852)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const section = await configureMachines(page);
+  const shared = machine(section, "defaults");
+  const field = limit(shared, "CPU warning (%)");
+  const saved = await field.inputValue();
+  await field.fill(String(Number(saved) - 1));
+  await tileApply(page).click();
+  await expect(shared.locator(".db-action-error")).toHaveText(model.labels.unappliedShared);
+  await expect(inspector(page)).toBeVisible();
+  await expect(field).toHaveValue(String(Number(saved) - 1));
+  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
+  expect(await commandArgs(page, "machine_save_alerts")).toEqual([]);
+  // Putting the saved value back is not an unsaved change.
+  await field.fill(saved);
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+});
+
+test("the tile's Apply holds text left in the group-label box, and saves once it is cleared (#852)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const section = await configureRunners(page);
+  await page.locator("#dashboard-group-label").fill("runner-large");
+  await tileApply(page).click();
+  await expect(section.locator(".db-action-error")).toHaveText(model.labels.unappliedShared);
+  await expect(inspector(page)).toBeVisible();
+  await expect(page.locator("#dashboard-group-label")).toHaveValue("runner-large");
+  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
+  expect(await commandArgs(page, "runner_group_label_add")).toEqual([]);
+  await page.locator("#dashboard-group-label").fill("");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+});
+
+test("a Configure has exactly one button named Apply, and the shared saves say what they save (#852)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL, false, withAiUsageTile);
+  await action(page, "edit").click();
+  await tile(page, "aiUsage").locator('[data-action="configure"]').click();
+  await expect(tileApply(page)).toHaveCount(1);
+  const saves = page.locator('[data-cadence] [data-action="cadence-apply"]');
+  await expect(saves).toHaveCount(3);
+  for (const label of await saves.allTextContents()) expect(label).toBe("Save cadence now");
+  await expect(inspector(page)).toContainText(model.configure.applyNote);
+});
+
+const EXITS = [
+  ["Close", (page) => inspector(page).getByRole("button", { name: "Close", exact: true }).click()],
+  ["Escape", (page) => page.locator("#dashboard-title").press("Escape")],
+  ["Done editing", (page) => action(page, "edit").click()],
+  ["another tile's Configure", (page) => tile(page, "hosts").locator('[data-action="configure"]').click()],
+];
+
+async function editRunnersThenLeave(page, baseURL, leave) {
+  const model = await openDashboard(page, baseURL);
+  const before = model.layout.tiles.find((t) => t.source === "ghRunners").title;
+  await configureRunners(page);
+  await page.locator("#dashboard-title").fill("Renamed runners");
+  await leave(page);
+  await expect(prompt(page)).toContainText(`Discard changes to ${before}?`);
+  await expect(inspector(page)).toBeVisible();
+  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
+  return before;
+}
+
+for (const [how, leave] of EXITS) {
+  test(`${how} on an edited Configure asks first, and Discard continues without saving (#852)`, async ({ page, baseURL }) => {
+    const before = await editRunnersThenLeave(page, baseURL, leave);
+    await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
+    expect(await commandArgs(page, "dashboard_save")).toEqual([]);
+    if (how === "another tile's Configure") await expect(inspector(page).locator("h3").first()).toHaveText("Machines");
+    else await expect(inspector(page)).toBeHidden();
+    // Reopened, the Configure holds the title it was opened on, not the edit.
+    if (how === "Done editing") await configureRunners(page);
+    else await tile(page, "ghRunners").locator('[data-action="configure"]').click();
+    await expect(page.locator("#dashboard-title")).toHaveValue(before);
+  });
+
+  test(`${how} on an edited Configure asks first, and Apply saves then continues (#852)`, async ({ page, baseURL }) => {
+    await editRunnersThenLeave(page, baseURL, leave);
+    await prompt(page).getByRole("button", { name: "Apply", exact: true }).click();
+    await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+    expect(await savedTitle(page, "ghRunners")).toBe("Renamed runners");
+    if (how === "another tile's Configure") await expect(inspector(page).locator("h3").first()).toHaveText("Machines");
+    else await expect(inspector(page)).toBeHidden();
+  });
+}
+
+test("Escape on the discard question keeps the edit and the Configure (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await configureRunners(page);
+  await page.locator("#dashboard-title").fill("Renamed runners");
+  await page.locator("#dashboard-title").press("Escape");
+  await expect(prompt(page)).toBeVisible();
+  await prompt(page).getByRole("button", { name: "Apply", exact: true }).press("Escape");
+  await expect(prompt(page)).toHaveCount(0);
+  await expect(inspector(page)).toBeVisible();
+  await expect(page.locator("#dashboard-title")).toHaveValue("Renamed runners");
+});
+
+for (const source of ["hosts", "ghWorkflows", "ghRunners"]) {
+  test(`an untouched ${source} Configure closes with no prompt (#852)`, async ({ page, baseURL }) => {
+    await openDashboard(page, baseURL);
+    await action(page, "edit").click();
+    await tile(page, source).locator('[data-action="configure"]').click();
+    await expect(inspector(page)).toBeVisible();
+    await inspector(page).getByRole("button", { name: "Close", exact: true }).click();
+    await expect(prompt(page)).toHaveCount(0);
+    await expect(inspector(page)).toBeHidden();
+  });
+}
+
+test("an untouched Add-tile draft closes with no prompt, an edited one asks (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  await action(page, "catalog").click();
+  await page.locator('[data-action="add"][data-id="services"]').click();
+  await expect(page.locator("#dashboardForm")).toBeVisible();
+  await inspector(page).getByRole("button", { name: "Close", exact: true }).click();
+  await expect(prompt(page)).toHaveCount(0);
+  await expect(inspector(page)).toBeHidden();
+  await action(page, "catalog").click();
+  await page.locator('[data-action="add"][data-id="services"]').click();
+  await page.locator("#dashboard-title").fill("Another name");
+  await inspector(page).getByRole("button", { name: "Close", exact: true }).click();
+  await expect(prompt(page)).toBeVisible();
+});
+
+test("emptying a typed cadence lets the tile's Apply save (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await configureRunners(page);
+  const section = page.locator('[data-cadence="github"]');
+  await section.locator("input").fill("300");
+  await tileApply(page).click();
+  await expect(section.locator("> .db-action-error")).toBeVisible();
+  await section.locator("input").fill("");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+  expect(await commandArgs(page, "panel_interval_save")).toEqual([]);
+});
+
+test("emptying an invalid limit lets the tile's Apply save (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  const section = await configureMachines(page);
+  const field = limit(machine(section, "defaults"), "RAM warning (%)");
+  await field.fill("150");
+  await tileApply(page).click();
+  await expect(machine(section, "defaults").locator(".db-action-error")).toBeVisible();
+  await field.fill("");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+  expect(await commandArgs(page, "machine_save_alerts")).toEqual([]);
+});
+
+test("View → Configure on another tile asks before replacing an edited Configure (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await configureRunners(page);
+  await page.locator("#dashboard-title").fill("Renamed runners");
+  await viewButton(page, "hosts").click();
+  await page.getByRole("menuitem", { name: "Configure", exact: true }).click();
+  await expect(prompt(page)).toBeVisible();
+  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
+  await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(inspector(page).locator("h3").first()).toHaveText("Machines");
+});
+
+test("an edit-strip control and Undo ask before they close an edited Configure (#852)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const runnersWidth = model.layout.tiles.find((t) => t.source === "ghRunners").width;
+  expect(runnersWidth).not.toBe("wide");
+  // One saved change, so Undo is live.
+  await configureMachines(page);
+  await page.locator("#dashboard-title").fill("Machines now");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
+  await page.locator("#dashboard-title").fill("Renamed runners");
+  await tile(page, "ghRunners").locator('[data-action="width"][data-width="wide"]').click();
+  await expect(prompt(page)).toBeVisible();
+  expect(await commandArgs(page, "dashboard_save")).toHaveLength(1);
+  await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(2);
+  // The replayed strip button saved the width, and nothing of the discarded rename.
+  const widened = await savedLayout(page);
+  expect(widened.tiles.find((t) => t.source === "ghRunners")).toMatchObject({ width: "wide", title: model.layout.tiles.find((t) => t.source === "ghRunners").title });
+  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
+  await page.locator("#dashboard-title").fill("Renamed runners");
+  await action(page, "undo").click();
+  await expect(prompt(page)).toBeVisible();
+  expect(await commandArgs(page, "dashboard_save")).toHaveLength(2);
+  await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(3);
+  // Undo took back the last saved step (the width), not the Machines rename before it.
+  const undone = (await savedLayout(page)).tiles;
+  expect(undone.find((t) => t.source === "ghRunners").width).toBe(runnersWidth);
+  expect(undone.find((t) => t.source === "hosts").title).toBe("Machines now");
+});
+
+test("Undo's question offers no Apply, so Enter cannot revert the edit it would save (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await configureMachines(page);
+  await page.locator("#dashboard-title").fill("Machines now");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
+  await page.locator("#dashboard-title").fill("Renamed runners");
+  await action(page, "undo").click();
+  await expect(prompt(page)).toBeVisible();
+  await expect(prompt(page).getByRole("button", { name: "Apply", exact: true })).toHaveCount(0);
+  await expect(prompt(page).getByRole("button", { name: "Discard", exact: true })).toBeFocused();
+  // Escape keeps the edit; the tile's own Apply then saves it, and it stays.
+  await prompt(page).press("Escape");
+  await expect(page.locator("#dashboard-title")).toHaveValue("Renamed runners");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(2);
+  const tiles = (await savedLayout(page)).tiles;
+  expect(tiles.find((t) => t.source === "ghRunners").title).toBe("Renamed runners");
+  expect(tiles.find((t) => t.source === "hosts").title).toBe("Machines now");
+});
+
+test("an edited Configure refuses a tile drag-drop instead of closing over the edit (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await configureRunners(page);
+  await page.locator("#dashboard-title").fill("Renamed runners");
+  await tile(page, "ghRunners").locator(".db-drag").dragTo(tile(page, "hosts").locator(".db-drag"));
+  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
+  await expect(inspector(page)).toBeVisible();
+  await expect(page.locator("#dashboard-title")).toHaveValue("Renamed runners");
+});
+
+test("text a number box cannot parse still holds the tile's Apply (#852)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await configureRunners(page);
+  const section = page.locator('[data-cadence="github"]');
+  await section.locator("input").fill("");
+  await section.locator("input").focus();
+  await page.keyboard.type("-");
+  expect(await section.locator("input").evaluate((el) => el.validity.badInput)).toBe(true);
+  await tileApply(page).click();
+  await expect(section.locator("> .db-action-error")).toHaveText(model.labels.unappliedShared);
+  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
+});
+
+test("the discard question and the unapplied-shared sentence scroll into view in a scrolled sheet (#852)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  const section = await configureMachines(page);
+  await page.locator("#dashboard-title").fill("Machines now");
+  // The sheet really overflows, and is scrolled away from the prompt's place.
+  await inspector(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  expect(await inspector(page).evaluate((el) => [el.scrollHeight > el.clientHeight, el.scrollTop > 0])).toEqual([true, true]);
+  await page.locator("#dashboard-title").press("Escape");
+  await expect(prompt(page)).toBeInViewport({ ratio: 1 });
+  await prompt(page).getByRole("button", { name: "Apply", exact: true }).press("Escape");
+  await limit(machine(section, "defaults"), "CPU warning (%)").fill("1");
+  await inspector(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  expect(await inspector(page).evaluate((el) => el.scrollTop > 0)).toBe(true);
+  await tileApply(page).click();
+  await expect(machine(section, "defaults").locator(".db-action-error")).toBeInViewport({ ratio: 1 });
 });
