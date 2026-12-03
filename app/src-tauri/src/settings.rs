@@ -927,7 +927,8 @@ pub struct StoreSections<'a> {
     pub agent_release: &'a viewmodel::agent_release::Latest,
     /// Each part's last read (see [`PartReads`]). Live, like the lists above,
     /// and only ever shown on a source's walk: a Sources row's status stays
-    /// configuration alone.
+    /// configuration alone, apart from OpenClaw's session state and a remote
+    /// host's `certificate_changed` / `plain_refused` flags above (#857).
     pub part_reads: &'a PartReads,
 }
 
@@ -1633,7 +1634,7 @@ fn connections_summary(count: usize, attention: usize) -> String {
 /// OpenClaw has live facts here; other sources say only what this snapshot knows.
 /// The one qualification is a remote host's row (#857): a changed certificate
 /// or a refused plain-HTTP dial is a configuration fault whose fix is in
-/// Settings, so the row says "Re-pair needed" or "Not paired" when the live
+/// Settings, so the row says "Re-pair needed" or "Not paired \u{2014} not polled" when the live
 /// flag says so (never by inference), with attention. "Paused" still wins.
 ///
 /// What each part's last read returned is not here either: it is a `lastRead`
@@ -4058,8 +4059,6 @@ mod tests {
         assert!(tab["pair"]["unpairedHelp"].is_string());
     }
 
-    /// The probe's plain-HTTP finding no longer suggests "add it as it is" as
-    /// though that always worked: off loopback and the tailnet it is refused.
     /// (#857) A host row reads the live flags the editor body reads, with
     /// attention, and the Sources badge and summary count it.
     #[test]
@@ -4139,6 +4138,8 @@ mod tests {
         }
     }
 
+    /// The probe's plain-HTTP finding no longer suggests "add it as it is" as
+    /// though that always worked: off loopback and the tailnet it is refused.
     #[test]
     fn the_no_tls_probe_answer_says_where_an_unpaired_host_is_polled() {
         let answer = probe_of(&Ok(agentclient::CertProbe::NoTls));
