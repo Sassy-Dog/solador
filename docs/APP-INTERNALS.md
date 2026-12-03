@@ -449,7 +449,7 @@
   has its own generation (`usage::CopilotPersonalGeneration`): dropping one
   moves only its own, so its answer still in flight is dropped when it lands
   and the other part's lands. Finish on the source's steps applies the same
-  drop at once (`save_source_with_in`), so an answer cannot beat the woken
+  drop at once (`save_source_removing_in`), so an answer cannot beat the woken
   pass, and a pass takes its generation before it reads the flags, so one
   that read a part as on just before Finish unticked it neither begins nor
   keeps that part's reading. Then the pass begins and requests only the parts that are on, and with
@@ -747,8 +747,8 @@
 - **Source steps (the walk)**: every sentence is Rust's (`walkLabels`, and each
   part's `help` / `ready`). On a source already added (`walk.added`) the walk
   offers Finish before Ready (`walkCanFinish` in `app/ui/settings.js`) once
-  something is picked, no tile is on offer (Ready is where it is accepted or
-  declined, so Finish never adds one unasked) and every picked part has its key (stored or typed), its
+  something is picked, no tile is on offer to add or to remove (Ready is where it is accepted or
+  declined, so Finish never adds or removes one unasked) and every picked part has its key (stored or typed), its
   required inputs filled (`required` on the walk input: `SourceInput::required`'s sentence, or null; a part asking for neither must already be on). It is the
   same `settings_save_source` call; a refusal from Rust keeps the walk open and
   is drawn above the action row (`walk.refusal`) as well as in the top bar.
