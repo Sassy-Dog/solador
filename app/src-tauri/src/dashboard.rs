@@ -1534,6 +1534,10 @@ mod detail_table_tests {
         // The two pages the frontend must not hard-code are named, and are pages.
         assert_eq!(configure["ownPage"], "tile");
         assert_eq!(configure["editFromFullPage"], "full");
+        assert_eq!(
+            configure["sharedHeading"],
+            "Shared with every {source} tile: saved apart from Apply"
+        );
         for key in ["ownPage", "editFromFullPage"] {
             assert!(ids.contains(&configure[key].as_str().unwrap()), "{key}");
         }
@@ -1544,6 +1548,22 @@ mod detail_table_tests {
                 let name = field["field"].as_str().unwrap();
                 assert!(!configure[name].is_null(), "{name} has no label");
             }
+        }
+    }
+
+    /// Only Machines and GitHub Runners have enough view fields to need the
+    /// switch; every other source shows them on the tile's own page (#849).
+    #[test]
+    fn exactly_hosts_and_gh_runners_are_multi_page() {
+        let single: Vec<String> = configure()["singlePageSources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s.as_str().unwrap().to_owned())
+            .collect();
+        for (id, _) in SOURCES {
+            let multi = ["hosts", "ghRunners"].contains(&id);
+            assert_eq!(single.iter().any(|s| s == id), !multi, "{id}");
         }
     }
 
@@ -2241,6 +2261,34 @@ const APPLY_NOTE: &str = "Apply saves this tile\u{2019}s settings from any page,
 /// Save cadence now, Save thresholds now or Add.
 const UNAPPLIED_SHARED: &str = "This section has a change that is not saved yet, and the tile\u{2019}s Apply does not save it. Save it with this section\u{2019}s own button, or clear it, then Apply the tile.";
 
+/// Heads the group of settings every tile of a source shares (#849). They save
+/// apart from the tile's Apply, which the note under the tile's own fields
+/// explains; the group says whose they are.
+const SHARED_HEADING: &str = "Shared with every {source} tile: saved apart from Apply";
+
+/// Sources whose view pages hold two fields or fewer in all (#849): their
+/// Configure shows those fields on the tile's own page with no switch. Derived
+/// from `pageFields`, so a view or field added there needs no list kept here.
+fn single_page_sources(page_fields: &Value) -> Vec<&'static str> {
+    SOURCES
+        .iter()
+        .filter(|(id, _)| {
+            let count = page_fields
+                .as_object()
+                .into_iter()
+                .flat_map(|pages| pages.values())
+                .flat_map(|fields| fields.as_array().into_iter().flatten())
+                .filter(|f| match f["sources"].as_array() {
+                    None => true,
+                    Some(only) => only.iter().any(|s| s == id),
+                })
+                .count();
+            count <= 2
+        })
+        .map(|(id, _)| *id)
+        .collect()
+}
+
 /// The words and structure of a tile's Configure switch (#647): which pages it
 /// has, which view settings each page holds and for which sources, and the
 /// label, range and help of each. The pages are `TILE_VIEWS` behind **This
@@ -2253,10 +2301,24 @@ fn configure() -> Value {
             .iter()
             .map(|(id, label)| json!({"id":id,"label":label})),
     );
+    let page_fields = json!({
+        "detail": [{"field":"detailView","sources":null}],
+        "full": [
+            {"field":"coreRowSpan","sources":["hosts"]},
+            {"field":"hostOverflow","sources":["hosts"]},
+            {"field":"runnerFullView","sources":["ghRunners"]},
+            {"field":"rowGapPx","sources":null},
+        ],
+    });
     let table_list = json!([{"id":"table","label":"Table"},{"id":"list","label":"List"}]);
     json!({
         "switchLabel": "Settings for",
         "everyViewHeading": "Every view of this tile",
+        // Heads the settings every tile of a source shares, laid out after the
+        // tile's own (#849). `{source}` is the source's title, filled in by the
+        // frontend. A section shared across two sources names its tiles itself.
+        "sharedHeading": SHARED_HEADING,
+        "singlePageSources": single_page_sources(&page_fields),
         "applyNote": APPLY_NOTE,
         "pages": pages,
         // The page that holds the tile's own fields, and the page Edit opens
@@ -2265,15 +2327,7 @@ fn configure() -> Value {
         "editFromFullPage": FULL_VIEW,
         // Which settings each view page holds. `sources` is null for every
         // source. `This tile` holds the settings the editor already shows.
-        "pageFields": {
-            "detail": [{"field":"detailView","sources":null}],
-            "full": [
-                {"field":"coreRowSpan","sources":["hosts"]},
-                {"field":"hostOverflow","sources":["hosts"]},
-                {"field":"runnerFullView","sources":["ghRunners"]},
-                {"field":"rowGapPx","sources":null},
-            ],
-        },
+        "pageFields": page_fields,
         "detailView": {"label":"Detail layout","options":table_list,"help":"Whether this tile\u{2019}s Detail lists its rows as a table or as a list."},
         "runnerFullView": {"label":"Full view layout","options":table_list,"help":"Whether this tile\u{2019}s Full view lists runners as a table or as a list. Detail has its own choice."},
         // On This tile's page rather than one view's: the overview tile and
@@ -2389,7 +2443,7 @@ fn labels() -> Value {
             "That tile is no longer visible. Choose another position.",
         ),
         ("summary", "Summary"),
-        ("detailed", "Detail"),
+        ("detailed", "Detailed"),
         ("small", "Small"),
         ("medium", "Medium"),
         ("wide", "Wide"),
