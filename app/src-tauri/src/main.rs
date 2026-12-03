@@ -3067,6 +3067,9 @@ fn dashboard_view_in(width: f64, app: &App) -> Value {
     cadence::attach(&mut payloads, &settings);
     let mut view = dashboard::view(&layout, &payloads);
     view["windowSize"] = crate::settings::window_size_readout(&settings);
+    // The version an update is waiting for, or null: the gear marks itself
+    // from this, in words Rust put in `labels.settingsUpdate`.
+    view["updateAvailable"] = json!(app.update.lock().expect("update state poisoned").offer());
     view
 }
 
@@ -13710,6 +13713,29 @@ mod tests {
             wide["repoCards"]["fields"],
             json!(viewmodel::cockpit::REPO_CARD_FIELDS)
         );
+    }
+    /// The overview carries the waiting update's version, and only while an
+    /// update is offered (#866): checking, up to date, installing and applied
+    /// all read null, and the gear's words are Rust's.
+    #[test]
+    fn the_overview_marks_the_gear_only_while_an_update_is_offered() {
+        let (_dir, _rt, app) = app_with_remotes(0);
+        let set = |f: &dyn Fn(&mut UpdateState)| f(&mut app.update.lock().unwrap());
+        let mark = || dashboard_view_in(1400.0, &app)["updateAvailable"].clone();
+        assert_eq!(mark(), Value::Null, "a fresh state is still checking");
+        set(&|u| u.found("2026.8.114".to_string(), None));
+        assert_eq!(mark(), json!("2026.8.114"));
+        let view = dashboard_view_in(1400.0, &app);
+        assert_eq!(
+            view["labels"]["settingsUpdate"],
+            update::WAITING_SETTINGS_LABEL
+        );
+        set(&|u| u.installing());
+        assert_eq!(mark(), Value::Null, "installing");
+        set(&|u| u.installed());
+        assert_eq!(mark(), Value::Null, "applied");
+        set(&|u| u.up_to_date());
+        assert_eq!(mark(), Value::Null, "up to date");
     }
 
     /// Every sentence the page shows when one of its two reads fails is Rust's:

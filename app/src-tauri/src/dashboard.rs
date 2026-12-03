@@ -2365,6 +2365,7 @@ fn labels() -> Value {
         ("title", "Solador"),
         ("subtitle", "Overview"),
         ("settings", crate::settings::OPEN_LABEL),
+        ("settingsUpdate", crate::update::WAITING_SETTINGS_LABEL),
         ("cockpitFailed", COCKPIT_LOAD_FAILED),
         ("tileReadFailed", TILE_READ_FAILED),
         ("fitHeight", "Fit window to tiles"),

@@ -517,7 +517,13 @@ filter or view change resets its measured reservation.
 Disconnected host cards hide old readings while retaining their occupied space.
 Settings reserves space for probe results and status messages. A host's Test
 result has its own line below the row's buttons and wraps across the row rather
-than scrolling, so a long one moves nothing above it. About places
+than scrolling, so a long one moves nothing above it. While the launch (or a manual) check has an update waiting, Rust marks the
+overview's Settings gear (`updateAvailable`, with the accessible name in
+`labels.settingsUpdate`; the dot is decorative and absolutely placed, so the
+toolbar's height does not change) and badges the About tab (`tabs[].badge`,
+read from `about.updates.badge`); an install in progress or applied clears
+both. When the check runs is unchanged: once at launch, and on the button.
+About places
 update buttons first with extra spacing, followed by the update status and help,
 then release notes that fill the remaining space and grow with the page. Neither
 the buttons nor the notes have an internal scrollbar. Notes render Markdown
@@ -3885,6 +3891,22 @@ cannot see.
       for, and the second is #353 back: an offer to install a release over a
       build that has no bundle for it to replace
       ([#308](https://github.com/Sassy-Dog/solador/issues/308)).
+- [ ] **Update waiting mark** (#866; needs a *released* build older than the
+      feed, so a `./dev` build cannot show it): install the previous release's
+      `.dmg` / installer, launch it, and **before opening Settings** look at the
+      overview's toolbar once the launch check lands (a second or two). The
+      **Settings** gear carries a small amber dot, and hovering it, or reading
+      it with VoiceOver, says `Settings — an update is waiting` rather than plain
+      `Settings`. Open **Settings**: the **About** tab ends in an amber
+      `Update`. Open **About** and click **Install**: both marks clear as the
+      install starts, and stay clear after it is applied (the next launch is the
+      answer, not a click). Click **Check for updates** after relaunching onto the
+      new version: still no mark. What fails is **no dot or tab badge with the
+      Updates group reading `Solador <new> is available`**, a dot while the group
+      says `This is the latest version.`, a dot that outlives a started install,
+      a gear whose name stays `Settings` while dotted, or the toolbar growing
+      taller when the dot appears. The check still runs only at launch and on the
+      button: a newer release published while the app stays open marks nothing.
 - [ ] **Screen** — open any tile's **View** → **Full view**, then click **Settings**
       and **Done**: you are back in that same Full view (not the overview), and
       **Escape** returns to the overview with focus on that tile's **View**

@@ -161,6 +161,19 @@
   padding: 5px;
   border-radius: 6px;
 }
+/* Decorative dot while an update is waiting; absolutely placed, so it cannot
+   change the button's or the bar's size. The accessible name carries the news. */
+.db-chrome .db-icon[data-update-waiting="true"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--db-amber);
+  pointer-events: none;
+}
 .db-chrome .db-icon svg {
   width: 18px;
   height: 18px;

@@ -845,7 +845,18 @@
     // The Settings button exists from the first model on: its label is Rust's
     // (`labels.settings`) and it rides this payload, so it needs neither the
     // `cockpit` poll nor the Full view's DOM.
-    q('[data-action="settings"]').hidden = !L("settings");
+    const gear = q('[data-action="settings"]');
+    gear.hidden = !L("settings");
+    // Rust says an update is waiting (`updateAvailable`) and supplies the
+    // words; this only paints them. The dot is CSS and decorative.
+    const gearLabel = model.updateAvailable ? L("settingsUpdate") : L("settings");
+    if (gearLabel) {
+      gear.setAttribute("aria-label", gearLabel);
+      const tip = gear.querySelector(".db-tooltip");
+      if (tip && tip.textContent !== gearLabel) tip.textContent = gearLabel;
+    }
+    if (model.updateAvailable) gear.dataset.updateWaiting = "true";
+    else delete gear.dataset.updateWaiting;
     const view = mode === "overview" ? root : fullView;
     if (appChrome.parentElement !== view) view.prepend(appChrome);
     root.hidden = settingsOpen || mode !== "overview";

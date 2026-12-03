@@ -1436,7 +1436,7 @@ pub fn view(
         "tabs": [
             { "id": "connections", "title": SOURCES_LABEL },
             { "id": "general", "title": "Preferences" },
-            { "id": "about", "title": "About" },
+            { "id": "about", "title": "About", "badge": updates["badge"].clone() },
         ],
         "connections": connections_section(store, stored, openclaw),
         "general": general_tab(settings, tiles, crash),
@@ -7301,6 +7301,33 @@ mod tests {
         assert_eq!(vm["about"]["links"].as_array().expect("links").len(), 3);
     }
 
+    /// The About tab's badge is Rust's, and present only while an update is
+    /// waiting (#866).
+    #[test]
+    fn the_about_tab_is_badged_only_while_an_update_is_waiting() {
+        let (settings, hosts, repos, stored) = sample();
+        let badge_of = |updates: Value| {
+            let vm = view(
+                sections(&settings, &hosts, &repos),
+                &stored,
+                &facts(),
+                CrashFacts::default(),
+                updates,
+            );
+            let tabs = vm["tabs"].as_array().expect("tabs").clone();
+            let about = tabs.iter().find(|t| t["id"] == "about").expect("about");
+            about["badge"].clone()
+        };
+        assert_eq!(badge_of(no_updates()), Value::Null);
+        let mut state = crate::update::UpdateState::new();
+        state.found("2026.8.114".to_string(), None);
+        assert_eq!(
+            badge_of(crate::update::view(&state, None)),
+            json!(crate::update::WAITING_BADGE)
+        );
+        state.installed();
+        assert_eq!(badge_of(crate::update::view(&state, None)), Value::Null);
+    }
     /// The Updates group rides the settings payload, so the About tab renders
     /// complete the moment it opens rather than blank until the first
     /// `update_status` poll lands.
