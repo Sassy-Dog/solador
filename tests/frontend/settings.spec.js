@@ -1088,6 +1088,23 @@ test("the Hosts tab lists every host with its endpoint and token badge", async (
   }
 });
 
+test("a host row whose status carries attention counts in the Sources badge and the editor header says the same words (#857)", async ({ page, baseURL }) => {
+  // Rust words the status (settings.rs); the stub only stands in for its payload.
+  const WORDS = "Re-pair needed";
+  let host;
+  await openSettings(page, baseURL, undefined, undefined, undefined, (settings) => {
+    host = settings.hosts.rows[0];
+    const row = settings.connections.rows.find((item) => item.id === `host:${host.id}`);
+    row.status = { text: WORDS, attention: true, color: "#f0b400" };
+    settings.connections.attentionCount = "1";
+  });
+  await expect(page.locator('.tab[data-tab="connections"] .connection-count')).toHaveText("1");
+  await tab(page, "connections").click();
+  await expect(page.locator(`[data-connection="host:${host.id}"] .connection-state`)).toHaveText(WORDS);
+  await openConnection(page, `host:${host.id}`);
+  await expect(page.locator(".connection-heading .connection-state")).toHaveText(WORDS);
+});
+
 test("Settings carries no machine alert limits or volume list: they moved to the Machines tile's Configure (#612)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   await tab(page, "general").click();
