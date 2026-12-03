@@ -6471,7 +6471,7 @@ fn settings_remove_host(id: String, state: tauri::State<'_, Arc<App>>) -> Value 
 
 // MARK: the container group rules editor
 //
-// Three commands over one persisted list, and every one of them is a
+// Four commands over one persisted list, and every one of them is a
 // read-modify-write of the *whole* list under the store's lock. That is the
 // port of the original's re-read-on-access bindings: nothing here trusts a client-side
 // copy of the rules, so two edits in flight against the same row cannot clobber
@@ -6529,12 +6529,22 @@ fn container_rule_set(
     let field = settings::RuleField::parse(&field)
         .ok_or_else(|| "Skipped \u{2014} unknown rule field.".to_owned())?;
     edit_container_rules(&state, |rules| {
-        if settings::apply_rule_edit(rules, index, field, &value) {
-            Ok(())
-        } else {
-            Err("Skipped \u{2014} unknown rule.".to_owned())
-        }
+        settings::apply_rule_edit(rules, index, field, &value)
     })?;
+    Ok(dashboard_view(width, state))
+}
+
+/// Swaps one rule with its neighbour: position is priority, so this changes
+/// what the Containers panel shows on its next tick (#832). Saved on the click
+/// like its siblings, outside Undo and the tile's Apply, and wakes no loop.
+#[tauri::command]
+fn container_rule_move(
+    index: usize,
+    up: bool,
+    width: f64,
+    state: tauri::State<'_, Arc<App>>,
+) -> Result<Value, String> {
+    edit_container_rules(&state, |rules| settings::move_rule(rules, index, up))?;
     Ok(dashboard_view(width, state))
 }
 
@@ -8903,6 +8913,7 @@ fn main() {
             container_rule_add,
             container_rule_set,
             container_rule_remove,
+            container_rule_move,
             settings_test_host,
             settings_check_source,
             settings_save_host,

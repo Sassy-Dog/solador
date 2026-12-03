@@ -818,19 +818,38 @@ impl RuleField {
     }
 }
 
-/// The expected-count field's `String -> Option<u32>` shim.
+/// The expected-count field's `String -> Option<u32>` shim, and the line it
+/// draws (#832).
 ///
-/// The original's `expectedCountBinding` in one expression, and the rule it encodes is
-/// the point: **empty, non-numeric, zero or negative input clears the
-/// expectation** rather than coercing to `0`. An expectation of zero is no
-/// expectation, and the panel must not render `×0/0` — a fabricated number the
-/// operator never typed. (`parse::<u32>` rejects `-1` and an overflowing
-/// figure outright, where the original's `Int` parses them and the `> 0` guard then
-/// clears them; both arrive at `None`.)
-#[must_use]
-pub fn parse_expected_count(raw: &str) -> Option<u32> {
-    raw.trim().parse::<u32>().ok().filter(|count| *count > 0)
+/// **Blank clears the expectation**: that is how an operator removes one, and
+/// an expectation of zero is no expectation, so the panel never renders `×0/0`
+/// — a fabricated number the operator never typed. Anything else must be a
+/// positive whole number; a non-blank value that is not one (`abc`, `-1`, `0`,
+/// `3.5`, an overflowing figure) is **refused**, not quietly saved as "no
+/// expectation", because a typo that deletes the expectation looks exactly like
+/// a save that worked.
+///
+/// # Errors
+/// [`NotACount`] for a non-blank value that is not a positive whole number.
+pub fn parse_expected_count(raw: &str) -> Result<Option<u32>, NotACount> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match trimmed.parse::<u32>() {
+        Ok(count) if count > 0 => Ok(Some(count)),
+        _ => Err(NotACount),
+    }
 }
+
+/// A non-blank expected count that is not a positive whole number. The
+/// sentence is [`apply_rule_edit`]'s, because it names the rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotACount;
+
+const RULE_UNKNOWN: &str = "Skipped \u{2014} unknown rule.";
+const RULE_ACTION_LABEL: &str = "Action";
+const RULE_EXPECTED_LABEL: &str = "Expected count";
 
 /// A blank rule, as **Add Rule** appends it.
 ///
@@ -852,27 +871,50 @@ pub fn new_rule() -> ContainerGroupRule {
 /// clobber the pattern someone changed a moment earlier — a whole-row write
 /// from a captured snapshot would.
 ///
-/// Returns `false` when the edit addressed nothing (an index no longer in the
-/// list, or an action string no picker can produce), and leaves `rules`
-/// untouched — the counterpart of the original's `guard let index … else { return }`.
-#[must_use]
+/// A refused edit leaves `rules` untouched and says why, in Rust's words
+/// (#832): an index no longer in the list, an action string no picker can
+/// produce, or a non-blank expected count that is not a positive whole number.
+/// The counterpart of the original's `guard let index … else { return }`, which
+/// refused silently. The sentences name the field and the rule (by its position,
+/// counted from 1, the way the editor reads) and say what is accepted, as a
+/// refused cadence does.
+///
+/// # Errors
+/// The sentence for each refusal.
 pub fn apply_rule_edit(
     rules: &mut [ContainerGroupRule],
     index: usize,
     field: RuleField,
     value: &str,
-) -> bool {
+) -> Result<(), String> {
     let Some(rule) = rules.get_mut(index) else {
-        return false;
+        return Err(RULE_UNKNOWN.to_owned());
     };
+    let position = index + 1;
     match field {
         RuleField::Action => match ContainerRuleAction::parse(value) {
             Some(action) => rule.action = action,
-            None => return false,
+            None => {
+                let accepted = ContainerRuleAction::ALL
+                    .into_iter()
+                    .map(rule_action_label)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(format!(
+                    "Skipped \u{2014} rule {position}: {RULE_ACTION_LABEL} must be one of {accepted}."
+                ));
+            }
         },
         RuleField::Pattern => rule.pattern = value.to_owned(),
         RuleField::Label => rule.label = value.to_owned(),
-        RuleField::Expected => rule.expected_count = parse_expected_count(value),
+        RuleField::Expected => match parse_expected_count(value) {
+            Ok(count) => rule.expected_count = count,
+            Err(NotACount) => {
+                return Err(format!(
+                    "Skipped \u{2014} rule {position}: {RULE_EXPECTED_LABEL} must be a positive whole number, or blank for no expectation."
+                ));
+            }
+        },
         // The picker's "All hosts" is the empty string on the wire, because
         // `null` and `""` both survive a JSON round-trip but only one of them
         // survives a `<select>`'s value.
@@ -884,7 +926,32 @@ pub fn apply_rule_edit(
             }
         }
     }
-    true
+    Ok(())
+}
+
+/// Swaps one rule with its neighbour, so its position — which is its priority,
+/// matching being first-wins — moves by one (#832).
+///
+/// # Errors
+/// `Skipped — unknown rule.` for an index no longer in the list, and the
+/// "already first" / "already last" sentence at the ends, in
+/// `runner_groups::moved`'s style. `rules` is untouched on error.
+pub fn move_rule(rules: &mut [ContainerGroupRule], index: usize, up: bool) -> Result<(), String> {
+    if index >= rules.len() {
+        return Err(RULE_UNKNOWN.to_owned());
+    }
+    let position = index + 1;
+    let to = if up {
+        index
+            .checked_sub(1)
+            .ok_or_else(|| format!("Skipped \u{2014} rule {position} is already first."))?
+    } else if index + 1 < rules.len() {
+        index + 1
+    } else {
+        return Err(format!("Skipped \u{2014} rule {position} is already last."));
+    };
+    rules.swap(index, to);
+    Ok(())
 }
 
 /// Everything [`view`] reads out of `store.json`, borrowed under one lock.
@@ -3313,7 +3380,7 @@ pub(crate) fn rules_section(rules: &[ContainerGroupRule], hosts: &[Host]) -> Val
         "firstMatch": "Order is the contract: the first rule that matches a container decides what happens to it, so a Hide rule above a Collapse rule changes what the panel shows.",
         "addLabel": "Add Rule",
         "deleteLabel": "Delete",
-        "actionLabel": "Action",
+        "actionLabel": RULE_ACTION_LABEL,
         "actions": ContainerRuleAction::ALL
             .into_iter()
             .map(|action| json!({ "value": action.as_str(), "label": rule_action_label(action) }))
@@ -3322,18 +3389,25 @@ pub(crate) fn rules_section(rules: &[ContainerGroupRule], hosts: &[Host]) -> Val
         "patternPrompt": "api-*",
         "labelLabel": "Group label",
         "labelPrompt": "group label",
-        "expectedLabel": "Expected count",
+        "expectedLabel": RULE_EXPECTED_LABEL,
         "expectedPrompt": "expected ×",
         // The separator the original draws as an `arrow.right` SF Symbol between the
         // pattern and what it collapses into. A glyph the frontend picked would
         // be a string this file did not make.
         "arrow": "→",
         "hostLabel": "Host",
+        // The words of the two arrows; the UI adds the rule's pattern to each
+        // accessible name and nothing else.
+        "moveUpLabel": "Move up",
+        "moveDownLabel": "Move down",
         "rows": rules
             .iter()
             .enumerate()
             .map(|(index, rule)| json!({
                 "index": index,
+                // Rust decides which arrow is dead; the UI re-derives nothing.
+                "first": index == 0,
+                "last": index + 1 == rules.len(),
                 "action": rule.action.as_str(),
                 "pattern": rule.pattern,
                 "label": rule.label,
@@ -5878,7 +5952,7 @@ mod tests {
     fn an_edit_writes_one_field_and_leaves_the_rest_of_the_rule_alone() {
         let mut list = rules();
         let before = list[0].clone();
-        assert!(apply_rule_edit(&mut list, 0, RuleField::Label, "ci jobs"));
+        apply_rule_edit(&mut list, 0, RuleField::Label, "ci jobs").expect("applies");
         assert_eq!(list[0].label, "ci jobs");
         assert_eq!(list[0].pattern, before.pattern);
         assert_eq!(list[0].action, before.action);
@@ -5892,13 +5966,13 @@ mod tests {
     #[test]
     fn each_field_writes_the_value_it_names() {
         let mut list = rules();
-        assert!(apply_rule_edit(&mut list, 1, RuleField::Action, "expect"));
+        apply_rule_edit(&mut list, 1, RuleField::Action, "expect").expect("applies");
         assert_eq!(list[1].action, Action::Expect);
-        assert!(apply_rule_edit(&mut list, 1, RuleField::Pattern, "vm-*"));
+        apply_rule_edit(&mut list, 1, RuleField::Pattern, "vm-*").expect("applies");
         assert_eq!(list[1].pattern, "vm-*");
-        assert!(apply_rule_edit(&mut list, 1, RuleField::Host, "ubu-01"));
+        apply_rule_edit(&mut list, 1, RuleField::Host, "ubu-01").expect("applies");
         assert_eq!(list[1].host.as_deref(), Some("ubu-01"));
-        assert!(apply_rule_edit(&mut list, 1, RuleField::Expected, "7"));
+        apply_rule_edit(&mut list, 1, RuleField::Expected, "7").expect("applies");
         assert_eq!(list[1].expected_count, Some(7));
     }
 
@@ -5907,59 +5981,150 @@ mod tests {
     #[test]
     fn the_empty_host_scope_means_every_host() {
         let mut list = rules();
-        assert!(apply_rule_edit(&mut list, 0, RuleField::Host, ""));
+        apply_rule_edit(&mut list, 0, RuleField::Host, "").expect("applies");
         assert_eq!(list[0].host, None);
         assert!(list[0].applies_to("ubu-01"));
         assert!(list[0].applies_to(LOCAL_HOST_SCOPE));
     }
 
-    /// The original's `Int(newValue) .flatMap { $0 > 0 ? $0 : nil }`, case for case:
-    /// anything that is not a positive whole number **clears** the expectation.
+    /// Blank clears the expectation and a positive whole number sets it; a
+    /// non-blank value that is neither is refused (#832), where it used to be
+    /// saved as "no expectation" without a word.
     #[test]
-    fn a_blank_or_nonsensical_expected_count_clears_the_expectation() {
-        assert_eq!(parse_expected_count("4"), Some(4));
-        assert_eq!(parse_expected_count("  12  "), Some(12));
-        for raw in ["", "   ", "0", "-1", "two", "3.5", "99999999999999999999"] {
-            assert_eq!(parse_expected_count(raw), None, "raw {raw:?}");
+    fn a_blank_expected_count_clears_and_a_bad_one_is_refused() {
+        assert_eq!(parse_expected_count("4"), Ok(Some(4)));
+        assert_eq!(parse_expected_count("  12  "), Ok(Some(12)));
+        for raw in ["", "   "] {
+            assert_eq!(parse_expected_count(raw), Ok(None), "raw {raw:?}");
+        }
+        for raw in ["0", "-1", "two", "abc", "3.5", "99999999999999999999"] {
+            assert_eq!(parse_expected_count(raw), Err(NotACount), "raw {raw:?}");
         }
 
         let mut list = rules();
         assert_eq!(list[0].expected_count, Some(4));
-        assert!(apply_rule_edit(&mut list, 0, RuleField::Expected, ""));
+        apply_rule_edit(&mut list, 0, RuleField::Expected, "").expect("blank clears");
         assert_eq!(list[0].expected_count, None, "cleared, never coerced to 0");
+        apply_rule_edit(&mut list, 0, RuleField::Expected, "4").expect("sets");
+        assert_eq!(list[0].expected_count, Some(4));
+
+        for raw in ["abc", "-1", "0"] {
+            let before = list.clone();
+            let refusal = apply_rule_edit(&mut list, 0, RuleField::Expected, raw)
+                .expect_err("a bad count is refused");
+            assert_eq!(list, before, "raw {raw:?} leaves the rule unchanged");
+            assert_eq!(
+                refusal,
+                "Skipped \u{2014} rule 1: Expected count must be a positive whole number, or blank for no expectation."
+            );
+        }
     }
 
     /// An index that no longer names a rule, or an action no picker can
-    /// produce, must change nothing — the original's `guard let index … else
-    /// { return }`, and the reason an unknown action is rejected here where the
-    /// *file* decoder tolerates one.
+    /// produce, must change nothing and say so — the original's `guard let
+    /// index … else { return }`, made audible, and the reason an unknown action
+    /// is rejected here where the *file* decoder tolerates one.
     #[test]
     fn an_edit_that_addresses_nothing_leaves_the_list_untouched() {
         let mut list = rules();
         let before = list.clone();
+        let unknown = Err("Skipped \u{2014} unknown rule.".to_owned());
 
-        assert!(!apply_rule_edit(&mut list, 3, RuleField::Pattern, "x"));
-        assert!(!apply_rule_edit(
-            &mut list,
-            usize::MAX,
-            RuleField::Label,
-            "x"
-        ));
-        assert!(!apply_rule_edit(
-            &mut list,
-            0,
-            RuleField::Action,
-            "quarantine"
-        ));
-        assert!(!apply_rule_edit(&mut list, 0, RuleField::Action, ""));
+        assert_eq!(
+            apply_rule_edit(&mut list, 3, RuleField::Pattern, "x"),
+            unknown
+        );
+        assert_eq!(
+            apply_rule_edit(&mut list, usize::MAX, RuleField::Label, "x"),
+            unknown
+        );
+        for raw in ["quarantine", ""] {
+            assert_eq!(
+                apply_rule_edit(&mut list, 0, RuleField::Action, raw),
+                Err(
+                    "Skipped \u{2014} rule 1: Action must be one of Collapse, Hide, Expect."
+                        .to_owned()
+                )
+            );
+        }
         assert_eq!(list, before);
 
-        assert!(!apply_rule_edit(
-            &mut Vec::new(),
-            0,
-            RuleField::Pattern,
-            "x"
-        ));
+        assert_eq!(
+            apply_rule_edit(&mut Vec::new(), 0, RuleField::Pattern, "x"),
+            unknown
+        );
+    }
+
+    /// Position is priority, so a move swaps with the neighbour, refuses at the
+    /// ends and for a stale index, and touches no other rule's fields (#832).
+    #[test]
+    fn move_rule_swaps_with_the_neighbour_and_refuses_at_the_edges() {
+        let original = rules();
+        assert_eq!(original.len(), 3);
+
+        let mut list = original.clone();
+        move_rule(&mut list, 0, false).expect("down");
+        assert_eq!(
+            list,
+            [
+                original[1].clone(),
+                original[0].clone(),
+                original[2].clone()
+            ]
+        );
+
+        let mut list = original.clone();
+        move_rule(&mut list, 2, true).expect("up");
+        assert_eq!(
+            list,
+            [
+                original[0].clone(),
+                original[2].clone(),
+                original[1].clone()
+            ]
+        );
+
+        let mut list = original.clone();
+        assert_eq!(
+            move_rule(&mut list, 0, true),
+            Err("Skipped \u{2014} rule 1 is already first.".to_owned())
+        );
+        assert_eq!(
+            move_rule(&mut list, 2, false),
+            Err("Skipped \u{2014} rule 3 is already last.".to_owned())
+        );
+        for index in [3, usize::MAX] {
+            assert_eq!(
+                move_rule(&mut list, index, true),
+                Err("Skipped \u{2014} unknown rule.".to_owned())
+            );
+            assert_eq!(
+                move_rule(&mut list, index, false),
+                Err("Skipped \u{2014} unknown rule.".to_owned())
+            );
+        }
+        assert_eq!(list, original, "every refusal leaves the list alone");
+        assert_eq!(
+            move_rule(&mut [], 0, true),
+            Err("Skipped \u{2014} unknown rule.".to_owned())
+        );
+    }
+
+    /// Rust decides which arrow is dead, and says what each one is called.
+    #[test]
+    fn the_rules_section_flags_the_ends_and_words_the_arrows() {
+        let section = rules_section(&rules(), &[]);
+        assert_eq!(section["moveUpLabel"], "Move up");
+        assert_eq!(section["moveDownLabel"], "Move down");
+        let rows = section["rows"].as_array().expect("rows");
+        let flags: Vec<(bool, bool)> = rows
+            .iter()
+            .map(|row| (row["first"] == true, row["last"] == true))
+            .collect();
+        assert_eq!(flags, [(true, false), (false, false), (false, true)]);
+        let only = rules_section(&rules()[..1], &[]);
+        assert_eq!(only["rows"][0]["first"], true);
+        assert_eq!(only["rows"][0]["last"], true);
     }
 
     /// **Add Rule** appends a blank Collapse rule, and its empty pattern is

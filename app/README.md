@@ -587,7 +587,8 @@ tile** under it). It overlays the grid and takes no room from it, so the width
 Rust lays the grid out at is the same open or closed, and the page under it
 does not jump to the top: it scrolls only as far as needed to bring the tile
 into view, and only vertically. The sheet is opaque, so a tile in the right-hand 440px
-strip it covers is hidden behind it. At the grid's narrowest breakpoint (the
+strip it covers is hidden behind it. (A Containers tile's Configure is 640px
+wide, because the container rules are nine columns on one line, #832.) At the grid's narrowest breakpoint (the
 container width of 560px at which the toolbar also compacts) the sheet is full
 width and covers every tile. Details, the hidden-tiles library, the catalog, the
 trouble panel and Needs Attention's **Show all** panel stay in the page flow
@@ -1457,9 +1458,17 @@ Settings, which no longer carries them. The list is shared by every Containers
 tile and the Full view, so the section says `Shared · saved immediately ·
 applies everywhere containers appear: every Containers tile and the Full view.`
 and, like the runner group labels, saves on the change (`container_rule_add` /
-`_set` / `_remove`, each answering with the re-rendered dashboard) rather than
-with the tile's **Apply**, and stays out of the dashboard's undo history. The
-editor's payload rides on the Containers source as `ruleEditor`
+`_set` / `_move` / `_remove`, each answering with the re-rendered dashboard)
+rather than with the tile's **Apply**, and stays out of the dashboard's undo
+history. Because position is priority, each row has **↑** / **↓** arrows
+(`container_rule_move`, #832) that swap the rule with its neighbour; Rust's
+`first` / `last` flags disable the arrow at an end, and keyboard focus follows
+the moved rule. Each rule is one grid row under one header of Rust's labels
+(Action, Pattern, Group label, Expected count, Host); a Hide or Expect rule
+leaves its group label and count cells empty so the columns line up. At a dashboard
+container of 620px or less (`@container dashboard (max-width:620px)`, roughly a
+652px window) or under `pointer: coarse`, the rows stack and the header is
+dropped. The editor's payload rides on the Containers source as `ruleEditor`
 (`settings::rules_section`).
 
 ## The `repos` and `runners` commands
@@ -2872,8 +2881,8 @@ like the runner group labels.)
 
 **The rules editor writes one field per call, and that is the whole of its
 concurrency story.** (It lives in a Containers tile's Configure now, #613; the
-commands are `container_rule_add` / `container_rule_set` / `container_rule_remove`
-and answer with the dashboard view.) the original builds a `Binding` per `WritableKeyPath` that
+commands are `container_rule_add` / `container_rule_set` / `container_rule_move` /
+`container_rule_remove` and answer with the dashboard view.) the original builds a `Binding` per `WritableKeyPath` that
 re-reads the persisted list on *every* access, precisely so editing a rule's
 label cannot clobber the pattern someone changed a moment earlier. The port is
 `container_rule_set(index, field, value)`: the frontend sends the field
@@ -2882,14 +2891,21 @@ list under the store's lock. A whole-row command would have been a client-side
 snapshot of four fields, which is the bug that shape exists to avoid. Rows are
 addressed by **index** because the persisted model has no id and order *is* the
 engine's contract (first match wins); an index that no longer names a rule is a
-rejected edit — `Skipped — unknown rule.` — never a misdirected one. A save that fails puts the previous list back.
+rejected edit — `Skipped — unknown rule.` — never a misdirected one. A move
+(`container_rule_move(index, up)`) is the same read-modify-write: it swaps two
+neighbours, so both rows' indexes change, and refuses at an end with `Skipped —
+rule N is already first.` / `… already last.`. A save that fails puts the previous list back.
 
 Two rules of the editor are Rust's, not the field's: the group label and the
 expected count exist **only for a Collapse rule** (`collapseOnly` in the
 payload — Hide renders no row and Expect's row is the entity's own name), and an
-expected count that is empty, zero, negative or not a number **clears** the
-expectation rather than becoming `0`. An expectation of zero is no expectation,
-and `×0/0` would be a figure nobody typed.
+expected count that is **blank** clears the expectation, and one that is
+non-blank but not a positive whole number (`abc`, `-1`, `0`, `3.5`) is
+**refused**, the rule left unchanged, with a sentence naming the rule and what
+is accepted (`apply_rule_edit` returns it; the section shows it beside itself,
+and the input keeps the text that was typed). Neither ever becomes `0`: an
+expectation of zero is no expectation, and `×0/0` would be a figure nobody
+typed. (Before #832 a typo was saved as "no expectation" without a word.)
 
 **Secrets never travel back.** A credential goes frontend → `store::SecretKey` →
 OS credential store and stops there; what `settings_view` carries is one boolean
@@ -3626,7 +3642,7 @@ beside the first two (behind the newest verified release, and at it), gives ever
 host row an `agentRelease` line in a different state; two credentials stored, two not) with hard-coded uuids, so it is
 byte-stable across regenerations and covers both sides of every badge. (Its
 container group rules moved out with the editor, #613; see `--dump-containers`
-below.) The Containers fixture's rules (`ruleEditor`) are three written-out rules (seeding ships none) plus
+below.) The Containers fixture's rules (`ruleEditor`, which carries each row's `first` / `last` flags and the `moveUpLabel` / `moveDownLabel` words) are three written-out rules (seeding ships none) plus
 the two renderings seeding alone never reaches — an Expect rule (whose Collapse-only fields must therefore
 be absent) and a scope naming a host that is not configured (the case the host
 picker grows an extra option for, and the one where it renders blank if it
@@ -3839,7 +3855,7 @@ and that immediacy is itself the check on the corresponding wake:
 | `settings_add_host` / `settings_save_host` probe (#856) | with `SOLADOR_SEED_HOST=name\|100.100.100.100\|7878` set, open Settings → Sources → **Add source** → Remote host, fill a second name, address `100.100.100.101` and any made-up token, press **Add Host**; then open that new host's row and press **Save changes** with the token left alone. Then **Add source** → Remote host again, fill a name, address `203.0.113.5` and a made-up token, leave **Check certificate** unpressed, and press **Add Host** | each line can take up to 5 s (the agent client's 5 s request timeout) to appear. The top-bar status reads `Added {name}. ✗ unreachable — host down or agent stopped`, and after Save changes `Saved. ✗ unreachable — host down or agent stopped`. The `203.0.113.5` host is unpaired and not on loopback or Tailscale, so nothing is sent and the status reads `Added {name}. ✗ not paired — the cockpit sends the token over plain HTTP only to loopback or Tailscale addresses; check this host's certificate and trust it`, wrapped over several lines in the top bar rather than scrolling sideways. All three rows exist (the probe is an answer, not a gate). Then wait about 5 s (the host is polled every second and a refusal publishes after two consecutive failures), close Settings and reopen Settings → Sources: the `203.0.113.5` host's row now reads `Not paired — not polled` in amber and the Sources badge counts it (an open Settings page is not repainted by a poll, so the reopen is required) (#857). With the token left empty on Add, the status is just `Added {name}.` |
 | `settings_test_host` | press **Test** on the seeded host | `✓ <host> · agent v<version>`, or `✗ unreachable …`, or `✗ auth failed (401) …` with no token |
 | pairing a TLS agent (`settings_probe_host_certificate`, the pinned client, **Re-pair**) | against a real agent with `SOLADOR_AGENT_TLS=1` (a fresh `install.sh` install): Settings → Sources → **Add source** → Remote host, fill name, address and the token, press **Check certificate**. Compare the fingerprint with `solador-agent tls-fingerprint` on the host. Note **Add Host** is disabled; press **Trust**, then **Add Host**. Then press **Test** on the new host. Finally, on the agent host, delete `solador-agent.tls.key` and `.crt` and restart the service, and watch the host | the probe shows a 95-character colon-hex fingerprint **identical** to the agent's, and *nothing is saved before Trust* (relaunch mid-flow: the host is not there). After Trust + Add the card fills with live figures, and **Test** reads `✓ …`. After the certificate is regenerated the host's card reads **the agent's certificate changed — re-pair it in Settings** (not "couldn't reach"), its Sources row and the editor header read **Re-pair needed** in amber and the Sources badge counts it (the row status is Rust's, from the live `certificate_changed` flag; close and reopen Settings after the card changes, since an open page is not repainted by a poll; the Rust test `a_host_row_says_re_pair_needed_or_not_paired_from_the_live_flags` also covers it), **Test** reads `✗ certificate changed…`, the edit form offers **Re-pair**, and re-running Check certificate → Trust → Save brings the card back. Against an agent with TLS **off**, **Check certificate** reads "answers plain HTTP" with no Trust button and Add Host stays enabled. A missing fingerprint, a Trust button on a plain-HTTP agent, or a card that keeps polling after the certificate changed is the defect this row exists to catch |
-| the rules editor (`container_rule_add` / `_set` / `_remove`, #613) | **Edit dashboard** → the Containers tile's **Configure** → **Container Group Rules**: press **Add Rule**, set its action to **Hide**, then **Delete** it | the row appears with an empty pattern, saved on the click before **Apply**; switching to Hide drops the group-label and expected-count fields; **Delete** removes it. Settings → Sources → This machine has no rules editor at all. A rule that survives a relaunch with Apply never pressed is the intended behaviour; one that needs Apply is the defect |
+| the rules editor (`container_rule_add` / `_set` / `_move` / `_remove`, #613, #832) | **Edit dashboard** → the Containers tile's **Configure** → **Container Group Rules**: press **Add Rule** twice and type a different pattern into each and press **Tab** after each (so the save finishes), press **↓** on the first, then set the (now second) rule's action to **Hide**, type `abc` into a Collapse rule's **Expected count**, and **Delete** the rules you added | the new row appears with an empty pattern, saved on the click before **Apply**; after **↓** the two rules swap places and the arrow that cannot move any further (↓ on the last rule, ↑ on the first) is disabled, with focus staying on the moved rule; switching to Hide drops the group-label and expected-count fields; `abc` is refused beside the section with `Skipped — rule N: Expected count must be a positive whole number, or blank for no expectation.` (N is the rule's number); the field still shows `abc`, and the saved count is unchanged, which shows after the next list change or on reopening Configure; **Delete** removes a rule. Settings → Sources → This machine has no rules editor at all. A rule that survives a relaunch with Apply never pressed is the intended behaviour; one that needs Apply is the defect |
 | Configure's order and pages (`dashboard_save`, `TILE_VIEWS`, #647, #849) | **Edit dashboard** → the Machines tile's **Configure**: the first things in the sheet are *Tile name*, *Show*, then the switch, which reads **This tile** / **Detail** / **Full view**, then **Apply** and **Remove tile**, then the two previews; the group headed **Shared with every Machines tile: saved apart from Apply** (machine alerts) comes after those. On **Full view** set *CPU core rows* to `3`, *Host overflow* to **Show as tabs** and *Row spacing* to `8`, then **Apply** from that page; open a GitHub Runners tile's Configure and check its **Detail** and **Full view** pages each offer Table / List; open the Service Health tile's **Configure** and check there is no switch, with *Detail layout* under a **Detail** subheading and *Row spacing* under a **Full view** subheading on the one page; set *Row spacing* to `6` and **Apply**; then open the Service Health tile's **View** menu → **Full view**, and press **Edit dashboard** | one **Apply** saves all three pages (the Service Health tile's Apply saves both of its fields), and the shared group comes after the previews, last in the sheet. Edit from the Service Health tile's Full view opens its Configure with *Row spacing* focused (see the next row). The Machines tile's Full view (View menu → **Full view**) shows three core rows and, with two hosts and a narrow window, a tab bar; list rows sit 8px apart. A value outside a field's range (*CPU core rows* `9`) is refused by the field before anything is saved, and pressing **Apply** from **This tile** with that value left on **Full view** switches back to **Full view** with the field focused (Rust refuses the same value on `dashboard_save`; it is clamped, not refused, only when read from a hand-edited `store.json`) |
 | Edit from a Full view | (1) open the Machines tile's **Full view** (tile **View** menu), press **Edit dashboard** in the toolbar, change *Row spacing*, and press **Apply**. (1b) Do the same from the Service Health tile's **Full view**. (2) From either Full view, press **Edit dashboard**, then **Close**. (3) Still on the overview, with the toolbar reading **Done editing**, press **Configure** on the Machines tile and **Apply**; then press **Configure** on the Service Health tile and **Apply** | (1) the overview opens with the Machines tile's **Configure** on its **Full view** page; **Apply** returns to that same Full view, with the value saved and shown. (1b) the Service Health tile's Configure has no switch, *Row spacing* is focused, and **Apply** returns to its Full view with the value saved. (2) the Configure opens on the overview and **Close** stays on the overview. (3) from the overview, the Machines **Configure** opens on **This tile** and the Service Health one at the top of its single page; **Apply** stays on the overview |
 | Edit strip arrows and width toggle (`dashboard.js` `handleAction`, `dashboard_save`, #869) | **Edit dashboard**, Tab to the first tile's **→** (on macOS, turn on System Settings → Keyboard → **Keyboard navigation** first, or use Option-Tab, because WebKit's Tab skips buttons otherwise) and press Enter until it reaches the last place; then Tab to the **Wide** button of a tile whose pressed size is not **Wide** and press it, then **Undo** | the tile moves one place per press with the focus ring staying on its **→**, and on its **←** when it reaches the last place; **Wide** widens the tile at once and is shown pressed; **Undo** restores the old width |

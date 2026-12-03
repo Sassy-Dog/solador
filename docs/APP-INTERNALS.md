@@ -317,8 +317,12 @@
 - **The rules are edited in a Containers tile's Configure (#613)**, under
   **Container Group Rules**, not in Settings. They are shared by every
   Containers tile and the Full view, so the section says so and saves on the
-  change (`container_rule_add` / `_set` / `_remove`), never with the tile's
-  Apply.
+  change (`container_rule_add` / `_set` / `_move` / `_remove`), never with the
+  tile's Apply. A rule's position is its priority, so the editor moves one up
+  or down (`container_rule_move`, swapping with its neighbour; Rust's `first` /
+  `last` flags disable the arrow at an end), and a non-blank expected count that
+  is not a positive whole number is refused in Rust's words rather than saved
+  as "no expectation" (blank still clears it) (#832).
 
 ### CI & usage data
 - GitHub Actions data: `crates/github` (workflow health, self-hosted runners,
