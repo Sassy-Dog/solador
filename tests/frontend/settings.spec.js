@@ -3061,6 +3061,27 @@ test("unticking Usage while Scheduled jobs stays offers no tile, because Schedul
   expect(save.args).not.toHaveProperty("removeTiles");
 });
 
+test("reopening Sentry with only Usage on offers no tile for Scheduled jobs, which was already off", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, (payload) => {
+    const entry = catalogEntry(payload, "sentry");
+    partOf(entry, "crons").on = false;
+    // The Usage tile is on the overview, so nothing is left to add either.
+    entry.walk.tile.present = true;
+    partOf(entry, "usage").tile = { ...entry.walk.tile, present: true };
+  });
+  await page.locator('.connection-row[data-kind="sentry"]').click();
+  await expect(pick(page, "usage").locator("input")).toBeChecked();
+  await expect(pick(page, "crons").locator("input")).not.toBeChecked();
+  await next(page);
+  await expect(page.locator(".walk-finish-early"), "nothing about a tile changed").toBeVisible();
+  await next(page);
+  await expect(page.locator(".walk-remove-tile")).toHaveCount(0);
+  await page.locator(".walk-finish").click();
+  const [save] = await saves(page);
+  expect(save.args).toMatchObject({ kind: "sentry", parts: ["usage"] });
+  expect(save.args).not.toHaveProperty("removeTiles");
+});
+
 test("a removal that has no tile to offer says so in Rust's sentence, and sends none", async ({ page, baseURL }) => {
   const stays = "Rust's sentence for a tile another source feeds";
   const settings = await openSettings(page, baseURL, undefined, undefined, undefined, (payload) => {

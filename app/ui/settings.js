@@ -1974,12 +1974,18 @@ function walkTileOffers(parts, tile, walk) {
 }
 
 /** The tiles Ready offers to remove: the candidates Rust named (the tiles only
- *  this source feeds) whose tile source no picked part still feeds. Only a
- *  source that is already added has a tile to take back. */
+ *  this source feeds) whose tile source no picked part still feeds. Removing
+ *  the source offers every candidate; unticking parts offers only a tile source
+ *  a part that was on when the steps opened fed, since a part that was already
+ *  off is not being unticked. Only a source that is already added has a tile to
+ *  take back. */
 function walkTileRemovals(entryWalk, walk) {
   if (!walk.added) return [];
-  const fed = new Set(pickedParts(entryWalk.parts, walk).map(part => (part.tile || entryWalk.tile).source));
-  return (entryWalk.removeTiles || []).filter(item => !fed.has(item.source));
+  const sourceOf = part => (part.tile || entryWalk.tile).source;
+  const fed = new Set(pickedParts(entryWalk.parts, walk).map(sourceOf));
+  const was = new Set(entryWalk.parts.filter(part => part.on).map(sourceOf));
+  const removing = !walk.picked.size;
+  return (entryWalk.removeTiles || []).filter(item => !fed.has(item.source) && (removing || was.has(item.source)));
 }
 
 /** The tick that removes `removals` with the save, in Rust's sentence: one tick

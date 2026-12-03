@@ -887,19 +887,24 @@ source offers to remove its tile in the same save.** Rust names, on each walk
 (`removeTiles`), the tiles on the overview, hidden ones included, that only this
 source feeds: `store::source_save::fed_elsewhere` asks whether another added
 source, a remote host (for Machines) or a status page (for Service health) still
-feeds the tile source, from the same tests the Sources list uses to give a source
-a row, so removing Anthropic while OpenAI is set up, or one of two GitHub
-accounts, offers nothing. Ready then shows a ticked **Also remove the tile(s)**
+feeds the tile source. "Added" is `source_added`, a predicate of its own beside
+the save table, held to the Sources list's tests for a source's row by the
+`the_save_and_the_sources_list_agree_on_which_sources_are_set_up` test, so
+removing Anthropic while OpenAI is set up, or one of two GitHub accounts, offers
+nothing. Ready then shows a ticked **Also remove the tile(s)**
 (`walkLabels.removeTiles`, with Rust's noun for each tile, joined by
-`removeTilesJoin`) when the picked parts no longer feed a candidate's tile source,
-which is also how unticking one part of a multi-part source (Sentry's Scheduled
-jobs) offers its own tile and not Usage's. When there is nothing to offer the
-step says why in Rust's sentence (`removeKeeps`: the source has no tile, or
+`removeTilesJoin`) when the picked parts no longer feed a candidate's tile source.
+Removing the source offers every candidate; unticking parts offers only a tile
+source that a part which was on when the steps opened fed (a part already off is
+not being unticked, so reopening Sentry with only Usage on offers no Sentry
+Crons tile), which is how unticking Scheduled jobs offers its own tile and not
+Usage's. When there is nothing to offer the step says why in Rust's sentence
+(`removeKeeps`, singular or plural by the tile count: the source has no tile, or
 another source still feeds it) instead of saying nothing. A source's steps never
 add and offer to remove in one tick: the add tick (`addTile`) is for a part now
 picked, the remove tick (`removeTiles`, sent only when non-empty) for a tile left
 with no source, and the save refuses, before its first write, any id that is not
-such a tile (`Skipped — unknown tile.`). The accepted tiles go in the same
+such a tile, by the same rule (`Skipped — unknown tile.`). The accepted tiles go in the same
 dashboard write as the tile the save may add, and an I/O failure puts them back
 with the settings.
 
@@ -3861,7 +3866,7 @@ and that immediacy is itself the check on the corresponding wake:
 | Touched | Do | Expect |
 |---|---|---|
 | `github_wake` / Repos / Runners | Settings → Sources → Add source → GitHub: name it, paste a fine-grained PAT, **Next**, **Next**, **Finish** (`settings_save_source` with `kind: account`). Then open the account's row, **Token and organizations…**, **Back**/**Cancel** out of a changed name or token, and reopen the steps the same way | both panels fill within seconds of Finish. Back and Cancel changed nothing: the reopened steps show the saved name, and the token field is empty with "A token is stored". A second account added the same way starts from empty fields, and its Finish leaves the first account's token and organizations alone. `—` (not `0`) under LOCAL/WT for a repo absent from `~/Repos`. |
-| `settings_save_source` (`kind: account`) / Remove source | open an account's row, **Token and organizations…**, **Remove source**, read the last step (`Remove <account>?`), **Remove** | removes only that account and its token; the last step named the repos that become unattributed, and the status line repeats them. The other account is untouched, and while it is set up the step offers no tile and says the GitHub tiles stay because another source still feeds them (only the last account offers to remove them) |
+| `settings_save_source` (`kind: account`) / Remove source | open an account's row, **Token and organizations…**, **Remove source**, read the last step (`Remove <account>?`), **Remove** | removes only that account and its token; the last step named the repos that become unattributed, and the status line repeats them. The other account is untouched, and while it is set up the step offers no tile and reads `Its tiles stay on the overview, because another source still feeds them.` (only the last account offers a ticked `Also remove the GitHub Repos tile and the GitHub Runners tile`; remove the last account with the tick on and both tiles leave the overview) |
 | `settings_remove_host` / `settings_remove_status_vendor` (#819) | first give one host a custom alert: **Edit dashboard** → the Machines tile's **Configure** → **Machine alerts** (`machine_save_alerts`), set that host's override; or acknowledge a CPU/RAM warning from the Machines tile's **Details** on the dashboard (acknowledging is a dashboard control, not a Settings one). Then open a host's row (Settings → Sources → the host): **Remove** sits beside **Save changes**, not beside **Test**. On a **paired** host, press **Remove**, read the sentence, press **Cancel** (never confirm: that forgets its pin and deletes its token, and you would re-pair). On a throwaway **unpaired** host, press **Remove**, read the sentence, **Cancel**, then **Remove** again and press the confirm's **Remove**. Do the same read-and-Cancel on a status page's row, then confirm it on a throwaway one | the host's sentence names only what that host has: its token when one is stored, its pinned certificate only when it is paired, its alert settings only when it has an override or an acknowledgement (the unpaired host's never mentions a pin); focus lands on **Cancel**; **Cancel** changes nothing; a status page's sentence names the Service Health tile; the confirm's **Remove** deletes the row, and for a host with a stored token that token leaves the OS credential store (a failed delete says so in the status line). The unreadable-store wording (`any token it has is deleted…`, and `Not read` on the host's Sources row) has no manual step: nothing in this repo gives a reversible way to make the OS store refuse a read, so it is covered by the Rust tests `a_credential_store_that_will_not_answer_leaves_sentry_unread_not_absent`, `a_hosts_remove_prompt_names_only_what_it_has`, `each_host_row_says_its_token_state_in_the_remove_prompt` and `a_hosts_sources_row_does_not_call_an_unread_token_missing` |
 | `settings_save_source` org input / `settings_set_account_org` / Runners | on an account's second step, type an org into **Organizations** and **Finish**; then edit it out and **Finish** again. On the card, **Watch** an offered org | the Runners panel fills within seconds, and empties just as fast — dropping to "no organizations selected — choose them in Settings → Sources → GitHub". Watching the same org from a second account is refused at Finish with the owner named, and nothing is saved |
 | **the ACL** (`capabilities/`), `github::actions_url`, github.js | with the Repos panel populated, **click any repo row** — then **Tab** to one and press **Enter** | your default browser opens `https://github.com/{owner}/{repo}/actions`. For a repo that is `Waiting`, click its **dashboard** row too: it opens `.../actions/runs/{id}` (or the Actions page when several runs wait). Nothing happens ⇒ the grant or the scope is wrong; the webview console names the rejected URL. **This is the only check on the granted scope at the boundary** — step 11 |
@@ -4019,7 +4024,10 @@ and that immediacy is itself the check on the corresponding wake:
    within a few seconds rather than on the next GitHub poll, and that
    immediacy is itself the check on `github_wake`. Then remove the account (its row,
    **Remove source**, then **Remove** on the `Remove <account>?` step) and watch
-   both panels drop back to the connect line just as fast.
+   both panels drop back to the connect line just as fast. With one account the
+   step offers, ticked, to remove the GitHub Repos and GitHub Runners tiles too:
+   leave it ticked and both tiles leave the overview with the account; untick it,
+   then **Remove**, to see the panels drop back to the connect line.
 
    The Repos table is where the "—"-vs-`0` rule is visible: a repo not checked
    out under `~/Repos` shows `—` in LOCAL and WT while one that is shows real

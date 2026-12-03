@@ -2284,6 +2284,28 @@ const REMOVE_NO_TILE: &str = "It has no tile on the overview.";
 const REMOVE_TILE_STAYS: &str =
     "Its tile stays on the overview, because another source still feeds it.";
 
+/// [`REMOVE_TILE_STAYS`] for a source with more than one such tile.
+const REMOVE_TILES_STAY: &str =
+    "Its tiles stay on the overview, because another source still feeds them.";
+
+/// Whether the credential item `key` holds a value, or may (a store that won't
+/// answer is [`StoredKey::Unread`], which counts as there, as the Sources list
+/// counts it). The one mapping from a credential item to what [`StoredSecrets`]
+/// read, for `store::source_save::FeedFacts`; the production walk and the test
+/// that holds the save's definition of "set up" to the Sources list both use it.
+fn stored_there(stored: &StoredSecrets, key: SecretKey) -> bool {
+    match key {
+        SecretKey::NeonApiKey => stored.neon != StoredKey::Absent,
+        SecretKey::SentryUsageToken => stored.sentry != StoredKey::Absent,
+        SecretKey::VercelApiToken => stored.vercel != StoredKey::Absent,
+        SecretKey::ActionsBillingToken => stored.actions_billing != StoredKey::Absent,
+        SecretKey::AnthropicAdminKey => stored.anthropic_admin != StoredKey::Absent,
+        SecretKey::OpenAiAdminKey => stored.openai_admin != StoredKey::Absent,
+        SecretKey::CopilotPersonalToken => stored.copilot_personal != StoredKey::Absent,
+        _ => false,
+    }
+}
+
 /// What removing (or unticking a part of) the source `kind` could take off the
 /// overview: the tiles whose tile source nothing but this source feeds, as
 /// `{id, title, source, noun}` with Rust's noun for each ("the Usage tile"), and
@@ -2303,16 +2325,7 @@ fn attach_removal_tiles(
     let Some(spec) = store::source_save::spec(kind) else {
         return;
     };
-    let there = |key: SecretKey| match key {
-        SecretKey::NeonApiKey => stored.neon != StoredKey::Absent,
-        SecretKey::SentryUsageToken => stored.sentry != StoredKey::Absent,
-        SecretKey::VercelApiToken => stored.vercel != StoredKey::Absent,
-        SecretKey::ActionsBillingToken => stored.actions_billing != StoredKey::Absent,
-        SecretKey::AnthropicAdminKey => stored.anthropic_admin != StoredKey::Absent,
-        SecretKey::OpenAiAdminKey => stored.openai_admin != StoredKey::Absent,
-        SecretKey::CopilotPersonalToken => stored.copilot_personal != StoredKey::Absent,
-        _ => false,
-    };
+    let there = |key: SecretKey| stored_there(stored, key);
     let facts = store::source_save::FeedFacts {
         settings: store.settings,
         accounts: store.accounts,
@@ -2335,15 +2348,18 @@ fn attach_removal_tiles(
             })
         })
         .collect();
-    let has_any = store
+    let existing = store
         .tiles
         .iter()
-        .any(|tile| sources.contains(&tile.source.as_str()));
+        .filter(|tile| sources.contains(&tile.source.as_str()))
+        .count();
     walk["removeTiles"] = json!(tiles);
     walk["removeKeeps"] = if !tiles.is_empty() {
         Value::Null
-    } else if has_any {
+    } else if existing == 1 {
         json!(REMOVE_TILE_STAYS)
+    } else if existing > 1 {
+        json!(REMOVE_TILES_STAY)
     } else {
         json!(REMOVE_NO_TILE)
     };
@@ -5769,6 +5785,11 @@ mod tests {
         );
         for row in vm["connections"]["rows"].as_array().unwrap() {
             assert_eq!(row["walk"]["removeTiles"], json!([]), "{}", row["id"]);
+            assert_eq!(
+                row["walk"]["removeKeeps"],
+                "Its tiles stay on the overview, because another source still feeds them.",
+                "two tiles stay, so the sentence is plural"
+            );
         }
         let vm = view_with_tiles(&Settings::default(), &[work], &stored, &tiles);
         let row = row_of(&vm, "account").unwrap();
@@ -5826,16 +5847,7 @@ mod tests {
         for (settings, stored) in &states {
             for accounts in [&[][..], &accounts[..]] {
                 let vm = view_with_tiles(settings, accounts, stored, &[]);
-                let there = |key: SecretKey| match key {
-                    SecretKey::NeonApiKey => stored.neon != StoredKey::Absent,
-                    SecretKey::SentryUsageToken => stored.sentry != StoredKey::Absent,
-                    SecretKey::VercelApiToken => stored.vercel != StoredKey::Absent,
-                    SecretKey::ActionsBillingToken => stored.actions_billing != StoredKey::Absent,
-                    SecretKey::AnthropicAdminKey => stored.anthropic_admin != StoredKey::Absent,
-                    SecretKey::OpenAiAdminKey => stored.openai_admin != StoredKey::Absent,
-                    SecretKey::CopilotPersonalToken => stored.copilot_personal != StoredKey::Absent,
-                    _ => false,
-                };
+                let there = |key: SecretKey| stored_there(stored, key);
                 let facts = store::source_save::FeedFacts {
                     settings,
                     accounts,

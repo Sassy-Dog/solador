@@ -932,9 +932,23 @@ pub fn fed_elsewhere(
     })
 }
 
+/// Whether `spec`, as the store has it now, feeds `tile_source` through a part
+/// that is on: the added source's parts, where a split source's flagged part
+/// counts only while its flag is on.
+fn fed_before(spec: &SourceSpec, tile_source: &str, facts: &FeedFacts<'_>) -> bool {
+    source_added(spec.kind, facts, None)
+        && spec.parts.iter().any(|part| {
+            part_tile_source(spec, part) == tile_source && part_feeds(spec, part, facts.settings)
+        })
+}
+
 /// The tile sources a save of `spec` leaves with no feeder: one of this
 /// source's, that none of the parts still ticked feeds (`kept`, empty for a
 /// removal), and that nothing else feeds.
+///
+/// A save that keeps some part only takes a tile source away by turning off a
+/// part that fed it (it was on before this save); a part that was already off is
+/// not being unticked. A removal offers every tile source the source can feed.
 #[must_use]
 pub fn orphaned_tile_sources(
     spec: &SourceSpec,
@@ -944,7 +958,11 @@ pub fn orphaned_tile_sources(
 ) -> Vec<&'static str> {
     tile_sources_of(spec)
         .into_iter()
-        .filter(|source| !kept.contains(source) && !fed_elsewhere(spec.kind, row, source, facts))
+        .filter(|source| {
+            !kept.contains(source)
+                && (kept.is_empty() || fed_before(spec, source, facts))
+                && !fed_elsewhere(spec.kind, row, source, facts)
+        })
         .collect()
 }
 
@@ -1569,6 +1587,9 @@ mod tests {
         offer_tile: Cell<bool>,
         /// Refuses the dashboard write the save ends in.
         fail_persist: Cell<bool>,
+        /// Lets the dashboard write through to the store and fails the disk
+        /// under it, so the store's own restore is what puts the tiles back.
+        fail_disk: Cell<bool>,
         /// Every tile source the save asked the dashboard rules about.
         tiles_asked: RefCell<Vec<String>>,
         _dir: tempfile::TempDir,
@@ -1587,6 +1608,7 @@ mod tests {
                 refuse_tile: Cell::new(false),
                 offer_tile: Cell::new(false),
                 fail_persist: Cell::new(false),
+                fail_disk: Cell::new(false),
                 tiles_asked: RefCell::default(),
                 _dir: dir,
             }
@@ -1640,6 +1662,16 @@ mod tests {
             mut layout: DashboardLayout,
             _expected_revision: u64,
         ) -> Result<(), String> {
+            if self.fail_disk.get() {
+                // A directory where the file goes makes the write fail.
+                let file = store.path().to_owned();
+                std::fs::remove_file(&file).ok();
+                std::fs::create_dir_all(&file).unwrap();
+                layout.revision += 1;
+                return store
+                    .save_dashboard(layout)
+                    .map_err(|error| format!("Could not save the dashboard: {error}"));
+            }
             if self.fail_persist.get() {
                 return Err("persist refused".to_owned());
             }
@@ -3831,7 +3863,71 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_dashboard_write_puts_the_tiles_back_with_the_settings() {
+    fn a_part_that_was_already_off_offers_no_tile_and_a_request_for_it_is_refused() {
+        let env = Fake::new();
+        save_source_with(
+            &env,
+            "sentry",
+            None,
+            &parts(&["usage"]),
+            Some("sntrys_x"),
+            &typed(&[("orgSlug", "acme")]),
+            false,
+        )
+        .unwrap();
+        assert!(tile_ids(&env).contains(&"overview-sentryCrons".to_owned()));
+        // An edit that keeps Usage on unticks nothing.
+        assert!(orphaned(&env, "sentry", None, &["usage"]).is_empty());
+        let slug = typed(&[("orgSlug", "acme")]);
+        let remove = vec!["overview-sentryCrons".to_owned()];
+        let refusal = save_source_removing(
+            &env,
+            "sentry",
+            None,
+            &parts(&["usage"]),
+            None,
+            &slug,
+            false,
+            &remove,
+        );
+        assert_eq!(refusal.unwrap_err(), "Skipped \u{2014} unknown tile.");
+        assert!(tile_ids(&env).contains(&"overview-sentryCrons".to_owned()));
+        // Removing the whole source still offers it.
+        assert_eq!(
+            orphaned(&env, "sentry", None, &[]),
+            ["usage", "sentryCrons"]
+        );
+    }
+
+    #[test]
+    fn a_dashboard_write_the_disk_refuses_puts_the_removed_tiles_back() {
+        let env = Fake::new();
+        sentry_with_both(&env);
+        env.fail_disk.set(true);
+        let slug = typed(&[("orgSlug", "acme")]);
+        let remove = vec!["overview-sentryCrons".to_owned()];
+        let refusal = save_source_removing(
+            &env,
+            "sentry",
+            None,
+            &parts(&["usage"]),
+            None,
+            &slug,
+            false,
+            &remove,
+        );
+        assert!(refusal
+            .unwrap_err()
+            .starts_with("Could not save the dashboard"));
+        assert!(
+            tile_ids(&env).contains(&"overview-sentryCrons".to_owned()),
+            "the store put the removed tile back"
+        );
+        assert_eq!(sentry_flags(&env), (true, true), "the flags went back");
+    }
+
+    #[test]
+    fn a_refused_dashboard_write_puts_the_flags_back() {
         let env = Fake::new();
         sentry_with_both(&env);
         env.fail_persist.set(true);
@@ -3848,7 +3944,6 @@ mod tests {
             &remove,
         );
         assert_eq!(refusal.unwrap_err(), "persist refused");
-        assert!(tile_ids(&env).contains(&"overview-sentryCrons".to_owned()));
         assert_eq!(sentry_flags(&env), (true, true), "the flags went back");
     }
 }

@@ -54,7 +54,8 @@ account's row under **Settings → Sources**, then **Token and organizations…*
 its card, and walk the same steps; leaving the token empty keeps the one stored. **Remove source** on its first step deletes
 only that account, with its token. Its repos stay tracked but become
 unattributed, and it stops watching its organizations; the last step lists both
-before you confirm.
+before you confirm. Removing the last account also offers, ticked, to remove the
+GitHub Repos and GitHub Runners tiles from the overview; untick it to keep them.
 Finish lands on the account's card, where the repos are tracked (section 3 below).
 
 ## 3. Choose which repos to watch
