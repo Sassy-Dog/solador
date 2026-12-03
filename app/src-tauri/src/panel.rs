@@ -160,10 +160,12 @@ pub fn status_footer(
 /// `⚠ stale · updated 23h ago`, so hoisting both to the header unattributed
 /// produced a line that said the same thing twice and identified neither.
 ///
-/// `source` is the **name the section's block shows on the card** (`usage::section_name`),
-/// never its internal id: the warning's job is to send a reader to a block on the
-/// card, and no card shows an id (#846). The ids stay keys, scopes and line
-/// matching; only this prefix is words.
+/// `source` is, for the Usage and AI Usage panels, the **name the section's block
+/// shows on the card** (`usage::section_name`), never its internal id: the
+/// warning's job is to send a reader to a block on the card, and no card shows an
+/// id (#846). The ids stay keys, scopes and line matching; only this prefix is
+/// words. **Actions billing is the exception**: it still passes its own `usage` and
+/// `budget` labels (the two halves of one card), which are not row ids.
 #[must_use]
 pub fn attributed_status_footer(
     source: &str,
@@ -179,7 +181,7 @@ pub fn attributed_status_footer(
 ///
 /// `source` is spliced immediately after the `⚠`, so an unattributed line is
 /// byte-identical to what it has always been and an attributed one reads
-/// `⚠ neon: stale · updated 23h ago`. One ladder rather than two, for the reason
+/// `⚠ Neon: stale · updated 23h ago`. One ladder rather than two, for the reason
 /// the module doc gives: two panels must never disagree about whether an error
 /// outranks staleness, and neither must two spellings of the same panel.
 fn footer_line(

@@ -252,7 +252,7 @@ fn scope_ai_usage(payload: &mut Value, kept: &BTreeSet<String>, scope: &str) {
 /// from a configured AI source (the three plans, Claude's, Codex's and Copilot's
 /// `copilot-plan`; both Admin keys; both Copilot billing halves; the Claude Code logs,
 /// and a key the credential store would not read) shows on every AI Usage tile,
-/// labelled with its row id: the payload's `footer` and an overview card's `\u{26a0}`
+/// named by `section_name` (the id only scopes it): the payload's `footer` and an overview card's `\u{26a0}`
 /// entry are the whole tile's, whatever the scope. Only three things follow
 /// the scope's **relevant rows** (`ai_scope_rows`), never another vendor's:
 /// `freshness` (the kept rows' clocks, merged as the whole tile's are),
@@ -956,7 +956,12 @@ mod tests {
         let p = every_line_firing();
         let out = scoped(&p, "openai");
         assert!(header_text(&out, "footer").contains(&crate::usage::fixture_name("claude-today")));
-        assert!(!header_text(&out, "freshness").contains("claude"));
+        for id in ["claude-plan", "claude-today"] {
+            assert!(
+                !header_text(&out, "freshness").contains(&crate::usage::fixture_name(id)),
+                "{id}"
+            );
+        }
     }
 
     /// A key the credential store would not read has no section and so no
@@ -1001,8 +1006,10 @@ mod tests {
         }
         // A key merely unread warns of nothing: it is loading.
         let p = ai_state(false, false, false, Key::Unread, Key::Absent);
-        assert!(!header_text(&scoped(&p, "all"), "footer").contains("anthropic-api"));
-        assert!(!header_text(&scoped(&p, "openai"), "footer").contains("anthropic-api"));
+        assert!(!header_text(&scoped(&p, "all"), "footer")
+            .contains(&crate::usage::fixture_name("anthropic-api")));
+        assert!(!header_text(&scoped(&p, "openai"), "footer")
+            .contains(&crate::usage::fixture_name("anthropic-api")));
     }
 
     /// The scoped parts stay scoped: an OpenAI tile is not held by Anthropic's
@@ -1016,7 +1023,9 @@ mod tests {
         assert!(!text(&out).contains("Anthropic"));
         let p = every_line_firing();
         let t = header_text(&scoped(&p, "openai"), "freshness");
-        assert!(!t.contains("claude") && !t.contains("anthropic"), "{t}");
+        for id in ["claude-plan", "claude-today", "anthropic-api"] {
+            assert!(!t.contains(&crate::usage::fixture_name(id)), "{id}: {t}");
+        }
     }
 
     /// How a test sets one vendor's Admin key before a pass has read it.

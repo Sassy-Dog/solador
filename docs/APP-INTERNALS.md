@@ -394,7 +394,7 @@
   so that arm is what keeps a vendor-scoped tile from showing the other
   vendor's figures. **A scope picks figures only.** The payload's `footer`, the
   merged all-rows `⚠` line (all three plans, both API rows, both Copilot billing halves,
-  `claude-today`, each named by its card's words (`Claude · Ultra`, `Anthropic API spend`, `Additional usage · {owner}`, `THIS MACHINE`), wording and colour as the
+  `claude-today`, each named by its card's words (`Claude · Ultra`, `Anthropic API spend`, `Additional usage · {owner}`, `Claude Code`), wording and colour as the
   `all` tile's), is on every AI Usage tile, and an overview card's `⚠` entry is
   the source's for every scope; the card's clock entry is the kept rows' clocks,
   the same line its Full view paints (`dashboard::tile_warnings`). A key the

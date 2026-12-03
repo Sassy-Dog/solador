@@ -201,11 +201,11 @@ older than the poll cadence expects.
 ### Copilot says the credential was rejected
 For the **organization** part, the Actions billing token needs **Administration:
 Read** and an organization admin, as above. For **Billed to you** (the warning
-names `copilot-personal`), the token must be owned by your own account and
+is named `Additional usage · billed to …`), the token must be owned by your own account and
 have the user permission **Plan: Read**. A token whose resource owner is an
 organization can't be given that permission: if yours is one, untick **Billed to
 you** in the source's steps and keep **Personal**, which reads the seat without
-it. For **Personal** (the warning names `copilot-plan`), check the token has
+it. For **Personal** (the warning is named `Copilot · <plan>`), check the token has
 not expired or been revoked: that read needs no permission named for Copilot or
 billing, so a new token, pasted into the source's steps, replaces it. A **not
 found** message means the organization (and its enhanced billing platform) or

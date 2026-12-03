@@ -293,12 +293,16 @@
   (`usage::section_name`): the plan lines by their card title (`Claude · Ultra`,
   `Codex · Plus`, `Copilot · Business`), API spend by its label without `(MTD)`
   (`Anthropic API spend`, `OpenAI API spend`), the Copilot halves by `Additional usage`
-  and their owner line, and the rollups last by their `THIS MACHINE` heading, so a
+  and their owner line, and the rollups last as `Claude Code` (the label of the
+  tile's Claude Code row and the prefix of its header figure; the Full view's
+  `THIS MACHINE` heading is not its name), so a
   line about one vendor is never read as another's. The Usage panel uses the
-  source titles `Neon`, `Sentry` and `Vercel`. The rollups' heading is painted only
-  while the logs have data to list, so a `THIS MACHINE` warning about a missing log
-  root, or one raised before the first walk, has no heading on the card to point at;
-  its message line says the same thing. Ids stay the keys, scopes (`item:…`) and
+  source titles `Neon`, `Sentry` and `Vercel`. The tile paints a Claude Code row only
+  once the logs have been read and have something to list. While they are loading,
+  have no data, or measured an empty week, the warning (for example
+  `⚠ Claude Code: no ~/.claude/projects`) still names Claude Code, but no row on the tile
+  carries that name: the tile's message (`no usage data`, the loading line, or the
+  empty-week line) says something different from the warning's reason. Ids stay the keys, scopes (`item:…`) and
   line matching, and no code parses the prefix.
   `loading` is the OR of every enabled part's. **A part that is not set up says
   nothing**: no row, no warning, no setup line, no walk of the logs, and no
@@ -344,7 +348,7 @@
   narrowed tile whose card shows nothing can still be where the chip points, and
   its Detail says why: an `anthropic` tile, with only the Codex plan's clock
   late, has an empty card, the amber chip points at that tile, and its Detail
-  shows `codex-plan: as of …`.
+  shows `Codex · <plan>: as of …` (`Codex: as of …` before a plan name is known).
   Every scope but `all` and `attention` looks at its **relevant set**
   (`anthropic`: the Anthropic vendor, meaning its plan, key and logs; `claude`
   and `item:claude-today`: the logs; `item:claude-plan`, `item:codex-plan`: that

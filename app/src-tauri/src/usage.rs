@@ -158,6 +158,10 @@ pub const EMPTY_MESSAGE: &str = "no Claude usage in the last 7 days";
 /// string and not the crate's.
 pub const NO_LOG_ROOT_MESSAGE: &str = "no ~/.claude/projects";
 
+/// The rollups' name on the overview tile and in Detail (their row's label, and the
+/// `trailing` prefix), and so the name their header lines carry (#846).
+pub const CLAUDE_CODE_LABEL: &str = "Claude Code";
+
 /// The heading over this machine's token rollups, below the plan meters.
 pub const MACHINE_HEADING: &str = "THIS MACHINE";
 
@@ -274,7 +278,9 @@ fn copilot_owner(id: &str, login: &str) -> Option<String> {
 /// - API spend: the row's label without ` (MTD)`.
 /// - A Copilot half: `Additional usage · {owner}`, so the two never read alike.
 /// - The plan blocks: the title the card shows, built by `provider_label`.
-/// - `claude-today`: the heading over the rollups.
+/// - `claude-today`: `Claude Code` ([`CLAUDE_CODE_LABEL`]), the label of the tile's row for
+///   the rollups and the prefix of `trailing`; the Full view's `THIS MACHINE` heading
+///   is not its name.
 ///
 /// An id nothing names falls back to itself rather than to nothing.
 #[must_use]
@@ -294,7 +300,7 @@ pub fn section_name(id: &str, of: NameOf<'_>) -> String {
         CLAUDE_ID => plan_title(plain_name(Provider::Claude)),
         CODEX_ID => plan_title(plain_name(Provider::Codex)),
         COPILOT_PLAN_ID => plan_title(COPILOT_NAME),
-        crate::dashboard::CLAUDE_TODAY_ID => MACHINE_HEADING.to_owned(),
+        crate::dashboard::CLAUDE_TODAY_ID => CLAUDE_CODE_LABEL.to_owned(),
         other => other.to_owned(),
     }
 }
@@ -1741,12 +1747,12 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     let trailing = if claude_today.is_empty() {
         String::new()
     } else {
-        format!("Claude Code \u{00b7} {claude_today}")
+        format!("{CLAUDE_CODE_LABEL} \u{00b7} {claude_today}")
     };
 
-    // Header lines in body order: plans, API spend, then the rollups last under
-    // their own row id (`claude-today`), so a warning about the logs does not
-    // read as one about Claude's plan. Each is kept with its row id in `lines`.
+    // Header lines in body order: plans, API spend, then the rollups last, as the
+    // `claude-today` row (named `Claude Code` by `section_name`), so a warning about
+    // the logs does not read as one about Claude's plan. Each is kept with its row id in `lines`.
     // `footer` is the merged all-rows warning line every AI Usage tile carries;
     // a tile scoped to one vendor rebuilds only `freshness`, `loading` and
     // `message` from its own rows (`tile_scope::ai_header`).
@@ -1818,8 +1824,8 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
                 (v.warning, v.freshness)
             }
             // A key the credential store would not hand over has no section,
-            // so nothing else would say so: it warns under its own row id, in
-            // the shape a section's own warning has. A key merely unread warns
+            // so nothing else would say so: it warns, named by `section_name` (the id
+            // still scopes it), in the shape a section's own warning has. A key merely unread warns
             // of nothing; it is loading.
             None => (
                 attributed_status_footer(
@@ -1836,7 +1842,7 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     }
     // Copilot's billing halves, after API spend: a half that is not set up is
     // no entry and says nothing. A configured half's failure, stale clock and
-    // unreadable key are warnings under its own row id, as for the Admin keys,
+    // unreadable key are warnings named by `section_name`, as for the Admin keys,
     // and a half never asks for attention. The halves ride the Copilot card.
     let mut halves: Vec<Value> = Vec::new();
     for (id, half, gated, flagged, view) in copilot_views {
@@ -2648,7 +2654,7 @@ mod tests {
     }
 
     /// The header reads in body order: the plans lead and the Claude Code logs
-    /// come last, under their own row id.
+    /// come last, named `Claude Code` (the id only scopes the line).
     #[test]
     fn a_plan_warning_leads_and_the_rollups_warning_is_last() {
         let mut state = fixture_state(Fixture::Empty, NOW, NOW);
@@ -2666,7 +2672,7 @@ mod tests {
             text,
             format!(
                 "⚠ Claude: Claude Code's sign-in has expired \
-                 ⚠ THIS MACHINE: {NO_LOG_ROOT_MESSAGE}"
+                 ⚠ Claude Code: {NO_LOG_ROOT_MESSAGE}"
             )
         );
     }
@@ -2726,15 +2732,21 @@ mod tests {
         let line = usage["footer"]["text"].as_str().unwrap();
         assert!(line.contains("Neon: Neon API request failed"), "{line}");
         assert!(!line.contains(NO_LOG_ROOT_MESSAGE), "{line}");
-        assert!(!line.contains("codex-plan"), "{line}");
+        assert!(
+            !line.contains(&section_name("codex-plan", NameOf::default())),
+            "{line}"
+        );
 
         let ai = ai_usage_view(&state, on, NOW);
         let line = ai["footer"]["text"].as_str().unwrap();
         assert!(line.contains("Codex: Codex's sign-in"), "{line}");
-        assert!(!line.contains("neon"), "{line}");
+        assert!(
+            !line.contains(&section_name(NEON_ID, NameOf::default())),
+            "{line}"
+        );
     }
 
-    /// Each vendor warns under its own row id, so a line about one is never read
+    /// Each vendor's line is named by `section_name`, so a line about one is never read
     /// as about another, and they come in body order with Claude Code last.
     #[test]
     fn each_vendor_warns_under_its_own_row_id_in_body_order() {
@@ -2764,7 +2776,7 @@ mod tests {
                  ⚠ Codex: Codex's sign-in has expired \
                  ⚠ Anthropic API spend: Anthropic rejected it \
                  ⚠ OpenAI API spend: OpenAI rejected it \
-                 ⚠ THIS MACHINE: {NO_LOG_ROOT_MESSAGE}"
+                 ⚠ Claude Code: {NO_LOG_ROOT_MESSAGE}"
             )
         );
     }
@@ -2777,8 +2789,15 @@ mod tests {
         let line = |v: Value| v["freshness"]["text"].as_str().unwrap_or("").to_owned();
         let usage = line(view(&state, QUOTA, RATES, CADENCE, NOW));
         assert!(usage.contains("Neon"), "{usage}");
-        assert!(!usage.contains("plan"), "{usage}");
-        assert!(!usage.contains("-api"), "{usage}");
+        for id in [
+            "claude-plan",
+            "codex-plan",
+            COPILOT_PLAN_ID,
+            ANTHROPIC_API_ID,
+            OPENAI_API_ID,
+        ] {
+            assert!(!usage.contains(&fixture_name(id)), "{id} in {usage}");
+        }
         let ai = line(ai_on(&state));
         assert!(!ai.contains("Neon"), "{ai}");
         let at: Vec<usize> = [
@@ -3400,15 +3419,15 @@ mod tests {
         // No `· last ok 0s ago`. There is no log root, so no walk has ever
         // succeeded, and the suffix used to be a reassurance about a reading
         // that never happened — restated on every pass, forever.
-        // Named by the rollups' heading (#846), which this state does not paint:
-        // the card shows `message` instead, so the name has no block here to
-        // point at. A known gap, said in the docs rather than hidden.
+        // Named `Claude Code` (#846), which is the label of the tile's Claude Code
+        // row and so a row this state does not have: with no summary the tile
+        // paints `message` (`no usage data`) and no row, so the name points at
+        // no block here. A known gap, said in the docs rather than hidden. The
+        // line is the `claude-today` row's, so it never reads as the plan's.
         assert!(payload["machineHeading"].is_null());
-        // Under its own row id: the rollups are the `claude-today` row, and a
-        // line about them must not read as one about Claude's plan.
         assert_eq!(
             payload["footer"]["text"],
-            format!("⚠ THIS MACHINE: {NO_LOG_ROOT_MESSAGE}")
+            format!("⚠ Claude Code: {NO_LOG_ROOT_MESSAGE}")
         );
     }
 
@@ -3847,7 +3866,7 @@ mod tests {
         }
         assert_eq!(
             ai_usage_view(&measured(), LOGS_ONLY, later)["footer"]["text"],
-            "⚠ THIS MACHINE: stale · updated 10m ago"
+            "⚠ Claude Code: stale · updated 10m ago"
         );
     }
 
@@ -4457,8 +4476,8 @@ mod tests {
             .starts_with("premium requests: "));
     }
 
-    /// The personal token the store would not read has no section, so it warns
-    /// under its own row id and is not the tile's message.
+    /// The personal token the store would not read has no section, so it warns,
+    /// named by `section_name`, and is not the tile's message.
     #[test]
     fn an_unreadable_copilot_token_warns_once_and_is_not_the_setup_sentence() {
         let mut state = nothing_added();
@@ -4581,7 +4600,7 @@ mod tests {
     }
 
     /// Copilot is the stale clock's too: its freshness is dated against the
-    /// metered cadence, under its own id.
+    /// metered cadence, named by `section_name`.
     #[test]
     fn a_stale_copilot_reading_dates_itself_under_its_own_id() {
         let mut state = nothing_added();
@@ -5093,7 +5112,7 @@ mod tests {
         assert!(state.copilot_plan.login.is_empty());
     }
 
-    /// A key the store would not hand over is a warning under the row's own id,
+    /// A key the store would not hand over is a warning named by `section_name`,
     /// not an absent key and not the setup sentence.
     #[test]
     fn an_unreadable_token_warns_under_the_plan_row_too() {
@@ -5201,7 +5220,7 @@ mod tests {
     }
 
     #[test]
-    fn the_copilot_halves_are_named_apart_and_every_name_is_text_on_the_card() {
+    fn the_copilot_halves_are_named_apart_and_every_section_name_is_text_on_its_card() {
         let payload = every_ai_line_firing();
         let org = fixture_name(COPILOT_ORG_ID);
         let personal = fixture_name(COPILOT_PERSONAL_ID);
@@ -5235,20 +5254,43 @@ mod tests {
                 .expect("plan card");
             assert_eq!(card["label"], json!(fixture_name(id)), "{id}");
         }
+        // Neon, Sentry and Vercel: the vendor leads each section's first row label,
+        // in capitals (`NEON COMPUTE (MTD)`), so the name is on the card too.
+        let usage = view(
+            &fixture_state(Fixture::Showcase, NOW, NOW),
+            QUOTA,
+            RATES,
+            CADENCE,
+            NOW,
+        );
+        for id in [NEON_ID, SENTRY_ID, VERCEL_ID] {
+            let first = section(&usage, id).expect("section")["rows"][0]["label"]
+                .as_str()
+                .unwrap()
+                .to_uppercase();
+            let name = section_name(id, NameOf::default()).to_uppercase();
+            assert!(first.starts_with(&name), "{id}");
+        }
     }
 
-    /// `claude-today` is named by the rollups' heading, which the card paints
-    /// only while it has data to list.
+    /// `claude-today` is named `Claude Code`: the label of the tile's row for it
+    /// (`dashboard`'s `claude-today` row) and the prefix of `trailing`, both built
+    /// from `CLAUDE_CODE_LABEL`. The Full view's `THIS MACHINE` heading is not its name.
     #[test]
-    fn the_rollups_name_is_the_heading_the_card_paints_with_data() {
+    fn the_rollups_name_is_the_label_the_tile_and_trailing_show_with_data() {
         let state = fixture_state(Fixture::Measured, NOW - 3_600, NOW);
         let payload = ai_on(&state);
-        assert_eq!(payload["machineHeading"], fixture_name("claude-today"));
+        let name = fixture_name("claude-today");
+        assert!(payload["trailing"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{name} \u{b7} ")));
+        assert_ne!(payload["machineHeading"], json!(name));
         let warning = line(&payload, "claude-today")["warning"]["text"]
             .as_str()
             .unwrap();
         assert!(
-            warning.starts_with("\u{26a0} THIS MACHINE: stale"),
+            warning.starts_with("\u{26a0} Claude Code: stale"),
             "{warning}"
         );
     }

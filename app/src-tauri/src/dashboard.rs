@@ -260,7 +260,7 @@ fn fixed_scopes(source: &str) -> Vec<(&'static str, &'static str)> {
         "sentryCrons" => choices.push(("active", "Active issues")),
         "aiUsage" => choices.extend([
             ("plans", "Subscription plans"),
-            ("claude", "Claude Code"),
+            ("claude", crate::usage::CLAUDE_CODE_LABEL),
             ("anthropic", "Anthropic"),
             ("openai", "OpenAI"),
             ("copilot", "GitHub Copilot"),
@@ -974,7 +974,7 @@ fn source_rows(id: &str, p: &Value) -> Vec<Value> {
             if !string(p, "claudeToday").is_empty() {
                 let mut r = row(
                     CLAUDE_TODAY_ID,
-                    "Claude Code",
+                    crate::usage::CLAUDE_CODE_LABEL,
                     string(p, "claudeToday"),
                     json!(color::hex(color::MUTED)),
                     false,
@@ -4155,7 +4155,7 @@ mod tests {
         assert_eq!(rows[2]["attention"], false);
         assert_eq!(rows[3]["label"], "OpenAI API spend (MTD)");
         assert_eq!(rows[3]["value"], "$1.50");
-        assert_eq!(rows[4]["label"], "Claude Code");
+        assert_eq!(rows[4]["label"], crate::usage::fixture_name("claude-today"));
         // The bare figure: the row is labelled Claude Code, so the header's
         // own "Claude Code · " prefix would say it twice.
         assert_eq!(rows[4]["value"], "1.2M today");
@@ -4459,7 +4459,7 @@ mod tests {
 
     /// The Copilot billing halves never ask for attention, so they cannot raise
     /// the red chip; a Copilot `⚠` line shows on every AI Usage card whatever its
-    /// scope, labelled with its row id, and lights the amber chip like any
+    /// scope, named by `section_name`, and lights the amber chip like any
     /// warning.
     #[test]
     fn a_copilot_warning_shows_on_every_ai_card_and_lights_only_the_amber_chip() {
