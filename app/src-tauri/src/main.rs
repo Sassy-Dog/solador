@@ -15516,8 +15516,14 @@ mod tests {
     #[test]
     fn discovery_no_token_reason_names_the_cards_button() {
         let reason = account_token_missing_in_settings_message();
-        assert_ne!(reason, ACCOUNT_TOKEN_MISSING_MESSAGE);
-        assert!(reason.contains(settings::ACCOUNT_EDIT_LABEL), "{reason}");
+        assert!(
+            reason != ACCOUNT_TOKEN_MISSING_MESSAGE,
+            "the Settings sentence should differ from the panel's"
+        );
+        assert!(
+            reason.contains(settings::ACCOUNT_EDIT_LABEL),
+            "the Settings sentence should name the card's button"
+        );
     }
 
     /// A disabled account is not polled — and its repos are still named, so
