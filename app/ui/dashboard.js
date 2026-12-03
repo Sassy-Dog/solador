@@ -1146,7 +1146,7 @@
     if (!box.childElementCount) {
       // Typing in a rule is not a reason to re-ask the tile preview.
       box.addEventListener("input", (event) => event.stopPropagation());
-      box.append(node("legend"), node("p", "db-sub db-rules-first"), node("div", "db-rule-rows"),
+      box.append(node("legend"), node("p", "db-sub db-rules-first"), node("div", "db-rule-head"), node("div", "db-rule-rows"),
         node("p", "db-sub db-rules-empty"), node("div", "db-rule-actions"),
         node("p", "db-sub db-rules-help"), node("p", "db-muted db-rules-shared"));
     }
@@ -1158,6 +1158,14 @@
     const empty = box.querySelector(".db-rules-empty");
     text(empty, L("noContainerRules"));
     empty.hidden = r.rows.length > 0;
+    // One header over every rule, in Rust's words; the columns it names are the
+    // grid every row lines up on. The arrow, move and Delete columns have no
+    // header text, and the whole row is hidden when there are no rules.
+    const head = box.querySelector(".db-rule-head");
+    head.hidden = r.rows.length === 0;
+    head.setAttribute("aria-hidden", "true");
+    head.replaceChildren(...[r.actionLabel, r.patternLabel, "", r.labelLabel, r.expectedLabel, r.hostLabel, "", "", ""]
+      .map((label) => node("span", "", label)));
     const field = (control, title, field) => {
       control.title = title;
       control.setAttribute("aria-label", title);
@@ -1187,9 +1195,15 @@
     box.querySelector(".db-rule-rows").replaceChildren(...r.rows.map((rule) => {
       const row = node("div", "db-rule-row");
       row.dataset.containerRule = String(rule.index);
-      const set = (name, control) => control.addEventListener("change", () =>
-        containerRuleChange("container_rule_set", { index: rule.index, field: name, value: control.value },
-          `[data-container-rule="${rule.index}"] [data-field="${name}"]`));
+      const set = (name, control) => control.addEventListener("change", async () => {
+        const selector = `[data-container-rule="${rule.index}"] [data-field="${name}"]`, typed = control.value;
+        const saved = await containerRuleChange("container_rule_set", { index: rule.index, field: name, value: typed }, selector);
+        // A refused count keeps what was typed beside Rust's refusal, so the
+        // operator sees which value it was about; the saved one is repainted
+        // by the next change of the list. Every other field repaints saved.
+        const again = !saved && name === "expected" && q(selector);
+        if (again && again.value !== typed) again.value = typed;
+      });
       const action = picker(r.actions, rule.action, r.actionLabel, "action");
       const pattern = textField(rule.pattern, r.patternPrompt, r.patternLabel, "pattern");
       set("action", action);
@@ -1205,13 +1219,28 @@
         set("label", label);
         set("expected", expected);
         controls.push(node("span", "db-rule-arrow", r.arrow), label, expected);
+      } else {
+        // Hide and Expect have no aggregate to name or count: empty cells keep
+        // the columns lined up with the rows that do.
+        for (let spacer = 0; spacer < 3; spacer++) controls.push(node("span", "db-rule-spacer"));
       }
       const host = picker(rule.hostOptions, rule.host, r.hostLabel, "host");
       set("host", host);
       const remove = actionLabel(button(r.deleteLabel, "container-rule-remove"), r.heading);
       remove.dataset.index = String(rule.index);
       remove.disabled = disabled;
-      row.append(...controls, host, remove);
+      const moves = [
+        ["↑", "up", r.moveUpLabel, rule.first],
+        ["↓", "down", r.moveDownLabel, rule.last],
+      ].map(([symbol, direction, name, edge]) => {
+        const b = button(symbol, "container-rule-move");
+        b.dataset.index = String(rule.index);
+        b.dataset.direction = direction;
+        b.setAttribute("aria-label", [name, rule.pattern].filter(Boolean).join(" "));
+        b.disabled = disabled || edge;
+        return b;
+      });
+      row.append(...controls, host, ...moves, remove);
       return row;
     }));
     const add = button(r.addLabel, "container-rule-add");
@@ -2945,6 +2974,15 @@
     if (action === "container-rule-add") {
       await containerRuleChange("container_rule_add", {}, '[data-action="container-rule-add"]',
         "[data-container-rule]:last-of-type [data-field=\"pattern\"]");
+      return;
+    }
+    if (action === "container-rule-move") {
+      // The rule's index changes by one, so focus follows it: the same arrow
+      // in its new row, or the other arrow when the move landed on an end.
+      const up = b.dataset.direction === "up",
+        moved = `[data-container-rules] [data-container-rule="${Number(b.dataset.index) + (up ? -1 : 1)}"] [data-action="container-rule-move"]`;
+      await containerRuleChange("container_rule_move", { index: Number(b.dataset.index), up },
+        `${moved}[data-direction="${b.dataset.direction}"]`, `${moved}[data-direction="${up ? "down" : "up"}"]`);
       return;
     }
     if (action === "container-rule-remove") {

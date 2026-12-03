@@ -203,14 +203,24 @@ async function openDashboard(page, baseURL, expanded = false, prepare = null) {
             }
             if (command.startsWith("container_rule_")) {
               if (window.__FAIL_CONTAINER_RULE__) throw "Could not save the container rules.";
+              // Rust's own refusal sentence, as `container_rule_set` returns it.
+              if (window.__REFUSE_CONTAINER_RULE__) throw window.__REFUSE_CONTAINER_RULE__;
               // The list edit only; host options and which fields a row has
               // are Rust's and are not re-derived here.
               const editor = original.sources.find(s => s.id === "containers").ruleEditor;
+              // Which arrow is dead is Rust's `first` / `last`; the stub only
+              // recomputes them for the list it just edited.
+              const renumber = rows => rows.map((r, index) => ({ ...r, index, first: index === 0, last: index === rows.length - 1 }));
               if (command === "container_rule_add")
-                editor.rows.push({ index: editor.rows.length, action: "collapse", pattern: "", label: "", expected: "",
-                  host: "", collapseOnly: true, hostOptions: editor.rows[0].hostOptions });
+                editor.rows = renumber([...editor.rows, { action: "collapse", pattern: "", label: "", expected: "",
+                  host: "", collapseOnly: true, hostOptions: editor.rows[0].hostOptions }]);
               if (command === "container_rule_remove")
-                editor.rows = editor.rows.filter(r => r.index !== args.index).map((r, index) => ({ ...r, index }));
+                editor.rows = renumber(editor.rows.filter(r => r.index !== args.index));
+              if (command === "container_rule_move") {
+                const rows = [...editor.rows], to = args.index + (args.up ? -1 : 1);
+                [rows[args.index], rows[to]] = [rows[to], rows[args.index]];
+                editor.rows = renumber(rows);
+              }
               if (command === "container_rule_set") {
                 const row = editor.rows[args.index];
                 row[args.field] = args.value;
@@ -1594,6 +1604,129 @@ test("a failed container rule save says so beside the section (#613)", async ({ 
   await pattern.fill("edited-*");
   await pattern.blur();
   await expectNoticeBesideSection(section, "Could not save the container rules.");
+});
+
+test("a container rule moves up and down, the ends' arrows come from Rust's flags and focus follows the rule (#832)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const t = model.sources.find(s => s.id === "containers").ruleEditor;
+  const section = await configureContainers(page);
+  const patterns = () => section.locator('[data-field="pattern"]');
+  const arrow = (index, direction) => section.locator(`[data-container-rule="${index}"] [data-action="container-rule-move"][data-direction="${direction}"]`);
+  const order = t.rows.map(r => r.pattern);
+  expect(t.rows.length).toBeGreaterThan(2);
+  expect(await patterns().evaluateAll(els => els.map(e => e.value))).toEqual(order);
+  // Rust's flags and words, not the UI's.
+  expect(t.rows[0]).toMatchObject({ first: true, last: false });
+  expect(t.rows.at(-1)).toMatchObject({ first: false, last: true });
+  await expect(arrow(0, "up")).toBeDisabled();
+  await expect(arrow(0, "down")).toBeEnabled();
+  await expect(arrow(t.rows.length - 1, "down")).toBeDisabled();
+  await expect(arrow(0, "down")).toHaveAccessibleName(`${t.moveDownLabel} ${order[0]}`);
+  await expect(arrow(1, "up")).toHaveAccessibleName(`${t.moveUpLabel} ${order[1]}`);
+
+  await arrow(0, "down").click();
+  await expect.poll(() => commandArgs(page, "container_rule_move")).toEqual([{ index: 0, up: false, width: expect.any(Number) }]);
+  expect(await patterns().evaluateAll(els => els.map(e => e.value))).toEqual([order[1], order[0], ...order.slice(2)]);
+  // The moved rule is now row 1 and its ↓ still works, so focus stays on its ↓.
+  await expect(arrow(1, "down")).toBeFocused();
+  await expect(arrow(0, "up")).toBeDisabled();
+  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
+
+  // Moving up to the top disables its ↑, so focus lands on its ↓ instead.
+  await arrow(1, "up").focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await commandArgs(page, "container_rule_move")).at(-1))
+    .toEqual({ index: 1, up: true, width: expect.any(Number) });
+  expect(await patterns().evaluateAll(els => els.map(e => e.value))).toEqual(order);
+  await expect(arrow(0, "down")).toBeFocused();
+
+  // Down to the very end: the ↓ is dead there, so focus goes to the ↑.
+  const last = t.rows.length - 1;
+  for (let at = 0; at < last; at++) {
+    await arrow(at, "down").focus();
+    await page.keyboard.press("Enter");
+    await expect(patterns().nth(at + 1)).toHaveValue(order[0]);
+  }
+  await expect(arrow(last, "down")).toBeDisabled();
+  await expect(arrow(last, "up")).toBeFocused();
+});
+
+test("a failed rule move says so beside the section and leaves the order alone (#832)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await page.evaluate(() => { window.__FAIL_CONTAINER_RULE__ = true; });
+  const section = await configureContainers(page);
+  const before = await section.locator('[data-field="pattern"]').evaluateAll(els => els.map(e => e.value));
+  await section.locator('[data-container-rule="0"] [data-direction="down"]').click();
+  await expectNoticeBesideSection(section, "Could not save the container rules.");
+  expect(await section.locator('[data-field="pattern"]').evaluateAll(els => els.map(e => e.value))).toEqual(before);
+});
+
+test("container rule rows line up under one header of Rust's labels and a Collapse row is one line (#832)", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const model = await openDashboard(page, baseURL);
+  const t = model.sources.find(s => s.id === "containers").ruleEditor;
+  const section = await configureContainers(page);
+  const head = section.locator(".db-rule-head");
+  await expect(head).toBeVisible();
+  await expect(head.locator("span")).toHaveText([t.actionLabel, t.patternLabel, "", t.labelLabel, t.expectedLabel, t.hostLabel, "", "", ""]);
+  const collapse = t.rows.find(r => r.collapseOnly), hide = t.rows.find(r => !r.collapseOnly);
+  expect(collapse && hide).toBeTruthy();
+  const box = (index, field) => section.locator(`[data-container-rule="${index}"] [data-field="${field}"]`).boundingBox();
+  const [cp, hp, ch, hh, ca, ha] = await Promise.all([box(collapse.index, "pattern"), box(hide.index, "pattern"),
+    box(collapse.index, "host"), box(hide.index, "host"), box(collapse.index, "action"), box(hide.index, "action")]);
+  // The same columns across rows of different actions.
+  expect(Math.abs(cp.x - hp.x)).toBeLessThan(1);
+  expect(Math.abs(cp.width - hp.width)).toBeLessThan(1);
+  expect(Math.abs(ch.x - hh.x)).toBeLessThan(1);
+  expect(Math.abs(ca.x - ha.x)).toBeLessThan(1);
+  // The header's columns are the rows' columns.
+  const heads = await head.locator("span").evaluateAll(els => els.map(e => e.getBoundingClientRect().x));
+  expect(Math.abs(heads[1] - cp.x)).toBeLessThan(1);
+  expect(Math.abs(heads[5] - ch.x)).toBeLessThan(1);
+  // One line: every control of a Collapse row shares a top, and nothing overflows the sheet.
+  const row = section.locator(`[data-container-rule="${collapse.index}"]`);
+  const tops = await row.locator("input, select, button").evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().y + e.getBoundingClientRect().height / 2)));
+  expect(new Set(tops).size).toBe(1);
+  expect(await row.evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  expect(await section.locator(".db-rule-row").first().evaluate(e => getComputedStyle(e).borderTopWidth)).toBe("1px");
+});
+
+test("the container rule header hides with no rules (#832)", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openDashboard(page, baseURL);
+  const section = await configureContainers(page);
+  await expect(section.locator(".db-rule-head")).toBeVisible();
+  const remove = section.locator('[data-action="container-rule-remove"]').first();
+  for (let left = await section.locator("[data-container-rule]").count(); left > 0; left--) {
+    await remove.click();
+    await expect(section.locator("[data-container-rule]")).toHaveCount(left - 1);
+  }
+  await expect(section.locator(".db-rule-head")).toBeHidden();
+  await expect(section.locator(".db-rules-empty")).toBeVisible();
+});
+
+test("a narrow sheet stacks the container rule rows instead of overflowing (#832)", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 400, height: 900 });
+  await openDashboard(page, baseURL);
+  const section = await configureContainers(page);
+  await expect(section.locator(".db-rule-head")).toBeHidden();
+  const row = section.locator("[data-container-rule]").first();
+  expect(await row.evaluate(e => getComputedStyle(e).display)).toBe("flex");
+  expect(await section.evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+});
+
+test("a refused expected count is shown beside the section in Rust's words and keeps the typed text (#832)", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const t = model.sources.find(s => s.id === "containers").ruleEditor;
+  const section = await configureContainers(page);
+  const refusal = `Skipped \u2014 rule 1: ${t.expectedLabel} must be a positive whole number, or blank for no expectation.`;
+  await page.evaluate(message => { window.__REFUSE_CONTAINER_RULE__ = message; }, refusal);
+  const rule = t.rows.find(r => r.collapseOnly);
+  const expected = section.locator(`[data-container-rule="${rule.index}"] [data-field="expected"]`);
+  await expected.fill("abc");
+  await expected.blur();
+  await expectNoticeBesideSection(section, refusal);
+  await expect(expected).toHaveValue("abc");
 });
 
 async function configureMachines(page) {

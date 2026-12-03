@@ -669,10 +669,46 @@
 #dashboardOverview .db-rules { grid-column: 1 / -1; min-width: 0; display: grid; gap: 8px; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
 #dashboardOverview .db-rules legend { font-size: 12px; }
 #dashboardOverview .db-rules p { margin: 0; }
-#dashboardOverview .db-rule-rows { display: grid; gap: 6px; }
-#dashboardOverview .db-rule-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; font-size: 12px; }
-#dashboardOverview .db-rule-row input { flex: 1 1 110px; min-width: 0; }
-#dashboardOverview .db-rule-row [data-field="expected"] { flex: 0 1 90px; }
+/* One grid per rule under one header (#832), both on the same columns:
+   action, pattern, arrow, group label, expected count, host, move up, move
+   down, Delete. A Hide or Expect rule has spacers where it has no group label
+   or count, so the columns line up across rows. The content columns shrink
+   (`min-width: 0`) so the row stays on one line in the side sheet. */
+#dashboardOverview .db-rule-head,
+#dashboardOverview .db-rule-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr) 10px minmax(0, 1.1fr) 52px minmax(0, 1fr) 24px 24px 60px;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+#dashboardOverview .db-rule-head[hidden] { display: none; }
+#dashboardOverview .db-rule-head { font-size: 10px; color: var(--db-muted); }
+#dashboardOverview .db-rule-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dashboardOverview .db-rule-rows { display: grid; gap: 0; }
+#dashboardOverview .db-rule-row { padding: 6px 0; border-top: 1px solid var(--db-line); }
+#dashboardOverview .db-rule-row input,
+#dashboardOverview .db-rule-row select { padding: 4px; }
+#dashboardOverview .db-rule-row button { padding: 3px 4px; white-space: nowrap; }
+/* Too narrow for nine columns on one line (a window under the sheet's width, or a touch screen
+   whose inputs are 16px): the old stacked layout, which wraps instead of
+   overflowing. The header is dropped there; every control still carries its
+   accessible name. */
+@container dashboard (max-width:620px) {
+  #dashboardOverview .db-rule-head { display: none; }
+  #dashboardOverview .db-rule-row { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+  #dashboardOverview .db-rule-row input { flex: 1 1 110px; }
+  #dashboardOverview .db-rule-row [data-field="expected"] { flex: 0 1 90px; }
+  #dashboardOverview .db-rule-spacer { display: none; }
+}
+@media (pointer: coarse) {
+  #dashboardOverview .db-rule-head { display: none; }
+  #dashboardOverview .db-rule-row { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+  #dashboardOverview .db-rule-row input { flex: 1 1 110px; }
+  #dashboardOverview .db-rule-row [data-field="expected"] { flex: 0 1 90px; }
+  #dashboardOverview .db-rule-spacer { display: none; }
+}
 #dashboardOverview .db-rules-shared { font-size: 11px; }
 /* The source's poll cadence (#614): the rules' frame, one input and its buttons. */
 #dashboardOverview .db-cadence { grid-column: 1 / -1; min-width: 0; display: grid; gap: 8px; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
@@ -788,8 +824,12 @@
   border-radius: 0;
   box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
 }
+/* The container rules (#832) are nine columns on one line, which 440px cannot
+   hold: the sheet that carries them is wider, and stacks the rows below that. */
+#dashboardOverview .db-inspector[data-kind="configure"]:has([data-container-rules]) { width: min(640px, 100vw); }
 @container dashboard (max-width:560px) {
-  #dashboardOverview .db-inspector[data-kind="configure"] { width: 100vw; border-left-width: 0; }
+  #dashboardOverview .db-inspector[data-kind="configure"],
+  #dashboardOverview .db-inspector[data-kind="configure"]:has([data-container-rules]) { width: 100vw; border-left-width: 0; }
 }
 #dashboardOverview .db-inspector-head {
   display: flex;

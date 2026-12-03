@@ -397,6 +397,25 @@ mod tests {
         assert_eq!(parts.aggregates[1].total, 0);
     }
 
+    /// The editor's move control is tied to what the panel shows (#832): the
+    /// same two rules group a container differently once one is moved past the
+    /// other, because position is priority.
+    #[test]
+    fn moving_a_rule_changes_which_one_groups_the_container() {
+        let containers = [container("api-1", true, "podman")];
+        let mut rules = vec![collapse("api-*", "first"), collapse("*", "second")];
+        let before = part(&containers, &rules, LOCAL_HOST_SCOPE);
+        assert_eq!(before.aggregates[0].label, "first");
+        assert_eq!(before.aggregates[0].total, 1);
+        assert_eq!(before.aggregates[1].total, 0);
+
+        crate::settings::move_rule(&mut rules, 0, false).expect("moves down");
+        let after = part(&containers, &rules, LOCAL_HOST_SCOPE);
+        assert_eq!(after.aggregates[0].label, "second");
+        assert_eq!(after.aggregates[0].total, 1);
+        assert_eq!(after.aggregates[1].total, 0);
+    }
+
     #[test]
     fn the_dominant_runtime_is_the_most_frequent() {
         let containers = [
