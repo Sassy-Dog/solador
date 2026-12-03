@@ -982,9 +982,26 @@ nothing about whether there is a key. Its **API key** step stays ticked, so a wa
 leaves any key alone, and unticking it is refused. Neon, Sentry and Vercel read the same
 way: with the store silent they stay a row (reading `Not read`, as Anthropic's and OpenAI's do; one definition, `row_status_not_read`), their
 step says the credential store didn’t answer, and Finish goes through
-without a typed key and keeps whatever key is there. OpenClaw's row, which a stored bearer token alone
-keeps when no gateway URL is saved, reads `Not read` the same way rather than as "no token", and so does its **Gateway** step, which says the credential store didn’t answer and keeps whatever token is there. **OpenClaw is on the steps** (#867): one **Gateway** step with a required **Gateway URL** and an optional **Bearer token (optional)**, then Ready, which offers the OpenClaw tile and, for a removal, its removal. The step leads with the requirement (the gateway’s `controlUi.allowedOrigins` must permit this host) and keeps the pairing explanation behind **More about this step**; the token’s own help says only what the token is. An empty token is never refused and keeps a stored one; **Remove source** clears the URL and deletes the bearer token but **keeps the device key**, which is the pairing identity and not the source’s credential. Finish wakes the OpenClaw session (`SourceWake::OpenClaw`) so a live socket does not stay on the previous gateway, and answers `OpenClaw saved.` or `OpenClaw removed.`. The URL’s validation is still the session’s (`upgrade_request`), so the save table adds no rule of its own. OpenClaw has no **Check** button: its session is live, and the status row below the steps already says whether it is connected. That status row and the **Device Pairing** group (device ID, the approve command, **Retry now**) are session state, not a step, and are painted under the steps whichever step is open. The other sources keep their
-own forms. GitHub accounts are on the steps: the **token** and the account's name, then the
+without a typed key and keeps whatever key is there.
+OpenClaw's row, which a stored bearer token alone keeps when no gateway URL is saved, reads `Not
+read` the same way rather than as "no token", and so does its **Gateway** step, which says the
+credential store didn’t answer and keeps whatever token is there. **OpenClaw is on the steps**
+(#867): one **Gateway** step with a required **Gateway URL** and an optional **Bearer token
+(optional)**, then Ready, which offers the OpenClaw tile and, for a removal, its removal. The step
+leads with the requirement (the gateway’s `controlUi.allowedOrigins` must permit this host) and
+keeps the pairing explanation behind **More about this step**; the token’s own help says only what
+the token is and how to drop it. An empty token is never refused and keeps a stored one; **Remove source** clears the
+URL and deletes the bearer token but **keeps the device key**, which is the pairing identity and not
+the source’s credential. Finish wakes the OpenClaw session (`SourceWake::OpenClaw`) so a live socket
+does not stay on the previous gateway, and answers `OpenClaw saved.` or `OpenClaw removed.`. The
+URL’s validation is still the session’s (`upgrade_request`), so the save table adds no rule of its
+own. OpenClaw has no **Check** button: its session is live, and the status row below the steps
+already says whether it is connected. That status row and the **Device Pairing** group (device ID,
+the approve command, **Retry now**) are session state, not a step, and are painted under the steps
+whichever step is open. A blank token field on an edit keeps the saved token, so moving to another
+gateway with the field blank keeps sending the old token to the new address: removing the source and
+adding it again drops it, while the device key, and so the pairing, stays.
+GitHub accounts are on the steps: the **token** and the account's name, then the
 **organizations** it watches (a comma-separated list), then Ready. Each saved account's row
 opens its card (its repos, **Monitor this source**, the organizations it found), so pausing
 an account is two clicks; the card's **Token and organizations…** opens that account's steps,
@@ -4214,12 +4231,13 @@ and that immediacy is itself the check on the corresponding wake:
    An **empty trailing label is a pass for the boundary.** With no gateway URL
    in the scratch store the session never starts, the runtime stays *idle*, and
    the panel is the single muted sentence `add a gateway URL in Settings →
-   OpenClaw` — which is `openclaw::IDLE_HINT`'s and has no path to the DOM
+   Sources → OpenClaw` — which is `openclaw::IDLE_HINT`'s and has no path to the DOM
    except a successful `invoke("openclaw")`. Idle is deliberately not
    "disconnected": nothing was attempted.
 
    To exercise the live path, put a gateway URL under **Settings → Sources → OpenClaw**
-   (`ws://host:7878` or `wss://host`) and press **Finish** on the steps. It applies without a
+   (`ws://host:7878` or `wss://host`; Add source → OpenClaw for a new source, or the OpenClaw row's
+   steps) and press **Finish**. It applies without a
    relaunch — the save cuts the *session* short, not a sleep — so the panel
    should move to `connecting…` (amber) within a second or two, and that
    immediacy is itself the check on `openclaw_wake`.

@@ -257,7 +257,7 @@ test("Sources is the landing page and each saved source has one editor", async (
   await expect(page.locator(".walk-pick")).toHaveCount(2);
   await expect(page.locator("#neon-org-id")).toHaveCount(0);
   await expect(page.locator("#walk-secret")).toHaveCount(0);
-  expect(await calls(page, "settings_save_secret")).toEqual([]);
+  expect(await writesOf(page)).toEqual([]);
 });
 
 test("Sources groups its rows under Rust's headings, in Rust's order", async ({ page, baseURL }) => {
@@ -309,7 +309,7 @@ test("leaving or closing an editor protects typed fields and explicitly discards
   await next(page);
   await expect(page.locator("#walk-secret")).toHaveValue("");
   await expect(page.locator("#walk-orgSlug")).not.toHaveValue("draft-org");
-  expect(await calls(page, "settings_save_secret")).toEqual([]);
+  expect(await writesOf(page)).toEqual([]);
   expect(await saves(page)).toEqual([]);
 });
 
@@ -1087,7 +1087,7 @@ for (const provider of PROVIDERS) {
     await expect(stepHeading(page)).toHaveText(labels.readyHeading);
     await expect(page.locator(".walk-tile")).toHaveText(entry.walk.tile.label);
     expect(await saves(page), "nothing is applied before Finish").toEqual([]);
-    expect(await calls(page, "settings_save_secret")).toEqual([]);
+    expect(await writesOf(page)).toEqual([]);
 
     await page.locator(".walk-finish").click();
     const [save] = await saves(page);
@@ -1112,7 +1112,7 @@ for (const provider of PROVIDERS) {
     await page.locator("#settingsConfirm .discard").click();
     await expect(page.locator(".connection-list")).toBeVisible();
     expect(await saves(page)).toEqual([]);
-    expect(await calls(page, "settings_save_secret")).toEqual([]);
+    expect(await writesOf(page)).toEqual([]);
 
     await addConnection(page, kind);
     await expect(page.locator("#walk-secret")).toHaveValue("");
@@ -1499,7 +1499,6 @@ test("a typed bearer token goes to Rust at Finish and never comes back", async (
     kind: "openclaw", parts: ["gateway"], secret: "sntryu_supersecret",
     inputs: { gatewayUrl: "wss://gateway.example" }, addTile: true,
   });
-  expect(await calls(page, "settings_save_secret")).toEqual([]);
   expect(await writesOf(page)).toEqual(["settings_save_source"]);
   // Nothing in the payload, and therefore nothing in the page, can echo a
   // stored credential back: the view-model carries a boolean per credential.
@@ -2228,7 +2227,7 @@ test("Add source → GitHub creates an account only at Finish, with its token an
     },
   ]);
   // The token is written through the one save, never `settings_save_account`
-  // or `settings_save_secret`.
+  // or any other command.
   expect(await walkWrites(page)).toEqual(["settings_save_source"]);
 });
 
@@ -2405,7 +2404,7 @@ function withoutAzure(settings) {
 
 /** Every command sent that is not a known read: the stub answers any unknown
  *  command with "Saved.", so a stray write of any name (`dashboard_save`,
- *  `settings_clear_secret`, `panel_interval_save`...) would otherwise pass
+ *  `settings_set_account_enabled`, `panel_interval_save`...) would otherwise pass
  *  unseen. A Finish on Azure Cost's steps must leave exactly
  *  `["settings_save_source"]`, and Back and Cancel `[]`. */
 const READS = new Set([
@@ -2457,7 +2456,6 @@ test("Azure Cost asks which parts, then each picked part's values, and never for
     kind: "azure", parts: ["export", "budget"], secret: null,
     inputs: { account: "acmestorage", container: "cost-exports", budgetUsd: "250" }, addTile: true,
   });
-  expect(await calls(page, "settings_save_secret")).toEqual([]);
   expect(await writesOf(page)).toEqual(["settings_save_source"]);
   await expect(page.locator(".walk")).toHaveCount(0);
 });
@@ -2505,7 +2503,6 @@ for (const [name, picks, fields] of [
     await page.locator("#settingsConfirm .discard").click();
     await expect(page.locator(".connection-list")).toBeVisible();
     expect(await saves(page)).toEqual([]);
-    expect(await calls(page, "settings_save_secret")).toEqual([]);
     expect(await writesOf(page)).toEqual([]);
 
     await addConnection(page, "azure");
@@ -2591,7 +2588,6 @@ test("GitHub Copilot: the organization half asks for no key, and the personal to
     kind: "copilot", parts: ["org", "personal"], secret: "github_pat_secret",
     inputs: { username: "example-user" }, addTile: true,
   });
-  expect(await calls(page, "settings_save_secret")).toEqual([]);
   expect(await writesOf(page)).toEqual(["settings_save_source"]);
 });
 
@@ -2674,7 +2670,7 @@ test("unticking Billed to you keeps Personal's token and username and sends no k
   expect(save.args).toMatchObject({
     kind: "copilot", parts: ["personal"], secret: null, inputs: { username: "example-user" },
   });
-  expect(await calls(page, "settings_save_secret")).toEqual([]);
+  expect(await writesOf(page)).toEqual(["settings_save_source"]);
 });
 
 /** Copilot added with Personal and Billed to you on, and its token stored, with
@@ -3030,7 +3026,6 @@ test("Azure Cost's row opens the same steps with both parts ticked and the saved
   const [save] = await saves(page);
   expect(save.args.parts).toEqual(["export"]);
   expect(Object.keys(save.args.inputs)).toEqual(["account", "container"]);
-  expect(await calls(page, "settings_save_secret")).toEqual([]);
   expect(await writesOf(page)).toEqual(["settings_save_source"]);
 });
 
@@ -3103,7 +3098,7 @@ test("Sentry asks which parts, then its token and slug once, whichever are picke
   await expect(page.locator(".walk-summary li")).toHaveCount(2);
   await expect(page.locator(".walk-tile")).toHaveText("Add a Usage tile and a Sentry Crons tile");
   expect(await saves(page), "nothing is applied before Finish").toEqual([]);
-  expect(await calls(page, "settings_save_secret")).toEqual([]);
+  expect(await writesOf(page)).toEqual([]);
 
   await page.locator(".walk-finish").click();
   const [save] = await saves(page);
@@ -3187,7 +3182,7 @@ test("Sentry: Back and Cancel write nothing, and Cancel forgets the draft", asyn
   await page.locator("#settingsConfirm .discard").click();
   await expect(page.locator(".connection-list")).toBeVisible();
   expect(await saves(page)).toEqual([]);
-  expect(await calls(page, "settings_save_secret")).toEqual([]);
+  expect(await writesOf(page)).toEqual([]);
 
   await addConnection(page, "sentry");
   await pick(page, "usage").locator("input").check();
@@ -3717,8 +3712,6 @@ test("OpenClaw is set up through the steps: the requirement is on the gateway st
     kind: "openclaw", parts: ["gateway"], secret: null,
     inputs: { gatewayUrl: "wss://gateway.example" }, addTile: true,
   });
-  expect(await calls(page, "settings_save_openclaw")).toEqual([]);
-  expect(await calls(page, "settings_save_secret")).toEqual([]);
   expect(await writesOf(page)).toEqual(["settings_save_source"]);
 });
 

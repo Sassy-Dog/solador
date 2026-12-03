@@ -2845,14 +2845,6 @@ fn vercel_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
     })
 }
 
-/// Actions billing: one part, a dedicated token and the organization it reads.
-///
-/// The token is **not** the GitHub account's, and the help says so in the words
-/// a person creating it needs: which resource owner, which one permission, and
-/// that an org admin must create it, because the endpoints require one. The
-/// organization is required of a ticked part (`store::source_save`): the steps
-/// carry the table's sentence, so Next and Finish refuse a blank one in the
-/// same words.
 /// OpenClaw's steps: one part, the gateway. The requirement an operator needs
 /// (the gateway's `controlUi.allowedOrigins`, and that most gateways pair by
 /// device) is the part's own help, painted above the URL field, because the
@@ -2880,7 +2872,7 @@ fn openclaw_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String])
         "token",
     );
     part["secret"]["help"] = json!(
-        "Only needed if the gateway requires a bearer token. It is kept in your OS credential store."
+        "Only needed if the gateway requires a bearer token. A blank field keeps the saved token; removing the source and adding it again drops it. It is kept in your OS credential store."
     );
     part["inputs"] = json!([with_placeholder(
         walk_input(
@@ -2899,6 +2891,14 @@ fn openclaw_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String])
     })
 }
 
+/// Actions billing: one part, a dedicated token and the organization it reads.
+///
+/// The token is **not** the GitHub account's, and the help says so in the words
+/// a person creating it needs: which resource owner, which one permission, and
+/// that an org admin must create it, because the endpoints require one. The
+/// organization is required of a ticked part (`store::source_save`): the steps
+/// carry the table's sentence, so Next and Finish refuse a blank one in the
+/// same words.
 fn actions_billing_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -> Value {
     let key = stored.actions_billing;
     let mut part = with_secret(
@@ -5848,6 +5848,9 @@ mod tests {
         assert!(part["secret"]["help"]
             .as_str()
             .is_some_and(|help| !help.contains("allowedOrigins") && !help.contains("pairing")));
+        assert!(part["secret"]["help"]
+            .as_str()
+            .is_some_and(|help| help.contains("A blank field keeps the saved token")));
         // The same steps open from a configured source's row.
         let row = row_of(&vm, "openclaw").expect("a saved URL is a row");
         assert_eq!(row["kind"], json!("openclaw"));
