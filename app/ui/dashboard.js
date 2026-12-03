@@ -636,8 +636,9 @@
           b.disabled = disabled || busy;
           tools.append(b);
         }
-        // The width toggle reads the STORED width (`t.width`), not the column
-        // span Rust gave the tile in this window; its words are Rust's.
+        // The width toggle reads the STORED width (`t.width`), not how it looks:
+        // below the grid's 800px breakpoint Small and Medium share a span in
+        // CSS. Its words are Rust's.
         const sizes = node("span", "db-width");
         sizes.setAttribute("role", "group");
         sizes.setAttribute("aria-label", `${L("width")} ${t.title}`);

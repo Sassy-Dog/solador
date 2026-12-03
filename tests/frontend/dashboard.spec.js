@@ -4988,15 +4988,18 @@ test("an arrow keeps focus on the moved tile's arrow, then the other arrow at th
   expect(await focused()).toEqual({ tile: first, action: "earlier" });
 });
 
-test("a failed arrow save moves no focus (#869)", async ({ page, baseURL }) => {
+test("a failed arrow save moves focus nowhere new and leaves the order alone (#869)", async ({ page, baseURL }) => {
   const original = await openDashboard(page, baseURL);
   await action(page, "edit").click();
   const id = original.layout.tiles.find((t) => !t.hidden).id;
+  const order = () => page.locator(".db-grid .db-tile").evaluateAll((els) => els.map((e) => e.dataset.tile));
+  const before = await order();
   await page.evaluate(() => { window.__FAIL_SAVE__ = true; });
   await page.locator(`[data-tile="${id}"] [data-action="later"]`).click();
   await expect(page.locator(".db-live-note")).toContainText("Could not save");
   expect(await savedLayout(page)).toBeNull();
-  expect(await page.evaluate(() => document.activeElement.closest("[data-tile]")?.dataset.tile)).not.toBe(id);
+  expect(await order()).toEqual(before);
+  await expect(page.locator(`[data-tile="${id}"] [data-action="configure"]`)).not.toBeFocused();
 });
 
 test("the edit strip's width control saves one width change and Undo restores it (#869)", async ({ page, baseURL }) => {
