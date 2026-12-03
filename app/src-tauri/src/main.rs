@@ -11604,7 +11604,7 @@ mod tests {
         );
     }
 
-    /// With every source off a Check answers no part and wakes no loop, and a
+    /// With no vendor source on (This machine is) a Check answers no part and wakes no loop, and a
     /// kind that reads no vendor is refused in Rust's words.
     #[test]
     fn a_check_with_nothing_on_answers_no_part_and_wakes_nothing() {
@@ -11656,14 +11656,13 @@ mod tests {
         ));
         assert!(!woken(&app.plan_usage_wake), "the plan loop was forced");
         assert!(!woken(&app.usage_wake), "nothing reads the opt-in alone");
-        let ids: Vec<&str> = reply["check"]["parts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|part| part["id"].as_str().unwrap())
-            .collect();
-        assert!(ids.iter().all(|id| *id == "subscription"), "{ids:?}");
-        assert_ne!(reply["check"]["summary"], "Checked just now.");
+        // No plan read is recorded here, so the part is dropped and the
+        // summary says nothing was read on request.
+        assert_eq!(reply["check"]["parts"], json!([]));
+        assert_eq!(
+            reply["check"]["summary"],
+            "Nothing was read: these parts are read on their own schedule."
+        );
 
         save_source_with_in(
             &app,

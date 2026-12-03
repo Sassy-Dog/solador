@@ -752,8 +752,10 @@ sentence beside the age of its last good read.
 **Check** (`settings_check_source`) is the one thing that makes those loops read
 on request. A source that reads a vendor (Anthropic, OpenAI, GitHub Copilot, Neon,
 Sentry, Vercel, Actions billing, Azure Cost) shows a **Check** button in the
-header of its steps while a part that a loop reads is on (a plan opt-in alone has no such loop, so a source whose only part is Subscription shows none); a source with nothing on, This machine,
-Service health and a GitHub account show none. Pressing it wakes the loops that
+header of its steps while a part that a loop reads is on (a plan opt-in
+alone has no such loop, so a source whose only part is Subscription shows
+none); a source with nothing on, This machine, Service health and a GitHub
+account show none. Pressing it wakes the loops that
 read the source, forced past their cadence as Finish does, and waits up to 15
 seconds for that pass to finish. It reads what is **saved**, not what is typed
 on the step, and writes nothing. The answer lists each part that is on with the

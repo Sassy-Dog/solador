@@ -1214,6 +1214,7 @@ pub fn check_targets(kind: &str, walk: &Value) -> Vec<(String, String, Option<Re
 const CHECK_STILL_READING: &str = "Still reading. The tile shows the answer when it lands.";
 const CHECK_NOTHING_READ: &str = "Nothing was read: this part is not fully set up.";
 const CHECK_NOTHING_ON: &str = "Nothing is set up to read.";
+const CHECK_NO_RECORD: &str = "Nothing was read: the parts checked are not fully set up.";
 const CHECK_NONE_FORCED: &str = "Nothing was read: these parts are read on their own schedule.";
 const CHECK_DONE: &str = "Checked just now.";
 const CHECK_SCHEDULED: &str = "Read on its own schedule, so a check does not force it.";
@@ -1258,11 +1259,20 @@ pub fn check_reply(kind: &str, parts: &[CheckedPart], reads: &PartReads) -> Valu
         CHECK_NOTHING_ON
     } else if pending {
         CHECK_STILL_READING
+    } else if parts.iter().any(|part| {
+        part.outcome == CheckOutcome::Settled
+            && reads.reads.iter().any(|(k, p, read)| {
+                *k == kind && *p == part.id && last_read_line(read, reads.now).is_some()
+            })
+    }) {
+        CHECK_DONE
     } else if parts
         .iter()
         .any(|part| part.outcome == CheckOutcome::Settled)
     {
-        CHECK_DONE
+        // A loop ran but left no record for any part: its lines say why, and
+        // the summary must not say it checked.
+        CHECK_NO_RECORD
     } else {
         // Every part is read on its own schedule: nothing was read, so
         // nothing may say it was.
@@ -7886,20 +7896,63 @@ mod tests {
             ..settings
         };
         assert!(checkable(&settings, "anthropic"));
+        // And beside an Admin API key, for either vendor.
+        let stored = StoredSecrets {
+            anthropic_admin: StoredKey::Stored,
+            openai_admin: StoredKey::Stored,
+            ..StoredSecrets::default()
+        };
+        let plans = Settings {
+            claude_plan_usage_enabled: true,
+            codex_plan_usage_enabled: true,
+            ..Settings::default()
+        };
+        let vm = view_with_reads(&plans, &stored, &PartReads::default());
+        for kind in ["anthropic", "openai"] {
+            assert_eq!(
+                catalog_entry(&vm, kind)["walk"]["checkable"],
+                true,
+                "{kind}"
+            );
+        }
     }
 
     #[test]
-    fn a_subscription_alone_offers_no_check_and_a_reply_of_scheduled_parts_is_not_done() {
-        let loopless = |kind: &str, on: &[&str]| {
+    fn a_settled_part_with_no_record_is_not_a_checked_summary() {
+        let reply = check_reply(
+            "neon",
+            &[checked("neon", CheckOutcome::Settled)],
+            &PartReads::default(),
+        );
+        assert_eq!(reply["parts"][0]["line"]["text"], CHECK_NOTHING_READ);
+        assert_eq!(reply["summary"], CHECK_NO_RECORD);
+        let reads = PartReads {
+            now: 10,
+            reads: vec![("neon", "neon", failed("Neon refused the key."))],
+        };
+        let reply = check_reply(
+            "neon",
+            &[
+                checked("neon", CheckOutcome::Settled),
+                checked("other", CheckOutcome::Settled),
+            ],
+            &reads,
+        );
+        assert_eq!(reply["summary"], CHECK_DONE, "one part has a record");
+    }
+
+    #[test]
+    fn a_plan_opt_in_alone_has_no_loop_and_a_reply_of_scheduled_parts_is_not_done() {
+        let has_loop = |kind: &str, on: &[&str]| {
             let walk = walk_of(kind, on, &[]);
             check_targets(kind, &walk)
                 .iter()
                 .any(|(_, _, l)| l.is_some())
         };
-        assert!(!loopless("anthropic", &["subscription"]));
-        assert!(!loopless("openai", &["subscription"]));
-        assert!(loopless("anthropic", &["subscription", "api"]));
-        assert!(loopless("openai", &["subscription", "api"]));
+        assert!(!has_loop("anthropic", &["subscription"]));
+        assert!(!has_loop("openai", &["subscription"]));
+        assert!(has_loop("anthropic", &["subscription", "api"]));
+        assert!(has_loop("openai", &["subscription", "api"]));
         let reads = PartReads {
             now: 10,
             reads: vec![("openai", "subscription", failed("Codex refused."))],

@@ -752,7 +752,8 @@
   a part that was on and is now unticked with `turnsOff`. Cancel goes through
   `navigate`, the guard Done uses, so a typed key is not discarded unasked.
 - **Check (`settings_check_source`)**: the steps of a source that reads a vendor
-  (`settings::CHECKABLE`, and only while a part that has a loop is on: `walk.checkable`, so a plan opt-in alone shows none) carry a
+  (`settings::CHECKABLE`, and only while a part that has a loop is on:
+  `walk.checkable`, so a plan opt-in alone shows none) carry a
   Check button, worded by `walkLabels`. It is not a second client: it wakes the
   loops that read the source through `wake_source_loops`, the same match a
   Finish uses minus the Services wake, and waits up to `CHECK_WAIT` (15 s) for
