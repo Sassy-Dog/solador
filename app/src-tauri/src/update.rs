@@ -164,6 +164,12 @@ pub fn before_exit(handle: &tauri::AppHandle) {
     }
 }
 
+/// The About tab's badge while an update is waiting.
+pub const WAITING_BADGE: &str = "Update";
+
+/// The Settings gear's accessible name and tooltip while an update is waiting.
+pub const WAITING_SETTINGS_LABEL: &str = "Settings \u{2014} an update is waiting";
+
 /// Everything the Updates group renders from, plus the banner ledger.
 #[derive(Debug, Default)]
 pub struct UpdateState {
@@ -244,6 +250,22 @@ impl UpdateState {
         update::can_install(&self.check, &self.install)
     }
 
+    /// The version an update is waiting for, or `None`.
+    ///
+    /// Only while the check has *seen* a newer version and the install is idle
+    /// (or has failed, so it can be retried): once an install starts it is no
+    /// longer waiting, and once applied the next launch is the answer, not a
+    /// click. Rust decides this so no surface infers it from a button label.
+    #[must_use]
+    pub fn offer(&self) -> Option<&str> {
+        match (&self.check, &self.install) {
+            (Check::Available { version, .. }, Install::Idle | Install::Failed { .. }) => {
+                Some(version.as_str())
+            }
+            _ => None,
+        }
+    }
+
     /// The banner for a newly-found version, or `None`.
     ///
     /// Mutating, like `ApprovalWatch::observe`: answering *and* recording is
@@ -288,6 +310,10 @@ pub fn view_with(state: &UpdateState, current: Option<&str>, effect: InstallEffe
         // both moments where the honest answer is "not yet".
         "checkLabel": update::can_check(&state.check, &state.install).then_some(CHECK_LABEL),
         "installLabel": update::install_label(&state.check, &state.install, effect),
+        // The version while an update is waiting, else null; and the About
+        // tab's short badge, which is present exactly when it is.
+        "available": state.offer(),
+        "badge": state.offer().map(|_| WAITING_BADGE),
         "help": update::help(effect),
     })
 }
@@ -324,6 +350,76 @@ mod tests {
         assert_eq!(view["installLabel"], json!("Install 2026.8.114"));
         assert_eq!(view["checkLabel"], json!(CHECK_LABEL));
         assert_eq!(view["notes"], json!("notes"));
+    }
+
+    #[test]
+    fn an_update_is_offered_only_while_available_and_idle() {
+        let mut state = UpdateState::new();
+        assert_eq!(state.offer(), None, "checking");
+        state.check_failed("offline".to_string());
+        assert_eq!(state.offer(), None, "failed");
+        state.up_to_date();
+        assert_eq!(state.offer(), None, "up to date");
+        found(&mut state);
+        assert_eq!(state.offer(), Some("2026.8.114"));
+        assert_eq!(view(&state, None)["available"], json!("2026.8.114"));
+        assert_eq!(view(&state, None)["badge"], json!(WAITING_BADGE));
+        state.install_failed("disk full".to_string());
+        assert_eq!(
+            state.offer(),
+            Some("2026.8.114"),
+            "a failed install can retry"
+        );
+        state.installing();
+        assert_eq!(state.offer(), None, "installing");
+        assert_eq!(view(&state, None)["available"], Value::Null);
+        assert_eq!(view(&state, None)["badge"], Value::Null);
+        state.installed();
+        assert_eq!(state.offer(), None, "applied");
+        assert_eq!(view(&state, None)["available"], Value::Null);
+        let mut dev = UpdateState::new();
+        dev.not_updatable(NotUpdatable::DevelopmentBuild);
+        assert_eq!(dev.offer(), None, "a build with nothing to replace");
+        assert_eq!(view(&dev, None)["available"], Value::Null);
+    }
+
+    /// The mark and the Install button are one question: they cannot drift.
+    #[test]
+    fn the_mark_and_the_install_button_agree_in_every_state() {
+        let checks = [
+            Check::Unknown,
+            Check::UpToDate,
+            Check::Available {
+                version: "2026.8.114".to_string(),
+                notes: None,
+            },
+            Check::Failed {
+                reason: "offline".to_string(),
+            },
+            Check::NotUpdatable(NotUpdatable::DevelopmentBuild),
+        ];
+        let installs = [
+            Install::Idle,
+            Install::Running,
+            Install::Applied,
+            Install::Failed {
+                reason: "disk full".to_string(),
+            },
+        ];
+        for check in &checks {
+            for install in &installs {
+                let state = UpdateState {
+                    check: check.clone(),
+                    install: install.clone(),
+                    announced: None,
+                };
+                assert_eq!(
+                    state.offer().is_some(),
+                    state.can_install(),
+                    "{check:?} x {install:?}"
+                );
+            }
+        }
     }
 
     /// The one that matters: a check that could not run must not paint the same

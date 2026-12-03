@@ -5757,3 +5757,66 @@ test("a label's armed Remove survives WebKit's mousedown and removes once (#854)
   await expect.poll(() => commandArgs(page, "runner_group_label_remove"))
     .toEqual([{ label: "runner-large", width: expect.any(Number) }]);
 });
+
+/**
+ * Rust says an update is waiting (`updateAvailable`, with `labels.settingsUpdate`
+ * for the words). The gear's accessible name and tooltip change, a decorative
+ * dot appears, and the bar does not change size for it. Both bars: the plain
+ * one and the macOS title bar. The gear is the same size in both (28 wide by
+ * 32 tall: border-box, and the base `min-height: 32px` beats the compact
+ * `height: 28px`).
+ */
+for (const chrome of [false, true]) {
+  test(`the Settings gear names and marks a waiting update${chrome ? ' in the macOS title bar' : ''}`, async ({page,baseURL}) => {
+    if (chrome) await page.addInitScript(() => { window.__WINDOW_CHROME__ = { titleBar: { height: 40, inset: 92 } }; });
+    await page.setViewportSize({width:1024,height:600});
+    await openDashboard(page,baseURL);
+    const labels = (await (await fetch(`${baseURL}/sample-dashboard.json`)).json()).labels;
+    const gear = action(page, 'settings');
+    const dot = () => gear.evaluate((el) => {
+      const after = getComputedStyle(el, '::after');
+      return { content: after.content, width: after.width, position: after.position };
+    });
+    // No offer: plain "Settings", no dot.
+    await expect(gear).toHaveAttribute('aria-label', labels.settings);
+    await expect(gear).not.toHaveAttribute('data-update-waiting');
+    expect((await dot()).content).toBe('none');
+    const before = await boxes(page, ['.db-chrome']);
+    const gearBefore = await gear.boundingBox();
+
+    await page.evaluate(() => window.__SET_DASHBOARD__({ updateAvailable: '2026.8.114' }));
+    await expect(gear).toHaveAttribute('aria-label', labels.settingsUpdate);
+    expect(labels.settingsUpdate).not.toBe(labels.settings);
+    await expect(gear.locator('.db-tooltip')).toHaveText(labels.settingsUpdate);
+    await expect(gear).toHaveAttribute('data-update-waiting', 'true');
+    expect(await dot()).toEqual({ content: '""', width: '7px', position: 'absolute' });
+    // The dot is drawn, never read: no element of its own for a screen reader.
+    await expect(gear.locator('[role="img"], img')).toHaveCount(0);
+    expect(await boxes(page, ['.db-chrome'])).toEqual(before);
+    expect(await gear.boundingBox()).toEqual(gearBefore);
+
+    // The offer clears (installing, applied): back to plain.
+    await page.evaluate(() => window.__SET_DASHBOARD__({ updateAvailable: null }));
+    await expect(gear).toHaveAttribute('aria-label', labels.settings);
+    await expect(gear).not.toHaveAttribute('data-update-waiting');
+    await expect(gear.locator('.db-tooltip')).toHaveText(labels.settings);
+  });
+}
+
+// The gear is on screen in a tile's Full view too, where the 1s read renders
+// without a force and used to return before painting it.
+test('the Settings gear picks up a waiting update inside a tile Full view', async ({page,baseURL}) => {
+  await page.setViewportSize({width:1024,height:600});
+  await openDashboard(page,baseURL);
+  const labels = (await (await fetch(`${baseURL}/sample-dashboard.json`)).json()).labels;
+  await openFull(page, 'hosts');
+  const gear = page.locator('#fullView [data-action="settings"]');
+  await expect(gear).toBeVisible();
+  await expect(gear).toHaveAttribute('aria-label', labels.settings);
+  const reads = await page.evaluate(() => window.dashboardReadsDone);
+  await page.evaluate(() => window.__SET_DASHBOARD__({ updateAvailable: '2026.8.114' }));
+  await expect.poll(() => page.evaluate(() => window.dashboardReadsDone)).toBeGreaterThan(reads);
+  await expect(gear).toHaveAttribute('aria-label', labels.settingsUpdate);
+  await expect(gear).toHaveAttribute('data-update-waiting', 'true');
+  await expect(page.locator('#fullView')).toBeVisible();
+});

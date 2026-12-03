@@ -4519,3 +4519,32 @@ test("a source Rust does not offer a Check for shows no button", async ({ page, 
   await addConnection(page, "azure");
   await expect(page.locator(".walk-check-button")).toHaveCount(0);
 });
+
+test("About's tab carries Rust's badge only while an update is waiting", async ({ page, baseURL }) => {
+  // The dumped sample offers an update.
+  const settings = await openSettings(page, baseURL);
+  const word = settings.tabs.find((t) => t.id === "about").badge;
+  expect(settings.about.updates.available).toBeTruthy();
+  expect(word).toBeTruthy();
+  const badge = page.locator('.tab[data-tab="about"] .update-count');
+  await expect(badge).toHaveText(word);
+  // Real text: a screen reader reads it with the tab's name.
+  await expect(page.getByRole("button", { name: `About ${word}` })).toBeVisible();
+  await expect(badge).not.toHaveAttribute("aria-hidden");
+  await expect(page.locator('.tab[data-tab="general"] .update-count')).toHaveCount(0);
+});
+
+test("About's tab has no badge when no update is waiting, and follows a re-check", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL, null, null, null, (settings) => {
+    settings.about.updates.available = null;
+    settings.about.updates.badge = null;
+    settings.tabs.find((t) => t.id === "about").badge = null;
+  });
+  const badge = page.locator('.tab[data-tab="about"] .update-count');
+  await expect(badge).toHaveCount(0);
+  // A manual re-check that finds one, mid-session.
+  const settings = await fixture(baseURL, 'sample-settings.json');
+  await page.evaluate((updates) => { window.__UPDATES__ = updates; }, settings.about.updates);
+  await tab(page, 'about').click();
+  await expect(badge).toHaveText(settings.tabs.find((t) => t.id === "about").badge);
+});

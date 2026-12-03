@@ -318,6 +318,9 @@ function renderTabs() {
     if (tab.id === "connections" && S.view.connections.attentionCount) {
       b.appendChild(node("span", "connection-count", S.view.connections.attentionCount));
     }
+    // Rust's short word, present only while an update is waiting. Real text,
+    // not a dot, so a screen reader reads "About Update".
+    if (tab.badge) b.appendChild(node("span", "update-count", tab.badge));
     b.addEventListener("click", () => navigate(() => {
       S.tab = tab.id;
       S.editor = null;
@@ -1546,6 +1549,13 @@ async function callUpdate(command) {
   // every 1.5s would fight a click that is mid-press.
   if (JSON.stringify(S.view.about.updates) === JSON.stringify(updates)) return;
   S.view.about.updates = updates;
+  // A manual re-check can find (or clear) an offer mid-session; the tab's
+  // badge follows the same payload, in Rust's words.
+  const aboutTab = S.view.tabs.find((t) => t.id === "about");
+  if (aboutTab && (aboutTab.badge ?? null) !== (updates.badge ?? null)) {
+    aboutTab.badge = updates.badge ?? null;
+    renderTabs();
+  }
   if (S.tab === "about") renderBody();
 }
 

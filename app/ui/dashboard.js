@@ -813,6 +813,22 @@
     openInspector({ kind: "configure", id, cadence: key });
     return true;
   }
+  // The gear is on screen in the overview and in a tile's Full view, so both
+  // render paths paint it. Rust says an update is waiting (`updateAvailable`)
+  // and supplies the words; this only sets attributes (no rebuild), and the
+  // dot is CSS and decorative.
+  function paintGear() {
+    const gear = q('[data-action="settings"]');
+    gear.hidden = !L("settings");
+    const gearLabel = model.updateAvailable ? L("settingsUpdate") : L("settings");
+    if (gearLabel) {
+      gear.setAttribute("aria-label", gearLabel);
+      const tip = gear.querySelector(".db-tooltip");
+      if (tip && tip.textContent !== gearLabel) tip.textContent = gearLabel;
+    }
+    if (model.updateAvailable) gear.dataset.updateWaiting = "true";
+    else delete gear.dataset.updateWaiting;
+  }
   function render(force = false) {
     // First, before any early return: the readout floats over the Full view
     // too, and an unforced render there is the only read it gets.
@@ -831,6 +847,7 @@
     // the tile's heading and nothing else, so the open panel (Runners above
     // all, via updateView) is not rebuilt under the pointer every second.
     if (mode !== "overview" && !force) {
+      if (initialized) paintGear();
       paintTileHeading();
       return;
     }
@@ -845,7 +862,7 @@
     // The Settings button exists from the first model on: its label is Rust's
     // (`labels.settings`) and it rides this payload, so it needs neither the
     // `cockpit` poll nor the Full view's DOM.
-    q('[data-action="settings"]').hidden = !L("settings");
+    paintGear();
     const view = mode === "overview" ? root : fullView;
     if (appChrome.parentElement !== view) view.prepend(appChrome);
     root.hidden = settingsOpen || mode !== "overview";

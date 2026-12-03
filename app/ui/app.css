@@ -781,6 +781,8 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .settings-nav .tab[data-active] { background:var(--panelAlt); color:var(--ink); border-color:transparent; }
 .settings-nav .tab[data-tab="about"] { margin-top:auto; }
 .connection-count { margin-left:auto; color:var(--amber); }
+/* The About tab's badge reads like the Sources count: both mean "look here". */
+.update-count { margin-left:auto; color:var(--amber); font-size:11px; font-weight:700; }
 .settings-content { min-width:0; padding:24px; display:flex; flex-direction:column; }
 .settings-body[data-tab="about"] { flex:1; }
 .settings-body[data-tab="about"] > .group { flex-shrink:0; }

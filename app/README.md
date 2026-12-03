@@ -190,7 +190,8 @@ with a `cockpit` that carries neither a Settings label nor spacing; it does not
 (and cannot) run them without `#fullView`.
 
 - **Settings** button: visible and labelled from `dashboard_view`
-  (`labels.settings`, `settings::OPEN_LABEL`), and built into the toolbar by
+  (`labels.settings`, `settings::OPEN_LABEL`; while an update waits, its name
+  and tooltip are `labels.settingsUpdate` instead), and built into the toolbar by
   `dashboard.js`; `settings.js` binds it by its action. Opening and closing
   Settings fires `solador:settings`, and `dashboard.js` hides whichever of the
   overview and `#fullView` is on screen, then puts it back (a tile's Full view
@@ -520,7 +521,14 @@ result has its own line below the row's buttons and wraps across the row rather
 than scrolling, so a long one moves nothing above it. About places
 update buttons first with extra spacing, followed by the update status and help,
 then release notes that fill the remaining space and grow with the page. Neither
-the buttons nor the notes have an internal scrollbar. Notes render Markdown
+the buttons nor the notes have an internal scrollbar. While the launch (or a
+manual) check has an update waiting, Rust marks the Settings gear in the
+overview and in a tile's Full view (`updateAvailable`, with the accessible name
+in `labels.settingsUpdate`; the dot is decorative and absolutely placed, so the
+toolbar's height does not change) and badges the About tab (`tabs[].badge`,
+read from `about.updates.badge`). An install in progress or applied clears both;
+a failed install brings them back, because the offer stands. When the check
+runs is unchanged: once at launch, and on the button. Notes render Markdown
 headings, bullet/numbered lists, emphasis and code as DOM elements. HTML remains
 literal text, and link destinations remain selectable text alongside their labels,
 like About's other URLs. Dashboard action successes
@@ -3885,6 +3893,37 @@ cannot see.
       for, and the second is #353 back: an offer to install a release over a
       build that has no bundle for it to replace
       ([#308](https://github.com/Sassy-Dog/solador/issues/308)).
+- [ ] **Update waiting mark** (#866, macOS; Windows is below). **Precondition:**
+      the build that draws the mark is the *old* one, so install the first
+      release that carries #866, then run this row once a later release is in
+      the feed. A `./dev` build cannot show it, and neither can a release from
+      before #866.
+      **Pass:** launch that build and, **before opening Settings**, look at the
+      overview's toolbar once the launch check lands (a second or two). The
+      **Settings** gear carries a small amber dot, and hovering it, or reading
+      it with VoiceOver, says `Settings — an update is waiting` rather than plain
+      `Settings`. Open any tile's **Full view**: the gear there is dotted too.
+      Open **Settings**: the **About** tab ends in an amber `Update`. Open
+      **About** and click **Install**, wait for it to finish, then press
+      **Done** (the gear is hidden while Settings is open) and look at the gear:
+      no dot, name `Settings`; reopen Settings and the About tab has no badge.
+      They stay clear while the install is applied and waiting for the next
+      launch. Relaunch onto the new version and click **Check for updates**: still
+      no mark.
+      **Fail:** no dot or tab badge while the Updates group reads `Solador <new>
+      is available`; a dot while the group says `This is the latest version.`; a
+      dot that is still there after an install that finished; a gear whose name
+      stays `Settings` while dotted; the dot missing in a Full view; or the
+      toolbar growing taller when the dot appears. **Not a fail:** an install
+      that *fails* brings the dot and badge back, because the offer stands and
+      Install is offered again. The check still runs only at launch and on the
+      button, so a newer release published while the app stays open marks
+      nothing.
+      **On Windows** Install closes Solador, so the mark cannot be watched
+      clearing: after the first release carrying #866, launch an older install
+      of it against a newer feed and check the dot, the gear's name and the
+      About badge as above, then confirm they are gone after Install reopens
+      Solador on the new version.
 - [ ] **Screen** — open any tile's **View** → **Full view**, then click **Settings**
       and **Done**: you are back in that same Full view (not the overview), and
       **Escape** returns to the overview with focus on that tile's **View**
