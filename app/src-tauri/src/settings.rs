@@ -1785,8 +1785,12 @@ fn connections_section(
         );
         rows.push(entry);
     }
+    let agent = AgentRelease {
+        versions: store.agent_versions,
+        latest: store.agent_release,
+    };
     for host in store.hosts {
-        rows.push(row(
+        let mut entry = row(
             format!("host:{}", host.id),
             "host",
             Some(host.id.to_string()),
@@ -1808,7 +1812,13 @@ fn connections_section(
                     StoredKey::Absent => status("Token needed", true),
                 }
             },
-        ));
+        );
+        // The same line the host's editor carries, from the same builder, so
+        // the two cannot differ (#865). Only a host row has one; "unknown" is a
+        // line, never an absence. It is informational: it never enters
+        // `attention` below.
+        entry["agentRelease"] = agent.line(host);
+        rows.push(entry);
     }
     let s = store.settings;
     // Unread counts as there: a store that won't answer says nothing about
@@ -3634,7 +3644,7 @@ fn hosts_tab(
             "portDefault": DEFAULT_AGENT_PORT.to_string(),
             "tokenLabel": "Agent token",
             "buttonLabel": "Add Host",
-            "help": "The agent serves metrics on the address you enter here — Tailscale is optional. The token is stored in your OS credential store, never in the settings file. If the agent serves TLS, check its certificate first and trust it before adding the host.",
+            "help": "The agent serves metrics on the address you enter here — Tailscale is optional. The token is stored in your OS credential store, never in the settings file. If the agent serves TLS, check its certificate first and trust it before adding the host. Or, from a terminal, run solador-app host add --ssh <user>@<host>: it reads the certificate fingerprint and the token over ssh and adds the host here.",
         },
         // Pairing (#448): the certificate an agent presents is fetched, shown,
         // and pinned only when the operator presses Trust. Nothing on this
@@ -3650,7 +3660,7 @@ fn hosts_tab(
             "repairLabel": "Re-pair",
             "repairHelp": "The agent now presents a different certificate than the one pinned. If you replaced or reset its certificate, check it again and trust the new one; otherwise leave it, because something else may be answering at this address.",
             "unpairedHelp": "This host isn't paired, and its address is neither this machine nor a Tailscale address, so the cockpit is not polling it: it never sends the token over plain HTTP anywhere else. Check its certificate and trust it, then save.",
-            "help": "Fetches the certificate this address presents so you can compare its fingerprint with the one `solador-agent tls-fingerprint` printed on the host. Nothing is trusted until you press Trust.",
+            "help": "Fetches the certificate this address presents so you can compare its fingerprint with the one solador-agent tls-fingerprint printed on the host. Nothing is trusted until you press Trust.",
         },
     })
 }
@@ -4191,6 +4201,86 @@ mod tests {
         assert_eq!(line(2)["state"], "host-unknown");
         assert!(line(2)["text"].as_str().unwrap().contains('—'));
         assert_ne!(line(2)["color"], color::hex(color::AMBER));
+    }
+
+    /// (#865) Add Host names the terminal route, and nothing paints a backtick.
+    #[test]
+    fn add_host_help_names_the_cli_and_neither_help_carries_a_backtick() {
+        let (_, _, _, stored) = sample();
+        let tab = hosts_tab(
+            &[],
+            &stored,
+            &[],
+            &[],
+            no_agent(),
+            &MachineAlerts::default(),
+        );
+        let add = tab["add"]["help"].as_str().unwrap();
+        let pair = tab["pair"]["help"].as_str().unwrap();
+        assert!(add.contains("host add --ssh"), "{add}");
+        assert!(add.contains("adds the host here"), "{add}");
+        for help in [add, pair] {
+            assert!(!help.contains('`'), "{help}");
+        }
+    }
+
+    /// (#865) Every host row in Sources carries the editor's agent-release line;
+    /// no other row does; and a host that is behind adds nothing to the count of
+    /// rows needing attention.
+    #[test]
+    fn each_sources_host_row_carries_the_editors_agent_release_line() {
+        use viewmodel::agent_release::Latest;
+        let (settings, _, repos, stored) = sample();
+        let behind = Host::new("behind", "100.64.0.1");
+        let current = Host::new("current", "100.64.0.2");
+        let silent = Host::new("silent", "100.64.0.3");
+        let mut stored = stored;
+        stored.hosts.extend([behind.id, current.id, silent.id]);
+        let hosts = [behind.clone(), current.clone(), silent.clone()];
+        let versions = [
+            (behind.id, "2026.10.13".to_owned()),
+            (current.id, "2026.11.1".to_owned()),
+        ];
+        let latest = Latest::Published("2026.11.1".to_owned());
+        let connections = |versions: &[(Uuid, String)], latest: &Latest| {
+            let vm = view(
+                StoreSections {
+                    agent_versions: versions,
+                    agent_release: latest,
+                    ..sections(&settings, &hosts, &repos)
+                },
+                &stored,
+                &facts(),
+                CrashFacts::default(),
+                no_updates(),
+            );
+            vm
+        };
+        let vm = connections(&versions, &latest);
+        let mut seen = 0;
+        for row in vm["connections"]["rows"].as_array().unwrap() {
+            if row["kind"] == "host" {
+                let i = hosts
+                    .iter()
+                    .position(|h| row["id"] == format!("host:{}", h.id))
+                    .unwrap();
+                assert_eq!(row["agentRelease"], vm["hosts"]["rows"][i]["agentRelease"]);
+                seen += 1;
+            } else {
+                assert!(row.get("agentRelease").is_none(), "{}", row["id"]);
+            }
+        }
+        assert_eq!(seen, 3);
+        let state = |i: usize| vm["hosts"]["rows"][i]["agentRelease"]["state"].clone();
+        assert_eq!(state(0), "behind");
+        assert_eq!(state(2), "host-unknown");
+        // Behind is informational: the same hosts, none behind, count the same.
+        let calm = connections(&[], &Latest::NotChecked);
+        assert_eq!(
+            vm["connections"]["attentionCount"],
+            calm["connections"]["attentionCount"]
+        );
+        assert_eq!(vm["connections"]["summary"], calm["connections"]["summary"]);
     }
 
     /// (#489) Before the first check settles, a host that *has* a version says

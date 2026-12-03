@@ -913,6 +913,7 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 /* A host's agent-release line (#489). The colour is Rust's, assigned through the
    CSSOM -- only a host that is behind is amber, and no state is ever red. */
 .agent-release { font-size:11px; }
+.connection-copy > .agent-release { display:block; margin-top:5px; }
 .badge-ok { font-size:10px; font-weight:700; color:var(--green); }
 .badge-dim { font-size:10px; font-weight:700; color:var(--muted); }
 .host-row, .repo-row, .vendor-row, .account-row { display:flex; flex-direction:column; gap:6px;
