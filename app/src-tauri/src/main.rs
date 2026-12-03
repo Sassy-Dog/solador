@@ -5932,6 +5932,75 @@ mod account_org_tests {
         a
     }
 
+    /// #863: "Fetch all with…" moves every repo the page lists, onto the
+    /// account the operator picked, in one save the disk shows whole; repos
+    /// already attributed stay, and the loop is woken for the move.
+    #[test]
+    fn fetch_all_moves_exactly_the_unattributed_repos_in_one_save() {
+        let work = account("work", None);
+        let other = account("other", None);
+        let (work_id, other_id) = (work.id, other.id);
+        let f = fixture(vec![work, other]);
+        {
+            let mut store = f.app.store.lock().unwrap();
+            store.upsert_repo(TrackedRepo::new("acme/orphan"));
+            let mut gone = TrackedRepo::new("acme/removed");
+            gone.account_id = Some(Uuid::from_u128(77));
+            store.upsert_repo(gone);
+            let mut kept = TrackedRepo::new("acme/kept");
+            kept.account_id = Some(other_id);
+            store.upsert_repo(kept);
+            store.save().expect("seed");
+        }
+        let v = repos_account_in(&f.app, &work_id.to_string());
+        assert_eq!(status(&v), "Moved 2 repos to work.");
+        assert_store_free(&f.app);
+        assert!(woke(&f));
+        let on_disk = Store::open_in(f._dir.path(), false).expect("reopen");
+        let owner = |slug: &str| on_disk.repo(slug).expect("repo").account_id;
+        assert_eq!(owner("acme/orphan"), Some(work_id));
+        assert_eq!(owner("acme/removed"), Some(work_id));
+        assert_eq!(owner("acme/kept"), Some(other_id));
+        assert!(v["settings"]["accounts"]["unattributed"]
+            .as_array()
+            .expect("rows")
+            .is_empty());
+    }
+
+    /// An unknown account and an empty list are refused in Rust's words, move
+    /// nothing and wake nothing.
+    #[test]
+    fn fetch_all_refuses_an_unknown_account_and_an_empty_list() {
+        let work = account("work", None);
+        let work_id = work.id;
+        let f = fixture(vec![work]);
+        f.app
+            .store
+            .lock()
+            .unwrap()
+            .upsert_repo(TrackedRepo::new("acme/orphan"));
+        let v = repos_account_in(&f.app, &Uuid::from_u128(5).to_string());
+        assert_eq!(status(&v), UNKNOWN_ACCOUNT_MESSAGE);
+        let v = repos_account_in(&f.app, "not-a-uuid");
+        assert_eq!(status(&v), UNKNOWN_ACCOUNT_MESSAGE);
+        assert_eq!(
+            f.app
+                .store
+                .lock()
+                .unwrap()
+                .repo("acme/orphan")
+                .unwrap()
+                .account_id,
+            None
+        );
+        assert!(!woke(&f));
+
+        let _ = repos_account_in(&f.app, &work_id.to_string());
+        let again = repos_account_in(&f.app, &work_id.to_string());
+        assert_eq!(status(&again), settings::NOTHING_TO_REHOME_MESSAGE);
+        assert_store_free(&f.app);
+    }
+
     /// Runs the command body on its own thread and gives it a few seconds, so a
     /// re-entrant lock fails the test with a message instead of hanging the
     /// suite. (A thread stuck on the lock does not stop libtest from exiting.)
@@ -7051,6 +7120,68 @@ fn settings_set_repo_account(
     // whose credential it is using.
     wake_github(&state);
     settings_response(&state, status)
+}
+
+/// "Fetch all with…" on the page of repos needing an account: puts **every**
+/// repo that page lists on one account, under one store lock, with one save and
+/// one wake, so a failure cannot leave the list half-moved.
+///
+/// Rust decides which repos ([`settings::rehome_unattributed`]), never the
+/// page's list: a stale window cannot move a repo it never showed. An unknown
+/// account and an empty list are refused in Rust's words and change nothing.
+#[tauri::command]
+fn settings_set_repos_account(account_id: String, state: tauri::State<'_, Arc<App>>) -> Value {
+    repos_account_in(&state, &account_id)
+}
+
+/// The body of [`settings_set_repos_account`], over a plain `&App` so tests can
+/// drive it without a Tauri runtime.
+fn repos_account_in(app: &App, account_id: &str) -> Value {
+    let Ok(account) = Uuid::parse_str(account_id) else {
+        return settings_response(app, Some(UNKNOWN_ACCOUNT_MESSAGE.into()));
+    };
+    // The guard lives only in `apply_repos_account`; `settings_response` locks
+    // the store again, so it is called out here (#630).
+    match apply_repos_account(app, account) {
+        Err(refusal) => settings_response(app, Some(refusal)),
+        Ok(status) => {
+            // Attribution decides which token fetches each repo, so the loop
+            // is woken once for the whole move.
+            wake_github(app);
+            settings_response(app, Some(status))
+        }
+    }
+}
+
+/// Sets the accounts under the store's lock and saves once. A save that fails
+/// puts every repo back as it was, so memory and disk agree on "nothing moved".
+fn apply_repos_account(app: &App, account: Uuid) -> Result<String, String> {
+    let mut store = app.store.lock().expect("store poisoned");
+    let slugs = settings::rehome_unattributed(store.repos(), store.accounts(), account)?;
+    let label = store
+        .account(account)
+        .map(|found| found.label.clone())
+        .unwrap_or_default();
+    let before: Vec<(String, Option<Uuid>)> = slugs
+        .iter()
+        .filter_map(|slug| store.repo(slug).map(|repo| (slug.clone(), repo.account_id)))
+        .collect();
+    for slug in &slugs {
+        if let Some(repo) = store.repo_mut(slug) {
+            repo.account_id = Some(account);
+        }
+    }
+    match store.save() {
+        Ok(()) => Ok(settings::rehomed_status(slugs.len(), &label)),
+        Err(e) => {
+            for (slug, previous) in before {
+                if let Some(repo) = store.repo_mut(&slug) {
+                    repo.account_id = previous;
+                }
+            }
+            Err(format!("Failed: {e}"))
+        }
+    }
 }
 
 // MARK: - vendor accounts
@@ -8987,6 +9118,7 @@ fn main() {
             settings_set_repo_enabled,
             settings_set_repo_workflows,
             settings_set_repo_account,
+            settings_set_repos_account,
             settings_set_repo_tracked,
             settings_discover_repos,
             settings_search_repos,
