@@ -1340,8 +1340,8 @@
       const label = node("label", "db-cadence-label");
       // Its text no longer collides with the tile's "Apply" (#852), but two
       // cadences can share a Configure, so its accessible name still adds the
-      // cadence it saves: "Save cadence now Usage — Claude and Codex plans
-      // (seconds)". Both halves are visible text on screen.
+      // cadence it saves: "Save cadence now Claude and Codex plan limits".
+      // Both halves are visible text on screen.
       apply.id = `dashboard-cadence-apply-${c.id}`;
       label.id = `dashboard-cadence-label-${c.id}`;
       apply.setAttribute("aria-labelledby", `${apply.id} ${label.id}`);
@@ -3052,7 +3052,16 @@
       } else {
         // The typed text goes to Rust as typed: Rust reads the duration and says
         // why it cannot (#860), so nothing here parses, trims or defaults it.
-        await cadenceChange("panel_interval_save", { panel, text: box.querySelector("input").value }, selector);
+        const saved = await cadenceChange("panel_interval_save", { panel, text: box.querySelector("input").value }, selector);
+        // A save that stored the same seconds in another spelling ("2m" for
+        // "2 minutes") leaves Rust's words unchanged, so the box is told to take
+        // them back: the typed alias is not left holding the tile's Apply. A
+        // refusal skips this, so what was typed stays.
+        if (saved && box.isConnected) {
+          const c = model.sources.flatMap((s) => s.cadences || []).find((x) => x.id === panel);
+          box.saved = null;
+          fillCadence(box, c);
+        }
       }
       return;
     }

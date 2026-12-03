@@ -5303,8 +5303,7 @@ fn sync_app_cadences(app: &App) {
 ///
 /// The floor is enforced here rather than in the webview, and again on read in
 /// [`store::settings::Settings::panel_interval_secs`], because on the Azure
-/// panel a bypassed floor is a spend decision. The `min` the control carries is
-/// a courtesy to the number input, not the gate.
+/// panel a bypassed floor is a spend decision. The webview checks nothing.
 ///
 /// What the operator typed arrives as text and is read here, on the ladder
 /// `interval_label` prints (#860): text that is not a duration is refused in
@@ -5326,19 +5325,25 @@ fn panel_interval_save(
     Ok(dashboard_view(width, state))
 }
 
-/// [`panel_interval_save_in`] over typed text: the IPC decode, which a test can drive.
+/// The command's body, over a plain `&App` so a test can drive it: the typed
+/// text goes through [`PanelInterval::check_text`], so its refusals are the
+/// store's own.
 fn panel_interval_save_text_in(app: &App, panel: &str, text: &str) -> Result<(), String> {
     let kind = PanelInterval::parse(panel).ok_or("Skipped \u{2014} unknown panel.")?;
-    let secs = store::settings::parse_interval(text).ok_or_else(|| {
-        store::settings::IntervalRejection::Unreadable { panel: kind }.user_message()
-    })?;
-    panel_interval_save_in(app, panel, secs)
+    let secs = kind.check_text(text).map_err(|r| r.user_message())?;
+    store_panel_interval(app, kind, secs)
 }
 
-/// The command's body, over a plain `&App` so a test can drive it.
+/// The seconds-based core, for the tests that drive a number.
+#[cfg(test)]
 fn panel_interval_save_in(app: &App, panel: &str, secs: u64) -> Result<(), String> {
     let kind = PanelInterval::parse(panel).ok_or("Skipped \u{2014} unknown panel.")?;
     let secs = kind.check_secs(secs).map_err(|r| r.user_message())?;
+    store_panel_interval(app, kind, secs)
+}
+
+/// Stores a cadence that has passed `check_secs` / `check_text`.
+fn store_panel_interval(app: &App, kind: PanelInterval, secs: u32) -> Result<(), String> {
     {
         let mut store = app.store.lock().expect("store poisoned");
         let previous = store.settings().panel_intervals.clone();

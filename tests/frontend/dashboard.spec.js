@@ -4176,6 +4176,8 @@ test("a 6 hour cadence shows as words (not 21600), and typing 15 minutes sends t
 
 test("a typed cadence is sent as typed, and text that is not a duration is refused in Rust's words (#860)", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
+  const model = await openDashboard(page, baseURL);
+  const [c] = cadencesOf(model, "containers");
   const section = await configureCadence(page, "containers");
   const sent = [];
   for (const typed of ["", "1.5 hours", "-5 minutes", "900"]) {
@@ -4184,15 +4186,37 @@ test("a typed cadence is sent as typed, and text that is not a duration is refus
     await section.locator('[data-action="cadence-apply"]').click();
     await expect.poll(() => commandArgs(page, "panel_interval_save")).toEqual(sent);
     await expect(page.locator("[data-cadence] > .db-action-error")).toContainText("such as 90 seconds, 15 minutes or 4 hours");
+    // Refused: the field keeps what was typed, the status is untouched, and
+    // nothing was saved.
+    await expect(section.locator("input")).toHaveValue(typed);
+    await expect(section.locator(".db-cadence-status")).toHaveText(c.status);
+    await expect(section.locator(".db-cadence-status")).not.toContainText("Set to");
   }
 });
 
+test("saving the value in another spelling takes Rust's words back into the box and releases the tile's Apply (#860)", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await configureRunners(page);
+  const section = page.locator('[data-cadence="github"]');
+  await section.locator("input").fill("2 minutes");
+  await section.locator('[data-action="cadence-apply"]').click();
+  await expect(section.locator(".db-cadence-status")).toHaveText("Set to 2 minutes.");
+  // The same seconds, spelled short: Rust's words do not change, so the box
+  // must be refilled by the save itself.
+  await section.locator("input").fill("2m");
+  await section.locator('[data-action="cadence-apply"]').click();
+  await expect.poll(() => commandArgs(page, "panel_interval_save")).toHaveLength(2);
+  await expect(section.locator("input")).toHaveValue("2 minutes");
+  await tileApply(page).click();
+  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
+});
+
 // Proves only the webview half: a huge duration is sent as typed and a thrown
-// refusal is shown. The IPC double types the sentence by hand, so this cannot
-// tell serde's decode failure from Rust's refusal; the wording is guarded by the
-// Rust tests `a_cadence_above_the_largest_storable_is_refused_in_rusts_words`
-// and `a_typed_cadence_is_read_as_a_duration` (app/src-tauri/src/main.rs), and
-// the IPC decode by the manual smoke checklist.
+// refusal is shown. The IPC double types the sentence by hand, so the wording is
+// guarded by the Rust tests `a_cadence_above_the_largest_storable_is_refused_in_rusts_words`
+// and `a_typed_cadence_is_read_as_a_duration` (app/src-tauri/src/main.rs); only
+// the IPC hop itself (the `text` argument reaching the command) is covered by
+// the manual smoke checklist.
 test("a cadence over u32::MAX is sent as typed and a thrown refusal is shown (#649)", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   const section = await configureCadence(page, "containers");
