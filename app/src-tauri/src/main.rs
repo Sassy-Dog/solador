@@ -8062,7 +8062,10 @@ fn dump_containers(empty: bool) -> Value {
         state.apply_local(
             Vec::new(),
             containers::parse::merge(
-                vec![(containers::parse::LocalRuntime::Docker, None)],
+                vec![(
+                    containers::parse::LocalRuntime::Docker,
+                    Err(containers::parse::ReadFailure::ExitedWithError),
+                )],
                 std::collections::BTreeMap::new(),
             ),
             NOW - 90,
@@ -12613,7 +12616,7 @@ mod tests {
         app.containers.lock().unwrap().apply_local(
             vec![containers::parse::LocalRuntime::Docker],
             containers::parse::merge(
-                vec![(containers::parse::LocalRuntime::Docker, Some(Vec::new()))],
+                vec![(containers::parse::LocalRuntime::Docker, Ok(Vec::new()))],
                 std::collections::BTreeMap::new(),
             ),
             NOW - 100,
