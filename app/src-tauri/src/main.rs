@@ -5971,6 +5971,54 @@ mod account_org_tests {
         assert_eq!(unknown, "Skipped — unknown host.");
     }
 
+    /// A credential store that refuses every read.
+    struct Refusing;
+    impl CredentialStore for Refusing {
+        fn secret(&self, key: SecretKey) -> Result<Option<String>, store::SecretError> {
+            Err(store::SecretError::CorruptBlob {
+                account: key.account(),
+            })
+        }
+        fn set_secret(&self, _: SecretKey, _: &str) -> Result<(), store::SecretError> {
+            Ok(())
+        }
+        fn delete_secret(&self, _: SecretKey) -> Result<(), store::SecretError> {
+            Ok(())
+        }
+        fn secret_bytes(&self, _: SecretKey) -> Result<Option<Vec<u8>>, store::SecretError> {
+            Ok(None)
+        }
+        fn set_secret_bytes(&self, _: SecretKey, _: &[u8]) -> Result<(), store::SecretError> {
+            Ok(())
+        }
+    }
+
+    /// An unreadable keychain is not "no token": the status says so, in the
+    /// poll loop's words, and the host is still saved.
+    #[test]
+    fn an_unreadable_credential_store_is_said_not_rounded_to_no_token() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::open_in(dir.path(), false).expect("open");
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let reporting = start_crash_reporting(&store);
+        let app = new_app(store, Refusing, rt.handle().clone(), reporting);
+        let port = closed_loopback_port();
+        let status = rt.block_on(add_host_in(&app, "box", "127.0.0.1", &port, "tok", None));
+        assert_eq!(
+            status,
+            format!("Added box. {HOST_TOKEN_UNREADABLE_MESSAGE}")
+        );
+        let id = app.store.lock().unwrap().hosts()[0].id;
+        let saved = rt.block_on(save_host_in(
+            &app,
+            id,
+            ("box", "127.0.0.1", &port),
+            "",
+            None,
+        ));
+        assert_eq!(saved, format!("Saved. {HOST_TOKEN_UNREADABLE_MESSAGE}"));
+    }
+
     #[test]
     fn an_org_another_account_watches_is_refused_and_wakes_nothing() {
         let (a, b) = (account("a", Some(vec!["acme"])), account("b", None));
@@ -6151,7 +6199,9 @@ async fn add_host_in(
 
 /// The `/v1/health` line for a host that was just saved, or `None` when there
 /// is nothing to ask with: the host is gone, or no token is stored, which is
-/// the existing "Token needed" row and says nothing extra.
+/// the existing "Token needed" row and says nothing extra. A credential store
+/// that will not answer yields the poll loop's own sentence
+/// ([`HOST_TOKEN_UNREADABLE_MESSAGE`]) in place of a probe line.
 ///
 /// The same client the Test button builds — [`agent_client`] over the same
 /// [`HostKey`] — so the transport rule (a paired host over its pinned
@@ -6168,12 +6218,13 @@ async fn probe_saved_host(app: &App, id: Uuid) -> Option<String> {
             tls_fingerprint: host.tls_fingerprint.clone(),
         })?
     };
-    let token = app
-        .credentials
-        .secret(SecretKey::HostToken(id))
-        .ok()
-        .flatten()
-        .filter(|token| !token.is_empty())?;
+    // `read_credential`, as the poll loop reads it: a store that would not
+    // answer is said, never rounded to "no token".
+    let token = match read_credential(app.credentials.as_ref(), SecretKey::HostToken(id)) {
+        Credential::Present(token) => token,
+        Credential::Absent => return None,
+        Credential::Unreadable => return Some(HOST_TOKEN_UNREADABLE_MESSAGE.to_owned()),
+    };
     let result = agent_client(&key, token).health().await;
     Some(settings::health_result(&result))
 }
