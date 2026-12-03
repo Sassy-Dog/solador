@@ -4353,7 +4353,8 @@ test("each source's Full view page holds only the settings that apply to it", as
   await expect(full.getByLabel(model.configure.hostOverflow.label)).toHaveCount(0);
   await page.locator('#dashboardOverview [data-action="close"]').click();
   await page.locator('[data-tile="overview-ghWorkflows"] [data-action="configure"]').click();
-  await pageButton(page, "Full view").click();
+  // A single-page source has no switch: its Full view field is on the page.
+  await expect(page.locator(".db-config-switch button")).toHaveCount(0);
   await expect(full.getByLabel(model.configure.rowGapPx.label)).toBeVisible();
   await expect(full.getByLabel(model.configure.runnerFullView.label)).toHaveCount(0);
   await expect(full.getByLabel(model.configure.coreRowSpan.label)).toHaveCount(0);
@@ -4448,6 +4449,97 @@ test("Configure reads which page holds the tile's own fields from Rust's payload
   await expect(pageButton(page, "This tile")).toHaveAttribute("aria-pressed", "true");
   await expect(configPage(page, "tile").locator('[data-field="width"]')).toBeVisible();
   await expect(configPage(page, "detail").locator('[data-field="width"]')).toHaveCount(0);
+});
+
+// --- Configure leads with the tile's own settings (#849) ----------------------
+
+// Every shared fieldset, in document order, after the tile's own controls.
+const SHARED_FIELDSETS = ".db-machine-alerts, .db-billing-alerts, .db-group-labels, .db-cadence, .db-rules";
+const follows = (page, first, second) =>
+  page.evaluate(([a, b]) => !!(document.querySelector(a).compareDocumentPosition(document.querySelector(b)) & Node.DOCUMENT_POSITION_FOLLOWING), [first, second]);
+
+test("a Machines tile's Configure puts its Width, Apply and Remove tile above every shared fieldset, within one screen", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await editTile(page, "overview-hosts");
+  const sheet = page.locator('.db-inspector[data-kind="configure"]');
+  await expect(page.locator(SHARED_FIELDSETS).first()).toBeVisible();
+    for (const own of ['[data-field="width"]', '[data-action="apply"]', '[data-action="remove"]']) {
+    // Before every shared fieldset, not just the first.
+    expect(await page.evaluate(([own, sel]) => {
+      const o = document.querySelector(own);
+      return [...document.querySelectorAll(sel)].every((f) => !!(o.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING));
+    }, [own, SHARED_FIELDSETS]), own).toBe(true);
+    // Within one screen of the sheet's top.
+    const box = await page.locator(own).first().evaluate((el) => {
+      const top = el.closest(".db-inspector").getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      return { fromTop: r.top - top.top, height: top.height };
+    });
+    expect(box.fromTop, own).toBeLessThan(box.height);
+  }
+  // The shared group is headed with Rust's sentence, with this source's title.
+  const heading = model.configure.sharedHeading.replace("{source}", "Machines");
+  await expect(sheet.locator(".db-shared-group > h3")).toHaveText(heading);
+  await expect(sheet.locator(".db-shared-group").locator(SHARED_FIELDSETS).first()).toBeVisible();
+});
+
+test("a Repos tile's Configure lists its repository checklist above the shared group", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await editTile(page, "overview-ghWorkflows");
+  await expect(page.locator(".db-repo-selection")).toBeVisible();
+  expect(await follows(page, ".db-repo-selection", ".db-shared-group")).toBe(true);
+  expect(await follows(page, ".db-placement-preview", ".db-shared-group")).toBe(true);
+  expect(await follows(page, ".db-preview", ".db-shared-group")).toBe(true);
+  expect(await follows(page, '[data-action="apply"]', ".db-shared-group")).toBe(true);
+  // The checklist stays in the tile's own group, not the shared one.
+  await expect(page.locator(".db-shared-group .db-repo-selection")).toHaveCount(0);
+  await expect(page.locator(".db-every-view .db-repo-selection")).toBeVisible();
+});
+
+test("only Machines and GitHub Runners get a Configure switch; every other source lists its view fields on the tile's page", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  expect([...model.configure.singlePageSources].sort()).toEqual(model.sources.map((s) => s.id).filter((id) => !["hosts", "ghRunners"].includes(id)).sort());
+  // Containers has no tile on the default dashboard: its Add draft is the Configure.
+  await configureContainers(page);
+  await expect(page.locator(".db-config-switch button")).toHaveCount(0);
+  const own = page.locator("#dashboardForm");
+  await expect(own.getByLabel(model.configure.detailView.label)).toBeVisible();
+  await expect(own.getByLabel(model.configure.rowGapPx.label)).toBeVisible();
+  await expect(own.getByLabel("Presentation")).toBeVisible();
+  // Rust's page labels head the two groups.
+  await expect(own.locator(".db-config-subhead")).toHaveText(model.configure.pages.filter((p) => p.id !== model.configure.ownPage).map((p) => p.label));
+});
+
+test("a tile with no Configure switch saves its Detail and Full view fields on Apply", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await editTile(page, "overview-services");
+  const own = page.locator("#dashboardForm");
+  await own.getByLabel(model.configure.detailView.label).selectOption("list");
+  await own.getByLabel(model.configure.rowGapPx.label).fill("5");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => savedTile(page, "overview-services")).toMatchObject({ detailView: "list", rowGapPx: 5 });
+});
+
+test("Edit from a single-page source's Full view lands on its Row spacing field", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await tile(page, "services").getByRole("button", { name: "View", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Full view", exact: true }).click();
+  await expect(page.locator("#fullView")).toBeVisible();
+  await page.locator('.db-chrome [data-action="edit"]').click();
+  await expect(page.locator("#dashboardForm")).toBeVisible();
+  await expect(page.locator(".db-config-switch button")).toHaveCount(0);
+  await expect(page.locator("#dashboardForm").getByLabel(model.configure.rowGapPx.label)).toBeFocused();
+});
+
+test("the Presentation select offers Summary and Detailed and saves detailed", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  await editTile(page, "overview-hosts");
+  const select = page.locator("#dashboardForm").getByLabel("Presentation");
+  await expect(select.locator("option")).toHaveText(["Summary", "Detailed"]);
+  expect(model.labels.detailed).toBe("Detailed");
+  await select.selectOption("detailed");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => savedTile(page, "overview-hosts")).toMatchObject({ presentation: "detailed" });
 });
 
 test("Edit inside a tile's Full view opens that tile's Configure on its Full view page", async ({ page, baseURL }) => {
@@ -5298,6 +5390,10 @@ test("text a number box cannot parse still holds the tile's Apply (#852)", async
 test("the discard question and the unapplied-shared sentence scroll into view in a scrolled sheet (#852)", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   const section = await configureMachines(page);
+  // The previews sit above the shared group and fill in after the sheet opens:
+  // let them take their height before the sheet is scrolled.
+  const previewSettled = () => expect(page.locator(".db-preview-grid")).not.toHaveAttribute("aria-busy", "true");
+  await previewSettled();
   await page.locator("#dashboard-title").fill("Machines now");
   // The sheet really overflows, and is scrolled away from the prompt's place.
   await inspector(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
@@ -5306,10 +5402,12 @@ test("the discard question and the unapplied-shared sentence scroll into view in
   await expect(prompt(page)).toBeInViewport({ ratio: 1 });
   await prompt(page).getByRole("button", { name: "Apply", exact: true }).press("Escape");
   await limit(machine(section, "defaults"), "CPU warning (%)").fill("1");
+  await previewSettled();
   await inspector(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
   expect(await inspector(page).evaluate((el) => el.scrollTop > 0)).toBe(true);
   await tileApply(page).click();
-  await expect(machine(section, "defaults").locator(".db-action-error")).toBeInViewport({ ratio: 1 });
+  // Flush against the sheet's edge, to within a fraction of a pixel.
+  await expect(machine(section, "defaults").locator(".db-action-error")).toBeInViewport({ ratio: 0.99 });
 });
 
 // A tile's warnings link to its source (#845). The warning text is Rust's own,

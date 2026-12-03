@@ -110,8 +110,10 @@ carries one splits, and Detail and Full show every runner's labels.
 | ![Service Health](site/assets/screenshots/panel-services.png) | ![Azure Cost](site/assets/screenshots/panel-azure-cost.png) |
 | ![OpenClaw](site/assets/screenshots/panel-openclaw.png) | |
 
-Each tile's own **Configure** has a **Full view** page for how its panel is
-laid out (CPU core rows, row spacing, host overflow, Table or List).
+Each tile's own **Configure** has **Full view** settings for how its panel is
+laid out (CPU core rows, row spacing, host overflow, Table or List): a page of
+their own on Machines and GitHub Runners, a subheading on the tile's page for
+every other source.
 
 </details>
 

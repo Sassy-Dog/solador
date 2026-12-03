@@ -1701,54 +1701,62 @@
         repos.append(choices);
         fields.append(repos);
       }
+      // The settings every tile of this source shares are built apart and
+      // laid out after the tile's own controls and its Apply.
+      const shared = node("div", "db-fields db-shared-settings");
       if (t.source === "hosts") {
         const alerts = node("fieldset", "db-machine-alerts");
         alerts.dataset.machineAlerts = "";
         fillMachineAlerts(alerts, s);
-        fields.append(alerts);
+        shared.append(alerts);
       }
       if (t.source === "actionsBilling") {
         const billing = node("fieldset", "db-billing-alerts");
         billing.dataset.billingAlerts = "";
         fillBillingAlerts(billing, s);
-        fields.append(billing);
+        shared.append(billing);
       }
       if (t.source === "ghRunners") {
         const groupLabels = node("fieldset", "db-group-labels");
         groupLabels.dataset.groupLabels = "";
         fillGroupLabels(groupLabels, s);
-        fields.append(groupLabels);
+        shared.append(groupLabels);
       }
       for (const c of source(t.source)?.cadences || []) {
         const cadence = node("fieldset", "db-cadence");
         cadence.dataset.cadence = c.id;
         fillCadence(cadence, c);
-        fields.append(cadence);
+        shared.append(cadence);
       }
       if (t.source === "containers") {
         const rules = node("fieldset", "db-rules");
         rules.dataset.containerRules = "";
         fillContainerRules(rules, s);
-        fields.append(rules);
+        shared.append(rules);
       }
       // One page per view, named and ordered by Rust (`configure.pages`, the
       // View menu's list behind "This tile"). Every page is in the form, so
       // Apply saves the tile's own settings whichever page is showing.
       const cfg = model.configure || { pages: [], pageFields: {} };
       const pageId = cfg.pages.some((p) => p.id === next.page) ? next.page : cfg.ownPage;
+      // A source whose view pages hold two or fewer fields in all (Rust's
+      // `singlePageSources`) has no switch: its view fields sit on the tile's page.
+      const single = (cfg.singlePageSources || []).includes(t.source);
       const switcher = node("div", "db-view-switch db-config-switch");
       switcher.setAttribute("role", "group");
       switcher.setAttribute("aria-label", cfg.switchLabel);
-      for (const page of cfg.pages) {
-        const choose = button(page.label, "configure-page", page.id);
-        choose.setAttribute("aria-pressed", String(page.id === pageId));
-        switcher.append(choose);
-      }
+      if (!single)
+        for (const page of cfg.pages) {
+          const choose = button(page.label, "configure-page", page.id);
+          choose.setAttribute("aria-pressed", String(page.id === pageId));
+          switcher.append(choose);
+        }
       const pages = node("div", "db-config-pages");
       for (const page of cfg.pages) {
         const body = node("div", "db-fields db-config-page");
         body.dataset.page = page.id;
-        body.hidden = page.id !== pageId;
+        body.hidden = !single && page.id !== pageId;
+        if (single && page.id !== cfg.ownPage) body.append(node("p", "db-config-subhead", page.label));
         if (page.id === cfg.ownPage) {
           body.append(
             selectField("presentation", L("presentation"), ["summary", "detailed"].map((v) => ({ value: v, label: L(v) })), t.presentation),
@@ -1777,7 +1785,7 @@
       const every = node("div", "db-every-view-group");
       every.append(node("p", "db-sub", cfg.everyViewHeading), fields);
       const pagesBox = node("div", "db-config-pagesbox");
-      pagesBox.append(switcher, node("p", "db-sub", cfg.applyNote), pages);
+      pagesBox.append(...(single ? [] : [switcher]), node("p", "db-sub", cfg.applyNote), pages);
       const actions = node("div", "db-form-actions");
       actions.append(
         button(L(next.draft ? "add" : "apply"), "apply", null, "db-primary"),
@@ -1786,7 +1794,16 @@
       );
       if (!next.draft) actions.insertBefore(button(L("duplicate"), "duplicate", t.id), actions.children[1]);
       form.append(every, pagesBox, actions);
-      box.querySelector(".db-inspector-body").append(form);
+      // Order of the sheet: the tile's own settings, Apply and Remove tile, the
+      // placement and tile previews (they answer the fields above), and last
+      // what every tile of the source shares.
+      const sheetBody = box.querySelector(".db-inspector-body");
+      sheetBody.append(form);
+      if (!next.draft) {
+        const removal = node("div", "db-removal");
+        removal.append(button(L("remove"), "remove", t.id, "db-remove"), node("p", "db-sub", L("removeNote")));
+        sheetBody.append(removal);
+      }
       updatePlacementChoices(next.position || (next.draft ? "end" : "current"));
       const placementPreview = node("section", "db-placement-preview");
       placementPreview.setAttribute("aria-label", L("placementPreview"));
@@ -1802,10 +1819,10 @@
       preview.setAttribute("aria-label", L("tilePreview"));
       preview.append(node("h3", "", L("tilePreview")), node("p", "db-sub", next.draft ? L("previewHint") : s.title), node("div", "db-preview-grid"));
       box.querySelector(".db-inspector-body").append(preview);
-      if (!next.draft) {
-        const removal = node("div", "db-removal");
-        removal.append(button(L("remove"), "remove", t.id, "db-remove"), node("p", "db-sub", L("removeNote")));
-        box.querySelector(".db-inspector-body").append(removal);
+      if (shared.children.length) {
+        const group = node("section", "db-shared-group");
+        group.append(node("h3", "db-sub", cfg.sharedHeading.replace("{source}", () => s.title)), shared);
+        sheetBody.append(group);
       }
       form.addEventListener("input", schedulePreview);
       schedulePreview();
@@ -1814,7 +1831,12 @@
       // The sheet is fixed, so focusing must not scroll the page; the tile
       // being configured comes into view only if it is not already.
       pinSheet(box);
-      input.focus({ preventScroll: true });
+      // Edit from a Full view opens on that view's own field when there is no
+      // page to switch to.
+      const target = single && next.page && next.page !== cfg.ownPage
+        ? q(`.db-config-page[data-page="${CSS.escape(next.page)}"]`)?.querySelector("input:not(:disabled), select:not(:disabled)")
+        : null;
+      (target || input).focus({ preventScroll: !target });
       if (!next.draft) tiles.get(t.id)?.scrollIntoView({ block: "nearest" });
     } else if (next.kind === "catalog") {
       text(copy.children[0], L("catalog"));
@@ -2661,7 +2683,8 @@
   }
   // Shows one page of the open Configure and marks its button pressed.
   function showConfigurePage(id) {
-    if (active?.kind !== "configure") return;
+    // A single-page source has no switch: every field is already showing.
+    if (active?.kind !== "configure" || !q(".db-config-switch")?.children.length) return;
     active.page = id;
     for (const choose of q(".db-config-switch")?.children || [])
       choose.setAttribute("aria-pressed", String(choose.dataset.id === id));
