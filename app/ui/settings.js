@@ -558,10 +558,7 @@ function hostsTab(t, options = {}) {
     // persistent, without pressing Test. The state's name, the sentence and the
     // colour are all Rust's (`viewmodel::agent_release`); the colour goes on
     // through the CSSOM because a `style=""` attribute is blocked by the CSP.
-    const release = node("span", "agent-release", host.agentRelease.text);
-    release.dataset.state = host.agentRelease.state;
-    release.style.color = host.agentRelease.color;
-    names.appendChild(release);
+    names.appendChild(agentReleaseLine(host.agentRelease));
     // The pin, in full, where the operator can compare it with the host.
     if (host.pinned) {
       const pinned = node("span", "dim pinned-line", t.pair.pinnedLabel + ": ");
@@ -1646,6 +1643,17 @@ function openConnection(entry) {
   });
 }
 
+// A host's agent-release line (#489), painted the same in the host's editor and
+// on its Sources row (#865). The state's name, the sentence and the colour are
+// all Rust's (`viewmodel::agent_release`); the colour goes on through the CSSOM
+// because a `style=""` attribute is blocked by the CSP.
+function agentReleaseLine(release) {
+  const line = node("span", "agent-release", release.text);
+  line.dataset.state = release.state;
+  line.style.color = release.color;
+  return line;
+}
+
 function connectionButton(entry, cls) {
   const b = button("", cls);
   b.dataset.connection = entry.id || entry.kind;
@@ -1654,6 +1662,9 @@ function connectionButton(entry, cls) {
   text.append(node("span", "connection-title", entry.title));
   if (entry.identity) text.appendChild(node("span", "connection-identity", entry.identity));
   text.appendChild(node("span", "connection-feeds", entry.feeds));
+  // A host's row ends with where its agent stands against the newest release;
+  // only a host row carries one.
+  if (entry.agentRelease) text.appendChild(agentReleaseLine(entry.agentRelease));
   b.append(text);
   if (entry.status) {
     const state = node("span", "connection-state", entry.status.text);

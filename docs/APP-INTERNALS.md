@@ -261,8 +261,11 @@
   newer release *exists* (`2026.11.2 available`) and never that the host should
   have moved. CalVer compares numerically `(year, month, n)`, never through
   `update::is_newer`'s semver. The line reaches the row through
-  `settings_payload` → `StoreSections` → `hosts_tab`, as `agentRelease`
-  (`state`, `text`, `color`), and `app/ui/settings.js` paints it and nothing more.
+  `settings_payload` → `StoreSections` → `hosts_tab` (the host's editor) and
+  `connections_section` (the host's Sources row, as its last line), as
+  `agentRelease` (`state`, `text`, `color`) from one builder, and
+  `app/ui/settings.js` paints it (`agentReleaseLine`) and nothing more. Only a
+  host row carries one, and *behind* stays out of `attentionCount`.
 - **Unknown is representable.** Every metric a producer may not be able to
   measure (memory used/swap/pressure/pressureLevel, thermal state, the GPU fields,
   disk/network rates, `processes[].cpuCores`) is an `Option` in `crates/wire`:

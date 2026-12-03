@@ -1275,6 +1275,34 @@ test("each host row says where its agent stands against the newest verified rele
   expect(byState.behind.agentRelease.text).toContain("available");
 });
 
+test("each Sources host row ends with its agent-release line in Rust's colour, amber only for behind (#865)", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const AMBER = rgb(settings.hosts.rows.find((h) => h.agentRelease.state === "behind").agentRelease.color);
+  await expect(page.locator('.connection-row[data-kind="host"]')).toHaveCount(settings.hosts.rows.length);
+  for (const host of settings.hosts.rows) {
+    const row = page.locator(`.connection-row[data-connection="host:${host.id}"]`);
+    const line = row.locator(".agent-release");
+    await expect(line).toHaveCount(1);
+    await expect(line).toHaveText(host.agentRelease.text);
+    await expect(line).toHaveAttribute("data-state", host.agentRelease.state);
+    await expect(line).toHaveCSS("color", rgb(host.agentRelease.color));
+    const color = await line.evaluate((el) => getComputedStyle(el).color);
+    expect(color === AMBER, host.name).toBe(host.agentRelease.state === "behind");
+    // The row's last line, below the feeds.
+    expect(await row.locator(".connection-copy > :last-child").evaluate((el) => el.classList.contains("agent-release"))).toBe(true);
+  }
+  // Only host rows carry one.
+  await expect(page.locator('.connection-row:not([data-kind="host"]) .agent-release')).toHaveCount(0);
+});
+
+test("Add Host names the terminal route that pairs a host over ssh (#865)", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  await addConnection(page, "host");
+  const help = settings.hosts.add.help;
+  expect(help).toContain("host add --ssh");
+  await expect(page.locator("#settings")).toContainText(help);
+});
+
 test("Sources no longer hosts the container group rules editor (#613)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   // The editor moved to the Containers tile's Configure; the payload no longer
