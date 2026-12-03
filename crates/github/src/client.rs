@@ -504,7 +504,8 @@ impl GitHubClient {
     ///
     /// Infallible on purpose: a repo whose runs cannot be fetched comes back
     /// [`RepoWorkflowHealth::unreachable`] so one failing repo never takes the
-    /// rest of the panel with it.
+    /// rest of the panel with it. That row carries the failure's
+    /// [`GitHubError::user_message`] as `unreadable_reason`.
     ///
     /// The four side counts are best-effort and fired concurrently. Any of
     /// them failing — including a PAT missing the Issues, Pull requests or
@@ -520,8 +521,11 @@ impl GitHubClient {
         watched: Option<&[String]>,
         now: DateTime<Utc>,
     ) -> RepoWorkflowHealth {
-        let Ok(runs) = self.workflow_runs(repo).await else {
-            return RepoWorkflowHealth::unreachable(repo);
+        let runs = match self.workflow_runs(repo).await {
+            Ok(runs) => runs,
+            // The classified message, never `Display`: the row says why it
+            // could not be read, and a transport error's text can carry more.
+            Err(e) => return RepoWorkflowHealth::unreachable_because(repo, e.user_message()),
         };
         let (branches, open_prs, open_issues_incl_prs, ready) = join4(
             self.branch_count(repo),
@@ -1305,6 +1309,11 @@ mod tests {
         assert!(!unreachable.is_healthy());
         assert_eq!(unreachable.open_issues, None);
         assert_eq!(unreachable.remote_branches, None);
+        assert_eq!(
+            unreachable.unreadable_reason,
+            Some(GitHubError::HttpStatus(500).user_message()),
+            "the row says why it could not be read, in the classified words"
+        );
 
         let healthy_server = full_repo_server().await;
         let healthy = GitHubClient::with_base_url(healthy_server.uri(), "t")
@@ -1314,6 +1323,38 @@ mod tests {
             healthy.reachable,
             "one repo's failure must not affect another's"
         );
+        assert_eq!(healthy.unreadable_reason, None, "a readable repo has none");
+    }
+
+    /// The reason is `user_message()`, never the error's `Display`. A payload
+    /// that fails to decode makes serde quote the offending value in the
+    /// error's text, so a secret in the body reaches `Display` and must not
+    /// reach the row.
+    #[tokio::test]
+    async fn an_unreadable_reason_never_carries_the_errors_display() {
+        let secret = "ghp_FIXTURE_SECRET_0123456789";
+        let leaky = github_replying(
+            "/repos/o/r/actions/runs",
+            ResponseTemplate::new(200)
+                .set_body_string(format!(r#"{{"workflow_runs": "{secret}"}}"#)),
+        )
+        .await;
+        let client = GitHubClient::with_base_url(leaky.uri(), "t");
+        let err = client
+            .workflow_runs("o/r")
+            .await
+            .expect_err("does not decode");
+        assert!(
+            err.to_string().contains(secret),
+            "precondition: Display carries the secret: {err}"
+        );
+
+        let health = client.repo_health("o/r", None, now()).await;
+        let reason = health
+            .unreadable_reason
+            .expect("an unreadable row says why");
+        assert!(!reason.contains(secret), "{reason}");
+        assert_eq!(reason, err.user_message());
     }
 
     /// A PAT missing the Issues/Pull requests scope fails only the side counts.

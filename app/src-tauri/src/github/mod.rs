@@ -259,13 +259,26 @@ pub fn merged_health(results: &[AccountResult]) -> Vec<RepoWorkflowHealth> {
         .iter()
         .flat_map(|result| match result {
             AccountResult::Ok { health, .. } => health.clone(),
-            AccountResult::Failed { slugs, .. } | AccountResult::Unattributed { slugs } => slugs
+            // Each unreadable row says why: the account's own reason, never a
+            // blank. The reason is already a classified message.
+            AccountResult::Failed { slugs, reason, .. } => slugs
                 .iter()
-                .map(|slug| RepoWorkflowHealth::unreachable(slug.as_str()))
+                .map(|slug| RepoWorkflowHealth::unreachable_because(slug.as_str(), reason.as_str()))
+                .collect(),
+            AccountResult::Unattributed { slugs } => slugs
+                .iter()
+                .map(|slug| {
+                    RepoWorkflowHealth::unreachable_because(slug.as_str(), UNATTRIBUTED_REASON)
+                })
                 .collect(),
         })
         .collect()
 }
+
+/// Why a repo no account owns is unreadable. The `fault` vocabulary has no
+/// word for a missing owner (it names transport failures), so this crate keeps
+/// its own sentence rather than borrowing a neighbour's.
+const UNATTRIBUTED_REASON: &str = "no GitHub account is set for this repository";
 
 /// One account's failure as the footer renders it: the operator's label, the
 /// reason, and **that account's own** last success.
@@ -1226,7 +1239,7 @@ fn repo_row(
         .min()
         .map(|started| elapsed((now - started).num_seconds().max(0)));
 
-    json!({
+    let mut row = json!({
         "repo": health.repo,
         "owner": viewmodel::repo_owners::owner_of(&health.repo),
         "name": health.short_name(),
@@ -1277,7 +1290,13 @@ fn repo_row(
             ),
             longest_cell(longest.as_deref()),
         ],
-    })
+    });
+    // Why an Unreadable row could not be read. Absent (not null, not "") on
+    // every other row, so a readable row's payload is unchanged.
+    if let Some(reason) = health.unreadable_reason.as_deref() {
+        row["unreadableReason"] = json!(reason);
+    }
+    row
 }
 
 /// A right-aligned count.
@@ -1919,7 +1938,10 @@ pub fn fixture_state(now: DateTime<Utc>) -> GitHubState {
             counts(None, None, None, None, None),
         ),
         // The runs themselves could not be fetched: muted dot, all em dashes.
-        RepoWorkflowHealth::unreachable("acme/toolkit"),
+        RepoWorkflowHealth::unreachable_because(
+            "acme/toolkit",
+            github::GitHubError::HttpStatus(403).user_message(),
+        ),
     ]);
     // Four of the six repos are checked out here; `platform` and `cogwheel`
     // are not, so their LOCAL/WT cells are em dashes rather than zeroes.
@@ -3521,6 +3543,42 @@ mod tests {
         assert!(
             footer.contains("orphan") || footer.contains(NO_ACCOUNT_FOOTER),
             "the footer surfaces it: {footer}"
+        );
+    }
+
+    /// An unreadable row says why. A failed account's repos carry that
+    /// account's reason, an unattributed repo its own sentence, and a repo
+    /// that was read carries none: absent from the payload, never `""`.
+    #[test]
+    fn merged_health_gives_each_unreadable_repo_its_reason() {
+        let health = merged_health(&[
+            fetched(1, "personal", "acme/fine"),
+            failed(2, "work", "HTTP 401", &["acme/two", "acme/three"]),
+            AccountResult::Unattributed {
+                slugs: vec!["acme/orphan".to_owned()],
+            },
+        ]);
+        let reason = |slug: &str| {
+            health
+                .iter()
+                .find(|h| h.repo == slug)
+                .unwrap_or_else(|| panic!("{slug} has a row"))
+                .unreadable_reason
+                .clone()
+        };
+        assert_eq!(reason("acme/fine"), None);
+        assert_eq!(reason("acme/two").as_deref(), Some("HTTP 401"));
+        assert_eq!(reason("acme/three").as_deref(), Some("HTTP 401"));
+        assert_eq!(reason("acme/orphan").as_deref(), Some(UNATTRIBUTED_REASON));
+
+        let view = repos_view(&ready(health), now());
+        let rows = view["rows"].as_array().expect("rows");
+        let row = |name: &str| rows.iter().find(|r| r["name"] == name).expect("row");
+        assert_eq!(row("two")["unreadableReason"], "HTTP 401");
+        assert_eq!(row("orphan")["unreadableReason"], UNATTRIBUTED_REASON);
+        assert!(
+            row("fine").get("unreadableReason").is_none(),
+            "a readable row carries no key at all"
         );
     }
 

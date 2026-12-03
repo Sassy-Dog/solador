@@ -15,7 +15,11 @@
   `PanelInterval::GitHub`, edited from either tile's Configure, #615). READY is a GraphQL read (`crates/github::ready`),
   issue-side so no board identity lives in config; it needs the PAT's org
   Projects permission and renders `—`, never `0`, without it — and, alone
-  among the four counts, says why in the panel footer (`ready_error`). Open PRs
+  among the four counts, says why in the panel footer (`ready_error`); an
+  **Unreadable** repo also says why, on its own row (`unreadable_reason`, emitted
+  as `unreadableReason`, and the overview Detail line `owner/name · reason`): the
+  classified `user_message()` of the failed runs fetch, the failed account's
+  reason, or a constant for a repo no account owns, never a raw error. Open PRs
   are a walk of `/pulls` (100 per page, refused past `PULLS_PAGE_CAP` rather
   than truncated), not the `per_page=1` trick, because the walk also yields how
   many Dependabot opened: the PRs count's tooltip (`7 open PRs · 5 from

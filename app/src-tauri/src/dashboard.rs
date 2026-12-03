@@ -791,16 +791,26 @@ fn source_rows(id: &str, p: &Value) -> Vec<Value> {
                 };
                 // The tooltip's words are Rust's: a waiting repo is prefixed with
                 // what the human is being asked to do, keeping the rest.
-                r["detail"] = json!(format!(
-                    "{}{} · longest running: {}",
-                    if v["status"] == "approval" {
-                        "Approval needed · "
-                    } else {
-                        ""
-                    },
-                    string(v, "repo"),
-                    cell(crate::github::COL_LONGEST).as_str().unwrap_or("—")
-                ));
+                // An unreadable repo has no runs to time, so its detail says
+                // why it could not be read instead (Rust's words, carried as
+                // `unreadableReason`).
+                r["detail"] = if v["status"] == "unreadable" {
+                    json!(match v["unreadableReason"].as_str() {
+                        Some(reason) => format!("{} · {reason}", string(v, "repo")),
+                        None => string(v, "repo").to_owned(),
+                    })
+                } else {
+                    json!(format!(
+                        "{}{} · longest running: {}",
+                        if v["status"] == "approval" {
+                            "Approval needed · "
+                        } else {
+                            ""
+                        },
+                        string(v, "repo"),
+                        cell(crate::github::COL_LONGEST).as_str().unwrap_or("—")
+                    ))
+                };
                 // The backlog at a glance rides on the row in every
                 // presentation. Verbatim from the cells: an unknown count
                 // arrives as the em dash Rust already chose for it, never
@@ -3824,6 +3834,17 @@ mod tests {
             "{}",
             get("pipe-fitting")["detail"]
         );
+        // An unreadable repo says why it could not be read where the others
+        // say how long a run has been going, and never prints the empty tail.
+        let unreadable = string(get("toolkit"), "detail");
+        assert_eq!(
+            unreadable,
+            format!(
+                "acme/toolkit · {}",
+                github::GitHubError::HttpStatus(403).user_message()
+            )
+        );
+        assert!(!unreadable.contains("longest running"), "{unreadable}");
         // The waiting repo's row carries what Rust decided: the pulse, the run
         // page to open, and a tooltip prefixed (not replaced) by the ask. No
         // other row has any of them.
