@@ -2209,6 +2209,14 @@
       select.setCustomValidity(e.message);
     }
   }
+  // The preview sits above the shared group and fills after the sheet opens, so
+  // it pushes a cadence input opened from Settings down the sheet. WebKit has
+  // no scroll anchoring to hold it; put it back if it still has focus.
+  function keepCadenceInView() {
+    const input = active?.kind === "configure" && active.cadence &&
+      q(`#dashboard-cadence-${CSS.escape(active.cadence)}`);
+    if (input && document.activeElement === input) input.scrollIntoView({ block: "nearest" });
+  }
   function schedulePreview() {
     paintPlacement();
     clearTimeout(previewTimer);
@@ -2228,7 +2236,10 @@
       } catch {
         if (version === previewVersion && target.isConnected) target.replaceChildren(node("p", "db-sub", L("previewFailed")));
       } finally {
-        if (version === previewVersion) target.removeAttribute("aria-busy");
+        if (version === previewVersion) {
+          target.removeAttribute("aria-busy");
+          keepCadenceInView();
+        }
       }
     }, 150);
   }
