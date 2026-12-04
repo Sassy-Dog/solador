@@ -4044,6 +4044,42 @@ fn openclaw_tab(facts: &openclaw::SettingsFacts) -> Value {
     })
 }
 
+/// The About tab's links: the one list both the payload and the opener read.
+///
+/// `about_tab` renders it and [`open_about_link`] resolves an index against it,
+/// so the link a click opens is the link that was drawn, and the webview never
+/// supplies a URL (#870).
+const ABOUT_LINKS: [(&str, &str); 3] = [
+    ("GitHub Repository", "https://github.com/Sassy-Dog/solador"),
+    (
+        "Report an Issue",
+        "https://github.com/Sassy-Dog/solador/issues",
+    ),
+    (
+        "Documentation",
+        "https://github.com/Sassy-Dog/solador#readme",
+    ),
+];
+
+/// What the About tab says when a link index names nothing.
+const ABOUT_LINK_UNKNOWN: &str = "That link is not one of About's links, so nothing was opened.";
+
+/// What it says when the system could not open a real link.
+const ABOUT_LINK_FAILED: &str = "Solador could not open that link in your browser.";
+
+/// Open the About link at `index` through `open`, refusing any other index
+/// before `open` is reached. Pure over the opener so it needs no Tauri app.
+pub fn open_about_link(index: usize, open: impl FnOnce(&str) -> bool) -> Result<(), String> {
+    let Some((_, url)) = ABOUT_LINKS.get(index) else {
+        return Err(ABOUT_LINK_UNKNOWN.to_string());
+    };
+    if open(url) {
+        Ok(())
+    } else {
+        Err(ABOUT_LINK_FAILED.to_string())
+    }
+}
+
 /// `updates` is `crate::update::view(...)` — the live half of this tab, built
 /// from `App::update` rather than from any store section, exactly as
 /// [`CrashFacts`] carries the live half of General.
@@ -4053,16 +4089,16 @@ fn openclaw_tab(facts: &openclaw::SettingsFacts) -> Value {
 /// keeps it current while a download runs. One shape, two deliveries — the
 /// alternative was a tab that opened blank until the first poll landed.
 fn about_tab(updates: Value) -> Value {
+    let links: Vec<Value> = ABOUT_LINKS
+        .iter()
+        .map(|(label, url)| json!({ "label": label, "url": url }))
+        .collect();
     json!({
         "name": "Solador",
         "version": version_label(),
         "updates": updates,
         "tagline": "Everything around your code, at a glance",
-        "links": [
-            { "label": "GitHub Repository", "url": "https://github.com/Sassy-Dog/solador" },
-            { "label": "Report an Issue", "url": "https://github.com/Sassy-Dog/solador/issues" },
-            { "label": "Documentation", "url": "https://github.com/Sassy-Dog/solador#readme" },
-        ],
+        "links": links,
         // The holder is the LLC, and `NOTICE` at the repo root is where that is
         // authoritative — this string had named an individual since before the
         // entity existed. `the_about_copyright_names_the_holder_in_notice`
@@ -7381,6 +7417,43 @@ mod tests {
         assert!(
             shown.contains(holder),
             "About shows {shown:?}, which does not name NOTICE's holder {holder:?}"
+        );
+    }
+
+    #[test]
+    fn an_about_link_opens_only_the_url_the_tab_rendered_at_that_index() {
+        let rendered = about_tab(no_updates());
+        let links = rendered["links"].as_array().expect("links");
+        assert_eq!(links.len(), 3);
+        for (index, link) in links.iter().enumerate() {
+            let mut opened = Vec::new();
+            open_about_link(index, |url| {
+                opened.push(url.to_string());
+                true
+            })
+            .expect("a rendered index opens");
+            assert_eq!(opened, vec![link["url"].as_str().unwrap().to_string()]);
+        }
+    }
+
+    #[test]
+    fn an_out_of_range_about_link_is_refused_before_the_opener_is_reached() {
+        for index in [3, 4, 1000, usize::MAX] {
+            let mut reached = false;
+            let answer = open_about_link(index, |_| {
+                reached = true;
+                true
+            });
+            assert_eq!(answer, Err(ABOUT_LINK_UNKNOWN.to_string()));
+            assert!(!reached, "index {index} reached the opener");
+        }
+    }
+
+    #[test]
+    fn a_failed_open_answers_with_rusts_sentence() {
+        assert_eq!(
+            open_about_link(0, |_| false),
+            Err(ABOUT_LINK_FAILED.to_string())
         );
     }
 

@@ -4589,3 +4589,40 @@ test("About's tab has no badge when no update is waiting, and follows a re-check
   await tab(page, 'about').click();
   await expect(badge).toHaveText(settings.tabs.find((t) => t.id === "about").badge);
 });
+
+test.describe("Preferences checkboxes and About's links (#870)", () => {
+  test("each Preferences checkbox sits beside its label, not across the field", async ({ page, baseURL }) => {
+    await openSettings(page, baseURL);
+    await tab(page, "general").click();
+    for (const id of ["general-crash-reporting", "general-window-size"]) {
+      const box = await page.locator(`#${id}`).boundingBox();
+      const label = await page.locator(`label[for="${id}"]`).boundingBox();
+      const field = await page.locator(`.field:has(> #${id})`).boundingBox();
+      // Within a few px of the label's right edge, and nowhere near field-wide.
+      expect(box.x - (label.x + label.width), id).toBeGreaterThanOrEqual(0);
+      expect(box.x - (label.x + label.width), id).toBeLessThan(16);
+      expect(box.width, id).toBeLessThan(field.width / 4);
+      // One row: the box is vertically level with its label.
+      expect(Math.abs(box.y + box.height / 2 - (label.y + label.height / 2)), id).toBeLessThan(6);
+    }
+  });
+
+  test("each About link is a button named by Rust's label and sends only its index", async ({ page, baseURL }) => {
+    const settings = await openSettings(page, baseURL);
+    await tab(page, "about").click();
+    const links = settings.about.links;
+    expect(links).toHaveLength(3);
+    for (const [index, link] of links.entries()) {
+      const control = page.getByRole("button", { name: link.label, exact: true });
+      await expect(control).toHaveCount(1);
+      await control.click();
+      const sent = await calls(page, "open_about_link");
+      expect(sent).toHaveLength(index + 1);
+      // The argument is the index alone: no URL ever leaves the webview.
+      expect(sent[index].args).toEqual({ index });
+    }
+    // The URL text beside each stays selectable and is not an anchor.
+    await expect(page.locator(".link-row .link-url").first()).toHaveText(links[0].url);
+    await expect(page.locator(".settings-body a")).toHaveCount(0);
+  });
+});

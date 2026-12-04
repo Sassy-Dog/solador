@@ -2570,7 +2570,8 @@ mod tests {
         }
 
         for refused in [
-            // The About tab's links — still unopenable, and that is deliberate.
+            // The About tab's links: the webview's scope still refuses them. They
+            // open from Rust through `open_about_link` instead (#870).
             "https://github.com/acme/widget",
             "https://github.com/acme/widget/issues",
             "https://github.com/settings/tokens",

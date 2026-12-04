@@ -1703,15 +1703,21 @@ function aboutTab(t) {
     node("p", "dim", t.version),
     node("p", "about-tagline", t.tagline)
   );
-  // The URLs are shown as text, not as anchors. Following one would either
-  // navigate the cockpit's own webview away from the app, or need the opener
-  // plugin granted to the ACL -- and a link that silently does neither is
-  // worse than a URL you can select and paste.
-  for (const link of t.links) {
+  // Each link is a real button named by Rust's label; pressing it sends only
+  // the INDEX to `open_about_link`, and Rust opens the URL it holds at that
+  // index. The URL beside it stays selectable text, never an anchor, so the
+  // cockpit's own webview can never navigate away from the app.
+  t.links.forEach((link, index) => {
     const row = node("div", "link-row");
-    row.append(node("span", "link-label", link.label), node("span", "link-url", link.url));
+    const open = node("button", "link-label link-open", link.label);
+    open.type = "button";
+    open.addEventListener("click", async () => {
+      try { await callRust("open_about_link", { index }); }
+      catch (error) { $s("settingsStatus").textContent = String(error); }
+    });
+    row.append(open, node("span", "link-url", link.url));
     box.appendChild(row);
-  }
+  });
   box.appendChild(node("p", "dim", t.copyright));
   return [box, updatesGroup(t.updates)];
 }
