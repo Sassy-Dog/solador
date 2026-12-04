@@ -4089,7 +4089,7 @@ mod tests {
         // This machine and its alert override.
         let mut rule =
             crate::ContainerGroupRule::new("web-*", "Web", crate::ContainerRuleAction::Collapse);
-        rule.host = Some("local".into());
+        rule.host = Some(crate::LOCAL_HOST_SCOPE.into());
         store.set_container_rules(vec![rule]);
         store.settings_mut().machine_alerts.overrides.insert(
             "local".into(),
@@ -4114,7 +4114,10 @@ mod tests {
             ["/Volumes/Backup"]
         );
         assert_eq!(store.container_rules().len(), 1);
-        assert_eq!(store.container_rules()[0].host.as_deref(), Some("local"));
+        assert_eq!(
+            store.container_rules()[0].host.as_deref(),
+            Some(crate::LOCAL_HOST_SCOPE)
+        );
         assert_eq!(
             store
                 .settings()
