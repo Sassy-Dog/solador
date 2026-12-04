@@ -370,7 +370,7 @@
   restored time no wait could honestly have is dropped with one log line (a
   `last_attempt` after now, or a `not_before` further ahead than the longer of
   `8 × cadence` and a `Retry-After`'s day), so a clock set ahead and corrected
-  cannot park a provider. **Turning the Subscription part off and on again is
+  cannot park a provider. **Turning the Plan limits part off and on again is
   not a relaunch**: any toggle calls `PlanSource::reset`, which clears the count
   and the wait, so the provider reads at once; a relaunch keeps both. A save
   that fails is logged once and tried again on the next pass, and once more when
@@ -602,7 +602,7 @@
 - **Anthropic and OpenAI → plan limits**: **another program's credential,
   read only while the operator has opted in** (`store.json`'s
   `claude_plan_usage_enabled` / `codex_plan_usage_enabled`, both `false` in a
-  fresh store and on any store written before them; **Subscription** in the
+  fresh store and on any store written before them; **Plan limits** in the
   source's steps, Settings → Sources → Add source, applied at Finish by
   `settings_save_source` (`store::source_save`), which changes it only when it differs, so reopening
   a source neither re-reads a sign-in nor un-parks a refused keychain). Claude: the macOS keychain item `Claude
@@ -619,7 +619,7 @@
   sign-in is `Fault::SignInExpired` (`run it to refresh`), never
   *unreachable*. Reading the keychain item from another binary may make macOS
   ask (unverified: `subscription::keychain` explains why it cannot be); a refusal **parks** that provider until the app restarts, or until the
-  Subscription part is removed at one Finish and added back at another, so a
+  Plan limits part is removed at one Finish and added back at another, so a
   refused prompt is never asked again on a timer.
   Windows and Linux have no keychain step: the file is the only source, and a
   Codex that keeps its sign-in in the OS keyring reads as not signed in. Like

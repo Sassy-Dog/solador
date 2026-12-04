@@ -394,6 +394,12 @@ pub struct Reading<'a> {
     pub status: Option<ComponentStatus>,
     /// The active incident's name, when the vendor published one.
     pub incident: Option<&'a str>,
+    /// Which component of the page is being read: an operator-added vendor's
+    /// stored component id, `None` for one of this build's own. Part of the
+    /// identity a baseline is kept under, because an operator can change a
+    /// page's component while keeping its row (and so its [`ServiceId`]), and
+    /// a different component's status is not a transition of the old one.
+    pub component: Option<&'a str>,
 }
 
 /// One notification, already worded.
@@ -441,7 +447,8 @@ impl StatusNotice {
 /// currently being watched. See [`observe`](Self::observe).
 #[derive(Debug, Default)]
 pub struct StatusWatch {
-    seen: BTreeMap<ServiceId, ComponentStatus>,
+    /// The baseline per service, with the component it was read from.
+    seen: BTreeMap<ServiceId, (Option<String>, ComponentStatus)>,
 }
 
 impl StatusWatch {
@@ -465,14 +472,23 @@ impl StatusWatch {
     /// off a stale baseline announces a transition nobody had, for a state
     /// that was true before the vendor was added.
     ///
+    /// A vendor whose **component changed** is a new thing being watched, so
+    /// its baseline is dropped like a removed vendor's and it seeds afresh: the
+    /// new component never had the old one's outage, and announcing a recovery
+    /// from it would be false. A change to the vendor's name alone reads the
+    /// same component, so it keeps its baseline.
+    ///
     /// Membership is **presence in the pass, not the reading in it**. A vendor
     /// whose page could not be read is still watched: it arrives with
     /// `status: None`, keeps its baseline, and the next successful read is
     /// compared against the last thing we actually knew. Forgetting on an
     /// unreadable pass instead would swallow the recovery that follows it.
     pub fn observe(&mut self, readings: &[Reading<'_>], enabled: bool) -> Vec<StatusNotice> {
-        self.seen
-            .retain(|service, _| readings.iter().any(|r| r.service == *service));
+        self.seen.retain(|service, (component, _)| {
+            readings
+                .iter()
+                .any(|r| r.service == *service && r.component == component.as_deref())
+        });
 
         let mut notices = Vec::new();
         for reading in readings {
@@ -482,7 +498,13 @@ impl StatusWatch {
             let Some(current) = reading.status else {
                 continue;
             };
-            let previous = self.seen.insert(reading.service, current);
+            let previous = self
+                .seen
+                .insert(
+                    reading.service,
+                    (reading.component.map(str::to_owned), current),
+                )
+                .map(|(_, status)| status);
             // Outside the `enabled` check on purpose: the insert above has
             // already happened, so a disabled stretch advances the baseline and
             // does not replay on re-enable.
@@ -607,9 +629,23 @@ impl ServiceStatuses {
     ///
     /// Called **before** the pass's results are folded in, so `succeeded` and
     /// `failed` cannot write an entry this immediately discards.
+    ///
+    /// A vendor still present but now **read from a different source** (the
+    /// operator changed a status page's component, keeping its row and so its
+    /// key) loses its entry too: the old component's last status must not be
+    /// painted under the new one while its first read has yet to land or has
+    /// failed.
     pub fn watching(&mut self, vendors: Vec<ActiveVendor>) {
-        self.entries
-            .retain(|service, _| vendors.iter().any(|vendor| vendor.service == *service));
+        let before = self.vendors.take().unwrap_or_default();
+        self.entries.retain(|service, _| {
+            let Some(now) = vendors.iter().find(|vendor| vendor.service == *service) else {
+                return false;
+            };
+            before
+                .iter()
+                .find(|old| old.service == *service)
+                .is_none_or(|old| old.source == now.source)
+        });
         self.vendors = Some(vendors);
     }
 
@@ -722,6 +758,10 @@ impl ServiceStatuses {
                     incident: fresh
                         .and_then(|s| s.incident.as_ref())
                         .map(|i| i.name.as_str()),
+                    component: match &vendor.source {
+                        VendorSource::Builtin => None,
+                        VendorSource::Statuspage { component_id, .. } => Some(component_id),
+                    },
                 }
             })
             .collect()
@@ -1154,6 +1194,7 @@ mod tests {
             subject: "GitHub Actions",
             status,
             incident: None,
+            component: None,
         }
     }
 
@@ -1368,6 +1409,7 @@ mod tests {
                 subject: "GitHub Actions",
                 status: s.component,
                 incident: s.incident.as_ref().map(|i| i.name.as_str()),
+                component: None,
             }
         }
 
@@ -1591,6 +1633,125 @@ mod tests {
         StatusVendor::new("Railway", "https://status.railway.app", "abc123", "API")
     }
 
+    /// One Services pass over a single operator-added vendor: declare the set,
+    /// fold the read in (`None` is a failed read), then diff it, as
+    /// `poll_service_status` does.
+    fn pass_over_one_vendor(
+        statuses: &mut ServiceStatuses,
+        watch: &mut StatusWatch,
+        vendor: &StatusVendor,
+        read: Option<ComponentStatus>,
+    ) -> Vec<StatusNotice> {
+        let id = ServiceId::Custom(vendor.id);
+        statuses.watching(vec![ActiveVendor::from_record(vendor)]);
+        match read {
+            Some(component) => statuses.succeeded(
+                id,
+                ServiceStatus {
+                    component: Some(component),
+                    incident: None,
+                },
+            ),
+            None => statuses.failed(id, "unreachable"),
+        }
+        watch.observe(&statuses.readings(), true)
+    }
+
+    /// A changed component keeps the row's id, and with it the key the baseline
+    /// and the last reading live under. The new component never had the old
+    /// one's outage, so its first read must seed and say nothing, and the panel
+    /// must not paint the old component's status under it.
+    #[test]
+    fn a_changed_component_seeds_afresh_and_never_inherits_the_old_status() {
+        let mut vendor = railway();
+        let mut statuses = ServiceStatuses::new();
+        let mut watch = StatusWatch::new();
+        pass_over_one_vendor(
+            &mut statuses,
+            &mut watch,
+            &vendor,
+            Some(ComponentStatus::MajorOutage),
+        );
+
+        vendor.component_id = "def456".to_owned();
+        vendor.component_label = "Builds".to_owned();
+
+        // The first read of the new component fails: the panel has nothing to
+        // show for it, not the old component's outage.
+        pass_over_one_vendor(&mut statuses, &mut watch, &vendor, None);
+        assert!(
+            statuses
+                .get(ServiceId::Custom(vendor.id))
+                .and_then(|entry| entry.status.as_ref())
+                .is_none(),
+            "the old component's status is not the new one's"
+        );
+
+        // It then reads operational: a seed, not "recovered after major outage".
+        let notices = pass_over_one_vendor(
+            &mut statuses,
+            &mut watch,
+            &vendor,
+            Some(ComponentStatus::Operational),
+        );
+        assert!(notices.is_empty(), "false banner: {notices:?}");
+
+        // And from there it is watched like any other.
+        let notices = pass_over_one_vendor(
+            &mut statuses,
+            &mut watch,
+            &vendor,
+            Some(ComponentStatus::MajorOutage),
+        );
+        assert_eq!(notices.len(), 1);
+    }
+
+    #[test]
+    fn a_changed_component_seeds_afresh_even_when_its_first_read_succeeds() {
+        let mut vendor = railway();
+        let mut statuses = ServiceStatuses::new();
+        let mut watch = StatusWatch::new();
+        pass_over_one_vendor(
+            &mut statuses,
+            &mut watch,
+            &vendor,
+            Some(ComponentStatus::MajorOutage),
+        );
+
+        vendor.component_id = "def456".to_owned();
+        let notices = pass_over_one_vendor(
+            &mut statuses,
+            &mut watch,
+            &vendor,
+            Some(ComponentStatus::Operational),
+        );
+        assert!(notices.is_empty(), "false banner: {notices:?}");
+    }
+
+    /// Only the component is the identity: a rename watches the same thing, so
+    /// the baseline stays and a real transition afterwards still notifies.
+    #[test]
+    fn a_name_only_change_keeps_the_baseline() {
+        let mut vendor = railway();
+        let mut statuses = ServiceStatuses::new();
+        let mut watch = StatusWatch::new();
+        pass_over_one_vendor(
+            &mut statuses,
+            &mut watch,
+            &vendor,
+            Some(ComponentStatus::Operational),
+        );
+
+        vendor.label = "Railway Prod".to_owned();
+        let notices = pass_over_one_vendor(
+            &mut statuses,
+            &mut watch,
+            &vendor,
+            Some(ComponentStatus::MajorOutage),
+        );
+        assert_eq!(notices.len(), 1, "a real transition still notifies");
+        assert_eq!(notices[0].title, "Railway Prod · major outage");
+    }
     /// The bug this slice fixes. Adding a status page in Settings stored it,
     /// probed it and validated it — and the panel then ignored it forever,
     /// because the poll pass walked [`ServiceId::ALL`] and both renderers

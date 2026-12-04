@@ -53,6 +53,13 @@ const S = {
    *  `components` is a non-empty list or `null` and `reason` is the finding or
    *  `null`. This file never fills either in. */
   probe: null,
+  /** A status page's "Change component..." in progress: `{id, probe}`, where
+   *  `id` is the stored row being changed and `probe` is Rust's
+   *  `settings_probe_status_vendor` answer for that row's stored address (or
+   *  `null` while it has not answered). Kept apart from `probe` so a change
+   *  never leaves the Add form half-filled and an Add never shows a picker on
+   *  a row. */
+  change: null,
   /** Host pairing (#448), by scope: `"add"` for the Add Host form, a host id
    *  for that host's edit form. Each is `{address, port, answer, trusted}` --
    *  `answer` is Rust's `settings_probe_host_certificate` payload verbatim, and
@@ -1277,10 +1284,79 @@ function vendorRow(t, vendor) {
   );
   const monitor = node("label", "connection-toggle");
   monitor.append(enabled, node("span", null, S.view.connections.monitorLabel));
-  head.append(remove);
+
+  // Probes the address already stored: nothing is retyped. The answer is held
+  // under this row's id (`S.change`), never in the Add form's `S.probe`.
+  const change = button(t.change.label, "vendor-change");
+  change.addEventListener("click", async () => {
+    change.disabled = true;
+    change.textContent = t.change.probingLabel;
+    const answer = await callRust("settings_probe_status_vendor", { baseUrl: vendor.baseUrl });
+    // Null is the offline path: leave the row as it was.
+    if (!answer) {
+      change.disabled = false;
+      change.textContent = t.change.label;
+      return;
+    }
+    S.change = { id: vendor.id, probe: answer };
+    render();
+  });
+  head.append(change, remove);
 
   row.append(head, confirm, monitor);
   return row;
+}
+
+/**
+ * A status page's change form: the picker over the components its stored
+ * address published, and its name, both prefilled from the stored row. Saving
+ * sends the row's `id`, so Rust replaces that row rather than adding one. As in
+ * the Add form, a failed probe shows Rust's sentence and offers nothing to pick.
+ */
+function vendorChange(t, vendor, probe) {
+  const form = node("div", "stack vendor-change-form");
+  const cancel = button(t.change.cancelLabel, "vendor-change-cancel");
+  cancel.addEventListener("click", () => {
+    S.change = null;
+    render();
+  });
+
+  if (probe.reason) form.appendChild(node("p", "reason", probe.reason));
+  if (probe.components) {
+    const choices = probe.components.map((c) => ({ value: c.id, label: c.name }));
+    // The component being watched now, when the page still lists it; otherwise
+    // the first, since nothing is chosen for the operator beyond what is stored.
+    const current = choices.find((c) => c.value === vendor.componentId);
+    const picker = select(choices, (current || choices[0]).value);
+    const name = textInput(vendor.label);
+    form.append(
+      field("vendor-change-component", t.change.componentSelectLabel, picker),
+      field("vendor-change-name", t.change.nameLabel, name)
+    );
+    const save = button(t.change.saveLabel, "vendor-change-save");
+    const syncSave = () => {
+      save.disabled = name.value.trim() === "";
+    };
+    name.addEventListener("input", syncSave);
+    syncSave();
+    save.addEventListener("click", () => {
+      const chosen = probe.components.find((c) => c.id === picker.value);
+      const args = {
+        id: vendor.id,
+        // The address is the row's own; Rust keeps the stored one on a change.
+        baseUrl: vendor.baseUrl,
+        label: name.value,
+        componentId: chosen ? chosen.id : "",
+        componentLabel: chosen ? chosen.name : "",
+      };
+      S.change = null;
+      mutate("settings_save_status_vendor", args);
+    });
+    form.appendChild(actionRow(save, cancel));
+  } else {
+    form.appendChild(actionRow(cancel));
+  }
+  return form;
 }
 
 /**
@@ -1302,7 +1378,11 @@ function servicesTab(t, options = {}) {
   const list = group(t.heading);
   if (t.rows.length === 0) list.appendChild(help(t.empty));
   for (const vendor of t.rows) list.appendChild(vendorRow(t, vendor));
-  if (options.edit) return [list];
+  if (options.edit) {
+    const vendor = t.rows.find((row) => S.change && row.id === S.change.id);
+    if (vendor) list.appendChild(vendorChange(t, vendor, S.change.probe));
+    return [list];
+  }
 
   const add = group(t.add.heading);
   // Refilled from the answer rather than from a copy this file keeps:
@@ -1676,6 +1756,7 @@ function showConnections() {
   S.catalog = false;
   S.route = null;
   S.probe = null;
+  S.change = null;
   S.search = {};
   S.openRepos = new Set();
   S.status = "";
@@ -1689,6 +1770,7 @@ function openConnection(entry) {
     S.editor = { ...entry };
     S.walk = null;
     S.probe = null;
+    S.change = null;
     S.search = {};
     S.openRepos = new Set();
     S.status = "";
@@ -2439,6 +2521,7 @@ async function openSettings(tab) {
     }
     S.status = "";
     S.probe = null;
+    S.change = null;
     S.pair = {};
     S.repair = new Set();
     S.unpaired = new Set();
@@ -2464,6 +2547,7 @@ async function openSettings(tab) {
   // Settings would otherwise show a component picker for an address nobody
   // just typed. The same goes for a certificate offered for trust.
   S.probe = null;
+  S.change = null;
   S.pair = {};
   S.repair = new Set();
   S.unpaired = new Set();

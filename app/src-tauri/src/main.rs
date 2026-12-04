@@ -7301,7 +7301,9 @@ async fn settings_probe_status_vendor(base_url: String) -> Value {
     settings::probe_answer(&base_url, &outcome)
 }
 
-/// Step two: store the vendor the operator picked a component from.
+/// Step two: store the vendor the operator picked a component from, or, with
+/// an `id`, change a stored one's component and name in place
+/// ([`settings::save_status_vendor`]).
 ///
 /// The four fields are re-validated here rather than trusted from the probe —
 /// every one of them is still editable after an answer lands.
@@ -7312,22 +7314,27 @@ async fn settings_probe_status_vendor(base_url: String) -> Value {
 /// appearing now and appearing up to a full Services cadence later.
 #[tauri::command]
 fn settings_save_status_vendor(
+    id: Option<String>,
     label: String,
     base_url: String,
     component_id: String,
     component_label: String,
     state: tauri::State<'_, Arc<App>>,
 ) -> Value {
-    let status =
-        match settings::validated_vendor(&label, &base_url, &component_id, &component_label) {
-            Ok(vendor) => {
-                let mut store = state.store.lock().expect("store poisoned");
-                let name = vendor.label.clone();
-                store.upsert_status_vendor(vendor);
-                save_status(&store, format!("Added {name}."))
-            }
+    let status = {
+        let mut store = state.store.lock().expect("store poisoned");
+        match settings::save_status_vendor(
+            &mut store,
+            id.as_deref(),
+            &label,
+            &base_url,
+            &component_id,
+            &component_label,
+        ) {
+            Ok(saved) => save_status(&store, saved),
             Err(reason) => Some(reason),
-        };
+        }
+    };
     wake_services(&state);
     settings_response(&state, status)
 }
@@ -9260,7 +9267,7 @@ mod tests {
         }
     }
 
-    /// The operator this rework is for: Subscription ticked, nothing else, and
+    /// The operator this rework is for: Plan limits ticked, nothing else, and
     /// nothing else may turn on.
     #[test]
     fn a_walk_turns_on_what_was_ticked_and_nothing_else() {

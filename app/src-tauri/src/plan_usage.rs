@@ -279,7 +279,7 @@ pub(crate) fn record_outcome(
         if error.kind == PlanErrorKind::KeychainRefused {
             source.parked = true;
             lines.push(format!(
-                "plan usage: {id} parked until Subscription is removed and added back"
+                "plan usage: {id} parked until Plan limits is removed and added back"
             ));
         }
         if matches!(error.kind, PlanErrorKind::RateLimited { .. }) {

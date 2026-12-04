@@ -1642,6 +1642,11 @@ pub(crate) const TILE_VIEWS: [(&str, &str); 2] = [("detail", "Detail"), (FULL_VI
 /// the readings, so it is not a page of Configure's own switch.
 pub(crate) const CONFIGURE_ACTION: (&str, &str) = ("configure", "Configure");
 
+/// The Machines tile's Configure setting that lists a machine's volumes, said
+/// as `labels.hiddenVolumes`. One value because Settings → Sources points at it
+/// by name (`settings::local_help`), and a renamed label must rename both.
+pub(crate) const HIDDEN_VOLUMES_LABEL: &str = "Volumes shown";
+
 /// The source rows a tile keeps: its scope and repository selection, applied
 /// before sorting, grouping and the row limit.
 fn matching_rows<'a>(tile: &DashboardTile, source: &'a Value) -> Vec<&'a Value> {
@@ -2360,7 +2365,7 @@ fn configure() -> Value {
     })
 }
 
-fn labels() -> Value {
+pub(crate) fn labels() -> Value {
     let entries = [
         ("title", "Solador"),
         ("subtitle", "Overview"),
@@ -2402,7 +2407,7 @@ fn labels() -> Value {
         ("containerRulesFailed", "Could not save the container rules. Nothing was changed."),
         ("machineAlertsFailed", "Could not save the machine alert limits. Nothing was changed."),
         ("billingAlertsFailed", "Could not save the billing alerts. Nothing was changed."),
-        ("hiddenVolumes", "Volumes shown"),
+        ("hiddenVolumes", HIDDEN_VOLUMES_LABEL),
         ("hiddenVolumesHelp", "Unticked volumes are still measured, but they are left off the Machines tile and the Hosts panel, and a full one raises no attention. Hide and Unhide on the Disk strip and in Detail change the same list."),
         ("hiddenVolumesNone", "No volumes reported yet."),
         ("expandDetails", "Expand or collapse resource details"),
