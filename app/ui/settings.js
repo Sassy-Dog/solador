@@ -259,7 +259,8 @@ async function apply(result) {
 /** Where keyboard focus goes after the next mutation's render.
  *
  *  A button that re-renders its own card is gone when the answer lands, and
- *  WebKit (the macOS app's engine, unlike the Chromium the suite runs) also
+ *  WebKit (the macOS app's engine; the `@webkit` Playwright specs cover its DOM
+ *  behaviour, the smoke rows the native shell) also
  *  clears focus on a mousedown over a button, so neither engine can be trusted
  *  to leave it anywhere useful: it would fall back to `body`. An action that
  *  removes or replaces its own control sets this to a function that finds the

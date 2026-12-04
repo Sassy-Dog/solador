@@ -1348,7 +1348,7 @@ test("Detail Table/List choice persists per tile and failed saves keep the selec
   expect((await savedLayout(page)).tiles.find(t => t.id === 'overview-ghWorkflows').detailView).toBe('table');
 });
 
-test("delayed Detail view saves preserve keyboard focus without stealing it after navigation", async ({ page, baseURL }) => {
+test("delayed Detail view saves preserve keyboard focus without stealing it after navigation", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   await openDetail(page, 'ghWorkflows');
   const table = page.locator('#dashboardOverview').getByRole('button', {name:'Table', exact:true});
@@ -2021,7 +2021,7 @@ const afterRepaints = async (page) => {
   await expect.poll(count, { timeout: 8000 }).toBeGreaterThanOrEqual(start + 2);
 };
 
-test("a focused machine limit keeps focus across dashboard reads, and slow typing keeps every key (#747)", async ({ page, baseURL }) => {
+test("a focused machine limit keeps focus across dashboard reads, and slow typing keeps every key (#747)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   const section = await configureMachines(page);
   const field = limit(machine(section, "defaults"), "RAM critical (%)");
@@ -2051,7 +2051,7 @@ test("a focused machine limit keeps focus across dashboard reads, and slow typin
   await expect(field).toBeFocused();
 });
 
-test("a focused machine limit keeps focus and its typed value when another machine block is added or removed, and a focused shared-defaults checkbox keeps focus when its own block is rebuilt (#747)", async ({ page, baseURL }) => {
+test("a focused machine limit keeps focus and its typed value when another machine block is added or removed, and a focused shared-defaults checkbox keeps focus when its own block is rebuilt (#747)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const hosts = model.sources.find(s => s.id === "hosts");
   const [first, second] = hosts.rows;
@@ -2082,7 +2082,7 @@ test("a focused machine limit keeps focus and its typed value when another machi
   await expect(toggle()).toBeFocused();
 });
 
-test("a focused limit field of a machine with a saved override keeps focus when its own block is rebuilt (#747)", async ({ page, baseURL }) => {
+test("a focused limit field of a machine with a saved override keeps focus when its own block is rebuilt (#747)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const hosts = model.sources.find(s => s.id === "hosts");
   const [first] = hosts.rows;
@@ -2106,7 +2106,7 @@ test("a focused limit field of a machine with a saved override keeps focus when 
   await expect(field()).toBeFocused();
 });
 
-test("a focused volume checkbox keeps focus when a poll adds or removes a mount (#747)", async ({ page, baseURL }) => {
+test("a focused volume checkbox keeps focus when a poll adds or removes a mount (#747)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const hosts = model.sources.find(s => s.id === "hosts");
   const row = hosts.rows.find(r => (r.volumes || []).length);
@@ -3590,7 +3590,7 @@ async function readingKeepsFocusInPanel(page, model, { chipText, source, ready, 
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
 }
 
-test("a trouble panel keeps focus inside when its focused tile link leaves the reading", async ({ page, baseURL }) => {
+test("a trouble panel keeps focus inside when its focused tile link leaves the reading", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   const { tiles } = chipTarget(model, "hosts").trouble;
   expect(tiles.length).toBeGreaterThan(1);
@@ -3602,7 +3602,7 @@ test("a trouble panel keeps focus inside when its focused tile link leaves the r
   });
 });
 
-test("a trouble panel keeps focus inside when its focused Add button leaves the reading", async ({ page, baseURL }) => {
+test("a trouble panel keeps focus inside when its focused Add button leaves the reading", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   const { trouble } = chipTarget(model, "containers");
   expect(trouble.add).toBeTruthy();
@@ -3620,7 +3620,7 @@ test("a trouble panel keeps focus inside when its focused Add button leaves the 
   });
 });
 
-test("a trouble panel with no action left puts focus on Close", async ({ page, baseURL }) => {
+test("a trouble panel with no action left puts focus on Close", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   expect(chipTarget(model, "containers").trouble.add).toBeTruthy();
   await readingKeepsFocusInPanel(page, model, {
@@ -3631,7 +3631,7 @@ test("a trouble panel with no action left puts focus on Close", async ({ page, b
   });
 });
 
-test("a reading that repaints a trouble panel does not move focus from outside it", async ({ page, baseURL }) => {
+test("a reading that repaints a trouble panel does not move focus from outside it", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   await chip(page, "Containers").click();
   const grid = viewButton(page, "hosts");
@@ -3661,7 +3661,7 @@ test("an open chip flips between a tile's Detail and the trouble panel with the 
   await expect(inspector(page)).toContainText(chipTarget(model, "ghWorkflows").trouble.intro);
 });
 
-test("a reading that flips an open chip keeps focus outside the inspector and the status message", async ({ page, baseURL }) => {
+test("a reading that flips an open chip keeps focus outside the inspector and the status message", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   const covered = await (await fetch(`${baseURL}/sample-dashboard.json`)).json();
   // The stub keeps the swapped answer until the next swap, so the app's 1s
@@ -3698,7 +3698,7 @@ test("a reading that flips an open chip keeps focus outside the inspector and th
   await expect(message).toHaveText("Could not save the dashboard: disk unavailable.");
 });
 
-test("an open trouble panel closes when its chip goes, and focus does not fall to the body", async ({ page, baseURL }) => {
+test("an open trouble panel closes when its chip goes, and focus does not fall to the body", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   await chip(page, "Containers").click();
   await expect(inspector(page)).toHaveAttribute("data-kind", "trouble");
