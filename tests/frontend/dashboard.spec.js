@@ -2908,7 +2908,7 @@ test("a source detour keeps a new tile's draft and returns to its preview", asyn
   await page.locator("#dashboard-scope").selectOption("local");
   await page.getByLabel("Position", { exact: true }).selectOption("start");
   await action(page, "manage").click();
-  await expect(page.locator("#settings .walk h2")).toHaveText("This machine");
+  await expect(page.locator("#settingsBody .connection-heading h2")).toHaveText("This machine");
   expect(await page.evaluate(() => window.__CALLS__.find(c => c.command === "settings_view").args)).toEqual({route:{source:"hosts",scope:"local"}});
   await page.locator("#settingsClose").click();
   await expect(page.locator("#dashboard-title")).toHaveValue("My workstation");

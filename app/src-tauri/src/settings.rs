@@ -1985,16 +1985,29 @@ fn connections_section(
             },
         ));
     }
-    if s.local_monitoring_enabled {
-        rows.push(row(
+    if s.local_source_added() {
+        // Added and paused is a row that stays, as a paused host's does. Its
+        // `enabled` and `help` are what its editor paints; adding it goes
+        // through the steps, which carry the same help.
+        let mut entry = row(
             "local".into(),
             "local",
             None,
             LOCAL_TITLE,
             String::new(),
             "Machines · Containers / VMs",
-            status("Configured", false),
-        ));
+            status(
+                if s.local_monitoring_enabled {
+                    "Configured"
+                } else {
+                    "Paused"
+                },
+                false,
+            ),
+        );
+        entry["enabled"] = json!(s.local_monitoring_enabled);
+        entry["help"] = json!(local_help());
+        rows.push(entry);
     }
     let key_status = |key: StoredKey| {
         if key == StoredKey::Unread {
@@ -2203,7 +2216,7 @@ fn connections_section(
         "replaceLabel": "Replace…", "addCredentialLabel": "Add credential…",
         "cancelLabel": "Cancel", "saveLabel": "Save changes",
         "saveFailed": "Could not save these changes. Try again.",
-        "monitorLabel": "Monitor this source",
+        "monitorLabel": MONITOR_LABEL,
         "unsavedHeading": "Keep your changes?",
         "unsavedHelp": "This editor has unsaved changes.",
         "keepLabel": "Keep editing", "discardLabel": "Discard changes",
@@ -3151,6 +3164,19 @@ fn copilot_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) 
     })
 }
 
+/// The label of the toggle that pauses a source and keeps its row. One const,
+/// so the sentences that point at it cannot drift from it.
+const MONITOR_LABEL: &str = "Monitor this source";
+
+/// What Remove source does to This machine that the Monitor toggle does not,
+/// and what it leaves. The tile's words are `removeTiles` and `removeKeeps`
+/// (#834), so this says nothing about the tile.
+fn local_remove_help() -> String {
+    format!(
+        "This takes the row out of Sources and stops sampling this computer. To stop sampling and keep the row, untick {MONITOR_LABEL} instead. Kept either way: its hidden volumes, container group rules that match it, and its alert override.",
+    )
+}
+
 /// The This machine part's help: what it samples, and where the two settings
 /// that are not on the steps live. The Volumes label and the tile's name are
 /// the dashboard's own words, so the two cannot drift.
@@ -3176,6 +3202,9 @@ fn local_entry(s: &Settings, tile_sources: &[String]) -> Value {
                 &local_help(),
             )],
             "tile": tile_offer("hosts", tile_sources),
+            // Paused is still added: the steps keep Remove source for it.
+            "added": s.local_source_added(),
+            "removeHelp": local_remove_help(),
         },
     })
 }
@@ -5654,6 +5683,48 @@ mod tests {
             assert!(row_of(&vm, kind).is_none(), "{kind}");
             catalog_entry(&vm, kind);
         }
+    }
+
+    fn this_machine_view(monitoring: bool, paused: bool) -> Value {
+        let settings = Settings {
+            local_monitoring_enabled: monitoring,
+            local_source_paused: paused,
+            ..Settings::default()
+        };
+        view_of(&settings, &[], &[], &StoredSecrets::default(), &facts())
+    }
+
+    /// #873: a paused This machine is a row that stays, in the words a paused
+    /// host's row uses, and its editor is handed the toggle's state and help.
+    #[test]
+    fn a_paused_this_machine_is_a_row_reading_paused_and_not_enabled() {
+        let vm = this_machine_view(false, true);
+        let row = row_of(&vm, "local").expect("paused is still added");
+        assert_eq!(row["status"]["text"], "Paused");
+        assert_eq!(row["status"]["attention"], false);
+        assert_eq!(row["enabled"], false);
+        assert_eq!(row["help"], local_help());
+
+        let on = row_of(&this_machine_view(true, false), "local").unwrap();
+        assert_eq!(on["status"]["text"], "Configured");
+        assert_eq!(on["enabled"], true);
+        assert_eq!(
+            on["help"],
+            local_entry(&Settings::default(), &[])["walk"]["parts"][0]["help"]
+        );
+    }
+
+    #[test]
+    fn a_paused_this_machine_is_still_added_in_the_steps_and_removal_names_the_toggle() {
+        let paused = catalog_entry(&this_machine_view(false, true), "local");
+        assert_eq!(paused["walk"]["added"], true);
+        assert_eq!(paused["walk"]["parts"][0]["on"], false);
+        let help = paused["walk"]["removeHelp"].as_str().unwrap();
+        assert!(help.contains(MONITOR_LABEL), "{help}");
+        assert!(help.contains("hidden volumes"), "{help}");
+        assert!(help.contains("alert override"), "{help}");
+        let fresh = catalog_entry(&empty_view(), "local");
+        assert_eq!(fresh["walk"]["added"], false);
     }
 
     /// The steps follow what the operator picks, and each vendor offers only

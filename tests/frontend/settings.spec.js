@@ -1210,11 +1210,69 @@ test("a source with one part skips the question", async ({ page, baseURL }) => {
 });
 
 test("each row's click reaches the steps its catalog entry carries", async ({ page, baseURL }) => {
-  await openSettings(page, baseURL);
-  // This machine is added in the fixture, so it is a row with no `walk` of its own.
-  await page.locator('.connection-row[data-kind="local"]').click();
+  const settings = await openSettings(page, baseURL);
+  // Rows with no `walk` of their own open the catalog's steps. This machine is
+  // the exception: once added, its row opens an editor (below).
+  const kinds = settings.connections.rows
+    .filter((row) => !row.walk && row.kind !== "local")
+    .map((row) => row.kind)
+    .filter((kind) => catalogEntry(settings, kind)?.walk);
+  expect(kinds, "the fixture has a source whose steps live on the catalog").toEqual(expect.arrayContaining(["azure"]));
+  await page.locator('.connection-row[data-kind="azure"]').click();
   await expect(page.locator(".walk")).toBeVisible();
   await expect(page.locator(".walk-remove")).toBeVisible();
+});
+
+// MARK: This machine's editor
+
+/** The status object Rust gives a paused row, taken from the fixture's paused host. */
+const pausedStatus = (settings) =>
+  settings.connections.rows.find((row) => row.kind === "host" && row.status.text === "Paused").status;
+const pausedMachine = (settings) => {
+  const row = settings.connections.rows.find((item) => item.kind === "local");
+  row.enabled = false;
+  row.status = pausedStatus(settings);
+};
+
+test("an added This machine opens its editor, not the steps, and its toggle saves at once", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const row = settings.connections.rows.find((item) => item.kind === "local");
+  await page.locator('.connection-row[data-kind="local"]').click();
+  await expect(page.locator(".walk")).toHaveCount(0);
+  await expect(page.locator(".connection-heading h2")).toHaveText(row.title);
+  await expect(page.locator("#settingsBody")).toContainText(row.help);
+  const toggle = page.locator(".connection-toggle input");
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toHaveAttribute("aria-label", settings.connections.monitorLabel);
+  await toggle.click();
+  expect(await calls(page, "settings_set_local_enabled")).toEqual([
+    { command: "settings_set_local_enabled", args: { enabled: false } },
+  ]);
+});
+
+test("a paused This machine reads Paused with its toggle unticked", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, pausedMachine);
+  const status = pausedStatus(settings);
+  await page.locator('.tab[data-tab="connections"]').click();
+  await expect(page.locator('.connection-row[data-kind="local"]')).toContainText(status.text);
+  await page.locator('.connection-row[data-kind="local"]').click();
+  await expect(page.locator(".connection-heading .connection-state")).toHaveText(status.text);
+  await expect(page.locator(".connection-toggle input")).not.toBeChecked();
+});
+
+test("Remove source on This machine's editor opens the removal step and Finish sends no parts", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, pausedMachine);
+  const entry = catalogEntry(settings, "local");
+  await page.locator('.connection-row[data-kind="local"]').click();
+  await page.locator(".walk-remove").click();
+  await expect(stepHeading(page)).toHaveText(removeHeading(settings.connections.walkLabels, entry.title));
+  await expect(page.locator(".walk")).toContainText(entry.walk.removeHelp);
+  expect(entry.walk.removeHelp).toContain(settings.connections.monitorLabel);
+  expect(entry.walk.added, "a paused machine is still added").toBe(true);
+  expect(await saves(page), "and it is still a draft").toEqual([]);
+  await page.locator(".walk-finish").click();
+  const [save] = await saves(page);
+  expect(save.args).toMatchObject({ kind: "local", parts: [], secret: null });
 });
 
 test("the Hosts tab lists every host with its endpoint and token badge", async ({ page, baseURL }) => {

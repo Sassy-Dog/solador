@@ -851,6 +851,15 @@ pub struct Settings {
     /// Sample this machine for its card and its local containers.
     #[serde(default = "on_before_sources_were_added")]
     pub local_monitoring_enabled: bool,
+    /// This machine is added but not sampled: its row stays in Sources reading
+    /// Paused. [`Settings::local_monitoring_enabled`] alone cannot say it, as
+    /// it means both "added" and "on". Read the pair through
+    /// [`Settings::local_source_added`] and write it through
+    /// [`Settings::set_local_monitoring`].
+    ///
+    /// No field-level serde default, so a file from before it was never paused
+    /// and [`Settings::default`] is the one place the answer lives.
+    pub local_source_paused: bool,
     /// Watch the status pages of the sources this store has added.
     #[serde(default = "on_before_sources_were_added")]
     pub service_health_enabled: bool,
@@ -879,6 +888,26 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// Whether This machine is a source: sampled, or added and paused.
+    #[must_use]
+    pub fn local_source_added(&self) -> bool {
+        self.local_monitoring_enabled || self.local_source_paused
+    }
+
+    /// Pause or resume This machine, keeping its row either way.
+    ///
+    /// # Errors
+    /// Refuses, changing nothing, when This machine is not added: pausing
+    /// something that is not a source would add it.
+    pub fn set_local_monitoring(&mut self, on: bool) -> Result<(), &'static str> {
+        if !self.local_source_added() {
+            return Err("Skipped — This machine isn't added.");
+        }
+        self.local_monitoring_enabled = on;
+        self.local_source_paused = !on;
+        Ok(())
+    }
+
     /// This panel's cadence in seconds: the operator's override if there is one,
     /// otherwise today's constant.
     ///
@@ -1005,6 +1034,7 @@ impl Default for Settings {
             show_window_size: false,
             claude_local_logs_enabled: false,
             local_monitoring_enabled: false,
+            local_source_paused: false,
             service_health_enabled: false,
             local_hidden_volume_mounts: Vec::new(),
             // Empty, not pre-filled with the defaults — see the field's note.
@@ -1259,6 +1289,7 @@ mod tests {
             show_window_size: true,
             claude_local_logs_enabled: true,
             local_monitoring_enabled: true,
+            local_source_paused: true,
             service_health_enabled: true,
             local_hidden_volume_mounts: vec!["/Volumes/Backup".into()],
             panel_intervals: BTreeMap::from([
@@ -1273,6 +1304,40 @@ mod tests {
             serde_json::from_str::<Settings>(&json).expect("deserialize"),
             s
         );
+    }
+
+    #[test]
+    fn pausing_an_added_this_machine_keeps_it_added_and_not_sampled() {
+        let mut s = Settings {
+            local_monitoring_enabled: true,
+            ..Settings::default()
+        };
+        s.set_local_monitoring(false).expect("added");
+        assert!(!s.local_monitoring_enabled);
+        assert!(s.local_source_paused);
+        assert!(s.local_source_added());
+        s.set_local_monitoring(true).expect("added");
+        assert!(s.local_monitoring_enabled);
+        assert!(!s.local_source_paused);
+        assert!(s.local_source_added());
+    }
+
+    #[test]
+    fn pausing_a_this_machine_that_is_not_added_is_refused_and_changes_nothing() {
+        let mut s = Settings::default();
+        let before = s.clone();
+        assert!(s.set_local_monitoring(false).is_err());
+        assert!(s.set_local_monitoring(true).is_err());
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn a_file_from_before_pausing_was_never_paused() {
+        let s: Settings = serde_json::from_str("{}").expect("deserialize");
+        assert!(!s.local_source_paused);
+        let s: Settings =
+            serde_json::from_str(r#"{"local_monitoring_enabled":false}"#).expect("deserialize");
+        assert!(!s.local_source_added());
     }
 
     #[test]
