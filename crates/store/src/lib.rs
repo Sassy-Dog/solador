@@ -1681,6 +1681,7 @@ mod tests {
             show_window_size: true,
             claude_local_logs_enabled: true,
             local_monitoring_enabled: true,
+            local_source_paused: true,
             service_health_enabled: true,
             local_hidden_volume_mounts: vec!["/Volumes/Time Machine".into()],
             // Same argument as the two notify flags above: an override the file

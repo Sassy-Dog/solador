@@ -2428,6 +2428,29 @@ function walkEditor(entry) {
   return entry.kind === "openclaw" ? [page, openclawPairing(S.view.openclaw)] : [page];
 }
 
+/** An added This machine's editor: Rust's help, the Monitor toggle (saved at
+ *  once, as a host's is) and Remove source, which opens the catalog's steps at
+ *  their removal step so the removal still goes through Finish. */
+function localEditor(t, current) {
+  const enabled = checkbox(current.enabled);
+  enabled.setAttribute("aria-label", t.monitorLabel);
+  enabled.addEventListener("change", () =>
+    mutate("settings_set_local_enabled", { enabled: enabled.checked })
+  );
+  const monitor = node("label", "connection-toggle");
+  monitor.append(enabled, node("span", null, t.monitorLabel));
+  const remove = button(t.walkLabels.removeLabel, "discard walk-remove");
+  remove.addEventListener("click", () => {
+    const steps = t.catalog.find(item => item.kind === "local" && item.walk);
+    S.editor = { ...steps };
+    S.walk = startWalk(steps);
+    S.walk.picked.clear();
+    S.walk.index = walkSteps(steps.walk.parts, S.walk).length - 1;
+    render();
+  });
+  return [help(current.help), monitor, actionRow(remove)];
+}
+
 function connectionEditor() {
   const t = S.view.connections;
   const entry = S.editor;
@@ -2438,7 +2461,9 @@ function connectionEditor() {
   // source with steps is the steps. A row that carries its own steps (an
   // account's) opens those, and a source with one configuration opens the
   // catalog's.
-  const stepped = entry.card ? null
+  // An added This machine is the exception: its row opens a small editor, since
+  // a toggle that saves at once does not belong inside steps saved at Finish.
+  const stepped = entry.card || (current && entry.kind === "local") ? null
     : current?.walk ? current
     : t.catalog.find(item => item.kind === entry.kind && item.walk);
   if (stepped) return walkEditor(stepped);
@@ -2468,6 +2493,8 @@ function connectionEditor() {
       { edit: !!entry.entityId, addOnly: !entry.entityId });
   } else if (entry.kind === "unattributed") {
     content = [unattributedGroup(S.view.accounts)];
+  } else if (entry.kind === "local" && current) {
+    content = localEditor(t, current);
   }
   return [back, heading, ...content];
 }

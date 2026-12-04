@@ -6629,6 +6629,29 @@ fn settings_set_host_enabled(
     settings_response(&state, status)
 }
 
+/// Pause or resume This machine from its row, as [`settings_set_host_enabled`]
+/// does a host. The row stays either way (`Settings::set_local_monitoring`);
+/// the 1s sampler re-reads the flag every tick, and the containers loop is woken
+/// so `docker ps` stops or starts now, as This machine's Finish wakes it.
+fn set_local_enabled_in(app: &App, enabled: bool) -> Value {
+    let (status, changed) = {
+        let mut store = app.store.lock().expect("store poisoned");
+        match store.settings_mut().set_local_monitoring(enabled) {
+            Ok(()) => (save_status(&store, "Saved."), true),
+            Err(refusal) => (Some(refusal.to_owned()), false),
+        }
+    };
+    if changed {
+        app.containers_wake.notify_one();
+    }
+    settings_response(app, status)
+}
+
+#[tauri::command]
+fn settings_set_local_enabled(enabled: bool, state: tauri::State<'_, Arc<App>>) -> Value {
+    set_local_enabled_in(&state, enabled)
+}
+
 /// What a host's removal says. The confirm promised its token would be deleted,
 /// so a delete that failed is said, not reported as plain success.
 fn removed_host_status(name: &str, token_kept: bool) -> String {
@@ -9112,6 +9135,7 @@ fn main() {
             settings_add_host,
             settings_probe_host_certificate,
             settings_set_host_enabled,
+            settings_set_local_enabled,
             settings_remove_host,
             container_rule_add,
             container_rule_set,
@@ -11989,6 +12013,60 @@ mod tests {
             .settings_mut()
             .local_monitoring_enabled = true;
         assert_eq!(cockpit_frame(&app).cards.len(), 1);
+    }
+
+    /// Pausing This machine keeps its row and stops its card; resuming brings the
+    /// card back; a store without This machine refuses and writes nothing.
+    #[test]
+    fn pausing_this_machine_keeps_its_row_and_stops_its_card() {
+        let (_dir, _rt, app) = test_app();
+        assert_eq!(cockpit_frame(&app).cards.len(), 1);
+        woken(&app.containers_wake);
+
+        let off = set_local_enabled_in(&app, false);
+        assert_eq!(off["status"], "Saved.");
+        assert!(cockpit_frame(&app).cards.is_empty());
+        assert!(woken(&app.containers_wake));
+        let row = |payload: &Value| {
+            payload["connections"]["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["kind"] == "local")
+                .cloned()
+        };
+        let paused = row(&settings_payload(&app)).expect("the row stays");
+        assert_eq!(paused["status"]["text"], "Paused");
+        assert_eq!(paused["enabled"], false);
+
+        woken(&app.containers_wake);
+        let on = set_local_enabled_in(&app, true);
+        assert_eq!(on["status"], "Saved.");
+        assert!(woken(&app.containers_wake), "resuming wakes it too");
+        assert_eq!(cockpit_frame(&app).cards.len(), 1);
+        assert_eq!(row(&settings_payload(&app)).unwrap()["enabled"], true);
+    }
+
+    #[test]
+    fn pausing_a_this_machine_that_is_not_added_is_refused_and_writes_nothing() {
+        let (_dir, _rt, app) = test_app();
+        app.store
+            .lock()
+            .unwrap()
+            .settings_mut()
+            .local_monitoring_enabled = false;
+        let before = app.store.lock().unwrap().settings().clone();
+        woken(&app.containers_wake);
+        for enabled in [false, true] {
+            let answer = set_local_enabled_in(&app, enabled);
+            assert_eq!(
+                answer["status"],
+                "Skipped \u{2014} This machine isn't added."
+            );
+        }
+        assert!(!woken(&app.containers_wake), "a refusal wakes nothing");
+        assert_eq!(*app.store.lock().unwrap().settings(), before);
+        assert!(cockpit_frame(&app).cards.is_empty());
     }
 
     /// Sentry with both parts on, and the wake permits the save left drained.

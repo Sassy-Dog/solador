@@ -598,7 +598,10 @@
   `copilot_personal_billing_enabled`) read as on when their key is missing from
   `store.json` (`on_before_sources_were_added`), so a downgrade to a build that
   drops them followed by an upgrade turns them back on, whatever they were set
-  to before.
+  to before. `local_source_paused` (This machine added but not sampled, #873)
+  has no field-level default, so a file without it was never paused; a build
+  that predates it drops it on save, so a paused This machine reads as removed
+  after a downgrade.
 - **Anthropic and OpenAI → plan limits**: **another program's credential,
   read only while the operator has opted in** (`store.json`'s
   `claude_plan_usage_enabled` / `codex_plan_usage_enabled`, both `false` in a

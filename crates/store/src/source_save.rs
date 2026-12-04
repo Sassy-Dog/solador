@@ -206,6 +206,9 @@ pub struct SourcePart {
     pub requires: Option<Requires>,
     /// The flag this part sets: on when ticked, off when not.
     flag: Option<fn(&mut Settings) -> &mut bool>,
+    /// A flag every save of this part sets off, ticked or not: a fact that
+    /// only means something beside the part's own (This machine's pause).
+    cleared: Option<fn(&mut Settings) -> &mut bool>,
     pub inputs: &'static [SourceInput],
     /// The dashboard tile source this part's tile is added under, when it is not
     /// the source's own [`SourceSpec::tile_source`] (Sentry's Scheduled jobs).
@@ -220,6 +223,7 @@ impl SourcePart {
             plan: None,
             requires: None,
             flag: None,
+            cleared: None,
             inputs: &[],
             tile_source: None,
         }
@@ -531,6 +535,7 @@ pub const SOURCES: [SourceSpec; 12] = [
         tile_source: "hosts",
         parts: &[SourcePart {
             flag: Some(|settings| &mut settings.local_monitoring_enabled),
+            cleared: Some(|settings| &mut settings.local_source_paused),
             ..SourcePart::new("local")
         }],
         wake: SourceWake::Containers,
@@ -903,7 +908,7 @@ pub fn source_added(kind: &str, facts: &FeedFacts<'_>, skip: Option<Uuid>) -> bo
         }
         "openai" => there(SecretKey::OpenAiAdminKey) || s.codex_plan_usage_enabled,
         "copilot" => s.copilot_org_enabled || there(SecretKey::CopilotPersonalToken),
-        "local" => s.local_monitoring_enabled,
+        "local" => s.local_source_added(),
         "services" => s.service_health_enabled,
         "neon" => !s.neon_org_id.is_empty() || there(SecretKey::NeonApiKey),
         "vercel" => !s.vercel_team_id.is_empty() || there(SecretKey::VercelApiToken),
@@ -1481,6 +1486,9 @@ pub fn save_source_removing(
         for part in spec.parts {
             if let Some(flag) = part.flag {
                 *flag(store.settings_mut()) = wants(part.id);
+            }
+            if let Some(cleared) = part.cleared {
+                *cleared(store.settings_mut()) = false;
             }
         }
         let others: Vec<VendorAccount> = accounts_before
@@ -4070,6 +4078,81 @@ mod tests {
         }
         assert!(orphaned(&env, "local", None, &[]).is_empty());
         assert!(orphaned(&env, "services", None, &[]).is_empty());
+    }
+
+    fn paused_this_machine(env: &Fake) {
+        save_source(env, "local", &parts(&["local"]), None, false).unwrap();
+        let mut store = env.store.lock().unwrap();
+        store.settings_mut().local_hidden_volume_mounts = vec!["/Volumes/Backup".into()];
+        store.settings_mut().set_local_monitoring(false).unwrap();
+        // What the removal sentence says is kept: a group rule that matches
+        // This machine and its alert override.
+        let mut rule =
+            crate::ContainerGroupRule::new("web-*", "Web", crate::ContainerRuleAction::Collapse);
+        rule.host = Some(crate::LOCAL_HOST_SCOPE.into());
+        store.set_container_rules(vec![rule]);
+        store.settings_mut().machine_alerts.overrides.insert(
+            "local".into(),
+            crate::machine_alerts::MachineThresholds {
+                cpu_warning: 61,
+                ..Default::default()
+            },
+        );
+    }
+
+    #[test]
+    fn removing_a_paused_this_machine_leaves_it_not_added_and_keeps_what_the_sentence_says() {
+        let env = Fake::new();
+        paused_this_machine(&env);
+        assert!(env.store.lock().unwrap().settings().local_source_added());
+        save_source(&env, "local", &parts(&[]), None, false).unwrap();
+        let store = env.store.lock().unwrap();
+        assert!(!store.settings().local_source_added());
+        assert!(!store.settings().local_source_paused);
+        assert_eq!(
+            store.settings().local_hidden_volume_mounts,
+            ["/Volumes/Backup"]
+        );
+        assert_eq!(store.container_rules().len(), 1);
+        assert_eq!(
+            store.container_rules()[0].host.as_deref(),
+            Some(crate::LOCAL_HOST_SCOPE)
+        );
+        assert_eq!(
+            store
+                .settings()
+                .machine_alerts
+                .for_host("local")
+                .cpu_warning,
+            61
+        );
+    }
+
+    #[test]
+    fn finishing_this_machine_samples_it_and_clears_the_pause() {
+        let env = Fake::new();
+        paused_this_machine(&env);
+        save_source(&env, "local", &parts(&["local"]), None, false).unwrap();
+        let store = env.store.lock().unwrap();
+        assert!(store.settings().local_monitoring_enabled);
+        assert!(!store.settings().local_source_paused);
+    }
+
+    #[test]
+    fn a_paused_this_machine_still_feeds_the_machines_tile() {
+        let env = Fake::new();
+        paused_this_machine(&env);
+        let there = |_: SecretKey| false;
+        let store = env.store.lock().unwrap();
+        let facts = FeedFacts {
+            settings: store.settings(),
+            accounts: store.accounts(),
+            hosts: store.hosts(),
+            vendors: store.status_vendors(),
+            there: &there,
+        };
+        assert!(source_added("local", &facts, None));
+        assert!(fed_elsewhere("services", None, "hosts", &facts));
     }
 
     #[test]
