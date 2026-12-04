@@ -206,12 +206,31 @@ impl UpdateState {
     /// This also clears any install outcome: an applied install that the
     /// operator has since relaunched into shows up here as "up to date", and
     /// leaving the old "installed, relaunch to apply" line beside it would be
-    /// describing a relaunch that already happened.
+    /// describing a relaunch that already happened. A failed install goes the
+    /// same way, including the "no longer offered" refusal of
+    /// [`offer_withdrawn`](Self::offer_withdrawn): a fresh check that finds
+    /// nothing newer has answered it.
     pub fn up_to_date(&mut self) {
         self.check = Check::UpToDate;
-        if matches!(self.install, Install::Applied) {
+        if matches!(self.install, Install::Applied | Install::Failed { .. }) {
             self.install = Install::Idle;
         }
+    }
+
+    /// The pre-install re-check found the feed no longer offers anything newer
+    /// (#909).
+    ///
+    /// Ends the offer, so [`can_install`](Self::can_install) and
+    /// [`offer`](Self::offer) turn false together, and records `reason` as the
+    /// install's failure so the status line still says why nothing was
+    /// installed. Not [`up_to_date`](Self::up_to_date), which would also reset
+    /// the install outcome and lose that reason. An `Err` from the same
+    /// re-check is a transient failure, not an answer, and goes through
+    /// [`install_failed`](Self::install_failed) alone, leaving the offer
+    /// standing for a retry.
+    pub fn offer_withdrawn(&mut self, reason: String) {
+        self.check = Check::UpToDate;
+        self.install = Install::Failed { reason };
     }
 
     /// A check ran and failed. **Never** folded into [`up_to_date`](Self::up_to_date).
@@ -383,6 +402,41 @@ mod tests {
         assert_eq!(view(&dev, None)["available"], Value::Null);
     }
 
+    #[test]
+    fn a_withdrawn_offer_ends_the_install_but_keeps_the_reason() {
+        let mut state = UpdateState::new();
+        found(&mut state);
+        state.installing();
+        state.offer_withdrawn("the update is no longer offered".to_string());
+        assert!(!state.can_install());
+        assert_eq!(state.offer(), None);
+        let shown = view(&state, Some("2026.8.113"));
+        assert_eq!(shown["available"], Value::Null);
+        assert_eq!(shown["badge"], Value::Null);
+        assert_eq!(shown["installLabel"], Value::Null);
+        assert_eq!(
+            shown["status"]["text"],
+            json!("Could not install the update: the update is no longer offered")
+        );
+        // A later check that finds nothing newer retires the stale refusal.
+        state.checking();
+        state.up_to_date();
+        assert_eq!(
+            view(&state, Some("2026.8.113"))["status"]["text"],
+            json!("Solador 2026.8.113 is the latest version.")
+        );
+    }
+
+    #[test]
+    fn a_transient_failure_of_the_pre_install_check_keeps_the_offer() {
+        let mut state = UpdateState::new();
+        found(&mut state);
+        state.installing();
+        state.install_failed("Network Error".to_string());
+        assert!(state.can_install());
+        assert_eq!(state.offer(), Some("2026.8.114"));
+    }
+
     /// The mark and the Install button are one question: they cannot drift.
     #[test]
     fn the_mark_and_the_install_button_agree_in_every_state() {
@@ -420,6 +474,10 @@ mod tests {
                 );
             }
         }
+        let mut withdrawn = UpdateState::new();
+        found(&mut withdrawn);
+        withdrawn.offer_withdrawn("the update is no longer offered".to_string());
+        assert_eq!(withdrawn.offer().is_some(), withdrawn.can_install());
     }
 
     /// The one that matters: a check that could not run must not paint the same

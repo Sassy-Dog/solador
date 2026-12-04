@@ -2491,11 +2491,12 @@ async fn run_update_install(app: Arc<App>) {
         Ok(None) => {
             // Refused rather than reported as success: there is nothing to
             // install, and "installed" would be a claim about a file that was
-            // never written.
+            // never written. The offer ends with it (#909); an `Err` below does
+            // not, because a transient failure is not an answer.
             app.update
                 .lock()
                 .expect("update state poisoned")
-                .install_failed("the update is no longer offered".to_string());
+                .offer_withdrawn("the update is no longer offered".to_string());
             return;
         }
         Err(e) => {

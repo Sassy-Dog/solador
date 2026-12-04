@@ -527,7 +527,10 @@ overview and in a tile's Full view (`updateAvailable`, with the accessible name
 in `labels.settingsUpdate`; the dot is decorative and absolutely placed, so the
 toolbar's height does not change) and badges the About tab (`tabs[].badge`,
 read from `about.updates.badge`). An install in progress or applied clears both;
-a failed install brings them back, because the offer stands. When the check
+a failed download or install brings them back, because the offer stands, but
+an install refused with `the update is no longer offered` (the feed withdrew the
+version after the launch check) ends the offer: no Install button, dot or badge,
+and the status line keeps the refusal until the next check. When the check
 runs is unchanged: once at launch, and on the button. Notes render Markdown
 headings, bullet/numbered lists, emphasis and code as DOM elements. HTML remains
 literal text, and link destinations remain selectable text alongside their labels,
@@ -3941,8 +3944,10 @@ cannot see.
       is available`; a dot while the group says `This is the latest version.`; a
       dot that is still there after an install that finished; a gear whose name
       stays `Settings` while dotted; the dot missing in a Full view; or the
-      toolbar growing taller when the dot appears. **Not a fail:** an install
-      that *fails* brings the dot and badge back, because the offer stands and
+      toolbar growing taller when the dot appears; or, after an install refused
+      with `the update is no longer offered`, an Install button, dot or badge
+      still showing (#909). **Not a fail:** an install that *fails* in the
+      download brings the dot and badge back, because the offer stands and
       Install is offered again. The check still runs only at launch and on the
       button, so a newer release published while the app stays open marks
       nothing.
