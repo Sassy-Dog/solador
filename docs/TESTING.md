@@ -331,13 +331,18 @@ rule for the focus half: a refresh-focus spec focuses an element, waits for a
 - the #858 cadence specs (the input in view without scroll anchoring; the link
   focusing the cadence);
 - refresh-focus specs: the four #747 limit and volume-checkbox specs, the
-  delayed Detail-view save spec, the six trouble-panel and chip specs, "the View
+  six trouble-panel and chip specs, "the View
   menu survives a live repaint", "the default overview uses page scrolling on a
   laptop and keeps all source alerts", and "overview stays anchored through
   status and attention transitions" at 1024px and 1600px;
+- one spec that keeps keyboard focus across a held save, not across a read:
+  "delayed Detail view saves preserve keyboard focus without stealing it after
+  navigation" holds the Detail-view save (`__HOLD_SAVE__`), releases it two
+  animation frames later (`__RELEASE_SAVE__`) and then asserts focus;
 - two specs that restore focus across a repaint forced with `refreshPanels()`
-  (`app.js` calls `refresh(true)`), not across the 1 s read, which leaves a
-  Full view's panel in place: "Full runners share Detail tables and the saved
+  (in `app.js` it runs every refresher a panel registered, and `dashboard.js`
+  registers `refresh(true)`), not across the 1 s read, which leaves a Full
+  view's panel in place: "Full runners share Detail tables and the saved
   view choice" and "runner group Full view preserves the filter, tracks
   membership, and clears it". Both are tagged and green on repeats;
 - the Settings gear spec that repaints in a Full view on the 1 s read (#866).
@@ -383,10 +388,12 @@ Under Chromium the same `mousedown` change still passes the two real-press
 specs (Chromium does not clear the focus) and fails only the hand-replayed two,
 and the `keepCadenceInView()` change fails the in-view spec only because that
 spec turns Chromium's scroll anchoring off. Running the whole suite under WebKit
-(not just `@webkit`) is not green today for focus reasons unrelated to #854/#858
-(WebKit does not focus a button on click, so specs that click then assert
-`toBeFocused()` fail, as do specs that depend on a click's focus); those specs
-are Chromium-only, not tagged.
+(not just `@webkit`) is not green today, for reasons unrelated to #854/#858.
+Most are focus: WebKit does not focus a button on click, so specs that click
+then assert `toBeFocused()` fail, as do specs that depend on a click's focus.
+Not all are: the 375px "overview stays anchored" variant fails at a geometry
+check (above), and the whole-file runs recorded in the CSP note below also
+failed on text-input assertions. Those specs are Chromium-only, not tagged.
 
 **The CSP after-checks and WebKit's wording (#912).**
 `settings.spec.js` and `dashboard.spec.js` fail a spec on any console error
