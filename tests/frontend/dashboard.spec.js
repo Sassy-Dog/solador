@@ -573,7 +573,7 @@ test("Fit window to tiles sends the measured content height from either view, an
   await expect(page.locator(".db-action-error")).toHaveCount(0);
 });
 
-test('Full runners share Detail tables and the saved view choice', async ({page, baseURL}) => {
+test('Full runners share Detail tables and the saved view choice', { tag: '@webkit' }, async ({page, baseURL}) => {
   await openDashboard(page, baseURL, true);
   await tile(page, 'ghRunners').getByRole('button', {name:/MACOS · ARM64/}).click();
   await action(page, 'tileFull').click();
@@ -2331,7 +2331,7 @@ test('inline runner groups follow live membership and keep an empty group select
   await expect(inspector).not.toContainText('No runners currently match this group.');
 });
 
-test("runner group Full view preserves the filter, tracks membership, and clears it", async ({ page, baseURL }) => {
+test("runner group Full view preserves the filter, tracks membership, and clears it", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openDashboard(page, baseURL, true);
   const payload = await (await fetch(`${baseURL}/sample-runners.json`)).json();
   await tile(page,"ghRunners").getByRole("button",{name:/LINUX · ARM64/}).click();
@@ -2797,7 +2797,7 @@ test.afterEach(async ({ page }) => {
   expect(page.dashboardErrors).toEqual([]);
 });
 
-test("the default overview uses page scrolling on a laptop and keeps all source alerts", async ({
+test("the default overview uses page scrolling on a laptop and keeps all source alerts", { tag: "@webkit" }, async ({
   page,
   baseURL,
 }) => {
@@ -4324,7 +4324,7 @@ test("the View button lists the tile's views and opens each", async ({ page, bas
   await expect(page.locator("#reposTitle")).toHaveText(HEALTHY.title);
 });
 
-test("the View menu survives a live repaint", async ({ page, baseURL }) => {
+test("the View menu survives a live repaint", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openDashboard(page, baseURL, false, healthyRepos);
   await viewButton(page, "ghWorkflows").click();
   await expect(viewItems(page, "ghWorkflows").first()).toBeFocused();

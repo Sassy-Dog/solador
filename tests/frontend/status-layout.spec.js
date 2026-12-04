@@ -63,7 +63,7 @@ async function changeDashboard(page, model) {
 }
 
 for (const width of [375, 1024, 1600]) {
-  test(`overview stays anchored through status and attention transitions at ${width}px`, async ({ page, baseURL }) => {
+  test(`overview stays anchored through status and attention transitions at ${width}px`, { tag: width === 375 ? [] : "@webkit" }, async ({ page, baseURL }) => {
     await page.setViewportSize({ width, height:900 });
     const frames = await open(page, baseURL);
     const initial = structuredClone(frames.dashboard_view);

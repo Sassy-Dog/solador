@@ -321,21 +321,50 @@ input ended below the sheet). Both passed the Chromium suite.
 `chromium` (every spec; `npm test` is `playwright test --project=chromium`) and
 `webkit` (only specs whose title carries the `@webkit` tag). A bare
 `npx playwright test` runs both. Tag a spec on its declaration line:
-`test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. Tagged today:
-the #854 armed Delete / Remove specs (the real-press ones and the two that
-replay WebKit's event order by hand), the #858 cadence specs (the input in view
-without scroll anchoring; the link focusing the cadence), the specs that
-assert focus survives the 1 s refresh (the four #747 limit and volume-checkbox
-specs, the delayed Detail-view save spec, and the six trouble-panel and chip
-specs that focus an element and then re-render it), and the Settings gear spec
-that repaints in a Full view on the 1 s read (#866). That is 18 specs. No
-"#866 gear-focus spec" exists: no gear spec asserts focus (none calls
+`test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. The selection
+rule for the focus half: a refresh-focus spec focuses an element, waits for a
+`dashboard_view` read from the 1 s interval, then asserts focus. Tagged today
+(24 specs; the width loop in `status-layout.spec.js` counts as two):
+
+- the #854 armed Delete / Remove specs (the real-press ones and the two that
+  replay WebKit's event order by hand);
+- the #858 cadence specs (the input in view without scroll anchoring; the link
+  focusing the cadence);
+- refresh-focus specs: the four #747 limit and volume-checkbox specs, the
+  delayed Detail-view save spec, the six trouble-panel and chip specs, "the View
+  menu survives a live repaint", "the default overview uses page scrolling on a
+  laptop and keeps all source alerts", and "overview stays anchored through
+  status and attention transitions" at 1024px and 1600px;
+- two specs that restore focus across a repaint forced with `refreshPanels()`
+  (`app.js` calls `refresh(true)`), not across the 1 s read, which leaves a
+  Full view's panel in place: "Full runners share Detail tables and the saved
+  view choice" and "runner group Full view preserves the filter, tracks
+  membership, and clears it". Both are tagged and green on repeats;
+- the Settings gear spec that repaints in a Full view on the 1 s read (#866).
+
+No "#866 gear-focus spec" exists: no gear spec asserts focus (none calls
 `toBeFocused`, and no spec cites #866 by number), so the Full-view repaint spec
-stands in for it. One refresh-focus spec fails under WebKit and is not tagged:
-"Detail uses compact aligned table rows and preserves focus through live
-readings" clicks the Detail toggle and then asserts `toBeFocused()`, and WebKit
-does not focus a clicked button; its assertion is unchanged. To run it locally
-on a Mac:
+stands in for it.
+
+Refresh-focus specs that are not tagged, each with its reason (assertions
+unchanged, `app/ui` untouched):
+
+- "Detail uses compact aligned table rows and preserves focus through live
+  readings": clicks the Detail toggle, then asserts `toBeFocused()`; WebKit does
+  not focus a clicked button.
+- "hidden library previews the saved scope and restores the original slot":
+  fails under WebKit at its click-then-`toBeFocused()` step
+  (`expect(locator).toBeFocused() failed`, `dashboard.spec.js:2578`), before
+  the read it also covers.
+- "overview stays anchored through status and attention transitions" at 375px
+  (`status-layout.spec.js`, the `bounds(...)` `toEqual(before)` after a failed
+  refresh, line 94, `expect(received).toEqual(expected)`): a geometry difference
+  under WebKit at the narrow width, found on all three repeats, before the
+  focus assertions at lines 100-106. Not investigated further; it may be a
+  WKWebView layout difference worth a look. The 1024px and 1600px variants are
+  tagged and green (the tag is `width === 375 ? [] : "@webkit"`).
+
+To run it locally on a Mac:
 
 ```bash
 ./dev test --webkit                                  # everything, then WebKit
