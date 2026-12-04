@@ -1105,7 +1105,7 @@ pub fn last_read_line(read: &PartRead, now: u64) -> Option<Value> {
 }
 
 /// Puts each part's `lastRead` on the walk's parts. Only a part that is **on**
-/// gets one: a part that is off has nothing read, and a subscription part stays
+/// gets one: a part that is off has nothing read, and a Plan limits part stays
 /// behind its opt-in, because this builds from what the loop already recorded
 /// and never reads another program's sign-in.
 fn attach_last_reads(kind: &str, walk: &mut Value, reads: &PartReads) {
@@ -1256,7 +1256,7 @@ pub struct CheckedPart {
 
 /// The parts of a source's walk that are **on**, with the loop that reads
 /// each. A part that is off is not listed, so it is neither waited for nor
-/// answered, and a subscription part stays behind its opt-in.
+/// answered, and a Plan limits part stays behind its opt-in.
 #[must_use]
 pub fn check_targets(kind: &str, walk: &Value) -> Vec<(String, String, Option<ReadLoop>)> {
     walk["parts"]
