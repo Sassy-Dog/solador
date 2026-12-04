@@ -2517,7 +2517,9 @@ mod tests {
     /// Reads the **real** `capabilities/default.json`, rebuilds the granted
     /// glob with the same `glob::Pattern` the plugin uses, and asserts it both
     /// admits every URL [`actions_url`] and [`run_url`] can produce and refuses
-    /// everything else — including the App links this app deliberately still cannot open.
+    /// everything else — including the About links, which the webview's scope
+    /// still refuses and which open from Rust through `open_about_link` instead
+    /// (#870).
     /// Widening the scope in that file breaks this test, which is the point.
     #[test]
     fn actions_url_is_the_only_shape_the_granted_scope_admits() {
@@ -2570,7 +2572,8 @@ mod tests {
         }
 
         for refused in [
-            // The About tab's links — still unopenable, and that is deliberate.
+            // The About tab's links: the webview's scope still refuses them. They
+            // open from Rust through `open_about_link` instead (#870).
             "https://github.com/acme/widget",
             "https://github.com/acme/widget/issues",
             "https://github.com/settings/tokens",

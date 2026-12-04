@@ -878,6 +878,10 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
   border-radius:12px; display:flex; flex-direction:column; gap:10px; min-width:0; }
 .group-hdr { font-size:13px; font-weight:700; margin:0; }
 .field { display:flex; flex-direction:column; gap:3px; }
+/* A field holding a checkbox is one inline row (#870). Without it the box is a
+   full-width item in the column, drawn far from its label. */
+.field:has(> .toggle) { flex-direction:row; align-items:center; gap:8px; }
+.toggle { width:auto; }
 .input { font:inherit; font-size:12px; color:var(--ink); background:var(--panelAlt);
   border:1px solid var(--line); border-radius:6px; padding:5px 8px; max-width:520px; }
 .input:disabled { color:var(--muted); }
@@ -963,6 +967,8 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .about-tagline { font-size:13px; font-weight:700; margin:0; }
 .link-row { display:flex; gap:10px; font-size:11px; flex-wrap:wrap; }
 .link-row .link-label { font-weight:700; min-width:150px; }
+.link-row .link-open { font:inherit; font-weight:700; color:var(--ink); background:none;
+  border:0; padding:0; text-align:left; cursor:pointer; text-decoration:underline; }
 .link-row .link-url { color:var(--muted); user-select:text; }
 
 /* Content remains in the page scroll. layout-stability.js retains the largest

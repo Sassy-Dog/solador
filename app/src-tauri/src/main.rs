@@ -13,6 +13,7 @@ use store::{
     StoreError, TrackedRepo, VendorAccount, VendorKind,
 };
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 use viewmodel::card::{host_card, pending_card, Connection, HostHistories, Pending};
 use viewmodel::cockpit::{host_columns, HOST_CARD_MIN_WIDTH, SPACING};
@@ -2593,6 +2594,19 @@ fn update_install(state: tauri::State<'_, Arc<App>>) -> Value {
     app.runtime.spawn(run_update_install(Arc::clone(&app)));
     let updates = app.update.lock().expect("update state poisoned");
     update::view(&updates, settings::VERSION)
+}
+
+/// Open one of the About tab's links in the default browser (#870).
+///
+/// The webview sends an **index**, never a URL: `settings::open_about_link`
+/// resolves it against the list `about_tab` renders, and an index outside it
+/// opens nothing. The opener is called from Rust, so the ACL is not involved and
+/// `capabilities/default.json` stays as it was.
+#[tauri::command]
+fn open_about_link(app: tauri::AppHandle, index: usize) -> Result<(), String> {
+    settings::open_about_link(index, |url| {
+        app.opener().open_url(url, None::<&str>).is_ok()
+    })
 }
 
 /// The GitHub panels' poll loop, on [`PanelInterval::GitHub`].
@@ -9081,6 +9095,7 @@ fn main() {
             update_status,
             update_check,
             update_install,
+            open_about_link,
             settings_view,
             machine_save_alerts,
             actions_billing_save_alerts,
