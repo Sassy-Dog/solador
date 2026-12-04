@@ -1470,7 +1470,7 @@ test("group label buttons round-trip through Rust and save on the click", async 
   expect(await commandArgs(page, "dashboard_save")).toEqual([]);
 });
 
-test("a group label's Remove asks first, in Rust's words, and disarms when focus leaves (#854)", async ({ page, baseURL }) => {
+test("a group label's Remove asks first, in Rust's words, and disarms when focus leaves (#854)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const editor = model.sources.find(s => s.id === "ghRunners").groupLabels;
   expect(editor.removeConfirmLabel).toBeTruthy();
@@ -1624,7 +1624,7 @@ test("a container rule edits one field at a time, adds and deletes, saving on th
   expect(await commandArgs(page, "dashboard_save")).toEqual([]);
 });
 
-test("a rule's Delete asks first, in Rust's words, and disarms when focus leaves (#854)", async ({ page, baseURL }) => {
+test("a rule's Delete asks first, in Rust's words, and disarms when focus leaves (#854)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const t = model.sources.find(s => s.id === "containers").ruleEditor;
   expect(t.deleteConfirmLabel).toBeTruthy();
@@ -2977,7 +2977,7 @@ test("a late preview cannot replace a newer scope choice", async ({ page, baseUR
 // #858: WebKit has no scroll anchoring, so the preview filling above the shared
 // group pushes the cadence input out of the sheet. Chromium is made to behave
 // the same by turning its anchoring off on the sheet.
-test("a cadence link's input stays in view when the preview fills above it, without scroll anchoring (#858)", async ({ page, baseURL }) => {
+test("a cadence link's input stays in view when the preview fills above it, without scroll anchoring (#858)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1024, height: 720 });
   await openDashboard(page, baseURL);
   await page.evaluate(() => { document.querySelector(".db-inspector").style.overflowAnchor = "none"; });
@@ -5738,7 +5738,7 @@ async function webkitSecondPress(button) {
   });
 }
 
-test("a rule's armed Delete survives WebKit's mousedown and deletes once (#854)", async ({ page, baseURL }) => {
+test("a rule's armed Delete survives WebKit's mousedown and deletes once (#854)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   const section = await configureContainers(page);
   const remove = section.locator('[data-container-rule="0"] [data-action="container-rule-remove"]');
@@ -5748,7 +5748,7 @@ test("a rule's armed Delete survives WebKit's mousedown and deletes once (#854)"
     .toEqual([{ index: 0, width: expect.any(Number) }]);
 });
 
-test("a label's armed Remove survives WebKit's mousedown and removes once (#854)", async ({ page, baseURL }) => {
+test("a label's armed Remove survives WebKit's mousedown and removes once (#854)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   const section = await configureRunners(page);
   const remove = section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]');
@@ -5805,7 +5805,7 @@ for (const chrome of [false, true]) {
 
 // The gear is on screen in a tile's Full view too, where the 1s read renders
 // without a force and used to return before painting it.
-test('the Settings gear picks up a waiting update inside a tile Full view', async ({page,baseURL}) => {
+test('the Settings gear picks up a waiting update inside a tile Full view', { tag: '@webkit' }, async ({page,baseURL}) => {
   await page.setViewportSize({width:1024,height:600});
   await openDashboard(page,baseURL);
   const labels = (await (await fetch(`${baseURL}/sample-dashboard.json`)).json()).labels;

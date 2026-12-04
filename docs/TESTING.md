@@ -39,7 +39,11 @@
   `-f` tail of the step's inline fallback in `publish-feed.yml` with the script's; the
   fallback's branch condition and the env wiring are not covered), the e2e server's bind test
   (`tests/frontend/csp_server_test.py`), plus the `tests/frontend` Playwright
-  e2e suite
+  e2e suite (Chromium; see the WebKit section below for `--webkit`)
+- `./dev test --webkit` (macOS only) — the same, then the WebKit Playwright
+  project (#912): installs WebKit (`npx playwright install webkit`, into
+  Playwright's user cache; no `sudo`, no `--with-deps`) and runs only the
+  `@webkit` specs. Plain `./dev test` never installs or runs WebKit
 - `./dev lint` — `cargo fmt --check` + `cargo clippy`, plus `bash -n` and
   `shellcheck -S warning` over every shell source this repo ships
   (`agent/deploy/*.sh`, `scripts/*.sh`, `crates/hostsetup/remote/*.sh`, `dev`, `prd`), `scripts/shellcheck-pin-guard.sh`
@@ -307,6 +311,63 @@ Playwright clears it at the start of the next run, so copy it out first and
 read it with `npx playwright show-trace <trace.zip>`. CI keeps no artifact
 (`ci.yml` has no upload step), so a CI occurrence leaves only `swapReport`'s
 text.
+
+**The WebKit project runs the focus- and scroll-sensitive specs (#912).**
+The shipped macOS app renders in WKWebView, and WebKit differs from Chromium
+where this app depends on it: it clears a button's focus on the press (#854:
+an armed Delete never fired) and has no scroll anchoring (#858: the cadence
+input ended below the sheet). Both passed the Chromium suite.
+`tests/frontend/playwright.config.js` therefore declares two projects:
+`chromium` (every spec; `npm test` is `playwright test --project=chromium`) and
+`webkit` (only specs whose title carries the `@webkit` tag). A bare
+`npx playwright test` runs both. Tag a spec on its declaration line:
+`test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. Tagged today:
+the #854 armed Delete / Remove specs (the real-press ones and the two that
+replay WebKit's event order by hand), the #858 cadence specs (the input in view
+without scroll anchoring; the link focusing the cadence) and the Settings gear
+spec that repaints in a Full view on the 1 s read (#866). To run it locally on
+a Mac:
+
+```bash
+./dev test --webkit                                  # everything, then WebKit
+cd tests/frontend && npx playwright install webkit && npm run test:webkit
+cd tests/frontend && npx playwright test --project=webkit    # fixtures already generated
+```
+
+It covers WebKit's DOM behaviour, not WKWebView's native shell: the Tauri IPC
+boundary stays unautomated (#123). A Windows WebView2 project is not needed,
+because WebView2 is Chromium. CI runs it as the separate, non-required job
+`Frontend e2e (WebKit, non-required)` (see `docs/CI.md`). A mutation check
+(2026-12-04): refusing nothing in the `mousedown` handler of `dashboard.js`
+fails the four #854 specs under WebKit, and commenting out the
+`keepCadenceInView()` call fails the #858 input-in-view spec under WebKit.
+Under Chromium the same `mousedown` change still passes the two real-press
+specs (Chromium does not clear the focus) and fails only the hand-replayed two,
+and the `keepCadenceInView()` change fails the in-view spec only because that
+spec turns Chromium's scroll anchoring off. Running the whole suite under WebKit
+(not just `@webkit`) is not green today for focus reasons unrelated to #854/#858
+(WebKit does not focus a button on click, so specs that click then assert
+`toBeFocused()` fail); those specs are Chromium-only, not tagged.
+
+**The CSP after-checks pass under WebKit for the right reason (#912).**
+`settings.spec.js` and `dashboard.spec.js` fail a spec on any console error
+matching `content security policy|refused to (apply|load)`. WebKit words a
+violation differently from Chromium ("Refused to apply a stylesheet because
+its hash, its nonce, or 'unsafe-inline' does not appear in the style-src
+directive...", "Refused to load <url> because it does not appear in the
+style-src directive..."), and the pattern matches both. Reviewers reported that
+message on specs whose bodies passed. With this harness (`csp_server.py`
+sending exactly `app.security.csp` from `tauri.conf.json`, which it reads
+rather than copies) it does not reproduce: the full `settings.spec.js` (189
+specs) and `dashboard.spec.js` (253) under Playwright's WebKit 27.2 emitted no
+CSP message, and the five `dashboard.spec.js` and one `settings.spec.js` specs
+that failed there failed on focus and text-input assertions, none on CSP. A
+positive control (an injected `<style>` and a cross-origin stylesheet link
+under the same server) logs both "Refused to ..." lines in WebKit and the
+Chromium equivalents, so the after-check can fire. The earlier reports came
+from copied ad-hoc configs, not from this harness; nothing in the shipped CSP
+or `app/ui` loads a stylesheet it refuses. The after-checks are unchanged and
+filter nothing: a real violation still fails, in either engine.
 
 **CI runs the e2e suite on one worker per logical CPU (#763).**
 `playwright.config.js` sets `workers: "100%"` when `CI` is set and leaves it

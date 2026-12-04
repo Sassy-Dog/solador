@@ -5,6 +5,21 @@ SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 source "$SCRIPT_DIR/lib.sh"
 source "$SCRIPT_DIR/config.sh"
 
+# `--webkit` (macOS) adds the WebKit Playwright project after the Chromium suite
+# (#912). Off by default: ordinary `./dev test` stays Chromium-only and
+# downloads no WebKit.
+RUN_WEBKIT=0
+for arg in "$@"; do
+    case "$arg" in
+        --webkit) RUN_WEBKIT=1 ;;
+        *) log_error "Unknown option: $arg (supported: --webkit)"; exit 2 ;;
+    esac
+done
+if [[ "$RUN_WEBKIT" == "1" && "$(uname -s)" != "Darwin" ]]; then
+    log_error "--webkit is macOS-only: the shipped app renders in WKWebView (#912)"
+    exit 2
+fi
+
 log_info "Running tests for $APP_NAME"
 
 # Selection is cheap to test locally; local validation itself stays unconditional.
@@ -182,6 +197,19 @@ if command_exists npm && command_exists cargo; then
     else
         log_error "Frontend e2e tests failed"
         exit 1
+    fi
+
+    # The focus- and scroll-sensitive specs tagged @webkit, under WebKit
+    # (#912). Reuses the fixtures `npm test`'s pretest just wrote, so it runs
+    # the Playwright project directly rather than `npm run test:webkit`.
+    if [[ "$RUN_WEBKIT" == "1" ]]; then
+        log_info "Running frontend WebKit project (tests/frontend, @webkit specs)…"
+        if (cd tests/frontend && npx playwright install webkit && npx playwright test --project=webkit); then
+            log_success "Frontend WebKit project passed"
+        else
+            log_error "Frontend WebKit project failed"
+            exit 1
+        fi
     fi
 else
     log_warning "npm and/or cargo not found — skipping frontend e2e tests (tests/frontend)"

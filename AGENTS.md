@@ -59,7 +59,8 @@ remain full validation.
   (plain cargo); `./dev build --bundle` / `--release` (= `./prd`) go through
   `cargo tauri build`; `./dev agent` cross-compiles the agent's four targets.
 - `./dev test` — the whole suite: root Rust workspace (`agent/` included),
-  the shell suites and the `tests/frontend` Playwright e2e. **The gate pair is
+  the shell suites and the `tests/frontend` Playwright e2e (Chromium;
+  `./dev test --webkit` on macOS adds the `@webkit` specs under WebKit, #912). **The gate pair is
   `./dev test && ./dev lint`**; a clean `cargo test` still fails CI if fmt,
   clippy, shellcheck or a guard is off. Inventory: `docs/TESTING.md`.
 - `./dev lint` — `cargo fmt --check`, clippy, `bash -n` / `shellcheck` over

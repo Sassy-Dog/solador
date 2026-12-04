@@ -4498,6 +4498,7 @@ covers the IPC boundary above**:
 cargo test --locked --workspace     # crates/* + app/src-tauri unit tests
 cd tests/frontend && python3 -m unittest csp_server_test   # the e2e server binds without a name lookup (#401)
 cd tests/frontend && npm test       # Playwright e2e over app/ui (stubs `invoke`)
+cd tests/frontend && npm run test:webkit   # macOS: the @webkit specs under WebKit (npx playwright install webkit first; docs/TESTING.md)
 ```
 
 `npm test`'s `pretest` regenerates every fixture above by running the real

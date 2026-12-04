@@ -410,6 +410,49 @@ jobs:
         working-directory: tests/frontend
         run: npm test
 
+  # The focus- and scroll-sensitive specs under WebKit, the engine of the shipped
+  # macOS app's WKWebView (#912). NOT a required check and not in
+  # .github/required-checks.yml: it soaks first, and a failure here shows as its
+  # own red check without blocking merge. Nothing needs it, and it needs nothing
+  # of the required jobs. Not run for merge_group: it cannot block a merge, so
+  # the queue should not wait on its minutes; PRs and main pushes still run it.
+  # Selection reuses the `frontend` output (app/ui/** and tests/frontend/**).
+  frontend-webkit:
+    needs: changes
+    if: ${{ needs.changes.outputs.frontend == 'true' && github.event_name != 'merge_group' }}
+    name: Frontend e2e (WebKit, non-required)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The fixtures come from `cargo run -p solador-app -- --dump*`, as in
+      # rust-workspace, so the same toolchain pin and cache apply.
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.1
+        with:
+          workspaces: .
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tests/frontend/package-lock.json
+
+      - name: Install frontend test dependencies
+        working-directory: tests/frontend
+        run: npm ci
+
+      - name: Install Playwright WebKit
+        working-directory: tests/frontend
+        run: npx playwright install webkit
+
+      # `pretest:webkit` regenerates the same fixtures `npm test` does, then
+      # only the specs tagged @webkit run, under the webkit project.
+      - name: Frontend e2e (Playwright, WebKit project)
+        working-directory: tests/frontend
+        run: npm run test:webkit
+
   macos-bundle:
     needs: changes
     if: ${{ needs.changes.outputs.bundle == 'true' }}

@@ -8,7 +8,7 @@ changed-files API or workflow-level path filters.
 | Changed area | Selected work |
 | --- | --- |
 | Documentation only: Markdown anywhere outside `app/` and `site/` except the root `README.md` (`.claude/sassy-dog/*.md` included), `docs/` images and PDFs, `.github/dependabot.yml`, and the dependency-automation workflows | Selection tests and security/dependency guards; no compilation |
-| `app/ui/`, `tests/frontend/`, the root `README.md` (`site.spec.js` holds the setup page's coding-agent prompt to it) | Rust view-model parity tests, frontend server tests and Playwright on macOS, including the Rust fixture generator |
+| `app/ui/`, `tests/frontend/`, the root `README.md` (`site.spec.js` holds the setup page's coding-agent prompt to it) | Rust view-model parity tests, frontend server tests and Playwright (Chromium) on macOS, including the Rust fixture generator; plus the non-required WebKit job below |
 | `agent/` outside `deploy/`, agent build script | Agent Rust on Linux, macOS and Windows; Linux static musl build; build script changes also select helpers |
 | `agent/deploy/`, explicit agent signing/feed helpers | Shell lint, deploy/versioning/feed/signing helper suites on Linux/macOS; versioning on Windows |
 | `app/src-tauri/`, app build/run/icon helpers | Workspace Rust on macOS/Windows, frontend tests, unsigned universal macOS bundle; helper script changes also select helpers |
@@ -37,6 +37,15 @@ head, covering every queued PR together; main pushes compare `before` and
 incomplete history or an unreadable needed dependency graph select everything.
 The selection job fetches full history with a blob filter and writes its choices
 to the Actions run summary.
+
+The `frontend` selection output also selects **Frontend e2e (WebKit,
+non-required)** (`frontend-webkit` in `ci.yml`, #912): the `@webkit`-tagged
+specs under Playwright's WebKit project, on `macos-latest`, with the same Rust
+fixture generator. It is a soak: not in `.github/required-checks.yml`, no
+required job depends on it, and its failure is a red check that does not block
+merge. It does not run for `merge_group`, because it cannot block a merge and
+the queue should not wait on it; PRs and main pushes run it. Making it required
+waits on the soak. Locally it is `./dev test --webkit` (`docs/TESTING.md`).
 
 All five existing required check names remain unchanged. An unneeded job skips
 through a job condition, which GitHub accepts for required checks. The required
