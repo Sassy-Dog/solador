@@ -233,6 +233,20 @@ macOS `/bin/bash` 3.2 in CI), `tests/frontend/csp_server_test.py`,
 and the `tests/frontend` Playwright suite. Agent tests run via `cargo test` in
 `agent/`.
 
+**Diagnosing the macOS agent's non-loopback self-connect timeout (#814).**
+Keep the full test failure, including the executable path, PID, raw TCP
+connect time, and firewall listing. A fast TCP connect only shows that the
+listen backlog accepted a handshake; it does not show that the TLS server
+answered. A listed Allow rule does not rule out a delayed firewall verdict.
+Record the test's time window and inspect the Application Firewall log
+(`log show --last 10m --info --predicate 'subsystem == "com.apple.ALF.ApplicationFirewall"'`)
+for that PID and the times of the flow and verdict. If comparing a second
+executable, record its path and signing identifier and CDHash
+(`codesign -d --verbose=4 <test-executable>`). Capture this evidence before
+editing rules or rerunning: in #814, identical bytes at a second path passed,
+and the original path passed later without a settings edit. A passing retry
+does not establish a durable remedy.
+
 **The e2e server binds without a name lookup, and the 60s webServer deadline
 is not the knob (#401).** `tests/frontend/csp_server.py` serves `app/ui` under
 the shipped CSP on a worktree-derived port, and its `LoopbackServer` overrides

@@ -4506,10 +4506,9 @@ mod tests {
     /// with these diagnostics and the firewall's own log, is the verdict hold
     /// described at `LAN_CONNECT`. The 2026-10-01 measurement that ruled the
     /// firewall out looked for a dialog, not a delay, and its runs that day
-    /// were fast: the hold varies. A failure past those bounds has had one
-    /// cause so far, a test binary the firewall has no rule for (2026-11-02,
-    /// see `firewall_rule_hint`). Anything else still needs its own
-    /// evidence, so the failure carries it:
+    /// were fast: the hold varies. A binary with no listed rule can time out
+    /// (2026-11-02), but a listed Allow rule did not rule out a delayed firewall
+    /// verdict in #814. The failure carries the evidence to distinguish cases:
     ///
     /// - the full error chain, not just the top-level `Debug`;
     /// - a raw TCP connect to the same address, which separates "the path to my
@@ -4603,7 +4602,12 @@ mod tests {
             )),
             Err(e) => Err(format!("{SOCKETFILTERFW}: {e}")),
         };
-        firewall_rule_message(listing.as_deref().map_err(String::as_str), &exe)
+        format!(
+            "test executable: {} (PID {})\n  {}",
+            exe.display(),
+            std::process::id(),
+            firewall_rule_message(listing.as_deref().map_err(String::as_str), &exe)
+        )
     }
 
     /// What the failure says about the firewall's rule for `exe`, given
@@ -4633,7 +4637,11 @@ mod tests {
         );
         match firewall_rule_in(listing, &name) {
             Some(rule @ "(Allow incoming connections)") => {
-                format!("firewall rule for {name}: {rule}")
+                format!(
+                    "firewall listing for {name}: {rule}. A listed Allow rule does not rule out \
+                     a delayed firewall verdict. Compare the Application Firewall log with this \
+                     test process and timeout (docs/TESTING.md, #814)."
+                )
             }
             Some(rule @ "(Block incoming connections)") => {
                 format!("firewall rule for {name}: {rule}. {allow_it}")
@@ -4658,9 +4666,10 @@ mod tests {
 
     /// The line `socketfilterfw --listapps` prints under the rule for a binary
     /// named `name` (empty if the listing ends there), or `None` when no rule
-    /// names it. Matched by file name rather than path: the firewall matches by
-    /// signing identifier, so a rule added for the same file name in another
-    /// checkout applies here too. Each rule is `N : <path>` followed by an
+    /// names it. Match by file name, the signing identifier of this test binary,
+    /// because the firewall can list a same-named entry from another checkout.
+    /// The listing does not show when the firewall returned a verdict for this
+    /// process. Each rule is `N : <path>` followed by an
     /// indented `(Allow incoming connections)` or `(Block incoming connections)`.
     fn firewall_rule_in<'a>(listing: &'a str, name: &str) -> Option<&'a str> {
         let mut lines = listing.lines();
@@ -4728,7 +4737,11 @@ mod tests {
         let name = "solador_agent-eb74bb751298a652";
         assert_eq!(
             firewall_rule_message(Ok(LISTAPPS), &exe(name)),
-            format!("firewall rule for {name}: (Allow incoming connections)")
+            format!(
+                "firewall listing for {name}: (Allow incoming connections). A listed Allow rule \
+                 does not rule out a delayed firewall verdict. Compare the Application Firewall \
+                 log with this test process and timeout (docs/TESTING.md, #814)."
+            )
         );
 
         for (name, verdict) in [
