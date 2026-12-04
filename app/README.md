@@ -527,7 +527,14 @@ overview and in a tile's Full view (`updateAvailable`, with the accessible name
 in `labels.settingsUpdate`; the dot is decorative and absolutely placed, so the
 toolbar's height does not change) and badges the About tab (`tabs[].badge`,
 read from `about.updates.badge`). An install in progress or applied clears both;
-a failed install brings them back, because the offer stands. When the check
+any other install failure (the pre-install re-check erroring, the download,
+signature check, bundle replacement or installer launch failing, or no app
+handle) brings them back, because the offer stands, but an install refused with
+`the update is no longer offered` (the feed withdrew the version after the
+launch check) ends the offer: no Install button, dot or badge. That refusal
+stays in the status line until a check that finds nothing newer replaces it; a
+check that errors keeps it, and a check that finds the version again keeps it
+beside a restored Install button. When the check
 runs is unchanged: once at launch, and on the button. Notes render Markdown
 headings, bullet/numbered lists, emphasis and code as DOM elements. HTML remains
 literal text, and link destinations remain selectable text alongside their labels,
@@ -3942,8 +3949,15 @@ cannot see.
       dot that is still there after an install that finished; a gear whose name
       stays `Settings` while dotted; the dot missing in a Full view; or the
       toolbar growing taller when the dot appears. **Not a fail:** an install
-      that *fails* brings the dot and badge back, because the offer stands and
-      Install is offered again. The check still runs only at launch and on the
+      that fails for any reason other than `the update is no longer offered`
+      (the pre-install re-check erroring, the download, signature check, bundle
+      replacement or installer launch failing) brings the dot and badge back,
+      because the offer stands and Install is offered again. The `no longer
+      offered` path (#909) is not hand-checkable: it needs the feed to drop the
+      version between the launch check and the Install click, and the updater
+      reads GitHub's `releases/latest` feed, which a tester cannot change. Its
+      unit test, `a_withdrawn_offer_ends_the_install_but_keeps_the_reason` in
+      `app/src-tauri/src/update.rs`, is the only coverage. The check still runs only at launch and on the
       button, so a newer release published while the app stays open marks
       nothing.
       **On Windows** Install closes Solador, so the mark cannot be watched
