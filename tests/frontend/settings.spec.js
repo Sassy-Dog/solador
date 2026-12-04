@@ -1272,7 +1272,9 @@ test("Remove source on This machine's editor opens the removal step and Finish s
   expect(await saves(page), "and it is still a draft").toEqual([]);
   await page.locator(".walk-finish").click();
   const [save] = await saves(page);
-  expect(save.args).toMatchObject({ kind: "local", parts: [], secret: null });
+  // The fixture has a remote host feeding the Machines tile, so no tile is
+  // offered for removal and the payload carries no `removeTiles`.
+  expect(save.args).toEqual({ kind: "local", parts: [], secret: null, addTile: true });
 });
 
 test("the Hosts tab lists every host with its endpoint and token badge", async ({ page, baseURL }) => {

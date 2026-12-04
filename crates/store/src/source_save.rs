@@ -4085,10 +4085,23 @@ mod tests {
         let mut store = env.store.lock().unwrap();
         store.settings_mut().local_hidden_volume_mounts = vec!["/Volumes/Backup".into()];
         store.settings_mut().set_local_monitoring(false).unwrap();
+        // What the removal sentence says is kept: a group rule that matches
+        // This machine and its alert override.
+        let mut rule =
+            crate::ContainerGroupRule::new("web-*", "Web", crate::ContainerRuleAction::Collapse);
+        rule.host = Some("local".into());
+        store.set_container_rules(vec![rule]);
+        store.settings_mut().machine_alerts.overrides.insert(
+            "local".into(),
+            crate::machine_alerts::MachineThresholds {
+                cpu_warning: 61,
+                ..Default::default()
+            },
+        );
     }
 
     #[test]
-    fn removing_a_paused_this_machine_leaves_it_not_added_and_keeps_its_volumes() {
+    fn removing_a_paused_this_machine_leaves_it_not_added_and_keeps_what_the_sentence_says() {
         let env = Fake::new();
         paused_this_machine(&env);
         assert!(env.store.lock().unwrap().settings().local_source_added());
@@ -4099,6 +4112,16 @@ mod tests {
         assert_eq!(
             store.settings().local_hidden_volume_mounts,
             ["/Volumes/Backup"]
+        );
+        assert_eq!(store.container_rules().len(), 1);
+        assert_eq!(store.container_rules()[0].host.as_deref(), Some("local"));
+        assert_eq!(
+            store
+                .settings()
+                .machine_alerts
+                .for_host("local")
+                .cpu_warning,
+            61
         );
     }
 

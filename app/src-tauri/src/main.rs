@@ -12039,8 +12039,10 @@ mod tests {
         assert_eq!(paused["status"]["text"], "Paused");
         assert_eq!(paused["enabled"], false);
 
+        woken(&app.containers_wake);
         let on = set_local_enabled_in(&app, true);
         assert_eq!(on["status"], "Saved.");
+        assert!(woken(&app.containers_wake), "resuming wakes it too");
         assert_eq!(cockpit_frame(&app).cards.len(), 1);
         assert_eq!(row(&settings_payload(&app)).unwrap()["enabled"], true);
     }
@@ -12054,6 +12056,7 @@ mod tests {
             .settings_mut()
             .local_monitoring_enabled = false;
         let before = app.store.lock().unwrap().settings().clone();
+        woken(&app.containers_wake);
         for enabled in [false, true] {
             let answer = set_local_enabled_in(&app, enabled);
             assert_eq!(
@@ -12061,6 +12064,7 @@ mod tests {
                 "Skipped \u{2014} This machine isn't added."
             );
         }
+        assert!(!woken(&app.containers_wake), "a refusal wakes nothing");
         assert_eq!(*app.store.lock().unwrap().settings(), before);
         assert!(cockpit_frame(&app).cards.is_empty());
     }
