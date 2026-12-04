@@ -28,6 +28,9 @@ $(color_yellow "Build Options:")
   $(color_green "--release")        Build in release mode $(color_gray "(bundles Solador.app via the Tauri CLI)")
   $(color_green "--bundle")         Bundle Solador.app at the debug profile $(color_gray "(what CI runs)")
 
+$(color_yellow "Test Options:")
+  $(color_green "--webkit")         Also run the WebKit Playwright project $(color_gray "(macOS; installs WebKit; default is Chromium only)")
+
 $(color_yellow "Agent Options:")
   $(color_green "--targets \"a b\"")  Build exactly these triples $(color_gray "(default: what this host can build)")
   $(color_green "--sign")           Minisign each artifact with the agent's release key

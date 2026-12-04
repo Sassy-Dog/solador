@@ -585,7 +585,7 @@ test("Preferences lists all nine cadences in Rust's words, and a cadence with no
   await expect(page.getByText(index.hostNote)).toBeVisible();
 });
 
-test("a cadence link closes Settings and opens that tile's Configure with the cadence focused (#858)", async ({ page, baseURL }) => {
+test("a cadence link closes Settings and opens that tile's Configure with the cadence focused (#858)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openSettings(page, baseURL);
   await tab(page, "general").click();
   await page.locator('.cadence-row[data-cadence="github"] .open-configure').first().click();

@@ -39,7 +39,11 @@
   `-f` tail of the step's inline fallback in `publish-feed.yml` with the script's; the
   fallback's branch condition and the env wiring are not covered), the e2e server's bind test
   (`tests/frontend/csp_server_test.py`), plus the `tests/frontend` Playwright
-  e2e suite
+  e2e suite (Chromium; see the WebKit section below for `--webkit`)
+- `./dev test --webkit` (macOS only) — the same, then the WebKit Playwright
+  project (#912): installs WebKit (`npx playwright install webkit`, into
+  Playwright's user cache; no `sudo`, no `--with-deps`) and runs only the
+  `@webkit` specs. Plain `./dev test` never installs or runs WebKit
 - `./dev lint` — `cargo fmt --check` + `cargo clippy`, plus `bash -n` and
   `shellcheck -S warning` over every shell source this repo ships
   (`agent/deploy/*.sh`, `scripts/*.sh`, `crates/hostsetup/remote/*.sh`, `dev`, `prd`), `scripts/shellcheck-pin-guard.sh`
@@ -307,6 +311,115 @@ Playwright clears it at the start of the next run, so copy it out first and
 read it with `npx playwright show-trace <trace.zip>`. CI keeps no artifact
 (`ci.yml` has no upload step), so a CI occurrence leaves only `swapReport`'s
 text.
+
+**The WebKit project runs the focus- and scroll-sensitive specs (#912).**
+The shipped macOS app renders in WKWebView, and WebKit differs from Chromium
+where this app depends on it: it clears a button's focus on the press (#854:
+an armed Delete never fired) and has no scroll anchoring (#858: the cadence
+input ended below the sheet). Both passed the Chromium suite.
+`tests/frontend/playwright.config.js` therefore declares two projects:
+`chromium` (every spec; `npm test` is `playwright test --project=chromium`) and
+`webkit` (only specs whose title carries the `@webkit` tag). A bare
+`npx playwright test` runs both. Tag a spec on its declaration line:
+`test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. The selection
+rule for the focus half: a refresh-focus spec focuses an element, waits for a
+`dashboard_view` read from the 1 s interval, then asserts focus. Tagged today
+(24 specs; the width loop in `status-layout.spec.js` counts as two):
+
+- the #854 armed Delete / Remove specs (the real-press ones and the two that
+  replay WebKit's event order by hand);
+- the #858 cadence specs (the input in view without scroll anchoring; the link
+  focusing the cadence);
+- refresh-focus specs: the four #747 limit and volume-checkbox specs, the
+  six trouble-panel and chip specs, "the View
+  menu survives a live repaint", "the default overview uses page scrolling on a
+  laptop and keeps all source alerts", and "overview stays anchored through
+  status and attention transitions" at 1024px and 1600px;
+- one spec that keeps keyboard focus across a held save, not across a read:
+  "delayed Detail view saves preserve keyboard focus without stealing it after
+  navigation" holds the Detail-view save (`__HOLD_SAVE__`), releases it two
+  animation frames later (`__RELEASE_SAVE__`) and then asserts focus;
+- two specs that restore focus across a repaint forced with `refreshPanels()`
+  (in `app.js` it runs every refresher a panel registered, and `dashboard.js`
+  registers `refresh(true)`), not across the 1 s read, which leaves a Full
+  view's panel in place: "Full runners share Detail tables and the saved
+  view choice" and "runner group Full view preserves the filter, tracks
+  membership, and clears it". Both are tagged and green on repeats;
+- the Settings gear spec that repaints in a Full view on the 1 s read (#866).
+
+No "#866 gear-focus spec" exists: no gear spec asserts focus (none calls
+`toBeFocused`, and no spec cites #866 by number), so the Full-view repaint spec
+stands in for it.
+
+Refresh-focus specs that are not tagged, each with its reason (assertions
+unchanged, `app/ui` untouched):
+
+- "Detail uses compact aligned table rows and preserves focus through live
+  readings": clicks the Detail toggle, then asserts `toBeFocused()`; WebKit does
+  not focus a clicked button.
+- "hidden library previews the saved scope and restores the original slot":
+  fails under WebKit at its click-then-`toBeFocused()` step
+  (`expect(locator).toBeFocused() failed`, `dashboard.spec.js:2578`), before
+  the read it also covers.
+- "overview stays anchored through status and attention transitions" at 375px
+  (`status-layout.spec.js`, the `bounds(...)` `toEqual(before)` after a failed
+  refresh, line 94, `expect(received).toEqual(expected)`): a geometry difference
+  under WebKit at the narrow width, found on all three repeats, before the
+  focus assertions at lines 100-106. Not investigated further; it may be a
+  WKWebView layout difference worth a look. The 1024px and 1600px variants are
+  tagged and green (the tag is `width === 375 ? [] : "@webkit"`).
+
+To run it locally on a Mac:
+
+```bash
+./dev test --webkit                                  # everything, then WebKit
+cd tests/frontend && npx playwright install webkit && npm run test:webkit
+cd tests/frontend && npx playwright test --project=webkit    # fixtures already generated
+```
+
+It covers WebKit's DOM behaviour, not WKWebView's native shell: the Tauri IPC
+boundary stays unautomated (#123). A Windows WebView2 project is not needed,
+because WebView2 is Chromium. CI runs it as the separate, non-required job
+`Frontend e2e (WebKit, non-required)` (see `docs/CI.md`). A mutation check
+(2026-12-04): refusing nothing in the `mousedown` handler of `dashboard.js`
+fails the four #854 specs under WebKit, and commenting out the
+`keepCadenceInView()` call fails the #858 input-in-view spec under WebKit.
+Under Chromium the same `mousedown` change still passes the two real-press
+specs (Chromium does not clear the focus) and fails only the hand-replayed two,
+and the `keepCadenceInView()` change fails the in-view spec only because that
+spec turns Chromium's scroll anchoring off. Running the whole suite under WebKit
+(not just `@webkit`) is not green today, for reasons unrelated to #854/#858.
+Most are focus: WebKit does not focus a button on click, so specs that click
+then assert `toBeFocused()` fail, as do specs that depend on a click's focus.
+Not all are: the 375px "overview stays anchored" variant fails at a geometry
+check (above), and the whole-file runs recorded in the CSP note below also
+failed on text-input assertions. Those specs are Chromium-only, not tagged.
+
+**The CSP after-checks and WebKit's wording (#912).**
+`settings.spec.js` and `dashboard.spec.js` fail a spec on any console error
+matching `content security policy|refused to (apply|load)`. WebKit words a
+violation differently from Chromium ("Refused to apply a stylesheet because
+its hash, its nonce, or 'unsafe-inline' does not appear in the style-src
+directive...", "Refused to load <url> because it does not appear in the
+style-src directive..."), and the pattern matches both. Reviewers reported that
+message on specs whose bodies passed; the cause is not established. What was
+shown (2026-12-04): with this harness (`csp_server.py` sending exactly
+`app.security.csp` from `tauri.conf.json`, which it reads rather than copies)
+the report did not reproduce. The full `settings.spec.js` (189 specs) and
+`dashboard.spec.js` (253) under Playwright's WebKit 27.2 emitted no CSP
+message, and the five `dashboard.spec.js` and one `settings.spec.js` specs that
+failed there failed on focus and text-input assertions, none on CSP. A positive
+control (an injected `<style>` and a cross-origin stylesheet link under the
+same server) logs both "Refused to ..." lines in WebKit and the Chromium
+equivalents, so the after-check can fire. What was not shown: the reviewers'
+configs were not seen, and the shipped WKWebView was not exercised (Playwright's
+WebKit is not WKWebView). `app/ui/app.js` adopts a constructable stylesheet at
+runtime, and its exemption from `style-src` is asserted only in a comment there;
+it ran under Playwright's WebKit without a refusal. The after-checks are
+unchanged and filter nothing: a real violation still fails, in either engine.
+If the message comes back, capture the exact console text, the spec that
+printed it, and the Playwright config and server used (a copied config, which
+server, which headers) before changing anything.
 
 **CI runs the e2e suite on one worker per logical CPU (#763).**
 `playwright.config.js` sets `workers: "100%"` when `CI` is set and leaves it

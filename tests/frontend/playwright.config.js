@@ -52,6 +52,19 @@ export default {
   // docs/TESTING.md).
   workers: process.env.CI ? "100%" : undefined,
   use: { baseURL: `http://127.0.0.1:${PORT}`, trace: "retain-on-failure" },
+  // Two projects, one harness. `chromium` is the whole suite and what
+  // `npm test` runs (`--project=chromium`); `webkit` runs only the specs tagged
+  // `@webkit`, the focus- and scroll-sensitive ones, because the shipped macOS
+  // app renders in WKWebView and the two engines differ on exactly those
+  // (#854: WebKit clears focus on a press; #858: WebKit has no scroll
+  // anchoring; both passed the Chromium suite). Tag a spec with
+  // `test(title, { tag: "@webkit" }, fn)`. Run it with `npm run test:webkit`
+  // or `./dev test --webkit`; CI runs it as its own non-required job. A bare
+  // `npx playwright test` runs both projects. Detail: docs/TESTING.md.
+  projects: [
+    { name: "chromium", use: { browserName: "chromium" } },
+    { name: "webkit", use: { browserName: "webkit" }, grep: /@webkit/ },
+  ],
   webServer: {
     // `-u`: stdout is a pipe here, not a tty, so Python would otherwise buffer
     // the startup line past the point it is useful.

@@ -573,7 +573,7 @@ test("Fit window to tiles sends the measured content height from either view, an
   await expect(page.locator(".db-action-error")).toHaveCount(0);
 });
 
-test('Full runners share Detail tables and the saved view choice', async ({page, baseURL}) => {
+test('Full runners share Detail tables and the saved view choice', { tag: '@webkit' }, async ({page, baseURL}) => {
   await openDashboard(page, baseURL, true);
   await tile(page, 'ghRunners').getByRole('button', {name:/MACOS · ARM64/}).click();
   await action(page, 'tileFull').click();
@@ -1348,7 +1348,7 @@ test("Detail Table/List choice persists per tile and failed saves keep the selec
   expect((await savedLayout(page)).tiles.find(t => t.id === 'overview-ghWorkflows').detailView).toBe('table');
 });
 
-test("delayed Detail view saves preserve keyboard focus without stealing it after navigation", async ({ page, baseURL }) => {
+test("delayed Detail view saves preserve keyboard focus without stealing it after navigation", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   await openDetail(page, 'ghWorkflows');
   const table = page.locator('#dashboardOverview').getByRole('button', {name:'Table', exact:true});
@@ -1470,7 +1470,7 @@ test("group label buttons round-trip through Rust and save on the click", async 
   expect(await commandArgs(page, "dashboard_save")).toEqual([]);
 });
 
-test("a group label's Remove asks first, in Rust's words, and disarms when focus leaves (#854)", async ({ page, baseURL }) => {
+test("a group label's Remove asks first, in Rust's words, and disarms when focus leaves (#854)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const editor = model.sources.find(s => s.id === "ghRunners").groupLabels;
   expect(editor.removeConfirmLabel).toBeTruthy();
@@ -1624,7 +1624,7 @@ test("a container rule edits one field at a time, adds and deletes, saving on th
   expect(await commandArgs(page, "dashboard_save")).toEqual([]);
 });
 
-test("a rule's Delete asks first, in Rust's words, and disarms when focus leaves (#854)", async ({ page, baseURL }) => {
+test("a rule's Delete asks first, in Rust's words, and disarms when focus leaves (#854)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const t = model.sources.find(s => s.id === "containers").ruleEditor;
   expect(t.deleteConfirmLabel).toBeTruthy();
@@ -2021,7 +2021,7 @@ const afterRepaints = async (page) => {
   await expect.poll(count, { timeout: 8000 }).toBeGreaterThanOrEqual(start + 2);
 };
 
-test("a focused machine limit keeps focus across dashboard reads, and slow typing keeps every key (#747)", async ({ page, baseURL }) => {
+test("a focused machine limit keeps focus across dashboard reads, and slow typing keeps every key (#747)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   const section = await configureMachines(page);
   const field = limit(machine(section, "defaults"), "RAM critical (%)");
@@ -2051,7 +2051,7 @@ test("a focused machine limit keeps focus across dashboard reads, and slow typin
   await expect(field).toBeFocused();
 });
 
-test("a focused machine limit keeps focus and its typed value when another machine block is added or removed, and a focused shared-defaults checkbox keeps focus when its own block is rebuilt (#747)", async ({ page, baseURL }) => {
+test("a focused machine limit keeps focus and its typed value when another machine block is added or removed, and a focused shared-defaults checkbox keeps focus when its own block is rebuilt (#747)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const hosts = model.sources.find(s => s.id === "hosts");
   const [first, second] = hosts.rows;
@@ -2082,7 +2082,7 @@ test("a focused machine limit keeps focus and its typed value when another machi
   await expect(toggle()).toBeFocused();
 });
 
-test("a focused limit field of a machine with a saved override keeps focus when its own block is rebuilt (#747)", async ({ page, baseURL }) => {
+test("a focused limit field of a machine with a saved override keeps focus when its own block is rebuilt (#747)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const hosts = model.sources.find(s => s.id === "hosts");
   const [first] = hosts.rows;
@@ -2106,7 +2106,7 @@ test("a focused limit field of a machine with a saved override keeps focus when 
   await expect(field()).toBeFocused();
 });
 
-test("a focused volume checkbox keeps focus when a poll adds or removes a mount (#747)", async ({ page, baseURL }) => {
+test("a focused volume checkbox keeps focus when a poll adds or removes a mount (#747)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const hosts = model.sources.find(s => s.id === "hosts");
   const row = hosts.rows.find(r => (r.volumes || []).length);
@@ -2331,7 +2331,7 @@ test('inline runner groups follow live membership and keep an empty group select
   await expect(inspector).not.toContainText('No runners currently match this group.');
 });
 
-test("runner group Full view preserves the filter, tracks membership, and clears it", async ({ page, baseURL }) => {
+test("runner group Full view preserves the filter, tracks membership, and clears it", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openDashboard(page, baseURL, true);
   const payload = await (await fetch(`${baseURL}/sample-runners.json`)).json();
   await tile(page,"ghRunners").getByRole("button",{name:/LINUX · ARM64/}).click();
@@ -2797,7 +2797,7 @@ test.afterEach(async ({ page }) => {
   expect(page.dashboardErrors).toEqual([]);
 });
 
-test("the default overview uses page scrolling on a laptop and keeps all source alerts", async ({
+test("the default overview uses page scrolling on a laptop and keeps all source alerts", { tag: "@webkit" }, async ({
   page,
   baseURL,
 }) => {
@@ -2977,7 +2977,7 @@ test("a late preview cannot replace a newer scope choice", async ({ page, baseUR
 // #858: WebKit has no scroll anchoring, so the preview filling above the shared
 // group pushes the cadence input out of the sheet. Chromium is made to behave
 // the same by turning its anchoring off on the sheet.
-test("a cadence link's input stays in view when the preview fills above it, without scroll anchoring (#858)", async ({ page, baseURL }) => {
+test("a cadence link's input stays in view when the preview fills above it, without scroll anchoring (#858)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1024, height: 720 });
   await openDashboard(page, baseURL);
   await page.evaluate(() => { document.querySelector(".db-inspector").style.overflowAnchor = "none"; });
@@ -3590,7 +3590,7 @@ async function readingKeepsFocusInPanel(page, model, { chipText, source, ready, 
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
 }
 
-test("a trouble panel keeps focus inside when its focused tile link leaves the reading", async ({ page, baseURL }) => {
+test("a trouble panel keeps focus inside when its focused tile link leaves the reading", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   const { tiles } = chipTarget(model, "hosts").trouble;
   expect(tiles.length).toBeGreaterThan(1);
@@ -3602,7 +3602,7 @@ test("a trouble panel keeps focus inside when its focused tile link leaves the r
   });
 });
 
-test("a trouble panel keeps focus inside when its focused Add button leaves the reading", async ({ page, baseURL }) => {
+test("a trouble panel keeps focus inside when its focused Add button leaves the reading", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   const { trouble } = chipTarget(model, "containers");
   expect(trouble.add).toBeTruthy();
@@ -3620,7 +3620,7 @@ test("a trouble panel keeps focus inside when its focused Add button leaves the 
   });
 });
 
-test("a trouble panel with no action left puts focus on Close", async ({ page, baseURL }) => {
+test("a trouble panel with no action left puts focus on Close", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   expect(chipTarget(model, "containers").trouble.add).toBeTruthy();
   await readingKeepsFocusInPanel(page, model, {
@@ -3631,7 +3631,7 @@ test("a trouble panel with no action left puts focus on Close", async ({ page, b
   });
 });
 
-test("a reading that repaints a trouble panel does not move focus from outside it", async ({ page, baseURL }) => {
+test("a reading that repaints a trouble panel does not move focus from outside it", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   await chip(page, "Containers").click();
   const grid = viewButton(page, "hosts");
@@ -3661,7 +3661,7 @@ test("an open chip flips between a tile's Detail and the trouble panel with the 
   await expect(inspector(page)).toContainText(chipTarget(model, "ghWorkflows").trouble.intro);
 });
 
-test("a reading that flips an open chip keeps focus outside the inspector and the status message", async ({ page, baseURL }) => {
+test("a reading that flips an open chip keeps focus outside the inspector and the status message", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   const covered = await (await fetch(`${baseURL}/sample-dashboard.json`)).json();
   // The stub keeps the swapped answer until the next swap, so the app's 1s
@@ -3698,7 +3698,7 @@ test("a reading that flips an open chip keeps focus outside the inspector and th
   await expect(message).toHaveText("Could not save the dashboard: disk unavailable.");
 });
 
-test("an open trouble panel closes when its chip goes, and focus does not fall to the body", async ({ page, baseURL }) => {
+test("an open trouble panel closes when its chip goes, and focus does not fall to the body", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   await chip(page, "Containers").click();
   await expect(inspector(page)).toHaveAttribute("data-kind", "trouble");
@@ -4324,7 +4324,7 @@ test("the View button lists the tile's views and opens each", async ({ page, bas
   await expect(page.locator("#reposTitle")).toHaveText(HEALTHY.title);
 });
 
-test("the View menu survives a live repaint", async ({ page, baseURL }) => {
+test("the View menu survives a live repaint", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openDashboard(page, baseURL, false, healthyRepos);
   await viewButton(page, "ghWorkflows").click();
   await expect(viewItems(page, "ghWorkflows").first()).toBeFocused();
@@ -5738,7 +5738,7 @@ async function webkitSecondPress(button) {
   });
 }
 
-test("a rule's armed Delete survives WebKit's mousedown and deletes once (#854)", async ({ page, baseURL }) => {
+test("a rule's armed Delete survives WebKit's mousedown and deletes once (#854)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   const section = await configureContainers(page);
   const remove = section.locator('[data-container-rule="0"] [data-action="container-rule-remove"]');
@@ -5748,7 +5748,7 @@ test("a rule's armed Delete survives WebKit's mousedown and deletes once (#854)"
     .toEqual([{ index: 0, width: expect.any(Number) }]);
 });
 
-test("a label's armed Remove survives WebKit's mousedown and removes once (#854)", async ({ page, baseURL }) => {
+test("a label's armed Remove survives WebKit's mousedown and removes once (#854)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   const section = await configureRunners(page);
   const remove = section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]');
@@ -5805,7 +5805,7 @@ for (const chrome of [false, true]) {
 
 // The gear is on screen in a tile's Full view too, where the 1s read renders
 // without a force and used to return before painting it.
-test('the Settings gear picks up a waiting update inside a tile Full view', async ({page,baseURL}) => {
+test('the Settings gear picks up a waiting update inside a tile Full view', { tag: '@webkit' }, async ({page,baseURL}) => {
   await page.setViewportSize({width:1024,height:600});
   await openDashboard(page,baseURL);
   const labels = (await (await fetch(`${baseURL}/sample-dashboard.json`)).json()).labels;
