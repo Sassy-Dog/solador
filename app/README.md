@@ -108,7 +108,7 @@ Settings → Sources whose status needs attention (`status.attention`): `Token n
 a source's missing input (`Organization slug needed`, `Organization needed`,
 `Cost export needed`), `Needs Actions billing`, `Re-pair needed`,
 `Not paired — not polled`, `Not read` (the credential store did not answer at
-the last fill), and OpenClaw's pending device pairing or red connection. It is amber. It opens Settings → Sources
+the last fill), and OpenClaw's pending device pairing. It is amber. It opens Settings → Sources
 at the route Rust names (`target.settings`, `{"source": "setup"}`), which lists
 only those rows, by id and in the page's order, with no group headings (a heading
 with no row under it would not be shown), and says `No source needs setup.` if
