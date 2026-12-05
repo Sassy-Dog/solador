@@ -36,6 +36,9 @@ concurrency:
   # follow-up push never cancels an in-flight main run (see run 27231906125).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job here is also release.yml's pre-signing gate (#926), unless its `if:`
+# opts out with `!inputs.full`. scripts/ci_changes_test.py pins the set: adding,
+# removing or re-gating a job fails it until a person decides which side it is on.
 jobs:
   changes:
     name: Select CI work

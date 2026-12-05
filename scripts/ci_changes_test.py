@@ -326,6 +326,49 @@ class ReleaseGateWorkflowTests(unittest.TestCase):
                 self.assertRegex(body, r"(?m)^    needs: tests$")
                 self.assertRegex(body, r"(?m)^    environment: prd$")
 
+    def test_no_job_level_condition_can_bypass_the_gate(self):
+        # `if: always()` or `if: ${{ !cancelled() }}` on a signing job would sign
+        # after a red suite; `publish` must not skip the wait either. Step-level
+        # `if:` lines are indented deeper and do not match.
+        release = self.release()
+        for name in ("release", "release-windows", "publish"):
+            with self.subTest(job=name):
+                self.assertNotRegex(self.job(release, name), r"(?m)^    if:")
+
+    # The jobs of ci.yml that gate a release, and the ones that opt out with
+    # `!inputs.full`. Every ci.yml job must be in exactly one of these.
+    GATE_JOBS = {"changes", "agent-tests", "rust-workspace", "windows-tests", "secrets-guard"}
+    OPT_OUT_JOBS = {"frontend-webkit", "macos-bundle"}
+
+    def test_the_gate_is_exactly_the_jobs_ci_declares(self):
+        ci = self.ci()
+        jobs_section = ci.split("\njobs:\n", 1)[1]
+        declared = set(re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\n", jobs_section))
+        self.assertEqual(
+            declared, self.GATE_JOBS | self.OPT_OUT_JOBS,
+            "ci.yml's jobs changed: decide whether each added job gates releases "
+            "(release.yml calls ci.yml) and add it to GATE_JOBS, or opt it out with "
+            "`!inputs.full` in its `if:` and add it to OPT_OUT_JOBS; remove deleted jobs.",
+        )
+
+    def test_gate_jobs_cannot_be_dropped_by_event_or_input(self):
+        ci = self.ci()
+        for name in sorted(self.GATE_JOBS):
+            with self.subTest(job=name):
+                condition = re.search(r"(?m)^    if:.*$", self.job(ci, name))
+                if condition:
+                    self.assertNotRegex(
+                        condition.group(0), r"github\.|inputs\.",
+                        "a gate job's `if:` must not read the event, the ref or the call's inputs",
+                    )
+
+    def test_opt_out_jobs_opt_out_explicitly(self):
+        ci = self.ci()
+        for name in sorted(self.OPT_OUT_JOBS):
+            with self.subTest(job=name):
+                condition = re.search(r"(?m)^    if:.*$", self.job(ci, name))
+                self.assertTrue(condition and "!inputs.full" in condition.group(0))
+
     def test_ci_forces_selection_from_its_input_and_stays_secret_free(self):
         ci = self.ci()
         self.assertRegex(ci, r"(?m)^  workflow_call:$")

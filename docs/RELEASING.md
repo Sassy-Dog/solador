@@ -408,7 +408,11 @@ keys in and verifies with `minisign-verify` on its own.
 `TAURI_SIGNING_PRIVATE_KEY` plus `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (must be
 set; empty only for an unencrypted key), from Doppler `solador/prd`;
 `release.yml` has both from the `prd` environment and fails closed without them;
-a local `./dev build --release --notarize` requires both before it signs. (Until
+a local `./dev build --release --notarize` checks neither early: a missing key
+fails only in the last step (`make_updater_archive`), after signing,
+notarization and the staple, and an unset password is read as empty, so an
+encrypted key fails with a wrong-password error there. Load both with the
+`docs/SECRETS.md` recipe before starting. (Until
 #926 `./dev publish` required both in pre-flight, before the mint, #402; it
 reads neither now, so a missing one fails `release.yml` after the tag.) A `.dmg`
 is not an update —
