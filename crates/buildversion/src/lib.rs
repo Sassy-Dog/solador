@@ -246,8 +246,9 @@ fn resolve(root: Option<&Path>, pin: Option<String>, track: Track) -> Resolution
 
 /// An explicitly pinned version wins over deriving one.
 ///
-/// `scripts/publish.sh` mints the tag first and then pins `MARKETING_VERSION`
-/// for the build precisely so the artifact carries the version the tag carries
+/// `release.yml` takes the version from the minted tag (`scripts/publish.sh`
+/// only mints it, #926) and pins `MARKETING_VERSION` for the build precisely so
+/// the artifact carries the version the tag carries
 /// — "build.sh must not re-resolve it (the re-derive would diverge the day the
 /// bump ladder first fires)". The same reasoning binds this helper, which is a
 /// consumer of that pin and not a second opinion about it. The agent's release

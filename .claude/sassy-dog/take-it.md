@@ -42,8 +42,8 @@ is withheld (Sassy-Dog/skills#373). Nothing parses these numbers; they are a rea
 >    "unavailable". Unlock the signing keychain first, as that recipe does, and follow its
 >    notarization timeout and resume steps rather than resubmitting. Creating the keychain or
 >    importing the identity is operator setup: if `security find-identity -v -p codesigning` lists
->    none, report that and stop. Never run `./dev publish` without `--skip-mint` (that form needs a
->    clean, current `main`, so a worktree exercises the signed path with `./dev build --release
+>    none, report that and stop. Never run `./dev publish` (it only mints and pushes a real tag, and
+>    `--skip-mint` is gone, so a worktree exercises the signed path with `./dev build --release
 >    --notarize`). If the recipe itself fails, report its error verbatim rather than concluding the
 >    credentials do not exist.
 

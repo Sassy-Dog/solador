@@ -68,9 +68,11 @@ remain full validation.
   pin guards, agent-deps, and the agent-guide size budget).
   `./scripts/install-hooks.sh` (one-time) wires it to a pre-push hook.
 - `./dev format`, `./dev clean` (`--over-budget` only above the `target/` budget).
-- `./dev publish` **pushes a real tag** and builds a signed, notarized
-  `.dmg`; `--skip-mint` skips the tag, `--agent` mints the agent's own
-  `agent-v*` tag. Never run a signed or notarized build casually.
+- `./dev publish` **pushes a real tag** and does nothing else (#926): no tests,
+  no build, no credential; `--agent` mints the agent's own `agent-v*` tag, and
+  `--skip-tests`, `--skip-sentry` and `--skip-mint` are refused. The signed,
+  notarized `.dmg` with no tag is `./dev build --release --notarize`; never
+  run a signed or notarized build casually.
 
 `agent/` is a workspace member (covered by `./dev test` / `./dev lint`); its
 CI job runs `-p solador-agent` on Linux, because a bare `cargo build` there
@@ -82,7 +84,7 @@ Two release trains, neither triggers the other, and **pushing the tag is the
 approval** (#749): `prd` has no reviewer (its deployment policy admits only `v*`
 and `agent-v*` tags, and the "release tags" ruleset lets only the admin role
 create, move or delete them), and nothing waits for a person afterwards. A `v*`
-tag runs `release.yml` (signed, notarized, universal macOS bundle plus a signed
+tag runs `release.yml` (the full test suite first, in a credential-free job both signing jobs wait for; then signed, notarized, universal macOS bundle plus a signed
 NSIS Windows installer, attached to a **draft**; its last job calls
 `publish-feed.yml`, which publishes the draft only after both updater signatures
 verify), and an `agent-v*` tag runs `release-agent.yml` (four agent binaries, the

@@ -9,18 +9,39 @@ on:
   # ref, no check ever reports against it, and entries sit until they time out.
   merge_group:
   workflow_dispatch:
+  # release.yml calls this at the release tag, before anything signs (#926).
+  # The caller passes `full: true`, which selects every job regardless of the
+  # changed paths (scripts/ci_changes.py, CI_FORCE_FULL). A called workflow
+  # reads no secret and declares no environment, and the caller passes none: this
+  # file still references zero secrets (secrets-guard).
+  workflow_call:
+    inputs:
+      full:
+        description: Select the whole suite, whatever paths changed. release.yml sets it.
+        type: boolean
+        default: false
 
 # Least-privilege default token: jobs only read repo contents. Widen per-job if
 # a future step needs more (e.g. packages: write).
 permissions:
   contents: read
 
+# Called from release.yml, `github.workflow` is the CALLER's name and `github.ref`
+# is the tag, so the group is `ci-Release-refs/tags/v…`: one per tag, never the
+# `ci-CI-refs/heads/main` group a main push holds. A re-run of the release waits
+# its turn rather than cancelling anything (cancel-in-progress is pull_request only).
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   # Only dedupe redundant PR runs. main pushes must each get a verdict, so a
   # follow-up push never cancels an in-flight main run (see run 27231906125).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job here is also release.yml's pre-signing gate (#926), unless its `if:`
+# opts out with `!inputs.full`. scripts/ci_changes_test.py pins the set: adding or
+# removing a job, or moving one across that line, fails it until a person decides
+# which side it is on. It reads only the first line of a job's `if:` and never
+# `continue-on-error`, so it does not catch every way of quietly dropping a gate
+# job: review any change to a gate job's condition as a change to the release gate.
 jobs:
   changes:
     name: Select CI work
@@ -38,6 +59,10 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - id: select
+        env:
+          # Only the literal `true` forces the full suite (a push, a PR or a
+          # dispatch leaves `inputs.full` empty and is selected by its paths).
+          CI_FORCE_FULL: ${{ inputs.full }}
         run: python3 -B scripts/ci_changes.py
 
   agent-tests:
@@ -419,7 +444,9 @@ jobs:
   # Selection reuses the `frontend` output (app/ui/** and tests/frontend/**).
   frontend-webkit:
     needs: changes
-    if: ${{ needs.changes.outputs.frontend == 'true' && github.event_name != 'merge_group' }}
+    # Never part of the release gate (#926): a called job that fails fails the
+    # call, and WebKit is non-gating here as everywhere.
+    if: ${{ needs.changes.outputs.frontend == 'true' && github.event_name != 'merge_group' && !inputs.full }}
     name: Frontend e2e (WebKit, non-required)
     runs-on: macos-latest
     steps:
@@ -455,7 +482,9 @@ jobs:
 
   macos-bundle:
     needs: changes
-    if: ${{ needs.changes.outputs.bundle == 'true' }}
+    # Skipped in the release gate (#926): release.yml builds the signed bundle
+    # itself, and that build is the one that ships.
+    if: ${{ needs.changes.outputs.bundle == 'true' && !inputs.full }}
     name: macOS bundle (unsigned)
     # The bundle path used to run nowhere. That is the #269 shape exactly: a
     # path only exercised at release time is a path where "all green" carries

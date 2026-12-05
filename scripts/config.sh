@@ -47,7 +47,7 @@ export SHELLCHECK_SHA256_LINUX_X86_64="8c3be12b05d5c177a04c29e3c78ce89ac86f15956
 
 # Every macOS bundle is universal (#335), and the triple lives here because it
 # is part of the OUTPUT PATH: `--target` moves cargo's output under the triple,
-# so build.sh, publish.sh and the workflows must all agree on where the bundle
+# so build.sh and the workflows must all agree on where the bundle
 # landed. v2026.8.110 shipped arm64-only for want of this flag; a second copy of
 # the string drifting from the first is how the artifact goes missing instead.
 export MACOS_UNIVERSAL_TARGET="universal-apple-darwin"

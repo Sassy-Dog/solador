@@ -69,11 +69,13 @@
   cleans only above `TARGET_BUDGET_GB` (`scripts/config.sh`, 15), so the latest
   build survives and the accumulation does not. Both are run by hand: tidy-repo
   leaves `target/` and every other cache alone (`.claude/sassy-dog/tidy-repo.md`)
-- `./dev publish` — mint the CalVer tag, then build a signed, notarized,
-  stapled `.dmg` (#306). **Pushes a real tag**; `--skip-mint` runs the same
-  build without one. `./dev publish --agent` mints and pushes the agent's own
-  `agent-vYYYY.M.N` tag instead (#490) and stops — no `.dmg`, none of the
-  cockpit's credentials, and a **real tag** too
+- `./dev publish` — mint the CalVer tag and push it, and nothing else (#926):
+  no tests, no build, no credential. **Pushes a real tag**; release.yml then runs
+  the full suite and signs. `./dev publish --agent` mints and pushes the agent's
+  own `agent-vYYYY.M.N` tag the same way (#490), a **real tag** too.
+  `--skip-tests`, `--skip-sentry` and `--skip-mint` are refused. The signed,
+  notarized, stapled `.dmg` with no tag is `./dev build --release --notarize`
+  (#306)
 
 > `./dev lint` is the local mirror of CI's Rust lint gates, which live inside the
 > `rust-workspace` and `agent-tests` jobs. `./scripts/install-hooks.sh`
