@@ -5262,22 +5262,22 @@ test("Configure docks away from its tile: left for a right-column tile, right fo
   expect(overlaps(rbox, { left: lbox.x, right: lbox.x + lbox.width })).toBe(false);
 });
 
-test("the Configure sheet keeps its side while open: a Width change, a live repaint and a scroll do not flip it (#886)", async ({ page, baseURL }) => {
+test("the Configure sheet keeps its side while open, even when the window change moves its tile (#886)", async ({ page, baseURL }) => {
   const right = await openOnSide(page, baseURL, "right");
   await expect(sheet(page)).toHaveAttribute("data-dock", "left");
   const before = await sheet(page).boundingBox();
-  // Widening the tile moves it under where a right-docked sheet would be, and
-  // across the left one; the side stays.
-  await page.locator("#dashboard-width").selectOption("wide");
-  await expect(page.locator("#dashboard-width")).toHaveValue("wide");
-  await page.mouse.wheel(0, 120);
+  const at = await right.boundingBox();
+  // Width and Position are form fields: they repaint the preview in the sheet
+  // and move the grid's tile only on Apply, which closes the sheet. Narrowing
+  // the window is what moves a tile while the sheet is open (below 800px every
+  // tile spans six columns), and it re-reads and repaints the cockpit.
   const calls = () => page.evaluate(() => window.__CALLS__.filter((c) => c.command === "dashboard_view").length);
   const reads = await calls();
+  await page.setViewportSize({ width: 700, height: 800 });
   await expect.poll(calls, { timeout: 5000 }).toBeGreaterThan(reads);
+  await expect.poll(async () => (await right.boundingBox()).x, { message: "the tile moved" }).not.toBe(at.x);
   await expect(sheet(page)).toHaveAttribute("data-dock", "left");
   expect((await sheet(page).boundingBox()).x).toBe(before.x);
-  await right.scrollIntoViewIfNeeded();
-  await expect(sheet(page)).toHaveAttribute("data-dock", "left");
 });
 
 test("Add tile and a Wide tile keep the Configure sheet on the right edge, and below 560px it is full width (#886)", async ({ page, baseURL }) => {

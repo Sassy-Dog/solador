@@ -824,8 +824,9 @@
    other inspector keeps its place in the page flow. When the tile being
    configured would sit under the right-docked sheet, `dockSheet` (dashboard.js,
    #886) sets data-dock="left" as the sheet opens, and the sheet mirrors to the
-   left edge; a draft, a tile too wide to clear either side and the full-width
-   sheet keep the right edge. */
+   left edge; a draft, a tile that neither side clears (a Wide tile, a middle
+   column one, or most under the 640px sheet) and the full-width sheet keep the
+   right edge. */
 #dashboardOverview .db-inspector[data-kind="configure"] {
   position: fixed;
   top: var(--sheet-top, var(--titlebar-height, 40px));
