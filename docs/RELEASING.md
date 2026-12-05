@@ -7,9 +7,12 @@
 There are **two release trains, and neither triggers the other** (#472, #491).
 **Pushing the tag is the approval, and nothing waits for a person after it**
 (#749): `prd` has no required reviewer, and each train ends by publishing its
-own release and its own feed. **The cockpit's:** pushing a `v*` tag runs
-`release.yml` (#307), which builds the signed, notarized, stapled artifacts
-(#306) on the `prd` environment and attaches them to a **draft** GitHub release;
+own release and its own feed. **The cockpit's:** `./dev publish` mints and
+pushes the `v*` tag and does nothing else (#926: no tests, no build, no
+credential on the dev machine). The push runs `release.yml` (#307), whose first
+job runs the **full test suite** and whose two signing jobs wait for it; they
+build the signed, notarized, stapled artifacts (#306) on the `prd` environment
+and attach them to a **draft** GitHub release;
 its last job then calls `publish-feed.yml`, which verifies both updater
 signatures, publishes the draft and uploads `latest.json`. #15 tracked the whole
 path and is closed. **The agent's:** pushing an `agent-v*` tag (minted by
@@ -26,6 +29,38 @@ reaches a release only through a new tag (a `push` event runs the workflow file
 at the tagged commit, and so does a `release` event, a call from the workflow
 the push started, or the agent feed's dispatch from the tag). **The first tag cut after a change to either train is its
 live test.**
+
+**Watching the next `v*` tag (#926).** No PR can exercise the cockpit train, so
+the first tag cut after #926 is the live test of the mint-only publish and of
+the test gate. On that run, confirm in order: (1) the **Full test suite** job
+ran, and ran every job (Rust agent, Rust workspace + frontend e2e, Windows
+workspace tests, and the Secrets guard), not a path-narrowed subset; it
+skips *macOS bundle (unsigned)* and the WebKit job on purpose; (2) **Signed
+release build** and **Windows release build (signed installer)** started only
+after it finished green; (3) the rest is the usual: both legs attach to the
+draft, `publish` verifies both signatures and publishes. If the suite is red,
+nothing signed and nothing published: fix it, and cut a new tag if the cause is
+in the tree, or re-run the failed jobs if it was a flake.
+
+**The suite's gate (#926).** `release.yml`'s `tests` job calls `ci.yml` with
+`full: true`. That input reaches `scripts/ci_changes.py` as `CI_FORCE_FULL=true`
+and selects every job whatever the tag push changed (a new tag's `before` is
+all zeros, which on its own would select the full suite only by accident of the
+selector's fallback; `scripts/ci_changes_test.py` pins the forced path and the
+shape of both workflows). The job declares no `environment` and passes no
+secrets, so the suite runs as it does on a fork's pull request, and `ci.yml`
+still references zero secrets. In a called workflow `github.workflow` is the
+caller's name and `github.ref` the tag, so its concurrency group is
+`ci-Release-refs/tags/v…`: it never shares a group with a `main` push's CI run,
+and `cancel-in-progress` is pull-request-only, so nothing cancels it.
+
+**Accepted trade-off (#926).** #402's pre-mint credential gate is gone for the
+cockpit, because `./dev publish` no longer reads `SENTRY_DSN` or
+`TAURI_SIGNING_*`. A missing or broken `prd` credential now fails `release.yml`
+**after the tag is pushed**: its preflight ("every release secret must be
+non-empty") fails closed, and the recovery is the existing one: re-run that
+workflow run. The tag is reused and nothing is re-minted (`docs/VERSIONING.md`
+§4 step 6).
 
 `./dev build --release` produces
 `target/universal-apple-darwin/release/bundle/macos/Solador.app`
@@ -52,8 +87,8 @@ job **macOS bundle (unsigned)**), so bundling cannot break unnoticed the way the
 in #269.
 
 `./dev build --release --notarize` produces a **signed, notarized, stapled
-`.dmg`** (#306). `./dev publish` is the same thing behind the CalVer mint, and
-its blanket refusal is gone.
+`.dmg`** (#306), with no tag and no release. `./dev publish` no longer builds
+it (#926): it only mints the tag, and `release.yml` builds the shipped one.
 
 `release.yml` (#307) is the same build in CI, and **every job that holds a
 credential declares `environment: prd`** — that is the security design, not a
@@ -372,9 +407,11 @@ keys in and verifies with `minisign-verify` on its own.
 `Solador-<version>.app.tar.gz` beside the `.dmg`. The key is
 `TAURI_SIGNING_PRIVATE_KEY` plus `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (must be
 set; empty only for an unencrypted key), from Doppler `solador/prd`;
-`release.yml` has both from the `prd` environment, and a local `./dev publish`
-requires both **in pre-flight, before the mint** (#402), the same way it
-requires `SENTRY_DSN`. A `.dmg` is not an update —
+`release.yml` has both from the `prd` environment and fails closed without them;
+a local `./dev build --release --notarize` requires both before it signs. (Until
+#926 `./dev publish` required both in pre-flight, before the mint, #402; it
+reads neither now, so a missing one fails `release.yml` after the tag.) A `.dmg`
+is not an update —
 macOS applies a tarball — so both ship as release assets. (Windows is covered
 above: its payload is the signed installer itself.) `bundle.
 createUpdaterArtifacts` is deliberately **off**: the CLI builds that tarball
@@ -484,9 +521,10 @@ never an Apple ID plus app-specific password. The key is written to a 0600 file
 in a private temp dir because `notarytool` takes a path, and removed on every
 exit path.
 
-`./dev publish --skip-mint` runs the whole signed-and-notarized build **without
-minting or pushing a tag** — the seam that lets the release path be exercised
-without cutting a release.
+`./dev build --release --notarize` runs the whole signed-and-notarized build
+**without minting or pushing a tag** — the seam that lets the release path be
+exercised without cutting a release. (`./dev publish --skip-mint` was that seam
+until #926, which made `./dev publish` mint-only and refuses the flag.)
 
 Under `cargo tauri build`, `.cargo/config.toml`'s `MACOSX_DEPLOYMENT_TARGET` is
 **shadowed**: the CLI exports the floor from `bundle.macOS.minimumSystemVersion`

@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -55,7 +56,7 @@ class SelectionTests(unittest.TestCase):
         self.git("commit", "-qm", "fixture", "--allow-empty")
         return self.git("rev-parse", "HEAD")
 
-    def run_selection(self, event="push", payload=None):
+    def run_selection(self, event="push", payload=None, force_full=None):
         if payload is None:
             payload = {"before": self.base, "after": self.git("rev-parse", "HEAD")}
         event_file = self.root / "event.json"
@@ -63,6 +64,8 @@ class SelectionTests(unittest.TestCase):
         output = self.root / "outputs"
         output.unlink(missing_ok=True)
         env = dict(self.env, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(self.root / "summary"))
+        if force_full is not None:
+            env["CI_FORCE_FULL"] = force_full
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "--repo", str(self.repo),
              "--event-name", event, "--event-path", str(event_file)],
@@ -257,6 +260,84 @@ class SelectionTests(unittest.TestCase):
     def test_empty_diff_needs_only_lightweight_checks(self):
         self.commit()
         self.assertEqual(self.run_selection(), DOCS)
+
+
+    def test_forced_full_selects_everything_whatever_changed(self):
+        # What release.yml's call does (#926): a tag push's `before` is all zeros,
+        # and a docs-only or empty diff would select nothing. Forcing wins over
+        # all of them, with and without a readable event.
+        self.write("README.md", "changed\n")
+        self.commit()
+        for event, payload in (
+            ("push", {"before": self.base, "after": self.git("rev-parse", "HEAD")}),
+            ("push", {"before": "0" * 40, "after": self.git("rev-parse", "HEAD")}),
+            ("push", {}),
+            ("pull_request", {}),
+        ):
+            with self.subTest(event=event, payload=payload):
+                self.assertEqual(self.run_selection(event, payload, force_full="true"), FULL)
+
+    def test_only_the_literal_true_forces_the_full_suite(self):
+        # ci.yml hands `inputs.full` through as a string: empty on a push, a PR
+        # or a dispatch, which must keep selecting by path.
+        self.write("AGENTS.md")
+        self.commit()
+        for value in ("", "false", "True", "1"):
+            with self.subTest(value=value):
+                self.assertEqual(self.run_selection(force_full=value), DOCS)
+
+
+class ReleaseGateWorkflowTests(unittest.TestCase):
+    """release.yml's test gate and ci.yml's side of it, read as text (#926).
+
+    No YAML library is assumed, so these are line-shaped assertions over the two
+    files. They pin the properties the gate rests on, not the whole grammar.
+    """
+
+    ROOT = SCRIPT.resolve().parents[1]
+
+    @staticmethod
+    def job(text, name):
+        """The text of one top-level job, from its key to the next job (or EOF)."""
+        match = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", text, re.M | re.S)
+        assert match, f"job {name} not found"
+        return match.group(0)
+
+    def release(self):
+        return (self.ROOT / ".github/workflows/release.yml").read_text()
+
+    def ci(self):
+        return (self.ROOT / ".github/workflows/ci.yml").read_text()
+
+    def test_the_gate_calls_ci_with_full_selection_and_no_credentials(self):
+        gate = self.job(self.release(), "tests")
+        self.assertRegex(gate, r"(?m)^    uses: \./\.github/workflows/ci\.yml$")
+        self.assertRegex(gate, r"(?m)^      full: true$")
+        code = re.sub(r"(?m)^\s*#.*$", "", gate)
+        for forbidden in ("environment:", "secrets:", "secrets.", "inherit"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, code)
+
+    def test_both_signing_jobs_wait_for_the_gate(self):
+        release = self.release()
+        for name in ("release", "release-windows"):
+            with self.subTest(job=name):
+                body = self.job(release, name)
+                self.assertRegex(body, r"(?m)^    needs: tests$")
+                self.assertRegex(body, r"(?m)^    environment: prd$")
+
+    def test_ci_forces_selection_from_its_input_and_stays_secret_free(self):
+        ci = self.ci()
+        self.assertRegex(ci, r"(?m)^  workflow_call:$")
+        self.assertRegex(self.job(ci, "changes"), r"CI_FORCE_FULL: \$\{\{ inputs\.full \}\}")
+        self.assertNotIn("secrets.", ci)
+        self.assertNotRegex(ci, r"(?m)^\s+environment:")
+
+    def test_webkit_and_the_unsigned_bundle_stay_out_of_the_gate(self):
+        ci = self.ci()
+        for name in ("frontend-webkit", "macos-bundle"):
+            with self.subTest(job=name):
+                self.assertIn("!inputs.full", self.job(ci, name))
 
 
 class RequiredGuardTests(unittest.TestCase):

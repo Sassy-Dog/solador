@@ -1,7 +1,11 @@
 # Change-based CI
 
 `.github/workflows/ci.yml` starts on every PR to `main`, main push, and merge
-queue group. A manual dispatch runs the full suite. `scripts/ci_changes.py`
+queue group. A manual dispatch runs the full suite, and so does a call from
+`release.yml` (`workflow_call` with `full: true`, which reaches the selector as
+`CI_FORCE_FULL=true`, #926): the release's test gate never narrows to the paths
+a tag push happens to change. That call skips the unsigned bundle and WebKit
+jobs and runs everything else. `scripts/ci_changes.py`
 selects jobs and steps from the complete Git diff; it never uses GitHub's
 changed-files API or workflow-level path filters.
 

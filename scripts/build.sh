@@ -83,7 +83,8 @@ while [[ $# -gt 0 ]]; do
         --sign)
             # Off by default, and deliberately not implied by --release: a
             # contributor without the certificate must still be able to produce
-            # a bundle. `scripts/publish.sh` is what turns it on (#306).
+            # a bundle. `--notarize` turns it on, as `./dev build --release --notarize`
+            # and release.yml's build step run it (#306).
             WANT_SIGN=true
             WANT_BUNDLE=true
             shift
@@ -159,7 +160,7 @@ ensure_tauri_cli() {
 # `universal-apple-darwin` is a Tauri CLI pseudo-target: it builds both real
 # triples and lipos them, which is why BOTH have to be installed. The triple
 # itself is `MACOS_UNIVERSAL_TARGET` from config.sh — it is part of the output
-# path, so publish.sh has to agree with this file about it.
+# path, so release.yml has to agree with this file about it.
 MACOS_UNIVERSAL_ARCHS=(x86_64 arm64)
 
 ensure_universal_targets() {

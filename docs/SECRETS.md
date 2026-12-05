@@ -74,18 +74,23 @@ count them in prose here, because the count is what went stale last time.
 |---|---|---|
 | `SENTRY_DSN` | where opt-in crash reports go — see below | The crash reporter is a silent no-op: nothing is sent, nothing errors. This is the normal state of any build you compile yourself. |
 | `DEVELOPMENT_TEAM` | picking a specific Apple signing team | `./dev run` signs with any installed Apple Development identity; with none installed it runs ad-hoc and the keychain prompts on every rebuild (see app/README.md, "Signing for ./dev run"). `./dev build` works either way. |
-| `APPLE_ASC_KEY_ID`, `APPLE_ASC_ISSUER_ID`, `APPLE_ASC_KEY_BASE64` | notarizing a release (`./dev build --notarize`, `./dev publish`) | The build **fails before submitting** and names which of the three is unset. Everything short of notarization — including `--sign` — works without them. |
+| `APPLE_ASC_KEY_ID`, `APPLE_ASC_ISSUER_ID`, `APPLE_ASC_KEY_BASE64` | notarizing a build (`./dev build --notarize`; `release.yml` for a release) | The build **fails before submitting** and names which of the three is unset. Everything short of notarization — including `--sign` — works without them. |
 | `APPLE_SIGNING_IDENTITY` | overriding which certificate signs | The identity is resolved from the keychain by the prefix `Developer ID Application`. Only needed where that is ambiguous or absent (CI). |
-| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | minisigning the updater payload (`./dev build --sign`, `--notarize`, `./dev publish`; and `release.yml`'s Windows leg, which minisigns the Authenticode-signed installer, #705) — Doppler `solador/prd` (#305) | `./dev publish` **fails in pre-flight**, before any tag is minted, when the key is empty **or the password is unset** (#402); `./dev build --sign` fails in `make_updater_archive`, after the bundle is signed. The password must be *set*: empty is valid only for an unencrypted key (say so with `TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""`), and the `prd` key needs its password — `release.yml`'s preflight requires it non-empty. The raw signer would prompt on a tty for an unset password; `build.sh` substitutes empty, so the observable failure is a wrong-password error, late. Unset is what an `--only-secrets` list missing the name looks like. Plain `./dev build` never needs either. |
+| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | minisigning the updater payload (`./dev build --sign`, `--notarize`; and `release.yml`'s two legs, the Windows one which minisigns the Authenticode-signed installer, #705) — Doppler `solador/prd` (#305) | `./dev build --sign` fails in `make_updater_archive`, after the bundle is signed. The password must be *set*: empty is valid only for an unencrypted key (say so with `TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""`), and the `prd` key needs its password — `release.yml`'s preflight requires it non-empty. The raw signer would prompt on a tty for an unset password; `build.sh` substitutes empty, so the observable failure is a wrong-password error, late. Unset is what an `--only-secrets` list missing the name looks like. Plain `./dev build` never needs either, and neither does `./dev publish` (#926): `release.yml` fails closed on an empty one, after the tag is pushed. |
 
 Nothing in the day-to-day loop needs any of them: `./dev`, `./dev test`,
 `./dev lint` and `./dev build` all work on a clean clone with none of them set.
-`./dev publish` is the exception — see `.envrc` and `scripts/publish.sh`. Its
-pre-flight checks `SENTRY_DSN` and the `TAURI_SIGNING_PRIVATE_KEY` /
-`_PASSWORD` pair **before the mint**, so a missing one costs a re-run and never
-a pushed tag; the three
-`APPLE_ASC_*` values are checked by `build.sh` before it submits for
-notarization. The recipe an operator uses, sourcing all of them from Doppler
+`./dev publish` is not an exception any more (#926): it mints and pushes the
+tag and reads none of them, so it needs no Doppler. Until #926 its pre-flight
+checked `SENTRY_DSN` and the `TAURI_SIGNING_PRIVATE_KEY` / `_PASSWORD` pair
+**before the mint**, so a missing one cost a re-run and never a pushed tag
+(#402); that gate is gone. A release's credentials are `release.yml`'s, from the
+`prd` environment, and a missing or empty one fails its preflight **after the
+tag is pushed**: fix the secret and re-run that workflow run, and the tag is
+reused. What stays local is `./dev build --release --notarize`, the signed,
+notarized, stapled `.dmg` with no tag: the three `APPLE_ASC_*` values are
+checked by `build.sh` before it submits for notarization. The recipe an
+operator uses for that build, sourcing all of them from Doppler
 into that one process tree and nowhere else (`--no-fallback`, because by
 default `doppler run` also writes an encrypted fallback copy of every fetched
 secret under `~/.doppler/`):
@@ -93,7 +98,7 @@ secret under `~/.doppler/`):
 ```sh
 doppler run --project solador --config prd --no-fallback \
   --only-secrets SENTRY_DSN,APPLE_ASC_KEY_ID,APPLE_ASC_ISSUER_ID,APPLE_ASC_KEY_BASE64,TAURI_SIGNING_PRIVATE_KEY,TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
-  -- ./dev publish
+  -- ./dev build --release --notarize
 ```
 
 That `--only-secrets` list is the whole set: `v2026.9.8` (2026-09-11) was cut
@@ -101,10 +106,10 @@ with the two `TAURI_SIGNING_*` names missing from it, and found out after the
 tag, the build, the notarization and the staple (#402).
 
 When the Developer ID identity lives in the dedicated keychain described under
-"Locally — the notarized build", `./dev publish` also needs that keychain
+"Locally — the notarized build", that build also needs the keychain
 unlocked first: add `APPLE_KEYCHAIN_PASSWORD` to `--only-secrets` and put
-`security unlock-keychain …` in front of `./dev publish` inside a `bash -c`,
-exactly as that section's recipe does for `./dev build --release --notarize`.
+`security unlock-keychain …` in front of `./dev build --release --notarize`
+inside a `bash -c`, exactly as that section's recipe does.
 
 ### Crash reporting is opt-in and off by default
 
@@ -126,9 +131,9 @@ switch did more than it did.
 `SENTRY_DSN` is read at **compile** time, and a `SENTRY_DSN` in your shell at
 *run* time is deliberately ignored — an environment variable that could redirect
 someone's crash reports to a third party is not a thing to leave lying around.
-`scripts/publish.sh` reads it in pre-flight, **before** it mints a tag, and
-`release.yml` sets it from the `prd` environment's secrets — so a release either
-carries a DSN or was told to go without one by an explicit `--skip-sentry`.
+`release.yml` sets it from the `prd` environment's secrets and its preflight
+fails closed on an empty one — so a release carries a DSN or does not happen.
+(`scripts/publish.sh` stopped reading it in #926, along with `--skip-sentry`.)
 
 **What a report may contain** is an allow-list, not a blocklist — see
 `crates/crashreport/src/scrub.rs`. The event is rebuilt from a fixed set of
@@ -155,8 +160,8 @@ gitignored. Put real values there:
 export SENTRY_DSN="https://…@….ingest.sentry.io/…"
 export DEVELOPMENT_TEAM="XXXXXXXXXX"
 # NOT the updater signing key pair: TAURI_SIGNING_PRIVATE_KEY and its password
-# reach `./dev publish` through the `doppler run --only-secrets` recipe above,
-# scoped to that one process tree, rather than sitting in a file direnv exports
+# reach `./dev build --release --notarize` through the `doppler run
+# --only-secrets` recipe above, scoped to that one process tree, rather than sitting in a file direnv exports
 # into every shell opened in this checkout.
 ```
 
@@ -167,7 +172,7 @@ go through the `doppler run` recipe above instead.
 
 ### Locally — the notarized build
 
-`./dev build --release --notarize` and `./dev publish` need exactly one
+`./dev build --release --notarize` needs exactly one
 `Developer ID Application` identity in a keychain, and `build.sh` manages no
 keychains: it resolves whatever is already there by that prefix (two matches is
 refused). CI imports the identity into a throwaway keychain
@@ -273,9 +278,6 @@ doppler run --project solador --config prd --no-fallback \
   --only-secrets APPLE_KEYCHAIN_PASSWORD,APPLE_ASC_KEY_ID,APPLE_ASC_ISSUER_ID,APPLE_ASC_KEY_BASE64,TAURI_SIGNING_PRIVATE_KEY,TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
   -- bash -c 'security unlock-keychain -p "$APPLE_KEYCHAIN_PASSWORD" ~/Library/Keychains/solador-signing.keychain-db && ./dev build --release --notarize'
 ```
-
-`./dev publish` needs the same unlock; see the note under the recipe in
-"Build-time configuration".
 
 The notarization wait is up to **60 minutes** (`notarytool submit --wait
 --timeout 60m`). If it runs out while Apple still reports `In Progress`, the

@@ -19,7 +19,7 @@ $(color_yellow "Commands:")
   $(color_green "agent")    $(color_gray "[a]")    Cross-compile the metrics agent's published targets
   $(color_green "test")     $(color_gray "[t]")    Run tests (Rust workspace + frontend e2e)
   $(color_green "clean")    $(color_gray "[c]")    Clean build artifacts
-  $(color_green "publish")  $(color_gray "[p]")    Publish a release $(color_gray "(mints and pushes a CalVer tag)")
+  $(color_green "publish")  $(color_gray "[p]")    Mint and push a release tag $(color_gray "(a real tag; CI builds, tests and signs it)")
   $(color_green "lint")     $(color_gray "[l]")    Run cargo fmt/clippy checks (mirrors CI)
   $(color_green "format")   $(color_gray "[f]")    Auto-fix formatting with cargo fmt
   $(color_green "help")     $(color_gray "[h]")    Show this help
@@ -38,6 +38,7 @@ $(color_yellow "Agent Options:")
   $(color_green "--out-dir DIR")    Where the named artifacts land $(color_gray "(default: target/agent-release/)")
 
 $(color_yellow "Publish Options:")
+  $(color_gray "(no options mints the cockpit's vYYYY.M.N tag and builds nothing; --skip-tests, --skip-sentry and --skip-mint are refused)")
   $(color_green "--agent")          Mint and push an agent release tag ($(color_gray "agent-vYYYY.M.N")), build nothing $(color_gray "(CI builds it; no .dmg, no cockpit credentials)")
 
 $(color_yellow "Run Options:")
@@ -48,6 +49,7 @@ $(color_yellow "Examples:")
   $(color_green "$0 run --release")      # Build and run (release)
   $(color_green "$0 build")              # Compile only (plain cargo, no bundle)
   $(color_green "$0 build --release")    # Build + bundle Solador.app (the release path)
+  $(color_green "$0 publish")            # Mint + push the next v* tag (pushes a real tag; release.yml tests, builds and signs it)
   $(color_green "$0 publish --agent")    # Mint + push the next agent-v* tag (pushes a real tag)
 
 EOF

@@ -34,6 +34,10 @@ name: Release
 # rather than a `release: published` trigger because a release published with the
 # workflow's own `GITHUB_TOKEN` raises no such event.
 #
+# The suite runs first (#926): `./dev publish` only mints the tag, so the `tests`
+# job below calls ci.yml with every job selected, and both signing jobs wait for
+# it. A red suite signs nothing and publishes nothing.
+#
 # `ci.yml` declares no environment and references zero secrets, asserted by
 # this repo's `secrets-guard` job rather than assumed — the same job that
 # allows the two agent workflows' secret by job name and requires its
@@ -55,8 +59,26 @@ permissions:
   contents: write
 
 jobs:
+  # The whole suite, at the tag, BEFORE anything signs (#926). `./dev publish`
+  # only mints the tag, so this is where a release's tests run: ci.yml called
+  # with `full: true`, which selects every job whatever the tag push changed
+  # (scripts/ci_changes.py; scripts/ci_changes_test.py pins it). Both signing
+  # jobs `needs:` it, so a red suite signs nothing and publishes nothing.
+  # It declares no environment and passes no secrets (neither `secrets:` nor
+  # `secrets: inherit`): the suite runs credential-free, as it does on a fork's
+  # pull request, and ci_changes_test.py asserts this block says so. The unsigned
+  # bundle and WebKit jobs are skipped in this call (ci.yml says why).
+  tests:
+    name: Full test suite
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
+
   release:
     name: Signed release build
+    needs: tests
     runs-on: macos-latest
     environment: prd
 
@@ -136,8 +158,8 @@ jobs:
       # `git ls-remote origin`: a network failure here fails closed with
       # nothing built, and the remedy for that one is a re-run, nothing else.
       #
-      # Then the build is PINNED to the tag's number, exactly as publish.sh pins
-      # the minted version locally. Every derive downstream — build.sh's
+      # Then the build is PINNED to the tag's number, exactly as publish.sh
+      # pinned the minted version locally until #926 made it mint-only. Every derive downstream — build.sh's
       # `--config` overlay, `app/src-tauri/build.rs` via crates/buildversion —
       # honours MARKETING_VERSION ahead of the wall clock; without the pin the
       # two cases above would pass the assertion and then build the mislabelled
@@ -329,6 +351,7 @@ jobs:
 
   release-windows:
     name: Windows release build (signed installer)
+    needs: tests
     runs-on: windows-latest
     # Same gate as the macOS job, and since #342 for the same reason: this
     # leg signs. The Trusted Signing credential is not a secret at all but a

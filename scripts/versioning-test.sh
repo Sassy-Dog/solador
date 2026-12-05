@@ -101,6 +101,12 @@ set -euo pipefail
 #      green, CI unknowable, CI green only at another commit, HEAD without the
 #      agent release workflow), a refused mint and each cockpit-only option
 #      refuse with nothing tagged.
+#   9. `./dev publish` (the cockpit, #926): the same script, from a copy of
+#      scripts/ whose build.sh and test.sh record a call and fail. It mints and
+#      pushes exactly one v* tag with no SENTRY_DSN or TAURI_SIGNING_* set, and
+#      neither stub is ever called; the pre-flights still refuse; and
+#      --skip-tests, --skip-sentry and --skip-mint are refused before any
+#      repository or gh call, each naming its replacement.
 #
 # Not here, on purpose: the shallow-clone REFUSAL of the build scripts lives
 # in crates/buildversion (the `Shallow` arm of its `resolve`, in Rust), not
@@ -1550,6 +1556,117 @@ for opt in --skip-tests --skip-sentry --skip-mint; do
     pub_output_has "do not apply" "publish --agent $opt: ...saying the cockpit's options do not apply"
     control "" "$(remote_agent_tag_names "$a_origin")" "publish --agent $opt: ...and nothing was tagged"
 done
+
+# =============================================================================
+# 9. ./dev publish (the cockpit) is mint-only (#926)
+# =============================================================================
+echo "--- publish (the cockpit: mint-only) ---"
+
+# The real script, from a COPY of scripts/ whose build.sh and test.sh only
+# record that they ran (and fail, so a run that reached one cannot pass). That
+# is how "calls neither" is observed as an absence of the call, not inferred
+# from a clean exit. The copy's siblings are the real ones, so the mint, the
+# pre-flight and the epilogue are exactly what ships.
+rm -rf "$work/pubscripts"
+cp -R "$SCRIPT_DIR" "$work/pubscripts"
+for stub in build.sh test.sh; do
+    cat > "$work/pubscripts/$stub" <<'STUB'
+#!/usr/bin/env bash
+printf '%s %s\n' "$(basename "$0")" "$*" >> "${PUB_STUB_CALLS:-/dev/null}"
+exit 1
+STUB
+done
+PUBLISH_REAL="$PUBLISH"
+PUBLISH="$work/pubscripts/publish.sh"
+: > "$work/stub.calls"
+
+# remote_version_tag_names ORIGIN — the origin's v* tags (not agent-v*), one line.
+remote_version_tag_names() {
+    "$REAL_GIT" --git-dir="$1" for-each-ref --format='%(refname:short)' 'refs/tags/v*' | sort | tr '\n' ' ' | sed 's/ $//'
+}
+pub_cockpit_refused() {
+    control "1" "$pub_rc" "$1: exits 1"
+    control "" "$(remote_version_tag_names "$a_origin")" "$1: ...and no v* tag reached the origin"
+    control "0" "$(git_pushes)" "$1: ...nor was anything pushed"
+}
+
+new_publish_repo publish-cockpit
+pub_head="$( cd "$a_repo" && git rev-parse HEAD )"
+cockpit_tag="v$(bare_version "$a_repo" "$pub_today")"
+run_publish "$a_repo" PUB_STUB_CALLS="$work/stub.calls"
+control "0" "$pub_rc" "publish: mints with no SENTRY_DSN or TAURI_SIGNING_* in the environment (exit 0)"
+control "tag" "$( cd "$a_repo" && git cat-file -t "$cockpit_tag" )" "publish: it created $cockpit_tag, an annotated tag"
+control "$pub_head" "$( cd "$a_repo" && git ls-remote --tags origin "refs/tags/$cockpit_tag^{}" | cut -f1 )" "publish: ...and pushed it at HEAD"
+control "$cockpit_tag" "$(remote_version_tag_names "$a_origin")" "publish: ...and it is the only v* tag the origin holds"
+control "" "$(remote_agent_tag_names "$a_origin")" "publish: ...and no agent tag"
+control "1" "$(git_pushes)" "publish: exactly one git push"
+file_mentions "^push origin refs/tags/$cockpit_tag$" "$work/git.calls" "publish: ...of that tag"
+pub_output_has "Minted $cockpit_tag \(create\)" "publish: it reports what it minted"
+pub_output_has "release\.yml" "publish: ...and what the push triggers"
+pub_output_has "Full test suite" "publish: ...and that the workflow runs the suite before signing"
+file_mentions "^run list " "$work/gh.calls" "publish: it asked CI about HEAD"
+control "" "$(cat "$work/stub.calls")" "publish: it called neither build.sh nor test.sh"
+if grep -qE "SENTRY_DSN is not set|TAURI_SIGNING_PRIVATE_KEY unset|Running tests|Building release version|Built .* locally" "$work/pub.out" "$work/pub.err"; then
+    echo "FAIL publish: its output reads a credential, runs tests or builds"
+    sed 's/^/     /' "$work/pub.out" "$work/pub.err"
+    fail=$((fail + 1))
+else
+    echo "ok   publish: it reads no credential, runs no test and starts no build"; pass=$((pass + 1))
+fi
+
+# Re-run at the same HEAD: reuse, nothing pushed.
+run_publish "$a_repo" PUB_STUB_CALLS="$work/stub.calls"
+control "0" "$pub_rc" "publish: a re-run at the same HEAD exits 0"
+pub_output_has "Minted $cockpit_tag \(reuse\)" "publish: ...reusing the tag"
+control "0" "$(git_pushes)" "publish: ...pushing nothing"
+control "$cockpit_tag" "$(remote_version_tag_names "$a_origin")" "publish: ...and the origin is untouched"
+pub_output_has "pushed nothing" "publish: ...and it says so"
+control "" "$(cat "$work/stub.calls")" "publish: ...still calling neither build.sh nor test.sh"
+
+# Each pre-flight still refuses before anything is tagged.
+new_publish_repo publish-cockpit-ci
+run_publish "$a_repo" GH_SHIM_CI_GREEN=0 PUB_STUB_CALLS="$work/stub.calls"
+pub_cockpit_refused "publish: CI not green on HEAD"
+pub_output_has "No green 'CI' workflow run found" "publish: ...naming the cause"
+run_publish "$a_repo" GH_SHIM_CI_FAIL=1 PUB_STUB_CALLS="$work/stub.calls"
+pub_cockpit_refused "publish: CI unknowable (gh errors)"
+pub_output_has "Refusing to mint blind" "publish: ...refusing blind"
+( cd "$a_repo" && echo two >> f.txt )
+run_publish "$a_repo" PUB_STUB_CALLS="$work/stub.calls"
+pub_cockpit_refused "publish: a dirty working tree"
+pub_output_has "Working tree is not clean" "publish: ...naming it"
+( cd "$a_repo" && git checkout -q -- f.txt )
+( cd "$a_repo" && git checkout -q -b not-main )
+run_publish "$a_repo" PUB_STUB_CALLS="$work/stub.calls"
+pub_cockpit_refused "publish: not on main"
+pub_output_has "Not on main branch" "publish: ...naming it"
+( cd "$a_repo" && git checkout -q main )
+control "" "$(cat "$work/stub.calls")" "publish: no refusal reached build.sh or test.sh"
+
+# --skip-tests, --skip-sentry and --skip-mint are refused BEFORE the pre-flight:
+# the repo is left dirty, so a refusal that came from the pre-flight would say
+# "Working tree is not clean" instead of naming the replacement, and no git or
+# gh call may have been made at all.
+( cd "$a_repo" && echo two >> f.txt )
+for opt_msg in "--skip-tests|./dev test" "--skip-sentry|./dev build --release --notarize" "--skip-mint|./dev build --release --notarize"; do
+    opt="${opt_msg%%|*}"
+    replacement="${opt_msg#*|}"
+    run_publish "$a_repo" "$opt" PUB_STUB_CALLS="$work/stub.calls"
+    pub_cockpit_refused "publish $opt"
+    pub_output_has "$opt is gone" "publish $opt: ...saying it is gone"
+    pub_output_has "$(printf '%s' "$replacement" | sed 's/[.]/\\./g')" "publish $opt: ...and naming $replacement"
+    if grep -q "Working tree is not clean" "$work/pub.out" "$work/pub.err"; then
+        echo "FAIL publish $opt: refused by the pre-flight, not before it"; fail=$((fail + 1))
+    else
+        echo "ok   publish $opt: ...before the pre-flight"; pass=$((pass + 1))
+    fi
+    control "" "$(cat "$work/git.calls")" "publish $opt: ...before any git call"
+    control "" "$(cat "$work/gh.calls")" "publish $opt: ...and before any gh call"
+done
+( cd "$a_repo" && git checkout -q -- f.txt )
+control "" "$(cat "$work/stub.calls")" "publish: no refused option reached build.sh or test.sh"
+
+PUBLISH="$PUBLISH_REAL"
 
 # And ./dev routes there: its help names the option.
 dev_help="$( cd "$SCRIPT_DIR/.." && "$BASH" ./dev help 2>&1 )" || true

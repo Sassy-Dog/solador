@@ -148,11 +148,11 @@ Consumers — version is **never** computed anywhere else:
   compared against the tag, before anything is signed or uploaded. An artifact
   that does not start is worse than no artifact, and a cross-compiled binary
   links perfectly well on a machine that cannot run one instruction of it.
-- `scripts/publish.sh` consumes the mint's output contract (below) and pins
-  the build via `MARKETING_VERSION=<minted>` so the artifact is stamped with
-  exactly the tagged version. `./dev publish --agent` is the same script minting
-  the agent's tag (below) and stopping there: the agent is built by its release
-  workflow, on the tag.
+- `scripts/publish.sh` consumes the mint's output contract (below) and stops:
+  since #926 it builds nothing, for either train. `release.yml` pins
+  `MARKETING_VERSION=<tag's version>` (see step 7 of the mint) so the artifact
+  is stamped with exactly the tagged version. `./dev publish --agent` mints the
+  agent's tag (below); the agent is built by its release workflow, on the tag.
 - In-app displays (Settings footer, OpenClaw client version) read
   `CFBundleShortVersionString` from the stamped bundle — downstream of the
   scripts, compliant.
@@ -161,7 +161,7 @@ Consumers — version is **never** computed anywhere else:
   `app/src-tauri/build.rs` runs `get-version-info.sh --version` and publishes it
   as `SOLADOR_MARKETING_VERSION`. It computes nothing of its own, and an
   explicit `MARKETING_VERSION` in the environment wins over deriving — the same
-  pin `publish.sh` sets so the artifact carries the version the *tag* carries
+  pin `release.yml` sets so the artifact carries the version the *tag* carries
   rather than a fresh re-derive. Since #390 that build script is two lines: the
   work is `crates/buildversion::emit_marketing_version`, whose sibling
   `emit_agent_marketing_version` is what `agent/build.rs` calls (#490) — the
@@ -202,12 +202,22 @@ The cockpit's:
 2. **CI-green check** (mode-2 requirement): a completed, successful `CI`
    workflow run must exist for HEAD (`gh run list --commit`); fails closed
    without `gh` or without a verdict.
-3. **Build credentials** (#402): `SENTRY_DSN` (or an explicit `--skip-sentry`)
-   and the `TAURI_SIGNING_PRIVATE_KEY` / `_PASSWORD` pair (password set;
-   empty only for an unencrypted key) — all from Doppler `solador/prd`, see
-   `docs/SECRETS.md` — fail closed here, before the mint, so a missing one
-   costs a re-run and never a pushed tag.
-4. Tests (`scripts/test.sh`, skippable with `--skip-tests`).
+3. **No build credentials** (#926). `./dev publish` reads no `SENTRY_DSN` and
+   no `TAURI_SIGNING_*`, and needs no Doppler. #402 had it fail closed here,
+   before the mint, on those values, so a missing one cost a re-run and never a
+   pushed tag. That gate is gone, because the build no longer runs on this
+   machine: a missing or broken `prd` credential now fails `release.yml`
+   **after the tag is pushed** (its preflight fails closed), and the recovery is
+   step 6's: re-run that workflow run, the tag is reused and nothing is
+   re-minted. This is an accepted trade-off, not an oversight.
+4. **No tests here** (#926). `./dev publish` calls neither `scripts/test.sh` nor
+   `scripts/build.sh`. The full suite runs at the tag, in `release.yml`'s first
+   job (`ci.yml` called with `full: true`, which `scripts/ci_changes.py` reads
+   as "select everything"), and both signing jobs `needs:` it. The CI-green
+   check in step 2 proves only the jobs the last change selected; this is the
+   run that proves the whole suite. `--skip-tests`, `--skip-sentry` and
+   `--skip-mint` are refused before the pre-flight, each naming its replacement
+   (`./dev test`; `./dev build --release --notarize`).
 5. **Mint**: probe `git ls-remote --tags origin` (remote-visible, never
    locally-cached tags; annotated tags peeled via `^{}`), then the ladder —
    tag exists at HEAD → **reuse** (idempotent re-run — within the same UTC
@@ -215,14 +225,17 @@ The cockpit's:
    **bump** patch until free (the bumped version IS the version); free →
    **create + push** annotated `vYYYY.M.P`. Probe failure → fail closed,
    never mint blind. Output contract: one `(version, tag, action)` triple.
-6. Release build stamped from the minted version (tag lands before the build
-   on purpose: a failed build re-runs into the same-commit reuse branch).
+6. **Stop.** The script prints what the push triggers and where to look, and
+   ends; the release build, stamped from the minted version, is `release.yml`'s
+   (the tag lands before the build on purpose: a failed build re-runs into the
+   same-commit reuse branch).
    **Reuse holds only within the same UTC month.** The derivation is
    wall-clock (`date -u`), so after a roll the ladder derives a new train at
    the same HEAD and *creates* the new month's floor slot `vYYYY.M.1` rather
    than reusing — a second release of the same commit. So a failed CI leg
    after a roll is redone by **re-running that workflow run**, not by
-   re-running `./dev publish`; and a fresh tag is best cut once `main` carries
+   re-running `./dev publish` (a red test job, a failed credential preflight
+   and a failed signing leg are all redone this way); and a fresh tag is best cut once `main` carries
    a commit in the new month, because a floor slot taken at a prior-month HEAD
    is what makes the month's first real commit ladder-bump.
 7. **The workflows assert the tag by asking the mint, not by re-deriving**
@@ -254,8 +267,8 @@ The cockpit's:
    make the check compare the tag to itself. The probe is a live `ls-remote`,
    so a network failure fails the step closed; the remedy for that is a
    re-run and nothing else. Each `release.yml` build leg then **pins
-   `MARKETING_VERSION=<tag's version>`** for its build — the same pin
-   `publish.sh` sets locally — because `build.sh`, `build-agent.sh` and
+   `MARKETING_VERSION=<tag's version>`** for its build — the pin `publish.sh`
+   set locally until #926, when it stopped building — because `build.sh`, `build-agent.sh` and
    `crates/buildversion` all derive with the wall clock otherwise, and in the
    two passing cases above that re-derivation would be the mislabelled
    artifact the assertion exists to prevent; and each leg's validate step
@@ -298,9 +311,9 @@ and burn a number that can never be reused (#491 added the file). Then it
 **stops**: it needs no `SENTRY_DSN` and no
 `TAURI_SIGNING_*` keys, runs no
 local tests and builds no `.dmg`, because the agent is built by its release
-workflow on the pushed tag. `--skip-tests`, `--skip-sentry` and `--skip-mint`
-are about a build this mode does not make and are refused with it. Like the
-cockpit's, **it pushes a real tag**; the dry run is
+workflow on the pushed tag. Since #926 the cockpit's mint is the same shape,
+and `--skip-tests`, `--skip-sentry` and `--skip-mint` are refused in both
+modes. Like the cockpit's, **it pushes a real tag**; the dry run is
 `get-version-info.sh --agent-tag` by hand.
 
 The mint's rules, in order:
@@ -600,6 +613,17 @@ suite's own bash):
   month, a month that ended before the commit, an unreachable origin, no
   origin, a shallow clone and no checkout are refused, the pre-mint ones before
   the mint runs.
+- **`publish.sh` (the cockpit, #926)**: from a copy of `scripts/` whose
+  `build.sh` and `test.sh` record a call and fail, against a scratch origin with
+  `SENTRY_DSN` and every `TAURI_SIGNING_*` unset: it mints and pushes exactly one
+  `v*` tag, never calls either stub, names no credential, reuses at the same
+  HEAD pushing nothing, and each pre-flight (dirty tree, not on `main`, CI not
+  green, CI unknowable) refuses with nothing tagged; `--skip-tests`,
+  `--skip-sentry` and `--skip-mint` are each refused before any `git` or `gh`
+  call, naming the replacement. The suite that gates the release itself is
+  `scripts/ci_changes_test.py` (forced full selection; `release.yml`'s `tests`
+  job calls `ci.yml` with no environment and no secrets, and both signing jobs
+  wait for it).
 - **`publish.sh --agent`**: against a scratch origin, it mints and pushes
   exactly one tag with none of the cockpit's credentials in the environment,
   names no credential or build, reuses at the same HEAD pushing nothing, and

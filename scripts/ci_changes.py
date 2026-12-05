@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Select CI work from a complete Git diff. Requires Python 3.11+, no packages.
 
-Unknown paths, missing history and unreadable dependency graphs select everything.
+Unknown paths, missing history and unreadable dependency graphs select everything,
+and so does CI_FORCE_FULL=true, which release.yml sets (through ci.yml's `full`
+input) so the suite that gates a release never narrows to what a tag push changed.
 The workflow never uses trigger-level path filters: required jobs still report,
 and Secrets guard rejects a failed selector or invalid/missing outputs.
 """
@@ -48,6 +50,10 @@ SERVED_TREES = ("app/", "site/")
 # /setup/'s coding-agent prompt to the README's copy, so a README-only edit
 # must still run it.
 FRONTEND_SOURCES = {"README.md"}
+
+
+class ForcedFull(Exception):
+    """The caller asked for the whole suite, whatever the diff says."""
 
 
 def git(repo, *args):
@@ -164,10 +170,15 @@ def main():
     parser.add_argument("--event-path", type=Path, default=os.environ.get("GITHUB_EVENT_PATH"))
     args = parser.parse_args()
     try:
+        if os.environ.get("CI_FORCE_FULL") == "true":
+            raise ForcedFull
         event = json.loads(args.event_path.read_text()) if args.event_path else {}
         paths = changed_paths(args.repo, args.event_name, event)
         selection = select_paths(args.repo.resolve(), paths)
         reason = f"Classified all {len(paths)} changed paths. Unrecognized paths select the full suite."
+    except ForcedFull:
+        selection = dict(FULL)
+        reason = "The caller forced the full suite (CI_FORCE_FULL=true): no path-based narrowing."
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
         selection = dict(FULL)
         reason = "Could not establish a complete diff and dependency graph, or this is a manual run: full suite selected."

@@ -109,8 +109,8 @@ set -euo pipefail
 # nothing built. The remedy for that one is a re-run and nothing else.
 #
 # ON SUCCESS the caller pins `MARKETING_VERSION=<tag's version>` for the build,
-# exactly as publish.sh pins the minted version locally (docs/VERSIONING.md
-# §4 step 6): the build re-derives with the wall clock otherwise, and in the
+# exactly as publish.sh pinned the minted version locally until #926 made it
+# mint-only (docs/VERSIONING.md §4 step 7): the build re-derives with the wall clock otherwise, and in the
 # two cases above that re-derivation is the mislabelled artifact this check
 # exists to prevent. This script only proves; the pin is the workflow's line,
 # and the artifact validation after the build reads the version back out of
