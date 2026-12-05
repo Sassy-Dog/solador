@@ -341,3 +341,72 @@ fn a_paused_host_leaves_the_count_at_once() {
     app.store.lock().unwrap().upsert_host(paused);
     assert_eq!(label(&app), None);
 }
+
+/// Forgetting OpenClaw's bearer token answers through the same payload, so the
+/// snapshot follows, and the refusal of an unconfirmed new address changes
+/// nothing (#911).
+#[test]
+fn forgetting_the_openclaw_token_refreshes_the_snapshot_and_a_refusal_changes_nothing() {
+    let (_dir, _rt, app) = app_over(MemoryCredentialStore::new());
+    let url = |value: &str| vec![("gatewayUrl".to_owned(), value.to_owned())];
+    let first = save_source_response(
+        &app,
+        "openclaw",
+        None,
+        &parts(&["gateway"]),
+        Some("fixture-bearer"),
+        &url("ws://saved.invalid"),
+        false,
+        &[],
+    );
+    assert_eq!(first["saved"], true, "{}", first["status"]);
+    let stored = |app: &App| {
+        app.stored_secrets
+            .lock()
+            .unwrap()
+            .as_ref()
+            .expect("filled")
+            .openclaw
+    };
+    assert_eq!(stored(&app), settings::StoredKey::Stored);
+
+    // A new address with the token kept and no confirmation: refused.
+    let refused = save_source_response(
+        &app,
+        "openclaw",
+        None,
+        &parts(&["gateway"]),
+        None,
+        &url("ws://new.invalid"),
+        false,
+        &[],
+    );
+    assert_eq!(refused["saved"], false);
+    assert_eq!(stored(&app), settings::StoredKey::Stored);
+    assert_eq!(
+        app.store.lock().unwrap().settings().openclaw_gateway_url,
+        "ws://saved.invalid"
+    );
+
+    // Forgetting deletes the token, keeps the source and the address.
+    let forgotten = save_source_response_intending(
+        &app,
+        "openclaw",
+        None,
+        &parts(&["gateway"]),
+        None,
+        &url("ws://new.invalid"),
+        false,
+        &[],
+        store::source_save::SaveIntents {
+            forget_key: true,
+            reuse_url: None,
+        },
+    );
+    assert_eq!(forgotten["saved"], true, "{}", forgotten["status"]);
+    assert_eq!(stored(&app), settings::StoredKey::Absent);
+    assert_eq!(
+        app.store.lock().unwrap().settings().openclaw_gateway_url,
+        "ws://new.invalid"
+    );
+}

@@ -2959,8 +2959,19 @@ fn openclaw_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String])
         "token",
     );
     part["secret"]["help"] = json!(
-        "Only needed if the gateway requires a bearer token. A blank field keeps the saved token; removing the source and adding it again drops it. It is kept in your OS credential store."
+        "Only needed if the gateway requires a bearer token. A blank field keeps the saved token; to drop it, tick Forget the saved token. It is kept in your OS credential store."
     );
+    // Both are offered only while a token is stored (`secret.stored`). What the
+    // steps send is the intent, never the token (#911).
+    part["secret"]["forget"] = json!({
+        "label": "Forget the saved token",
+        "help": "Finish deletes the saved bearer token. The gateway address and this device\u{2019}s pairing stay.",
+    });
+    part["secret"]["reuse"] = json!({
+        "warning": store::source_save::OPENCLAW_REUSE_WARNING,
+        "label": store::source_save::OPENCLAW_REUSE_LABEL,
+        "input": "gatewayUrl",
+    });
     part["inputs"] = json!([with_placeholder(
         walk_input(
             "gatewayUrl",
@@ -6108,6 +6119,28 @@ mod tests {
         );
     }
 
+    /// The Forget control and the reuse warning are Rust's words, and the steps
+    /// show them only while `secret.stored` says a token is there (#911).
+    #[test]
+    fn openclaws_forget_control_and_reuse_warning_are_rusts_words_beside_the_stored_badge() {
+        let (settings, hosts, repos, mut stored) = sample();
+        for (key, there) in [(StoredKey::Absent, false), (StoredKey::Stored, true)] {
+            stored.openclaw = key;
+            let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
+            let secret = walk_part_of(&vm, "openclaw", "gateway")["secret"].clone();
+            assert_eq!(secret["stored"], json!(there));
+            assert_eq!(secret["forget"]["label"], json!("Forget the saved token"));
+            assert_eq!(
+                secret["reuse"]["warning"],
+                json!(store::source_save::OPENCLAW_REUSE_WARNING)
+            );
+            assert_eq!(
+                secret["reuse"]["label"],
+                json!(store::source_save::OPENCLAW_REUSE_LABEL)
+            );
+        }
+    }
+
     /// With no gateway URL saved, the bearer token alone keeps OpenClaw's row;
     /// a store that won't answer must not read as "no token".
     #[test]
@@ -7381,7 +7414,7 @@ mod tests {
             assert!(secret["missing"].as_str().is_some_and(|s| !s.is_empty()));
             assert!(secret["stored"].is_boolean());
         }
-        // …and OpenClaw's, which has the same shape plus its own help line.
+        // …and OpenClaw's, which has the same shape plus its own help line and the two intents' words (#911).
         let secret = &walk_part_of(&vm, "openclaw", "gateway")["secret"];
         let mut keys: Vec<&str> = secret
             .as_object()
@@ -7393,10 +7426,12 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "forget",
                 "help",
                 "label",
                 "missing",
                 "placeholder",
+                "reuse",
                 "stored",
                 "storedLabel"
             ]

@@ -1916,6 +1916,11 @@ function startWalk(entry) {
     added: entry.walk.added ?? parts.some(part => part.on),
     index: 0,
     secret: "",
+    // Two intents, never a credential (#911): forget the stored key, and the
+    // address the operator confirmed the stored key may be sent to. The
+    // confirmation is for that address alone: editing the address clears it.
+    forgetKey: false,
+    reuseUrl: "",
     inputs,
     inputsStart: { ...inputs },
     addTile: true,
@@ -1982,6 +1987,20 @@ function walkSteps(parts, walk) {
 
 const pickedParts = (parts, walk) => parts.filter(part => walk.picked.has(part.id));
 
+/** The address a picked part would send its stored key to, when that is not the
+ *  address saved: `""` when nothing needs confirming. Rust words the warning
+ *  (`secret.reuse`) and enforces it; this only says when to show it. A key that
+ *  is forgotten or replaced is not reused. */
+function walkReuseAddress(parts, walk) {
+  for (const part of pickedParts(parts, walk)) {
+    const reuse = part.secret?.reuse;
+    if (!reuse || !part.secret.stored || walk.forgetKey || walk.secret.trim() !== "") continue;
+    const now = String(walk.inputs[reuse.input] ?? "").trim();
+    if (now !== "" && now !== String(walk.inputsStart[reuse.input] ?? "").trim()) return now;
+  }
+  return "";
+}
+
 /** Whether Finish may be offered before Ready: the source is already added,
  *  something is picked (a removal goes through its Ready step, which names it),
  *  no tile is on offer to add or to remove (Ready is where the operator accepts
@@ -1994,6 +2013,8 @@ function walkCanFinish(entryWalk, walk) {
   const { parts, tile } = entryWalk;
   if (!walk.added || !walk.picked.size) return false;
   if (walkTileOffers(parts, tile, walk).length) return false;
+  // Ready is where a stored key's reuse at a new address is confirmed.
+  if (walkReuseAddress(parts, walk)) return false;
   // Ready is also where a tile a save leaves with no source is offered for
   // removal, ticked: Finish here would take it unasked.
   if (walkTileRemovals(entryWalk, walk).length) return false;
@@ -2018,7 +2039,12 @@ function walkInput(item, walk, onEnter, onEdit = () => {}) {
   if (item.placeholder) input.placeholder = item.placeholder;
   // Rates are fractional; the default step of 1 would flag 0.106 invalid.
   if (item.number) input.step = "any";
-  input.addEventListener("input", () => { walk.inputs[item.id] = input.value; onEdit(); });
+  input.addEventListener("input", () => {
+    walk.inputs[item.id] = input.value;
+    // A confirmation is for the address it was given for.
+    if (walk.reuseUrl && walk.reuseUrl !== input.value.trim()) walk.reuseUrl = "";
+    onEdit();
+  });
   input.addEventListener("keydown", event => { if (event.key === "Enter") onEnter(); });
   const wrap = field(`walk-${item.id}`, item.label, input);
   if (walk.problems[item.id]) wrap.appendChild(node("p", "help walk-problem", walk.problems[item.id]));
@@ -2114,6 +2140,23 @@ function walkPartStep(part, walk, labels, onEnter, onEdit = () => {}, folded = [
     content.push(field("walk-secret", part.secret.label, input));
     if (part.secret.help) content.push(help(part.secret.help));
     if (part.secret.stored) content.push(node("p", "help walk-stored", part.secret.storedLabel));
+    // Only while a key is stored. Forgetting and typing a replacement are
+    // alternatives, so ticking it empties and locks the field.
+    if (part.secret.stored && part.secret.forget) {
+      const forget = node("label", "walk-forget");
+      const box = checkbox(walk.forgetKey);
+      box.dataset.walkForget = "true";
+      const lock = () => { input.disabled = box.checked; };
+      box.addEventListener("change", () => {
+        walk.forgetKey = box.checked;
+        if (box.checked) { walk.secret = ""; input.value = ""; }
+        lock();
+        onEdit();
+      });
+      lock();
+      forget.append(box, node("span", null, part.secret.forget.label));
+      content.push(forget, help(part.secret.forget.help));
+    }
     if (walk.problem) content.push(node("p", "help walk-problem", walk.problem));
   }
   const inputs = part.inputs || [];
@@ -2237,6 +2280,20 @@ function walkReadyStep(entryWalk, walk, labels) {
         : `\u2014 ${part.ready}: ${turnsOff ? labels.turnsOff : labels.notSetUp}`));
   }
   const content = [help(labels.readyHelp), summary];
+  // A stored key about to go to an address it was not saved for: Rust's warning,
+  // and a box that confirms this address only.
+  const reuseAddress = walkReuseAddress(parts, walk);
+  if (walk.reuseUrl !== reuseAddress) walk.reuseUrl = "";
+  if (reuseAddress) {
+    const reuse = pickedParts(parts, walk).find(part => part.secret?.reuse).secret.reuse;
+    const confirm = node("label", "walk-reuse");
+    const box = checkbox(walk.reuseUrl === reuseAddress);
+    box.dataset.walkReuse = "true";
+    box.addEventListener("change", () => { walk.reuseUrl = box.checked ? reuseAddress : ""; render(); });
+    content.push(node("p", "help walk-problem walk-reuse-warning", reuse.warning));
+    confirm.append(box, node("span", null, reuse.label));
+    content.push(confirm);
+  }
   const offers = walkTileOffers(parts, tile, walk);
   if (offers.length) {
     const offer = node("label", "walk-tile");
@@ -2265,6 +2322,9 @@ async function finishWalk(entry, control) {
   const picked = pickedParts(parts, walk);
   const previous = new Set(S.view.connections.rows.map(row => row.id));
   // The tiles Rust named that this save leaves with no source, unless declined.
+  // The two intents of a key, sent only when chosen and never the key itself.
+  const forgetKey = walk.forgetKey && picked.some(part => part.secret?.stored && part.secret.forget);
+  const reuseUrl = walkReuseAddress(parts, walk) === walk.reuseUrl ? walk.reuseUrl : "";
   const removeTiles = walk.dropTiles ? walkTileRemovals(entry.walk, walk).map(item => item.id) : [];
   // Only a picked part's inputs are sent; an unpicked part's are forgotten.
   const inputs = Object.fromEntries(
@@ -2284,6 +2344,8 @@ async function finishWalk(entry, control) {
       // Sent only when there is something to remove, as `inputs` is, so every
       // call that offers none is the call it always was.
       ...(removeTiles.length ? { removeTiles } : {}),
+      ...(forgetKey ? { forgetKey: true } : {}),
+      ...(reuseUrl ? { reuseUrl } : {}),
     });
   } catch {
     control.disabled = false;
@@ -2367,7 +2429,14 @@ function walkEditor(entry) {
   if (step === "ready") forward.addEventListener("click", () => finishWalk(entry, forward));
   else forward.addEventListener("click", advance);
   // An added source may have everything unticked: that is how it is removed.
-  const allowForward = () => { forward.disabled = step === "pick" && !walk.picked.size && !walk.added; };
+  // Ready's Finish waits for the operator to confirm a stored key's new address.
+  const unconfirmed = () => {
+    const address = step === "ready" ? walkReuseAddress(parts, walk) : "";
+    return address !== "" && walk.reuseUrl !== address;
+  };
+  const allowForward = () => {
+    forward.disabled = (step === "pick" && !walk.picked.size && !walk.added) || unconfirmed();
+  };
   allowForward();
 
   // Finish beside Next, once an added source's picked parts already have
