@@ -133,7 +133,8 @@
   7D`, top projects; their own `PanelInterval::ClaudeRollups`, #615), which the
   tile folds into one `Claude Code` row. The header's figure is labelled, because
   the tile covers several vendors: `trailing` is `Claude Code · 1.2M today` and
-  `claudeToday` carries the bare `1.2M today` for that row. The plan endpoints
+  `claudeToday` carries the bare `1.2M today` for that row; both are empty while the logs
+  are loading, missing or measured an empty week, and the row then reads `—`. The plan endpoints
   are undocumented, and degrade like any best-effort read: the plan row reads `—`
   with no meters and the header names the reason. **API spend** is each vendor's
   `Anthropic API spend (MTD)` / `OpenAI API spend (MTD)` from its Admin key, on
@@ -297,12 +298,15 @@
   tile's Claude Code row and the prefix of its header figure; the Full view's
   `THIS MACHINE` heading is not its name), so a
   line about one vendor is never read as another's. The Usage panel uses the
-  source titles `Neon`, `Sentry` and `Vercel`. The tile paints a Claude Code row only
-  once the logs have been read and have something to list. While they are loading,
-  have no data, or measured an empty week, the warning (for example
-  `⚠ Claude Code: no ~/.claude/projects`) still names Claude Code, but no row on the tile
-  carries that name: the tile's message (`no usage data`, the loading line, or the
-  empty-week line) says something different from the warning's reason. Ids stay the keys, scopes (`item:…`) and
+  source titles `Neon`, `Sentry` and `Vercel`. While local usage is on the tile
+  always paints a Claude Code row (`claude-today`), so the warning (for example
+  `⚠ Claude Code: no ~/.claude/projects`) names a block that is on screen. The row's figure is
+  `<n> today` once the logs have been read and have something to list, and `—` while they are
+  loading, missing, or measured an empty week, with Rust's own reason as the row's detail
+  (`reading logs…`, `no usage data`, `no Claude usage in the last 7 days`): "today" with no
+  summary is unknown, and `0 today` is never inferred from an empty weekly rollup. The
+  header's `trailing` and `claudeToday` stay empty in those states. With local usage off there
+  is no row (`claudeLogsOn` is the switch the tile reads, not whether a figure exists). Ids stay the keys, scopes (`item:…`) and
   line matching, and no code parses the prefix.
   `loading` is the OR of every enabled part's. **A part that is not set up says
   nothing**: no row, no warning, no setup line, no walk of the logs, and no

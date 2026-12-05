@@ -2017,10 +2017,14 @@ vendor's failure from reading as the other's.
 // ai_usage
 {
   "id": "aiUsage", "title": "AI Usage",
-  "trailing": "Claude Code · 1.2M today", // "" when no summary exists; labelled,
+  "trailing": "Claude Code · 1.2M today", // "" when no summary exists or the week is empty; labelled,
                                          //    because the tile covers several vendors
   "claudeToday": "1.2M today",           // the bare figure the overview's Claude
-                                         //    Code row paints; "" with local usage off
+                                         //    Code row paints; "" with local usage off,
+                                         //    loading, missing logs or an empty week
+  "claudeLogsOn": true,                  // local usage is on: the row is always
+                                         //    painted, `—` + rollupsMessage when
+                                         //    claudeToday is ""
   "message": null,                       // the rollups' own state, or "reading logs…"
                                          //    / "no usage data" / "no Claude usage in
                                          //    the last 7 days"; "reading usage…" until
@@ -2151,6 +2155,7 @@ vendor's failure from reading as the other's.
      "loading": false, "undecided": false, "unreadable": false}, …
   ],
   "rollupsMessage": null // the rollups' own state line, apart from the setup sentence
+                        //   (also the Claude Code row's reason while it reads `—`)
                         //   (dropped from a narrowed tile's payload)
 }
 
@@ -3768,6 +3773,8 @@ cargo run -p solador-app -- --dump-ai-usage sample-ai-usage.json  # the AI Usage
 #   shows Claude Code's status-line `5h` and `Week` with Rust's source line
 #   (`sample-ai-usage-statusline.json`; `--dump-dashboard … --plan-statusline`
 #   is the overview over that same reading, `sample-dashboard-statusline.json`);
+#   `--dump-dashboard … --missing-logs` is the overview with local usage on and no
+#   `~/.claude/projects` (`sample-dashboard-missing-logs.json`): the Claude Code row reads `—`;
 #   `--unmeasured` and `--empty` have both
 #   off, so they show the plans' setup line.
 cargo run -p solador-app -- --dump-actions-billing sample-actions-billing.json  # the Actions billing panel
@@ -4273,7 +4280,13 @@ and that immediacy is itself the check on the corresponding wake:
    MACHINE`, a `TOP PROJECTS (7D)`
    list, and a `Claude Code · N today` trailing label within one rollup cadence (a minute by default). On one that
    has not, expect `no ~/.claude/projects` in the footer with `no usage data`
-   above it — also a pass, and the two are different Rust sentences.
+   above it — also a pass, and the two are different Rust sentences. On the
+   overview, the AI Usage tile keeps a `Claude Code` row either way. With no
+   `~/.claude/projects` it reads `—`, and hovering it shows `no usage data`;
+   with logs that hold no Claude Code use in the last 7 days it also reads `—`,
+   and hovering shows `no Claude usage in the last 7 days`. **Fail:** no
+   `Claude Code` row while **Local usage** is ticked, or a `0 today` in either
+   state.
 
    To exercise the provider half, open Settings → Sources → Add source →
    **Neon**, paste an organization API key, leave the organization ID empty
@@ -4304,7 +4317,8 @@ and that immediacy is itself the check on the corresponding wake:
    expect one full-width `Budget` meter (`$312 / $500 · 62%`), no tick, and
    `no reset date reported`. The AI Usage tile on the overview shows the same
    meters as a card, the plan's verdict in its value slot, and the token
-   counts folded into one `Claude Code` row (`N today`) once **Local usage** is
+   counts folded into one `Claude Code` row (`N today`, or `—` with its reason on
+   hover while the logs are loading, missing or empty) once **Local usage** is
    picked too. **Plan limits** under **OpenAI** adds the Codex plan to the same
    tile, after Claude's, and adding OpenAI after Anthropic must not add a second
    tile. **GitHub Copilot** is a third source on the same tile, with its own

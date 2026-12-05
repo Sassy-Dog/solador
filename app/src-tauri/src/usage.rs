@@ -1734,12 +1734,14 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
 
     // The figure on the Claude Code row, "" rather than a fabricated 0: with no
     // summary there is no claim to make about today, and the original's
-    // `trailingLabel` returns the empty string there. "" is also how local usage
-    // being off removes the row.
+    // `trailingLabel` returns the empty string there. A summary that measured an
+    // empty week is the same: the tile says `EMPTY_MESSAGE` and never infers
+    // `0 today` from it (#913). "" is not the row's absence: the row is painted
+    // whenever `claudeLogsOn`, with `—` and `rollupsMessage` as its reason.
     let claude_today = state
         .claude
         .as_ref()
-        .filter(|_| logs_on)
+        .filter(|summary| logs_on && summary.last_7d.total_tokens() > 0)
         .map_or_else(String::new, |summary| {
             format!("{} today", tokens(summary.today.total_tokens()))
         });
@@ -1943,6 +1945,10 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
         "title": kind.title(),
         "trailing": trailing,
         "claudeToday": claude_today,
+        // The operator's switch, read at render time: the overview tile paints
+        // its Claude Code row whenever this is true, `—` with `rollupsMessage`
+        // as the reason while `claudeToday` is empty (#913).
+        "claudeLogsOn": logs_on,
         "message": message,
         // The rollups' own state line, apart from the setup sentence, for a
         // tile scoped to Claude Code to rebuild `message` from.
@@ -2006,6 +2012,9 @@ pub enum Fixture {
     Unmeasured,
     /// No Claude summary and no provider configured.
     Empty,
+    /// Local usage on and no `~/.claude/projects` to read: the Claude Code row
+    /// is `—` with the missing-logs reason, and nothing else is added (#913).
+    MissingLogs,
     /// The plan block's edge cases: an Enterprise seat's budget with no
     /// windows and no plan name, beside a Codex that failed before any
     /// reading. Claude content, no metered provider.
@@ -2035,7 +2044,7 @@ pub fn fixture_state(kind: Fixture, claude_at: u64, providers_at: u64) -> UsageS
     let at = providers_at;
     let mut state = UsageState::new();
     match kind {
-        Fixture::Empty => {
+        Fixture::Empty | Fixture::MissingLogs => {
             state.apply_claude(None, claude_at, Some(NO_LOG_ROOT_MESSAGE.to_owned()));
         }
         Fixture::Measured | Fixture::Showcase => {
@@ -2888,9 +2897,8 @@ mod tests {
         assert_eq!(payload["apis"], json!([]));
     }
 
-    /// The Claude Code row is built from `claudeToday`: with local usage off
-    /// there is no row for the tile to build, and nothing retained can reach the
-    /// card.
+    /// The Claude Code row follows `claudeLogsOn`: with local usage off there is
+    /// no row for the tile to build, and nothing retained can reach the card.
     #[test]
     fn local_usage_off_shows_nothing_from_the_logs() {
         let payload = ai_usage_view(&measured(), SUBSCRIPTION_ONLY, NOW);
@@ -3419,11 +3427,10 @@ mod tests {
         // No `· last ok 0s ago`. There is no log root, so no walk has ever
         // succeeded, and the suffix used to be a reassurance about a reading
         // that never happened — restated on every pass, forever.
-        // Named `Claude Code` (#846), which is the label of the tile's Claude Code
-        // row and so a row this state does not have: with no summary the tile
-        // paints `message` (`no usage data`) and no row, so the name points at
-        // no block here. A known gap, said in the docs rather than hidden. The
-        // line is the `claude-today` row's, so it never reads as the plan's.
+        // Named `Claude Code` (#846), the label of the tile's Claude Code row,
+        // which the tile paints as `—` with `rollupsMessage` while local usage is
+        // on (#913). The line is the `claude-today` row's, so it never reads as
+        // the plan's.
         assert!(payload["machineHeading"].is_null());
         assert_eq!(
             payload["footer"]["text"],
@@ -3438,10 +3445,12 @@ mod tests {
         let payload = ai_on(&state);
         assert_eq!(payload["message"]["text"], EMPTY_MESSAGE);
         assert!(payload["windows"].as_array().unwrap().is_empty());
-        // The figure still reports today's measured zero: the walk succeeded,
-        // so "0 today" is a fact, not a fabrication.
-        assert_eq!(payload["claudeToday"], "0 today");
-        assert_eq!(payload["trailing"], "Claude Code \u{b7} 0 today");
+        // No `0 today` inferred from an empty week (#913): the figure and the
+        // header are empty, and the row says why in `rollupsMessage`.
+        assert_eq!(payload["claudeToday"], "");
+        assert_eq!(payload["trailing"], "");
+        assert_eq!(payload["claudeLogsOn"], true);
+        assert_eq!(payload["rollupsMessage"]["text"], EMPTY_MESSAGE);
     }
 
     #[test]

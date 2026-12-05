@@ -980,14 +980,25 @@ fn source_rows(id: &str, p: &Value) -> Vec<Value> {
             // "This machine" heading. The figure is the bare `claudeToday`:
             // the row is labelled Claude Code, so `trailing`'s own prefix
             // would say it twice.
-            if !string(p, "claudeToday").is_empty() {
+            //
+            // The row follows the operator's switch (`claudeLogsOn`), never
+            // whether a figure happens to exist (#913): while the logs are
+            // loading, missing or measured an empty week, the figure is `—` and
+            // the row carries the rollups' own reason in `detail`, so the
+            // tile's `⚠ Claude Code: …` warning names a block that is on screen.
+            // With the switch off there is no row.
+            if p["claudeLogsOn"] == true {
+                let today = string(p, "claudeToday");
                 let mut r = row(
                     CLAUDE_TODAY_ID,
                     crate::usage::CLAUDE_CODE_LABEL,
-                    string(p, "claudeToday"),
+                    if today.is_empty() { "\u{2014}" } else { today },
                     json!(color::hex(color::MUTED)),
                     false,
                 );
+                if today.is_empty() {
+                    r["detail"] = json!(string(&p["rollupsMessage"], "text"));
+                }
                 add_scope(&mut r, "claude");
                 add_vendor_scope(&mut r);
                 rows.push(r);
@@ -4155,6 +4166,7 @@ mod tests {
         let payload = json!({
             "trailing": "Claude Code · 1.2M today",
             "claudeToday": "1.2M today",
+            "claudeLogsOn": true,
             "windows": [{"label": "LAST 5H", "value": "820k"}, {"label": "LAST 7D", "value": "4.3M"}],
             "plans": [
                 {"id": "claude-plan", "label": "Claude · Ultra", "value": "limit reached",
@@ -4211,16 +4223,96 @@ mod tests {
         assert_eq!(source["attentionCount"], 1);
     }
 
-    /// With local usage off the view publishes no `claudeToday`, so the tile has
-    /// no Claude Code line: the operator's own request.
+    /// With local usage off the tile has no Claude Code line: the operator's own
+    /// request. The row follows the switch, not the figure (#913).
     #[test]
-    fn no_claude_figure_is_no_claude_code_row() {
+    fn local_usage_off_is_no_claude_code_row() {
         let source = source_view(
             "aiUsage",
             "AI Usage",
-            &json!({"trailing": "", "claudeToday": "", "plans": [], "apis": []}),
+            &json!({"trailing": "", "claudeToday": "", "claudeLogsOn": false, "plans": [], "apis": []}),
         );
         assert!(list(&source, "rows").is_empty());
+        let state = crate::usage::UsageState::new();
+        let payload = crate::usage::ai_usage_view(&state, crate::plan_usage::PlanInputs::OFF, 1);
+        let source = source_view("aiUsage", "AI Usage", &payload);
+        assert!(list(&source, "rows")
+            .iter()
+            .all(|r| string(r, "id") != CLAUDE_TODAY_ID));
+    }
+
+    /// With local usage on, the Claude Code row is always painted (#913): `—` with
+    /// Rust's own reason while the logs are loading, missing or measured an empty
+    /// week, never `0 today`, and `<n> today` once there is data. The header's
+    /// `trailing` stays empty in every no-data state, the tile's warning still
+    /// names the row's label, and a saved `item:claude-today` scope still selects
+    /// the row.
+    #[test]
+    fn local_usage_on_always_paints_the_claude_code_row() {
+        use crate::usage::{
+            ai_usage_view, fixture_state, Fixture, UsageState, UsageSummary, EMPTY_MESSAGE,
+            LOADING_MESSAGE, NO_DATA_MESSAGE,
+        };
+        let now = 1_700_000_000;
+        let logs = crate::plan_usage::PlanInputs {
+            claude_local_logs: true,
+            ..crate::plan_usage::PlanInputs::OFF
+        };
+        let loading = UsageState::new();
+        let missing = fixture_state(Fixture::MissingLogs, now, now);
+        let mut empty = UsageState::new();
+        empty.apply_claude(Some(UsageSummary::default()), now, None);
+        for (state, reason, name) in [
+            (&loading, LOADING_MESSAGE, "loading"),
+            (&missing, NO_DATA_MESSAGE, "missing"),
+            (&empty, EMPTY_MESSAGE, "empty"),
+        ] {
+            let payload = ai_usage_view(state, logs, now);
+            assert_eq!(payload["trailing"], "", "{name}: no header figure");
+            let source = source_view("aiUsage", "AI Usage", &payload);
+            let rows = list(&source, "rows");
+            let claude: Vec<&Value> = rows
+                .iter()
+                .filter(|r| string(r, "id") == CLAUDE_TODAY_ID)
+                .collect();
+            assert_eq!(claude.len(), 1, "{name}: one Claude Code row");
+            let r = claude[0];
+            assert_eq!(r["label"], crate::usage::CLAUDE_CODE_LABEL, "{name}");
+            assert_eq!(r["value"], "\u{2014}", "{name}: no fabricated figure");
+            assert_eq!(r["detail"], reason, "{name}: Rust's reason");
+            assert_eq!(r["attention"], false, "{name}");
+            assert_eq!(r["scopes"], json!(["claude", "anthropic"]), "{name}");
+            // The warning names the block a reader can now see.
+            let warns = list(&source, "warnings");
+            if name == "missing" {
+                assert!(!warns.is_empty(), "{name}: the missing logs warn");
+                assert!(
+                    string(&warns[0], "text").contains(crate::usage::CLAUDE_CODE_LABEL),
+                    "{name}: the warning names the row's label"
+                );
+            } else {
+                // Loading and a measured empty week are not failures: no warning.
+                assert!(warns.is_empty(), "{name}: no warning line");
+            }
+            // A scope saved on a tile before this change still selects it.
+            let t = DashboardTile::new("t", "aiUsage", "AI Usage", "item:claude-today");
+            let view = tile_view(&t, &source);
+            let ids: Vec<&str> = list(&view, "rows")
+                .iter()
+                .map(|r| string(r, "id"))
+                .collect();
+            assert_eq!(ids, [CLAUDE_TODAY_ID], "{name}: item scope");
+        }
+        // With data, the figure replaces the dash and the reason.
+        let measured = fixture_state(Fixture::Measured, now, now);
+        let payload = ai_usage_view(&measured, logs, now);
+        let source = source_view("aiUsage", "AI Usage", &payload);
+        let r = list(&source, "rows")
+            .iter()
+            .find(|r| string(r, "id") == CLAUDE_TODAY_ID)
+            .unwrap();
+        assert_eq!(r["value"], "1.2M today");
+        assert_eq!(r["detail"], "");
     }
 
     /// Both vendors' spend is a row each, an offered item, so a tile can be
@@ -4758,6 +4850,7 @@ mod tests {
     fn every_ai_row_carries_its_vendor_scope() {
         let payload = json!({
             "claudeToday": "1k today",
+            "claudeLogsOn": true,
             "plans": [
                 {"id": "claude-plan", "label": "Claude", "value": "ok", "metrics": []},
                 {"id": "codex-plan", "label": "Codex", "value": "ok", "metrics": []},

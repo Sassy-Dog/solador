@@ -664,7 +664,7 @@ mod tests {
     }
 
     fn ai_usage_payload() -> Value {
-        json!({"trailing":"Claude Code · 1M today","claudeToday":"1M today",
+        json!({"trailing":"Claude Code · 1M today","claudeToday":"1M today","claudeLogsOn":true,
             "projects":[{"name":"p"}],
             "machineHeading":"THIS MACHINE",
             "apis":[
@@ -1982,7 +1982,7 @@ mod tests {
             ),
             (
                 "aiUsage",
-                json!({"trailing":"Claude Code · 1M","claudeToday":"1M",
+                json!({"trailing":"Claude Code · 1M","claudeToday":"1M","claudeLogsOn":true,
                     "projects":[{"name":"p"}],
                     "windows":[{"label":"LAST 5H"},{"label":"LAST 7D"}],
                     "plans":[

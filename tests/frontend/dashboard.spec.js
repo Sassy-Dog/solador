@@ -5,7 +5,7 @@ import { boxes, lastArgs, swapReport } from "./tile-full.js";
 // edited tiles; Rust tests separately cover policy and actual disk persistence.
 async function openDashboard(page, baseURL, expanded = false, prepare = null) {
   const names = {
-    dashboard_view: expanded === "chips" ? "dashboard-chips" : expanded === "owners" ? "dashboard-owners" : expanded === "statusline" ? "dashboard-statusline" : expanded ? "dashboard-expanded" : "dashboard",
+    dashboard_view: expanded === "chips" ? "dashboard-chips" : expanded === "owners" ? "dashboard-owners" : expanded === "statusline" ? "dashboard-statusline" : expanded === "missing-logs" ? "dashboard-missing-logs" : expanded ? "dashboard-expanded" : "dashboard",
     cockpit: "cockpit",
     settings_view: "settings",
     repos: "repos",
@@ -936,6 +936,25 @@ test(`the tile's ${view} Detail says why a meter is muted by its reset`, async (
   await expect(page.locator('#dashboardInspector [data-resource="claude-plan"] .db-meter-note')).toHaveCount(0);
 });
 }
+
+// Local usage on with no `~/.claude/projects` (#913): the tile keeps its Claude
+// Code row as `—` with Rust's reason, and the warning names that same row.
+// `sample-dashboard-missing-logs.json` is Rust's own view of that state
+// (`--dump-dashboard … --missing-logs`).
+test('the AI Usage tile keeps a Claude Code row, reading —, while the logs are missing, and its warning names it', async ({page,baseURL}) => {
+  const view = await openDashboard(page, baseURL, 'missing-logs', withAiUsageTile);
+  const source = view.sources.find(s => s.id === 'aiUsage');
+  const claude = source.rows.find(r => r.id === 'claude-today');
+  expect(claude.label).toBe('Claude Code');
+  expect(claude.value, 'no fabricated figure').toBe('\u2014');
+  expect(claude.detail, "Rust's reason").not.toBe('');
+  expect(source.warnings[0].text).toContain(claude.label);
+  const row = tile(page, 'aiUsage').locator('.db-item', { has: page.locator('.db-item-name', { hasText: /^Claude Code$/ }) });
+  await expect(row).toHaveCount(1);
+  await expect(row.locator('.db-value')).toHaveText('\u2014');
+  await expect(row).toHaveAttribute('title', `Claude Code \u00b7 \u2014 \u00b7 ${claude.detail}`);
+  await expect(tile(page, 'aiUsage').locator('.db-warnings')).toContainText('Claude Code');
+});
 
 // While Anthropic refuses the plan read, the Claude card shows Claude Code's
 // status-line figures and Rust says so in the row's `source` (#808).
