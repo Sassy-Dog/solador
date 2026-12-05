@@ -1690,10 +1690,13 @@
     return list;
   }
   // Where a chip leads is Rust's call (`dashboard::chip_target`): a tile's
-  // Detail, or a trouble panel built for the chip. Nothing here decides which.
+  // Detail, a trouble panel built for the chip, or Settings at a route Rust
+  // names (the "Sources · N" chip). Nothing here decides which.
   function openChip(source, auto = false) {
     const target = model.attention.find((a) => a.source === source)?.target;
-    if (target?.tile)
+    if (target?.settings) {
+      if (!auto) window.soladorSettings.open(target.settings);
+    } else if (target?.tile)
       openInspector({ kind: "details", source, tile: target.tile, attention: source }, auto);
     else if (target?.trouble)
       openInspector({ kind: "trouble", source, trouble: target.trouble, attention: source }, auto);
@@ -2559,6 +2562,12 @@
   }
   function syncAttention() {
     for (const chip of root.querySelectorAll('.db-attention-items [data-action="attention"]')) {
+      // A chip that opens Settings has no inspector to control or to be open.
+      if (model.attention.find((a) => a.source === chip.dataset.id)?.target?.settings) {
+        chip.removeAttribute("aria-controls");
+        chip.removeAttribute("aria-expanded");
+        continue;
+      }
       chip.setAttribute("aria-controls", "dashboardInspector");
       chip.setAttribute("aria-expanded", String(active?.attention === chip.dataset.id));
     }

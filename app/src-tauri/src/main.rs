@@ -36,6 +36,8 @@ mod resume;
 mod runner_groups;
 mod services;
 mod settings;
+#[cfg(test)]
+mod setup_chip_tests;
 mod tile_scope;
 mod title_bar;
 mod update;
@@ -373,6 +375,18 @@ struct App {
     /// lock, never held with another: the loop awaits the network first and
     /// takes this one only to store the answer.
     agent_release: Mutex<viewmodel::agent_release::Latest>,
+    /// Which credentials hold a value, as the credential store last answered
+    /// (#871): the one snapshot the overview's "Sources · N" chip is counted
+    /// from, so a dashboard refresh never reads the credential store.
+    ///
+    /// `None` until first filled, and unknown is not "nothing stored": with
+    /// `None` the overview shows no chip. Filled at launch
+    /// ([`refresh_stored_secrets`]) and by every [`settings_payload`], which is
+    /// what Settings opening and every settings save or removal answer with;
+    /// the handoff channel's host add refreshes it itself. A credential changed
+    /// outside the app (in Keychain Access, say) is not seen until the next of
+    /// those. A leaf lock: nothing else is taken while it is held.
+    stored_secrets: Mutex<Option<settings::StoredSecrets>>,
     /// The Tauri handle, once the app has started — the notifier's way out to
     /// the OS.
     ///
@@ -2925,21 +2939,11 @@ fn settings_payload(app: &App) -> Value {
         .lock()
         .expect("agent release poisoned")
         .clone();
+    // The credential store is read with no lock held, and the answer is also
+    // what the overview's setup chip counts from (#871).
+    let stored = refresh_stored_secrets(app);
     let store = app.store.lock().expect("store poisoned");
-    let stored = stored_secrets(app.credentials.as_ref(), store.hosts(), store.accounts());
-    let tiles: Vec<settings::OverviewTile> = store
-        .dashboard()
-        .cloned()
-        .unwrap_or_else(dashboard::default_layout)
-        .tiles
-        .into_iter()
-        .map(|tile| settings::OverviewTile {
-            id: tile.id,
-            title: tile.title,
-            source: tile.source,
-            hidden: tile.hidden,
-        })
-        .collect();
+    let tiles = overview_tiles(&store);
     settings::view(
         settings::StoreSections {
             agent_versions: &versions,
@@ -2959,6 +2963,88 @@ fn settings_payload(app: &App) -> Value {
         crash_facts(app),
         updates,
     )
+}
+
+/// The overview's tiles as Settings knows them.
+fn overview_tiles(store: &Store) -> Vec<settings::OverviewTile> {
+    store
+        .dashboard()
+        .cloned()
+        .unwrap_or_else(dashboard::default_layout)
+        .tiles
+        .into_iter()
+        .map(|tile| settings::OverviewTile {
+            id: tile.id,
+            title: tile.title,
+            source: tile.source,
+            hidden: tile.hidden,
+        })
+        .collect()
+}
+
+/// Reads the credential store and keeps the answer as the snapshot the overview
+/// counts setup from (#871). The hosts and accounts are copied out under the
+/// store's lock and the lock is released before the credential store is asked,
+/// and the snapshot's own lock is taken last and alone, so no order is added
+/// to the one [`settings_payload`] documents.
+fn refresh_stored_secrets(app: &App) -> settings::StoredSecrets {
+    assert_store_not_held(&app.store);
+    let (hosts, accounts) = {
+        let store = app.store.lock().expect("store poisoned");
+        (store.hosts().to_vec(), store.accounts().to_vec())
+    };
+    let stored = stored_secrets(app.credentials.as_ref(), &hosts, &accounts);
+    *app.stored_secrets.lock().expect("stored secrets poisoned") = Some(stored.clone());
+    stored
+}
+
+/// The sources that need setup, for the overview's chip (#871): the Sources
+/// page's own rows ([`settings::setup_rows`]) over the cached snapshot, the
+/// store's settings and the live facts. `None` while the snapshot has not been
+/// filled. **Reads no credential store**: not the snapshot's refresh, and not
+/// [`openclaw_settings_facts`], whose device-key fallback does.
+///
+/// Locks are taken one at a time and released, the store's last, as
+/// [`settings_payload`] does.
+fn setup_rows(app: &App) -> Option<Vec<Value>> {
+    let stored = app
+        .stored_secrets
+        .lock()
+        .expect("stored secrets poisoned")
+        .clone()?;
+    let facts = app
+        .openclaw
+        .lock()
+        .expect("openclaw state poisoned")
+        .settings_facts();
+    let certificate_changed = certificate_changed_hosts(app);
+    let plain_refused = plain_refused_hosts(app);
+    let versions = agent_versions(app);
+    let agent_release = app
+        .agent_release
+        .lock()
+        .expect("agent release poisoned")
+        .clone();
+    let store = app.store.lock().expect("store poisoned");
+    let tiles = overview_tiles(&store);
+    Some(settings::setup_rows(
+        settings::StoreSections {
+            agent_versions: &versions,
+            agent_release: &agent_release,
+            settings: store.settings(),
+            hosts: store.hosts(),
+            repos: store.repos(),
+            vendors: store.status_vendors(),
+            accounts: store.accounts(),
+            tiles: &tiles,
+            certificate_changed: &certificate_changed,
+            plain_refused: &plain_refused,
+            // Only a source's steps show a last read; a row's status never does.
+            part_reads: &settings::PartReads::default(),
+        },
+        &stored,
+        &facts,
+    ))
 }
 
 /// What every part last read, from the states the polling loops already keep:
@@ -3080,7 +3166,10 @@ fn dashboard_view_in(width: f64, app: &App) -> Value {
         openclaw_unscoped(app),
     ];
     cadence::attach(&mut payloads, &settings);
-    let mut view = dashboard::view(&layout, &payloads);
+    // From the cached credential snapshot: this refresh reads no credential
+    // store (#871).
+    let setup = setup_rows(app);
+    let mut view = dashboard::view_with_setup(&layout, &payloads, setup.as_deref());
     view["windowSize"] = crate::settings::window_size_readout(&settings);
     // The version an update is waiting for, or null: the gear marks itself
     // from this, in words Rust put in `labels.settingsUpdate`.
@@ -5080,7 +5169,9 @@ fn settings_view(
     let mut payload = settings_payload(&state);
     if let Some(route) = route {
         let store = state.store.lock().expect("store poisoned");
-        payload["connectionRoute"] = settings::connection_route(&route, store.data());
+        let rows = payload["connections"]["rows"].as_array();
+        payload["connectionRoute"] =
+            settings::view_route(&route, store.data(), rows.map_or(&[], Vec::as_slice));
     }
     // The same terminal-side signal `cockpit` prints, for the same reason:
     // every way this surface can be broken from outside Rust -- a rejected
@@ -5504,7 +5595,7 @@ fn settings_save_source(
     state: tauri::State<'_, Arc<App>>,
 ) -> Value {
     let inputs: Vec<(String, String)> = inputs.unwrap_or_default().into_iter().collect();
-    let outcome = save_source_removing_in(
+    save_source_response(
         &state,
         &kind,
         row.as_deref(),
@@ -5513,10 +5604,36 @@ fn settings_save_source(
         &inputs,
         add_tile,
         &remove_tiles.unwrap_or_default(),
+    )
+}
+
+/// [`settings_save_source`], apart from the Tauri state so a test can drive the
+/// whole command: the save, then the answer, whose payload also refreshes the
+/// overview's credential snapshot (#871).
+#[allow(clippy::too_many_arguments)]
+fn save_source_response(
+    app: &App,
+    kind: &str,
+    row: Option<&str>,
+    parts: &[String],
+    secret: Option<&str>,
+    inputs: &[(String, String)],
+    add_tile: bool,
+    remove_tiles: &[String],
+) -> Value {
+    let outcome = save_source_removing_in(
+        app,
+        kind,
+        row,
+        parts,
+        secret,
+        inputs,
+        add_tile,
+        remove_tiles,
     );
     let saved = outcome.is_ok();
     let status = outcome.unwrap_or_else(|refusal| refusal);
-    let mut response = settings_response(&state, Some(status));
+    let mut response = settings_response(app, Some(status));
     response["saved"] = json!(saved);
     response
 }
@@ -6354,22 +6471,40 @@ async fn settings_add_host(
     tls_fingerprint: Option<String>,
     state: tauri::State<'_, Arc<App>>,
 ) -> Result<Value, String> {
+    Ok(add_host_response(
+        &state,
+        &name,
+        &address,
+        &port,
+        &token,
+        tls_fingerprint.as_deref(),
+    )
+    .await)
+}
+
+/// [`settings_add_host`], apart from the Tauri state so a test can drive the
+/// whole command.
+async fn add_host_response(
+    app: &App,
+    name: &str,
+    address: &str,
+    port: &str,
+    token: &str,
+    tls_fingerprint: Option<&str>,
+) -> Value {
     let name = name.trim().to_owned();
     let address = address.trim().to_owned();
     if name.is_empty() || address.is_empty() {
-        return Ok(settings_response(
-            &state,
-            Some("Skipped — name and address are required.".into()),
-        ));
+        return settings_response(app, Some("Skipped — name and address are required.".into()));
     }
-    let pin = match tls_fingerprint.as_deref().map(settings::validated_pin) {
+    let pin = match tls_fingerprint.map(settings::validated_pin) {
         Some(Ok(pin)) => Some(pin),
-        Some(Err(reason)) => return Ok(settings_response(&state, Some(reason.into()))),
+        Some(Err(reason)) => return settings_response(app, Some(reason.into())),
         None => None,
     };
 
-    let status = add_host_in(&state, &name, &address, &port, &token, pin).await;
-    Ok(settings_response(&state, Some(status)))
+    let status = add_host_in(app, &name, &address, port, token, pin).await;
+    settings_response(app, Some(status))
 }
 
 /// [`settings_add_host`] past its argument checks, apart from the Tauri state
@@ -6664,18 +6799,24 @@ fn removed_host_status(name: &str, token_kept: bool) -> String {
 
 #[tauri::command]
 fn settings_remove_host(id: String, state: tauri::State<'_, Arc<App>>) -> Value {
-    let Ok(id) = Uuid::parse_str(&id) else {
-        return settings_response(&state, Some("Skipped — unknown host.".into()));
+    remove_host_response(&state, &id)
+}
+
+/// [`settings_remove_host`], apart from the Tauri state so a test can drive the
+/// whole command.
+fn remove_host_response(app: &App, id: &str) -> Value {
+    let Ok(id) = Uuid::parse_str(id) else {
+        return settings_response(app, Some("Skipped — unknown host.".into()));
     };
     let status = {
-        let mut store = state.store.lock().expect("store poisoned");
+        let mut store = app.store.lock().expect("store poisoned");
         match store.remove_host(id) {
             Some(host) => {
                 // The store deliberately does not touch the credential store,
                 // so deleting the token is this layer's job -- and it happens
                 // whatever the file write does, or a re-added host would
                 // inherit a stranger's token.
-                let token_kept = match state.credentials.delete_secret(SecretKey::HostToken(id)) {
+                let token_kept = match app.credentials.delete_secret(SecretKey::HostToken(id)) {
                     Ok(()) => false,
                     Err(e) => {
                         eprintln!("could not delete the host's token: {e}");
@@ -6687,8 +6828,8 @@ fn settings_remove_host(id: String, state: tauri::State<'_, Arc<App>>) -> Value 
             None => Some("Skipped — unknown host.".to_owned()),
         }
     };
-    reload_hosts(&state);
-    settings_response(&state, status)
+    reload_hosts(app);
+    settings_response(app, status)
 }
 
 // MARK: the container group rules editor
@@ -7970,6 +8111,18 @@ fn dump_crons(kind: crons::Fixture, stale: bool) -> Value {
 /// and a hidden volume, one disabled host with neither, two credentials stored
 /// and two not — so the Playwright suite exercises both sides of every badge.
 fn dump_settings() -> Value {
+    let mut view = dump_settings_view();
+    // What Settings opened with route `setup` carries, so the specs take the
+    // setup page's words and rows from Rust rather than typing them (#871).
+    let rows = view["connections"]["rows"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    view["connectionRoute"] = settings::setup_route(&rows);
+    view
+}
+
+fn dump_settings_view() -> Value {
     let settings = store::Settings {
         local_hidden_volume_mounts: vec!["/Volumes/Time Machine".into()],
         // Sentry's token is stored below, and a token without its slug is a row
@@ -8307,7 +8460,33 @@ fn dump_dashboard() -> Value {
 /// The same readings under another layout, so a fixture can hold a Rust-authored
 /// attention chip target for a layout the default does not have.
 fn dump_dashboard_of(layout: &store::DashboardLayout) -> Value {
-    dump_dashboard_with(layout, dump_github(false, false), usage::Fixture::Measured)
+    dump_dashboard_with(
+        layout,
+        dump_github(false, false),
+        usage::Fixture::Measured,
+        None,
+    )
+}
+
+/// The chips layout, with the "Sources · N" chip (#871): the sources the
+/// Settings fixture's own Sources page marks as needing setup, from the same
+/// builder, so the two fixtures say the same thing.
+fn dump_chips_dashboard() -> Value {
+    let settings = dump_settings();
+    let rows = settings["connections"]["rows"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let setup: Vec<Value> = rows
+        .into_iter()
+        .filter(|r| r["status"]["attention"] == true)
+        .collect();
+    dump_dashboard_with(
+        &chips_layout(),
+        dump_github(false, false),
+        usage::Fixture::Measured,
+        Some(&setup),
+    )
 }
 
 /// The default overview over the AI Usage `--plan-statusline` reading
@@ -8318,6 +8497,7 @@ fn dump_statusline_dashboard() -> Value {
         &dashboard::default_layout(),
         dump_github(false, false),
         usage::Fixture::StatusLine,
+        None,
     )
 }
 
@@ -8333,13 +8513,19 @@ fn dump_owners_dashboard() -> Value {
     five.width = "medium".into();
     five.row_limit = "5".into();
     layout.tiles = vec![all, five];
-    dump_dashboard_with(&layout, dump_github_owners(), usage::Fixture::Measured)
+    dump_dashboard_with(
+        &layout,
+        dump_github_owners(),
+        usage::Fixture::Measured,
+        None,
+    )
 }
 
 fn dump_dashboard_with(
     layout: &store::DashboardLayout,
     repos: Value,
     ai_usage: usage::Fixture,
+    setup: Option<&[Value]>,
 ) -> Value {
     let mut hosts = dump_cockpit(1200.0, 3, HostOverflowMode::Stack);
     hosts["id"] = json!("hosts");
@@ -8377,7 +8563,7 @@ fn dump_dashboard_with(
         dump_openclaw(openclaw::Fixture::Connected),
     ];
     cadence::attach(&mut payloads, &cadences);
-    let mut view = dashboard::view(layout, &payloads);
+    let mut view = dashboard::view_with_setup(layout, &payloads, setup);
     // The real payload's shape, off as in a fresh store: an e2e spec that wants
     // the readout turns it on in its own copy.
     view["windowSize"] = crate::settings::window_size_readout(&cadences);
@@ -8435,7 +8621,7 @@ fn run_dump(args: &[String]) -> bool {
         let mut snapshot = if showcase {
             dump_showcase_dashboard()
         } else if args.iter().any(|arg| arg == "--chips") {
-            dump_dashboard_of(&chips_layout())
+            dump_chips_dashboard()
         } else if args.iter().any(|arg| arg == "--owners") {
             dump_owners_dashboard()
         } else if args.iter().any(|arg| arg == "--plan-statusline") {
@@ -8846,6 +9032,7 @@ fn new_app(
         host_reachability: Mutex::new(services::HostWatch::new()),
         update: Mutex::new(UpdateState::new()),
         agent_release: Mutex::new(viewmodel::agent_release::Latest::NotChecked),
+        stored_secrets: Mutex::new(None),
         handle: std::sync::OnceLock::new(),
         runtime,
         crash_reporting,
@@ -8989,6 +9176,13 @@ fn main() {
     // up any other host's tick. Startup is the same code path a settings edit
     // takes, so there is one definition of "which hosts are polled".
     reload_hosts(&app);
+    // The overview's "Sources · N" chip counts from a credential snapshot, filled
+    // once now and off this thread: a keychain that asks to be unlocked must not
+    // hold the window back (#871).
+    let launch_fill = Arc::clone(&app);
+    rt.spawn_blocking(move || {
+        refresh_stored_secrets(&launch_fill);
+    });
     // The other end of `solador-app host …`: hosts handed over on the local
     // hand-off channel (a Unix socket, a Windows named pipe) are added through the same code Settings uses, so this process
     // stays the only writer of the store and the keychain (crates/hostsetup).

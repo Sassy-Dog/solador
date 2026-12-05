@@ -226,3 +226,43 @@ fn a_narrowed_tile_with_an_empty_card_is_still_the_chips_target() {
         "the source's warnings carry the codex-plan clock"
     );
 }
+// MARK: the "Sources · N" chip (#871)
+
+fn setup_rows(n: usize) -> Vec<Value> {
+    (0..n)
+        .map(|i| json!({"id":format!("row-{i}"),"status":{"attention":true}}))
+        .collect()
+}
+
+fn setup_chips(view: &Value) -> Vec<Value> {
+    list(view, "attention")
+        .iter()
+        .filter(|a| a["source"] == SETUP_CHIP)
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn n_rows_needing_setup_make_one_amber_chip_labelled_by_rust() {
+    let view = view_with_setup(&default_layout(), &[], Some(&setup_rows(3)));
+    let chips = setup_chips(&view);
+    assert_eq!(chips.len(), 1);
+    assert_eq!(chips[0]["label"], "Sources \u{b7} 3");
+    assert_eq!(chips[0]["color"], color::hex(color::AMBER));
+    assert_eq!(chips[0]["target"], json!({"settings":{"source":"setup"}}));
+    // The overflow panel lists it with the rest.
+    let items = list(&view["attentionAll"], "items");
+    assert!(items.iter().any(|i| i["source"] == SETUP_CHIP));
+}
+
+#[test]
+fn no_rows_needing_setup_and_an_unknown_count_make_no_chip() {
+    let none = view_with_setup(&default_layout(), &[], Some(&[]));
+    assert!(setup_chips(&none).is_empty(), "a chip for zero");
+    let unknown = view_with_setup(&default_layout(), &[], None);
+    assert!(
+        setup_chips(&unknown).is_empty(),
+        "unknown rendered as a count"
+    );
+    assert!(setup_chips(&view(&default_layout(), &[])).is_empty());
+}
