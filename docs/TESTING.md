@@ -345,9 +345,9 @@ rule for the focus half: a refresh-focus spec focuses an element, waits for a
   view's panel in place: "Full runners share Detail tables and the saved
   view choice" and "runner group Full view preserves the filter, tracks
   membership, and clears it". Both are tagged and green on repeats;
-- the Settings gear spec that repaints in a Full view on the 1 s read (#866).
+- the Settings gear spec that repaints in a Full view on the 1 s read (#866);
 - the two #888 edit-strip guard specs (a stationary second mouse click after an
-  arrow move is ignored, a keyboard press and a failed move are not; real
+  arrow move is ignored while a keyboard press is not, and a failed move arms nothing; real
   mouse coordinates, so they depend on pointer and hover behaviour per engine).
 
 No "#866 gear-focus spec" exists: no gear spec asserts focus (none calls

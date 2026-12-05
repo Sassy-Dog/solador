@@ -5982,7 +5982,7 @@ const mouseClick = async (page, at) => {
   await page.mouse.up();
 };
 
-test("a second mouse click at the same point after an arrow move is ignored until the pointer moves (#888)", { tag: "@webkit" }, async ({ page, baseURL }) => {
+test("a second mouse click at the same point after an arrow move is ignored until the pointer moves, and the keyboard is exempt (#888)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   // Tall enough that the moved tile never needs scrolling into view, which would move the strips too.
   await page.setViewportSize({ width: 1280, height: 2400 });
   const original = await openDashboard(page, baseURL);
@@ -6016,32 +6016,42 @@ test("a second mouse click at the same point after an arrow move is ignored unti
   await page.waitForTimeout(300);
   expect(await saves()).toBe(before + 1);
   expect((await order()).indexOf(first)).toBe(j);
-  // Once the coordinates differ the guard is gone and the arrow works.
+  // A keyboard activation is exempt and does not disarm: Enter on the control under the pointer
+  // acts, and the next click with the pointer still is ignored again.
+  await page.evaluate(([x, y]) => document.elementFromPoint(x, y).closest("button").focus(), [at.x, at.y]);
+  await page.keyboard.press("Enter");
+  await expect.poll(saves).toBe(before + 2);
+  await expect(page.locator(".db-grid .db-tile").nth(i)).toHaveAttribute("data-tile", first);
+  await mouseClick(page, at);
+  await page.waitForTimeout(300);
+  expect(await saves()).toBe(before + 2);
+  // Once the pointer has moved the guard is gone and the arrow works.
   const later = await centreOf(page, `[data-tile="${first}"] [data-action="later"]`);
   await page.mouse.move(later.x + 20, later.y + 20);
   await mouseClick(page, later);
-  await expect.poll(async () => (await order()).indexOf(first)).toBe(j + 1);
+  await expect.poll(async () => (await order()).indexOf(first)).toBe(j);
 });
 
-test("the guard never blocks the keyboard and a failed move arms nothing (#888)", { tag: "@webkit" }, async ({ page, baseURL }) => {
+test("a failed arrow move arms nothing, so the same click works once saves do (#888)", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 2400 });
   const original = await openDashboard(page, baseURL);
   const first = original.layout.tiles.find((t) => !t.hidden).id;
   await action(page, "edit").click();
   const order = async () => (await savedLayout(page)).tiles.filter((t) => !t.hidden).map((t) => t.id);
   const arrow = `[data-tile="${first}"] [data-action="later"]`;
-  const at = await centreOf(page, arrow);
-  // A save that fails does not arm the guard: the same click works once saves do.
   await page.evaluate(() => { window.__FAIL_SAVE__ = true; });
+  // The first failure paints an error line that drops the grid once; fail again so that the
+  // failure the guard is judged on shifts nothing, and the pointer stays on the arrow.
+  await mouseClick(page, await centreOf(page, arrow));
+  await expect(page.locator(".db-action-error")).toContainText("Could not save");
+  const at = await centreOf(page, arrow);
+  await page.mouse.move(at.x + 30, at.y + 30);
   await mouseClick(page, at);
-  await expect(page.locator(".db-live-note")).toContainText("Could not save");
+  await expect(page.locator(".db-action-error")).toContainText("Could not save");
+  expect(await centreOf(page, arrow)).toEqual(at);
+  expect(await savedLayout(page)).toBeNull();
   await page.evaluate(() => { window.__FAIL_SAVE__ = false; });
-  // The note can shift the layout: aim at the arrow where it is now, one pixel off the old point.
-  const now = await centreOf(page, arrow);
-  await page.mouse.move(now.x + 1, now.y + 1);
-  await mouseClick(page, now);
+  // Same point, pointer still: a guard armed by the failed move would swallow this.
+  await mouseClick(page, at);
   await expect.poll(async () => (await order()).indexOf(first)).toBe(1);
-  // Armed now; a keyboard activation on the focused arrow still moves the tile.
-  await page.locator(arrow).focus();
-  await page.keyboard.press("Enter");
-  await expect.poll(async () => (await order()).indexOf(first)).toBe(2);
 });
