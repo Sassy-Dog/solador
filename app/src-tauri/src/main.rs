@@ -5592,10 +5592,12 @@ fn settings_save_source(
     inputs: Option<std::collections::BTreeMap<String, String>>,
     add_tile: bool,
     remove_tiles: Option<Vec<String>>,
+    forget_key: Option<bool>,
+    reuse_url: Option<String>,
     state: tauri::State<'_, Arc<App>>,
 ) -> Value {
     let inputs: Vec<(String, String)> = inputs.unwrap_or_default().into_iter().collect();
-    save_source_response(
+    save_source_response_intending(
         &state,
         &kind,
         row.as_deref(),
@@ -5604,12 +5606,17 @@ fn settings_save_source(
         &inputs,
         add_tile,
         &remove_tiles.unwrap_or_default(),
+        store::source_save::SaveIntents {
+            forget_key: forget_key.unwrap_or(false),
+            reuse_url: reuse_url.as_deref(),
+        },
     )
 }
 
 /// [`settings_save_source`], apart from the Tauri state so a test can drive the
 /// whole command: the save, then the answer, whose payload also refreshes the
 /// overview's credential snapshot (#871).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn save_source_response(
     app: &App,
@@ -5621,7 +5628,7 @@ fn save_source_response(
     add_tile: bool,
     remove_tiles: &[String],
 ) -> Value {
-    let outcome = save_source_removing_in(
+    save_source_response_intending(
         app,
         kind,
         row,
@@ -5630,6 +5637,33 @@ fn save_source_response(
         inputs,
         add_tile,
         remove_tiles,
+        store::source_save::SaveIntents::default(),
+    )
+}
+
+/// [`save_source_response`] with the operator's intents (#911).
+#[allow(clippy::too_many_arguments)]
+fn save_source_response_intending(
+    app: &App,
+    kind: &str,
+    row: Option<&str>,
+    parts: &[String],
+    secret: Option<&str>,
+    inputs: &[(String, String)],
+    add_tile: bool,
+    remove_tiles: &[String],
+    intents: store::source_save::SaveIntents<'_>,
+) -> Value {
+    let outcome = save_source_intending_in(
+        app,
+        kind,
+        row,
+        parts,
+        secret,
+        inputs,
+        add_tile,
+        remove_tiles,
+        intents,
     );
     let saved = outcome.is_ok();
     let status = outcome.unwrap_or_else(|refusal| refusal);
@@ -5655,6 +5689,7 @@ fn save_source_with_in(
 /// [`settings_save_source`], apart from the Tauri state so tests can drive it.
 /// The table, the refusals and their order, the writes and the rollback are
 /// `store::source_save`'s; this only hands it what the shell owns.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn save_source_removing_in(
     app: &App,
@@ -5666,7 +5701,33 @@ fn save_source_removing_in(
     add_tile: bool,
     remove_tiles: &[String],
 ) -> Result<String, String> {
-    let saved = store::source_save::save_source_removing(
+    save_source_intending_in(
+        app,
+        kind,
+        row,
+        parts,
+        secret,
+        inputs,
+        add_tile,
+        remove_tiles,
+        store::source_save::SaveIntents::default(),
+    )
+}
+
+/// [`save_source_removing_in`] with the operator's intents (#911).
+#[allow(clippy::too_many_arguments)]
+fn save_source_intending_in(
+    app: &App,
+    kind: &str,
+    row: Option<&str>,
+    parts: &[String],
+    secret: Option<&str>,
+    inputs: &[(String, String)],
+    add_tile: bool,
+    remove_tiles: &[String],
+    intents: store::source_save::SaveIntents<'_>,
+) -> Result<String, String> {
+    let saved = store::source_save::save_source_intending(
         &AppSourceSave(app),
         kind,
         row,
@@ -5675,6 +5736,7 @@ fn save_source_removing_in(
         inputs,
         add_tile,
         remove_tiles,
+        intents,
     );
     // A personal part unticked at Finish is dropped now, with any answer for it
     // still in flight, rather than by the woken pass, which an answer could

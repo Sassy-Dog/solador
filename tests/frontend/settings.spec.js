@@ -3830,6 +3830,98 @@ test("OpenClaw is set up through the steps: the requirement is on the gateway st
   expect(await writesOf(page)).toEqual(["settings_save_source"]);
 });
 
+/** A store where OpenClaw is added and its bearer token is (or is not) stored. */
+const withOpenClawToken = (stored) => (settings) => {
+  const gateway = partOf(catalogEntry(settings, "openclaw"), "gateway");
+  gateway.secret.stored = stored;
+  gateway.inputs[0].value = "wss://saved.example";
+};
+
+test("OpenClaw has no Forget control while no token is stored (#911)", async ({ page, baseURL }) => {
+  // No token stored: nothing to forget, and no control.
+  await openSettings(page, baseURL, undefined, undefined, undefined, withOpenClawToken(false));
+  await page.locator('.connection-row[data-kind="openclaw"]').click();
+  await expect(page.locator("#walk-gatewayUrl")).toHaveValue("wss://saved.example");
+  await expect(page.locator(".walk-forget")).toHaveCount(0);
+});
+
+test("OpenClaw's Forget the saved token is sent at Finish as an intent, with the address unchanged", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, withOpenClawToken(true));
+  const forget = partOf(catalogEntry(settings, "openclaw"), "gateway").secret.forget;
+  await page.locator('.connection-row[data-kind="openclaw"]').click();
+  await expect(page.locator(".walk-forget")).toHaveText(forget.label);
+  await page.locator("#walk-secret").fill("typed-then-forgotten");
+  await page.locator(".walk-forget input").check();
+  await expect(page.locator("#walk-secret"), "forgetting and replacing are alternatives").toBeDisabled();
+  await expect(page.locator("#walk-secret")).toHaveValue("");
+  await page.locator("#walk-gatewayUrl").fill("wss://new.example");
+  await next(page);
+  // Forgetting is not reuse: no warning, and Finish is open.
+  await expect(page.locator(".walk-reuse")).toHaveCount(0);
+  await expect(page.locator(".walk-finish")).toBeEnabled();
+  await page.locator(".walk-finish").click();
+  const args = (await saves(page))[0].args;
+  expect(args).toMatchObject({
+    kind: "openclaw", parts: ["gateway"], secret: null, forgetKey: true,
+    inputs: { gatewayUrl: "wss://new.example" },
+  });
+  expect(args).not.toHaveProperty("reuseUrl");
+  expect(JSON.stringify(args)).not.toContain("typed-then-forgotten");
+  expect(await writesOf(page)).toEqual(["settings_save_source"]);
+});
+
+test("OpenClaw: a changed address that would keep the stored token needs a confirmation for that address (#911)", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, withOpenClawToken(true));
+  const reuse = partOf(catalogEntry(settings, "openclaw"), "gateway").secret.reuse;
+  await page.locator('.connection-row[data-kind="openclaw"]').click();
+
+  // An unchanged address keeps the token without a question, and sends no intent.
+  await next(page);
+  await expect(page.locator(".walk-reuse")).toHaveCount(0);
+  await expect(page.locator(".walk-finish")).toBeEnabled();
+  await page.locator(".walk-back").click();
+
+  // A new address: Finish is not offered early, and Ready warns in Rust's words.
+  await page.locator("#walk-gatewayUrl").fill("wss://new.example");
+  await expect(page.locator(".walk-finish-early")).toBeHidden();
+  await next(page);
+  await expect(page.locator(".walk-reuse-warning")).toHaveText(reuse.warning);
+  await expect(page.locator(".walk-reuse")).toHaveText(reuse.label);
+  await expect(page.locator(".walk-finish")).toBeDisabled();
+  await page.locator(".walk-reuse input").check();
+  await expect(page.locator(".walk-finish")).toBeEnabled();
+
+  // Editing the address again clears the confirmation.
+  await page.locator(".walk-back").click();
+  await page.locator("#walk-gatewayUrl").fill("wss://other.example");
+  await next(page);
+  await expect(page.locator(".walk-reuse input")).not.toBeChecked();
+  await expect(page.locator(".walk-finish")).toBeDisabled();
+
+  await page.locator(".walk-reuse input").check();
+  await page.locator(".walk-finish").click();
+  const args = (await saves(page))[0].args;
+  expect(args).toMatchObject({
+    kind: "openclaw", parts: ["gateway"], secret: null, reuseUrl: "wss://other.example",
+    inputs: { gatewayUrl: "wss://other.example" },
+  });
+  expect(args).not.toHaveProperty("forgetKey");
+});
+
+test("OpenClaw: a replacement token needs no confirmation of a new address (#911)", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, withOpenClawToken(true));
+  await page.locator('.connection-row[data-kind="openclaw"]').click();
+  await page.locator("#walk-secret").fill("a-new-bearer");
+  await page.locator("#walk-gatewayUrl").fill("wss://new.example");
+  await next(page);
+  await expect(page.locator(".walk-reuse")).toHaveCount(0);
+  await page.locator(".walk-finish").click();
+  const args = (await saves(page))[0].args;
+  expect(args).toMatchObject({ secret: "a-new-bearer", inputs: { gatewayUrl: "wss://new.example" } });
+  expect(args).not.toHaveProperty("reuseUrl");
+  expect(args).not.toHaveProperty("forgetKey");
+});
+
 test("OpenClaw's Remove source reaches a removal Ready step, with the pairing group still painted", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   const labels = settings.connections.walkLabels;

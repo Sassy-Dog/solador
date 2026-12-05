@@ -133,7 +133,8 @@ pub struct PartKey {
     pub spend: Option<SpendFigure>,
     /// A key the source works without (OpenClaw's bearer token: most gateways
     /// pair by device instead). A ticked part is never refused for it, and an
-    /// empty value keeps what is stored; unticking the part still deletes it.
+    /// empty value keeps what is stored; unticking the part still deletes it,
+    /// and so does Finish with the forget intent (`SaveIntents`).
     pub optional: bool,
 }
 
@@ -314,6 +315,33 @@ const OPENCLAW_KEY: PartKey = PartKey {
     spend: None,
     optional: true,
 };
+
+/// What Finish says when it refuses to send a saved bearer token to a gateway
+/// address the operator has not confirmed it for (#911). The Ready step shows the
+/// same words before Finish, so the refusal and the warning cannot differ.
+pub const OPENCLAW_REUSE_WARNING: &str = "The saved bearer token would be sent to this new \
+    gateway address. Tick the box to send it there, or choose to forget the saved token.";
+
+/// The label of the box that confirms [`OPENCLAW_REUSE_WARNING`].
+pub const OPENCLAW_REUSE_LABEL: &str = "Send the saved token to this address";
+
+/// What Finish says when asked both to forget the saved bearer token and to
+/// replace it.
+const FORGET_AND_TYPED: &str =
+    "Choose one: forget the saved token, or type a new one to replace it.";
+
+/// What the operator chose on a source's steps beyond its ticked parts and typed
+/// values: intents, never a credential (#911).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SaveIntents<'a> {
+    /// Delete the stored value of an optional key of a ticked part, without
+    /// removing the source (OpenClaw's bearer token). Refused beside a typed
+    /// replacement.
+    pub forget_key: bool,
+    /// The gateway address the operator confirmed the saved bearer token may be
+    /// sent to. It counts only if it is the address this very save writes.
+    pub reuse_url: Option<&'a str>,
+}
 
 /// The gateway's address. Whether it is usable is the session's to say
 /// (`upgrade_request`), not this table's: a second rule here could bless a URL
@@ -1305,7 +1333,7 @@ fn resolve_row(
 ///
 /// # Panics
 /// If the store's lock is poisoned.
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub fn save_source_removing(
     env: &dyn SourceSaveEnv,
     kind: &str,
@@ -1315,6 +1343,44 @@ pub fn save_source_removing(
     inputs: &[(String, String)],
     add_tile: bool,
     remove_tiles: &[String],
+) -> Result<String, String> {
+    save_source_intending(
+        env,
+        kind,
+        row,
+        parts,
+        secret,
+        inputs,
+        add_tile,
+        remove_tiles,
+        SaveIntents::default(),
+    )
+}
+
+/// [`save_source_removing`] with what else the operator chose (`intents`).
+///
+/// A forget intent deletes an optional key's stored value at Finish, before the
+/// source's loops are woken, and leaves the rest of the source as saved. A
+/// stored OpenClaw bearer token that would go to a gateway address differing
+/// from the saved one is refused, with every other refusal and before the first
+/// write, unless `intents.reuse_url` confirms that address (#911).
+///
+/// # Errors
+/// As [`save_source_removing`], and the sentences above.
+///
+/// # Panics
+/// If the store's lock is poisoned.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+pub fn save_source_intending(
+    env: &dyn SourceSaveEnv,
+    kind: &str,
+    row: Option<&str>,
+    parts: &[String],
+    secret: Option<&str>,
+    inputs: &[(String, String)],
+    add_tile: bool,
+    remove_tiles: &[String],
+    intents: SaveIntents<'_>,
 ) -> Result<String, String> {
     let wants = |part: &str| parts.iter().any(|id| id == part);
     let Some(spec) = spec(kind) else {
@@ -1360,6 +1426,44 @@ pub fn save_source_removing(
     for (key, _, credential, typed, ticked) in &keyed {
         if *ticked && !key.optional && typed.is_none() && matches!(credential, Credential::Absent) {
             return Err(key.missing.to_owned());
+        }
+    }
+    // An optional key is forgotten or replaced, not both, and a stored one that
+    // would be sent to an address the operator has not confirmed is refused.
+    for (key, _, credential, typed, ticked) in &keyed {
+        if !*ticked || !key.optional {
+            continue;
+        }
+        if intents.forget_key {
+            if typed.is_some() {
+                return Err(FORGET_AND_TYPED.to_owned());
+            }
+            if matches!(credential, Credential::Unreadable) {
+                return Err(key.unreadable.to_owned());
+            }
+        } else if kind == "openclaw" && typed.is_none() && !matches!(credential, Credential::Absent)
+        {
+            let saved = env
+                .store()
+                .lock()
+                .expect("store poisoned")
+                .settings()
+                .openclaw_gateway_url
+                .trim()
+                .to_owned();
+            let sent = inputs
+                .iter()
+                .find(|(id, _)| id == OPENCLAW_GATEWAY_URL.id)
+                .map(|(_, value)| value.trim());
+            // An address not sent is refused later by `apply_inputs` as missing
+            // (the URL is required), so it is no new destination to confirm. One
+            // that differs from the saved address is, so the operator must have
+            // said so.
+            if let Some(new) = sent.filter(|new| *new != saved) {
+                if intents.reuse_url.map(str::trim) != Some(new) {
+                    return Err(OPENCLAW_REUSE_WARNING.to_owned());
+                }
+            }
         }
     }
     // A part that reads another source's key needs it stored, readable and
@@ -1440,6 +1544,10 @@ pub fn save_source_removing(
         let written = match (ticked, typed) {
             (true, Some(value)) => env.credentials().set_secret(*item, value),
             (false, _) if stored => env.credentials().delete_secret(*item),
+            // Forgotten at Finish: the value goes, the source and the rest stay.
+            (true, None) if stored && key.optional && intents.forget_key => {
+                env.credentials().delete_secret(*item)
+            }
             _ => Ok(()),
         };
         if let Err(e) = written {
@@ -2934,13 +3042,14 @@ mod tests {
         )
         .unwrap();
         assert!(openclaw_bearer_there(&env));
+        // The same address, no intent: kept without a question.
         save_source_with(
             &env,
             "openclaw",
             None,
             &parts(&["gateway"]),
             None,
-            &typed(&[("gatewayUrl", "ws://other.invalid")]),
+            &typed(&[("gatewayUrl", " ws://gateway.invalid ")]),
             false,
         )
         .unwrap();
@@ -2948,7 +3057,219 @@ mod tests {
             openclaw_bearer_there(&env),
             "an empty token keeps the stored one"
         );
+        // Another address, confirmed for exactly that address: kept.
+        save_openclaw(
+            &env,
+            None,
+            "ws://other.invalid",
+            SaveIntents {
+                forget_key: false,
+                reuse_url: Some("ws://other.invalid"),
+            },
+        )
+        .unwrap();
+        assert!(openclaw_bearer_there(&env), "a confirmed reuse keeps it");
         assert_eq!(openclaw_url(&env), "ws://other.invalid");
+    }
+
+    /// OpenClaw's steps with the intents, as Finish sends them.
+    fn save_openclaw(
+        env: &Fake,
+        secret: Option<&str>,
+        url: &str,
+        intents: SaveIntents<'_>,
+    ) -> Result<String, String> {
+        save_source_intending(
+            env,
+            "openclaw",
+            None,
+            &parts(&["gateway"]),
+            secret,
+            &typed(&[("gatewayUrl", url)]),
+            false,
+            &[],
+            intents,
+        )
+    }
+
+    /// A saved gateway with a stored bearer token and a device key.
+    fn openclaw_with_token_and_device_key() -> Fake {
+        let env = Fake::new();
+        save_openclaw(
+            &env,
+            Some("typed-bearer"),
+            "ws://gateway.invalid",
+            SaveIntents::default(),
+        )
+        .unwrap();
+        env.credentials
+            .set_secret_bytes(SecretKey::OpenClawDeviceKey, &[7; 32])
+            .unwrap();
+        env.woken.borrow_mut().clear();
+        env.credentials.written.borrow_mut().clear();
+        env
+    }
+
+    fn device_key_there(env: &Fake) -> bool {
+        env.credentials
+            .secret_bytes(SecretKey::OpenClawDeviceKey)
+            .unwrap()
+            .is_some()
+    }
+
+    #[test]
+    fn forgetting_the_bearer_token_deletes_it_keeps_the_url_and_the_device_key_and_wakes() {
+        let env = openclaw_with_token_and_device_key();
+        let forget = SaveIntents {
+            forget_key: true,
+            reuse_url: None,
+        };
+        let status = save_openclaw(&env, None, "ws://new.invalid", forget).unwrap();
+        assert_eq!(status, "OpenClaw saved.");
+        assert!(!openclaw_bearer_there(&env), "the token is forgotten");
+        assert_eq!(openclaw_url(&env), "ws://new.invalid");
+        assert!(device_key_there(&env), "the device key is never touched");
+        assert!(env.credentials.written.borrow().is_empty());
+        assert_eq!(*env.woken.borrow(), [SourceWake::OpenClaw]);
+    }
+
+    #[test]
+    fn forgetting_beside_an_unchanged_url_deletes_the_token_too() {
+        let env = openclaw_with_token_and_device_key();
+        let forget = SaveIntents {
+            forget_key: true,
+            reuse_url: None,
+        };
+        save_openclaw(&env, None, "ws://gateway.invalid", forget).unwrap();
+        assert!(!openclaw_bearer_there(&env));
+        assert!(device_key_there(&env));
+    }
+
+    #[test]
+    fn a_changed_url_with_a_stored_token_and_no_confirmation_is_refused_before_anything_changes() {
+        let env = openclaw_with_token_and_device_key();
+        for reuse_url in [None, Some("ws://elsewhere.invalid"), Some("")] {
+            let refused = save_openclaw(
+                &env,
+                None,
+                "ws://new.invalid",
+                SaveIntents {
+                    forget_key: false,
+                    reuse_url,
+                },
+            );
+            assert_eq!(refused.unwrap_err(), OPENCLAW_REUSE_WARNING);
+        }
+        assert_eq!(openclaw_url(&env), "ws://gateway.invalid");
+        assert!(openclaw_bearer_there(&env), "the token is as it was");
+        assert!(device_key_there(&env));
+        assert!(env.credentials.written.borrow().is_empty());
+        assert!(env.woken.borrow().is_empty());
+        assert!(env.store.lock().unwrap().dashboard().is_none());
+    }
+
+    #[test]
+    fn a_confirmation_is_for_the_address_it_was_given_for() {
+        let env = openclaw_with_token_and_device_key();
+        let confirmed = SaveIntents {
+            forget_key: false,
+            reuse_url: Some(" ws://new.invalid "),
+        };
+        save_openclaw(&env, None, "ws://new.invalid", confirmed).unwrap();
+        assert!(openclaw_bearer_there(&env), "a confirmed reuse keeps it");
+        assert_eq!(openclaw_url(&env), "ws://new.invalid");
+        assert_eq!(*env.woken.borrow(), [SourceWake::OpenClaw]);
+    }
+
+    #[test]
+    fn a_new_token_or_a_forget_never_reuses_the_old_token_so_needs_no_confirmation() {
+        let env = openclaw_with_token_and_device_key();
+        save_openclaw(
+            &env,
+            Some("another-bearer"),
+            "ws://new.invalid",
+            SaveIntents::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            env.credentials
+                .secret(SecretKey::OpenClawBearerToken)
+                .unwrap()
+                .as_deref(),
+            Some("another-bearer")
+        );
+        let forget = SaveIntents {
+            forget_key: true,
+            reuse_url: None,
+        };
+        save_openclaw(&env, None, "ws://third.invalid", forget).unwrap();
+        assert!(!openclaw_bearer_there(&env));
+    }
+
+    #[test]
+    fn with_no_token_stored_a_changed_url_needs_no_confirmation() {
+        let env = Fake::new();
+        save_openclaw(&env, None, "ws://gateway.invalid", SaveIntents::default()).unwrap();
+        save_openclaw(&env, None, "ws://new.invalid", SaveIntents::default()).unwrap();
+        assert_eq!(openclaw_url(&env), "ws://new.invalid");
+    }
+
+    #[test]
+    fn forgetting_and_typing_a_token_together_is_refused_before_anything_changes() {
+        let env = openclaw_with_token_and_device_key();
+        let forget = SaveIntents {
+            forget_key: true,
+            reuse_url: None,
+        };
+        let refused = save_openclaw(&env, Some("another-bearer"), "ws://new.invalid", forget);
+        assert_eq!(
+            refused.unwrap_err(),
+            "Choose one: forget the saved token, or type a new one to replace it."
+        );
+        assert!(openclaw_bearer_there(&env));
+        assert_eq!(openclaw_url(&env), "ws://gateway.invalid");
+        assert!(env.woken.borrow().is_empty());
+    }
+
+    #[test]
+    fn forgetting_with_an_unreadable_store_is_refused_and_changes_nothing() {
+        let env = openclaw_with_token_and_device_key();
+        env.credentials.fail_read.set(true);
+        let forget = SaveIntents {
+            forget_key: true,
+            reuse_url: None,
+        };
+        let refused = save_openclaw(&env, None, "ws://new.invalid", forget);
+        assert_eq!(
+            refused.unwrap_err(),
+            "Couldn't read the credential store, so a stored bearer token can't be removed. \
+             Nothing changed."
+        );
+        env.credentials.fail_read.set(false);
+        assert!(openclaw_bearer_there(&env));
+        assert_eq!(openclaw_url(&env), "ws://gateway.invalid");
+        assert!(env.woken.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_changed_url_with_an_unreadable_store_needs_confirmation_as_the_token_may_exist() {
+        let env = openclaw_with_token_and_device_key();
+        env.credentials.fail_read.set(true);
+        let refused = save_openclaw(&env, None, "ws://new.invalid", SaveIntents::default());
+        assert_eq!(refused.unwrap_err(), OPENCLAW_REUSE_WARNING);
+        assert_eq!(openclaw_url(&env), "ws://gateway.invalid");
+    }
+
+    #[test]
+    fn a_forget_with_no_token_stored_is_a_plain_save() {
+        let env = Fake::new();
+        let forget = SaveIntents {
+            forget_key: true,
+            reuse_url: None,
+        };
+        save_openclaw(&env, None, "ws://gateway.invalid", forget).unwrap();
+        assert_eq!(openclaw_url(&env), "ws://gateway.invalid");
+        assert!(env.credentials.written.borrow().is_empty());
     }
 
     #[test]

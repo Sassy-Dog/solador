@@ -467,7 +467,7 @@
   has its own generation (`usage::CopilotPersonalGeneration`): dropping one
   moves only its own, so its answer still in flight is dropped when it lands
   and the other part's lands. Finish on the source's steps applies the same
-  drop at once (`save_source_removing_in`), so an answer cannot beat the woken
+  drop at once (`save_source_intending_in`), so an answer cannot beat the woken
   pass, and a pass takes its generation before it reads the flags, so one
   that read a part as on just before Finish unticked it neither begins nor
   keeps that part's reading. Then the pass begins and requests only the parts that are on, and with
@@ -1029,8 +1029,8 @@
   (`settings::view_route` answers a `rows` list that Settings → Sources lists
   alone). N is `settings::setup_rows`, the Sources page's own rows whose status
   needs attention (`status.attention`: `Token needed`, a missing input, `Needs
-  Actions billing`, `Re-pair needed`, `Not paired`, `Not read` for a credential
-  store that did not answer, OpenClaw pairing or a red connection), over `App::stored_secrets`: a `StoredSecrets` snapshot
+  Actions billing`, `Re-pair needed`, `Not paired — not polled`, `Not read` for a credential
+  store that did not answer, OpenClaw's pending pairing), over `App::stored_secrets`: a `StoredSecrets` snapshot
   (`None`, so no chip, until filled) that `refresh_stored_secrets` fills at launch
   and `settings_payload` refreshes, so Settings opening and every settings
   command's answer refresh it, and the hand-off channel's host add does too.
