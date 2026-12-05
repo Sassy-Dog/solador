@@ -401,7 +401,7 @@
   term and dollars on one line with the owner and the note under it. The rollups (`windows`,
   `projects`, `machineHeading`), `trailing`
   (`Claude Code · 1.2M today`), `claudeToday` (the bare figure the overview's
-  Claude Code row paints), `message`, `footer`, `freshness` and `loading`. The
+  Claude Code row paints, `""` while it reads `—`), `claudeLogsOn` (the operator's switch: the row is painted whenever it is true), `message`, `footer`, `freshness` and `loading`. The
   source ids (the keys of `lines`, and what a scope speaks for; the header lines are named by the words their block shows on the card, `usage::section_name`, never by an id, #846)
   are `claude-plan`, `codex-plan`, `copilot-plan`, `anthropic-api`,
   `openai-api`, `copilot-org`, `copilot-personal` and `claude-today`; the tile's

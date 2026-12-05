@@ -8067,6 +8067,12 @@ fn local_monitoring_on(store: &Mutex<Store>) -> bool {
 fn dump_plan_inputs(kind: usage::Fixture) -> plan_usage::PlanInputs {
     if matches!(kind, usage::Fixture::Measured | usage::Fixture::Showcase) {
         usage::FIXTURE_PLANS
+    } else if kind == usage::Fixture::MissingLogs {
+        // Local usage alone: the Claude Code row's missing-logs state (#913).
+        plan_usage::PlanInputs {
+            claude_local_logs: true,
+            ..plan_usage::PlanInputs::OFF
+        }
     } else if kind == usage::Fixture::StatusLine {
         // Only Claude's row, on: the dump is about its status-line fallback.
         plan_usage::PlanInputs {
@@ -8551,6 +8557,18 @@ fn dump_chips_dashboard() -> Value {
     )
 }
 
+/// The default overview over local usage on with no `~/.claude/projects`
+/// (`--dump-dashboard --missing-logs`, #913): the AI Usage tile's Claude Code
+/// row is `—` and says why.
+fn dump_missing_logs_dashboard() -> Value {
+    dump_dashboard_with(
+        &dashboard::default_layout(),
+        dump_github(false, false),
+        usage::Fixture::MissingLogs,
+        None,
+    )
+}
+
 /// The default overview over the AI Usage `--plan-statusline` reading
 /// (`--dump-dashboard --plan-statusline`, #808): Claude's plan read refused,
 /// its card filled from Claude Code's status line and saying so in `source`.
@@ -8688,6 +8706,8 @@ fn run_dump(args: &[String]) -> bool {
             dump_owners_dashboard()
         } else if args.iter().any(|arg| arg == "--plan-statusline") {
             dump_statusline_dashboard()
+        } else if args.iter().any(|arg| arg == "--missing-logs") {
+            dump_missing_logs_dashboard()
         } else {
             dump_dashboard()
         };
@@ -10503,8 +10523,10 @@ mod tests {
             (Some(usage::UsageSummary::default()), None)
         }));
         let on = usage::ai_usage_view(&app.usage.lock().unwrap(), inputs(&app), 1);
-        assert_eq!(on["claudeToday"], "0 today");
-        assert_eq!(on["trailing"], "Claude Code \u{b7} 0 today");
+        // An empty week is `—` with its reason, never `0 today` (#913).
+        assert_eq!(on["claudeToday"], "");
+        assert_eq!(on["trailing"], "");
+        assert_eq!(on["claudeLogsOn"], true);
 
         app.store
             .lock()

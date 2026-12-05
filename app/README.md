@@ -2017,10 +2017,14 @@ vendor's failure from reading as the other's.
 // ai_usage
 {
   "id": "aiUsage", "title": "AI Usage",
-  "trailing": "Claude Code · 1.2M today", // "" when no summary exists; labelled,
+  "trailing": "Claude Code · 1.2M today", // "" when no summary exists or the week is empty; labelled,
                                          //    because the tile covers several vendors
   "claudeToday": "1.2M today",           // the bare figure the overview's Claude
-                                         //    Code row paints; "" with local usage off
+                                         //    Code row paints; "" with local usage off,
+                                         //    loading, missing logs or an empty week
+  "claudeLogsOn": true,                  // local usage is on: the row is always
+                                         //    painted, `—` + rollupsMessage when
+                                         //    claudeToday is ""
   "message": null,                       // the rollups' own state, or "reading logs…"
                                          //    / "no usage data" / "no Claude usage in
                                          //    the last 7 days"; "reading usage…" until
@@ -2151,6 +2155,7 @@ vendor's failure from reading as the other's.
      "loading": false, "undecided": false, "unreadable": false}, …
   ],
   "rollupsMessage": null // the rollups' own state line, apart from the setup sentence
+                        //   (also the Claude Code row's reason while it reads `—`)
                         //   (dropped from a narrowed tile's payload)
 }
 
@@ -3768,6 +3773,8 @@ cargo run -p solador-app -- --dump-ai-usage sample-ai-usage.json  # the AI Usage
 #   shows Claude Code's status-line `5h` and `Week` with Rust's source line
 #   (`sample-ai-usage-statusline.json`; `--dump-dashboard … --plan-statusline`
 #   is the overview over that same reading, `sample-dashboard-statusline.json`);
+#   `--dump-dashboard … --missing-logs` is the overview with local usage on and no
+#   `~/.claude/projects` (`sample-dashboard-missing-logs.json`): the Claude Code row reads `—`;
 #   `--unmeasured` and `--empty` have both
 #   off, so they show the plans' setup line.
 cargo run -p solador-app -- --dump-actions-billing sample-actions-billing.json  # the Actions billing panel
