@@ -813,7 +813,7 @@
   padding: 16px;
   margin-bottom: 14px;
 }
-/* Configure is a side sheet: fixed to the right edge, under the sticky toolbar,
+/* Configure is a side sheet: fixed to the right edge (or the left, below), under the sticky toolbar,
    scrolling on its own. It overlays the grid and takes no room from it, so the
    width Rust lays the grid out at (`root.clientWidth`) is the same open or
    closed, and the page does not jump to the top: it scrolls only as far as
@@ -821,7 +821,12 @@
    narrowest breakpoint (`@container dashboard (max-width:560px)`, the one the
    toolbar compacts at) there is no room beside it, so it is full width. A
    fixed element still answers to its `#dashboardOverview` container. Every
-   other inspector keeps its place in the page flow. */
+   other inspector keeps its place in the page flow. When the tile being
+   configured would sit under the right-docked sheet, `dockSheet` (dashboard.js,
+   #886) sets data-dock="left" as the sheet opens, and the sheet mirrors to the
+   left edge; a draft, a tile that neither side clears (a Wide tile, at 1024px a
+   middle-column Small tile, or most under the 640px sheet) and the full-width sheet keep the
+   right edge. */
 #dashboardOverview .db-inspector[data-kind="configure"] {
   position: fixed;
   top: var(--sheet-top, var(--titlebar-height, 40px));
@@ -840,6 +845,12 @@
 /* The container rules (#832) are nine columns on one line, which 440px cannot
    hold: the sheet that carries them is wider, and stacks the rows below that. */
 #dashboardOverview .db-inspector[data-kind="configure"]:has([data-container-rules]) { width: min(640px, 100vw); }
+#dashboardOverview .db-inspector[data-kind="configure"][data-dock="left"] {
+  right: auto;
+  left: 0;
+  border-width: 0 1px 0 0;
+  box-shadow: 8px 0 24px rgba(0, 0, 0, 0.45);
+}
 @container dashboard (max-width:560px) {
   #dashboardOverview .db-inspector[data-kind="configure"],
   #dashboardOverview .db-inspector[data-kind="configure"]:has([data-container-rules]) { width: 100vw; border-left-width: 0; }
