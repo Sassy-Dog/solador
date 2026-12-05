@@ -467,7 +467,7 @@
   has its own generation (`usage::CopilotPersonalGeneration`): dropping one
   moves only its own, so its answer still in flight is dropped when it lands
   and the other part's lands. Finish on the source's steps applies the same
-  drop at once (`save_source_removing_in`), so an answer cannot beat the woken
+  drop at once (`save_source_intending_in`), so an answer cannot beat the woken
   pass, and a pass takes its generation before it reads the flags, so one
   that read a part as on just before Finish unticked it neither begins nor
   keeps that part's reading. Then the pass begins and requests only the parts that are on, and with
