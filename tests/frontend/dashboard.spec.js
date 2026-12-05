@@ -5269,11 +5269,13 @@ test("the Configure sheet keeps its side while open, even when the window change
   const at = await right.boundingBox();
   // Width and Position are form fields: they repaint the preview in the sheet
   // and move the grid's tile only on Apply, which closes the sheet. Narrowing
-  // the window is what moves a tile while the sheet is open (below 800px every
-  // tile spans six columns), and it re-reads and repaints the cockpit.
+  // the window is what moves a tile while the sheet is open (the 800px
+  // container query), and the dashboard's own 1s poll supplies the repaint the
+  // dock assertions need. `reads` is taken after the resize, so the awaited
+  // read happened at the new width.
   const calls = () => page.evaluate(() => window.__CALLS__.filter((c) => c.command === "dashboard_view").length);
-  const reads = await calls();
   await page.setViewportSize({ width: 700, height: 800 });
+  const reads = await calls();
   await expect.poll(calls, { timeout: 5000 }).toBeGreaterThan(reads);
   await expect.poll(async () => (await right.boundingBox()).x, { message: "the tile moved" }).not.toBe(at.x);
   await expect(sheet(page)).toHaveAttribute("data-dock", "left");
