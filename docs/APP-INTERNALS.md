@@ -1023,7 +1023,23 @@
   stable by source order) and the frontend paints it as sent; `attentionAll`
   and the `attentionMore` label (`{count}` placeholder) back the **+N more**
   button, where JS only measures how many chips are clipped. A hidden tile is never a target and no chip opens Solador's Full
-  view. Detail defaults to compact
+  view. One chip is not a source's (#871): `Sources · N`, built by
+  `dashboard::view_with_setup`, whose target is `{settings: {source: "setup"}}`,
+  so `openChip` calls `soladorSettings.open` rather than opening an inspector
+  (`settings::view_route` answers a `rows` list that Settings → Sources lists
+  alone). N is `settings::setup_rows`, the Sources page's own rows whose status
+  needs attention (`status.attention`: `Token needed`, a missing input, `Needs
+  Actions billing`, `Re-pair needed`, `Not paired`, `Not read` for a credential
+  store that did not answer, OpenClaw pairing or a red connection), over `App::stored_secrets`: a `StoredSecrets` snapshot
+  (`None`, so no chip, until filled) that `refresh_stored_secrets` fills at launch
+  and `settings_payload` refreshes, so Settings opening and every settings
+  command's answer refresh it, and the hand-off channel's host add does too.
+  `dashboard_view_in` reads that snapshot and never the credential store (a
+  refresh must add no credential-store read, `settings::connection_route`'s rule),
+  and takes OpenClaw's raw `settings_facts`, not `openclaw_settings_facts`,
+  whose device-key fallback does read it. The snapshot's lock is a leaf, and the
+  credential store is read with no other lock held, never under the store's.
+  A credential changed outside the app is stale until the next refresh point. Detail defaults to compact
   tables, with a Table/List choice persisted per tile (`detailView`, and
   `runnerFullView` for a GitHub Runners tile's Full view); a Repos tile's
   Detail lists each owner's repos under its name in either.

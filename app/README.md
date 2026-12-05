@@ -67,7 +67,7 @@ immediately, with secondary fields on expansion. Expansion, table scroll positio
 and keyboard focus survive live reading updates, and collapsing a row releases the extra
 height. Detail's **Full view** button opens that tile's Full view (below).
 
-**A Needs Attention chip never opens a source-wide panel.** Rust decides where
+**A source's Needs Attention chip never opens a source-wide panel.** Rust decides where
 each chip leads (`target` on the chip in `dashboard_view`; `chip_target` in
 `dashboard.rs`). When exactly one visible tile of the source keeps every row
 needing attention (its scope and repository selection are applied to the same
@@ -102,6 +102,29 @@ panel; the panel paints no sentence of its own for this. A chip's tile Detail
 stays open, since it is still that tile's Detail. A change a reading makes this
 way is not the user acting: it leaves the status line (a save error, say) as it
 is and moves focus only when it was inside the panel.
+
+**One chip is not a source's: `Sources · N`** (#871). It counts the rows on
+Settings → Sources whose status needs attention (`status.attention`): `Token needed`,
+a source's missing input (`Organization slug needed`, `Organization needed`,
+`Cost export needed`), `Needs Actions billing`, `Re-pair needed`,
+`Not paired — not polled`, `Not read` (the credential store did not answer at
+the last fill), and OpenClaw's pending device pairing or red connection. It is amber. It opens Settings → Sources
+at the route Rust names (`target.settings`, `{"source": "setup"}`), which lists
+only those rows, by id and in the page's order, with no group headings (a heading
+with no row under it would not be shown), and says `No source needs setup.` if
+none is left by the time the page opens. **All sources** returns to the full
+page. The chip is absent when N is 0, and **also absent until the credential
+snapshot below is first filled**: unknown never renders as `Sources · 0`. The
+count is `settings::setup_rows`, the same rows `connections_section` builds for
+the page, over `App::stored_secrets`: an in-memory `StoredSecrets` snapshot,
+filled once at launch and re-read by every `settings_payload` (Settings opening,
+and every settings command's answer, which is how a source save or removal, a
+host add, edit or removal and the rest refresh it), and by a host handed over on
+the `solador-app host` channel. `dashboard_view` reads only that snapshot, the
+store's settings and OpenClaw's live facts, **never the credential store**
+(test `a_dashboard_refresh_reads_no_credential_store`). The accepted
+trade-off: a credential changed outside the app, in Keychain Access say, is not
+seen until Settings is next opened. The Settings gear does not carry the count.
 
 **A tile's Full view.** From the tile's **View** menu, **Full view** opens it
 directly; in Detail opened from a tile (its **View** menu, its
@@ -581,7 +604,8 @@ Rust projection (`--dump-dashboard <path> --expanded`) to exercise All, sorted
 repos and grouped runners without recreating those rules in JavaScript.
 `sample-dashboard-chips.json` (`--chips`) is Rust's view of a layout where each
 source's attention chip leads somewhere different, so the chip tests assert
-Rust's targets rather than recomputing them.
+Rust's targets rather than recomputing them. It also carries the `Sources · N`
+chip, counted over the rows `sample-settings.json` marks as needing setup.
 `dashboard_save` validates and saves the whole layout, rolls memory back if the
 atomic disk write fails, and returns the persisted overview. The frontend keeps
 configuration drafts intact during refreshes and rejects older revisions.
@@ -647,8 +671,9 @@ duplicate's **View** → **Detail** and its **Full view**: only its machines, un
 its name and scope note; Escape returns to it. Open source settings, and confirm Overview
 returns correctly. Click a **Needs Attention** chip for a source with one tile
 (its Detail, in that tile's scope), for one with no tile (the trouble panel and
-**Add tile**) and for one with two tiles (a link to each Detail); none opens
-a source-wide panel. The full-panel smoke checklist starts from a tile's **View** →
+**Add tile**) and for one with two tiles (a link to each Detail); none of a
+source's chips opens a source-wide panel. (The `Sources · N` chip opens Settings,
+and has its own row in the extras below.) The full-panel smoke checklist starts from a tile's **View** →
 **Full view**; the tile's Full view has its own row in the extras below. The macOS dashboard smoke
 passed on 2026-09-18 with real IPC, a scratch store and an empty, isolated
 credential service in the test build. It covered hide/restore, duplication and
@@ -4029,6 +4054,7 @@ and that immediacy is itself the check on the corresponding wake:
 | `settings_discover_repos` / `settings_search_repos` | open a GitHub account under Settings → Sources, wait for the line under **Add a repo** to change from *Reading what this token can access…*, then type part of a repo name, press **ArrowDown** and **Enter**, then **Escape** | the line says how many repos the token can read; matches appear as you type with the match in bold and "N of M match" under them; Enter ticks the highlighted repo, which joins **Watched repos** under its owner's heading while the box keeps its text; Escape empties the box. Typing a full `owner/name` the token can't list offers **Add … by name** |
 | `repoLayout` (`dashboard_save`) | **Edit dashboard** → a GitHub Repos tile watching repos from two owners → **Configure** → **Layout**: **Sections**, then back to **Cards**; open its **Full view** after each | Sections is one table with a header row per owner carrying its totals; Cards gives each owner its own box, small owners side by side. The Full view follows the tile each time, and the choice survives a relaunch |
 | `agentRelease` on each host row (`settings_payload` → `connections_section` and `hosts_tab`, `agent_release_loop`, #489, #865) | Settings → Sources: the seeded host's row, then open it. Then, against a real agent with `\|$TOKEN` on `SOLADOR_SEED_HOST` | the row in the Sources list ends with, and the open host's editor carries, the same persistent line with **no Test press**. With no token (the default smoke run) it reads `Agent version — · not compared with releases`, because no health read can land. With a live agent it reads `Agent v<version> · …` and, while no `agent-v*` release has been published (the feed 404s), `no agent release published yet` in a muted colour — **never** `up to date`, and never amber or red. Amber appears only as `<release> available` beside a host whose CalVer is lower than a verified release. Terminal: one `agent release: …` line at startup, then hourly (`newest verified is …`, `none published yet`, or `the check failed: …`). A line that stays `checking for a newer release…` for more than a few seconds with a network means `agent_release_loop` never ran |
+| The `Sources · N` chip (`dashboard_view` over the `App::stored_secrets` snapshot, `settings_view` with route `setup`, `settings_add_host` / `settings_remove_host`, #871) | on the checklist's scratch store, whose seeded host has no token: (1) on the overview, read the amber chip at the end of the Needs Attention row and press it. (2) On the page that opens, press **All sources**, then **Add source** → **Remote host**, give it a name and address `100.100.100.101`, leave **Agent token** empty and press **Add Host**; press **Done**; read the chip, then press it. (3) Open the second host's row and press **Remove**, then the confirm's **Remove**; press **Done** and read the chip. (4) Open **Settings** → **Sources** again, open the seeded host's row, type any made-up **Agent token**, press **Save changes**, then **Done**. *Note, not a step:* a token deleted in Keychain Access, outside the app, is not counted until Settings is next opened, which is the decided trade-off | **Pass:** (1) the chip reads `Sources · 1` and opens Settings → Sources on a page headed `Sources that need setup` that lists only the seeded host's row, with no group heading and an **All sources** button. (2) The full Sources page returns; after **Add Host** and **Done** the chip reads `Sources · 2`, and pressing it lists both host rows. (3) The chip reads `Sources · 1` again. (4) The chip leaves the Needs Attention row: it never reads `Sources · 0`. **Fail:** a chip that waits for a relaunch or for Settings to be opened again after a save or a removal; `Sources · 0`; a page that lists a row that does not need setup; a heading with nothing under it; no chip ever appears after launch while the seeded host has no token |
 | `settings_set_local_enabled` (#873) | on the checklist's scratch store (the seeded host from step 2, and This machine added as the checklist says): open Settings → Sources → **This machine**, untick **Monitor this source**, press **Done** and watch the Machines tile; relaunch with the same `SOLADOR_STORE_DIR` and open the row again; tick it, press **Done** and watch the tile; then open the row, untick it, press **Remove source**, read the last step (`Remove This machine?`) and press **Remove** | **Pass:** on the untick the editor's heading row reads **Paused**, and the local card leaves the Machines tile within a second while the seeded host's card stays; after the relaunch the row still reads **Paused**, its box is unticked and there is no local card; ticking brings the card back. The last step offers no tick: with the shipped overview's one Machines tile it reads `Its tile stays on the overview, because another source still feeds it.`, because the seeded host feeds that tile. **Remove** takes the This machine row out of Sources and leaves the Machines tile. The ticked `Also remove …` offer, and what it does ticked and unticked, are the *Remove source offers its tile* row's (#834). **Fail:** a card that keeps updating while paused; a paused row that disappears on relaunch; a row left after **Remove**; a tick offered, or the Machines tile gone, while the seeded host is still in Sources |
 | `settings_check_source` (#872) | on a scratch store, open Settings → Sources → **Add source** → Vercel, tick its part, type a made-up token and a team id, press **Finish**, reopen the row, then press **Check** in the step header | the button reads **Checking…** and is disabled while pending, then a summary line (**Checked just now.**) and one line for the Vercel part: the vendor's refusal sentence for the made-up token, in the amber problem colour, never **Read OK**; the same line shows on the part's own step. If nothing lands within 15 s the line reads Rust's sentence, **Still reading. The tile shows the answer when it lands.**, not OK. The row's status stays **Configured**. A source with every part off (remove Vercel, reopen it from **Add source**) shows no **Check** button |
 | `settings_add_host` / `settings_save_host` probe (#856) | with `SOLADOR_SEED_HOST=name\|100.100.100.100\|7878` set, open Settings → Sources → **Add source** → Remote host, fill a second name, address `100.100.100.101` and any made-up token, press **Add Host**; then open that new host's row and press **Save changes** with the token left alone. Then **Add source** → Remote host again, fill a name, address `203.0.113.5` and a made-up token, leave **Check certificate** unpressed, and press **Add Host** | each line can take up to 5 s (the agent client's 5 s request timeout) to appear. The top-bar status reads `Added {name}. ✗ unreachable — host down or agent stopped`, and after Save changes `Saved. ✗ unreachable — host down or agent stopped`. The `203.0.113.5` host is unpaired and not on loopback or Tailscale, so nothing is sent and the status reads `Added {name}. ✗ not paired — the cockpit sends the token over plain HTTP only to loopback or Tailscale addresses; check this host's certificate and trust it`, wrapped over several lines in the top bar rather than scrolling sideways. All three rows exist (the probe is an answer, not a gate). Then wait about 5 s (the host is polled every second and a refusal publishes after two consecutive failures), close Settings and reopen Settings → Sources: the `203.0.113.5` host's row now reads `Not paired — not polled` in amber and the Sources badge counts it (an open Settings page is not repainted by a poll, so the reopen is required) (#857). With the token left empty on Add, the status is just `Added {name}.` |

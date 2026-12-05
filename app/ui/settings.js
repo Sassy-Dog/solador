@@ -29,6 +29,8 @@ const S = {
   editor: null,
   catalog: false,
   route: null,
+  /** What was asked of `settings_view` for `route`, so it can be asked again. */
+  routeAsk: null,
   /** A source's steps in progress: `{kind, picked, added, index, secret,
    *  addTile, dropTiles, problem}`. Everything the operator chose so far lives here and
    *  nowhere else until Finish, so Cancel has nothing to undo. Dropped with the
@@ -1822,7 +1824,10 @@ function connectionButton(entry, cls) {
 }
 
 function connectionsTab(t) {
-  const matches = entry => !S.route?.kinds?.length || S.route.kinds.includes(entry.kind);
+  const matchesKind = entry => !S.route?.kinds?.length || S.route.kinds.includes(entry.kind);
+  // A route that names rows (the overview's "Sources · N" chip) lists those
+  // rows and nothing else, whatever their kind.
+  const matches = entry => matchesKind(entry) && (!S.route?.rows || S.route.rows.includes(entry.id));
   const rows = t.rows.filter(matches);
   const heading = node("div", "connection-heading row");
   const title = node("div", "stack");
@@ -1838,7 +1843,7 @@ function connectionsTab(t) {
     const back = button(t.backLabel, "connection-back");
     back.addEventListener("click", () => navigate(showConnections));
     const catalog = node("div", "connection-catalog");
-    for (const entry of t.catalog.filter(matches)) {
+    for (const entry of t.catalog.filter(matchesKind)) {
       // Providers have one persisted configuration; the catalog opens that
       // same editor, while accounts/hosts/status pages can be added again.
       const existing = t.rows.find(row => row.kind === entry.kind && !row.entityId);
@@ -1873,9 +1878,9 @@ function connectionsTab(t) {
       if (!grouped.has(entry.id)) list.appendChild(connectionButton(entry, "connection-row"));
     }
   }
-  if (!rows.length) list.appendChild(help(t.empty));
+  if (!rows.length) list.appendChild(help(S.route?.empty || t.empty));
   const page = [heading, list];
-  if (S.view.accounts.unattributed.length && matches({kind:"account"})) {
+  if (S.view.accounts.unattributed.length && !S.route?.rows && matchesKind({kind:"account"})) {
     const orphaned = button(t.unattributedLabel, "connection-orphans");
     orphaned.addEventListener("click", () => openConnection({ kind: "unattributed", title: t.unattributedLabel }));
     page.push(orphaned);
@@ -2292,6 +2297,12 @@ async function finishWalk(entry, control) {
     S.walk = null;
     S.editor = null;
     S.catalog = false;
+    // A page of rows chosen by Rust (the overview's setup chip) is Rust's to
+    // choose again: the saved row may no longer belong on it.
+    if (S.route?.rows && S.routeAsk) {
+      const fresh = await callRust("settings_view", { route: S.routeAsk }, "sample-settings.json");
+      if (fresh?.connectionRoute) S.route = fresh.connectionRoute;
+    }
     // An account that is still there lands on its card, where its repos are
     // tracked; a removal lands on the list.
     if (picked.length && "row" in entry.walk) {
@@ -2537,6 +2548,7 @@ async function openSettings(tab) {
     S.walk = null;
     S.catalog = false;
     S.route = route ? S.view.connectionRoute : null;
+    S.routeAsk = route;
     // Aggregate tiles don't identify one account/host/provider to edit. Their
     // links land on Sources so the operator can choose the right one.
     const kinds = { azure: "azure", openclaw: "openclaw", services: "services" };
