@@ -1455,8 +1455,10 @@ pub fn save_source_intending(
                 .iter()
                 .find(|(id, _)| id == OPENCLAW_GATEWAY_URL.id)
                 .map(|(_, value)| value.trim());
-            // An address not sent stays as saved. One that differs from it is a
-            // new destination for the token, so the operator must have said so.
+            // An address not sent is refused later by `apply_inputs` as missing
+            // (the URL is required), so it is no new destination to confirm. One
+            // that differs from the saved address is, so the operator must have
+            // said so.
             if let Some(new) = sent.filter(|new| *new != saved) {
                 if intents.reuse_url.map(str::trim) != Some(new) {
                     return Err(OPENCLAW_REUSE_WARNING.to_owned());
