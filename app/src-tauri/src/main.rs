@@ -10527,6 +10527,9 @@ mod tests {
         assert_eq!(on["claudeToday"], "");
         assert_eq!(on["trailing"], "");
         assert_eq!(on["claudeLogsOn"], true);
+        // Positive control: the first pass stored a summary that measured an
+        // empty week, which `""` alone cannot tell from no summary.
+        assert_eq!(on["rollupsMessage"]["text"], usage::EMPTY_MESSAGE);
 
         app.store
             .lock()
@@ -10543,6 +10546,8 @@ mod tests {
         assert_eq!(again["trailing"], "", "nothing retained");
         assert_eq!(again["claudeToday"], "", "nothing retained");
         assert_eq!(again["message"]["text"], usage::LOADING_MESSAGE);
+        // No summary is held any more: back to loading, not an empty week.
+        assert_eq!(again["rollupsMessage"]["text"], usage::LOADING_MESSAGE);
     }
 
     /// A key is the source being added: absent says so, stored reads it, a

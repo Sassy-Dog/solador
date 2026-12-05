@@ -4284,12 +4284,15 @@ mod tests {
             assert_eq!(r["scopes"], json!(["claude", "anthropic"]), "{name}");
             // The warning names the block a reader can now see.
             let warns = list(&source, "warnings");
-            for w in warns {
-                let text = string(w, "text");
+            if name == "missing" {
+                assert!(!warns.is_empty(), "{name}: the missing logs warn");
                 assert!(
-                    text.is_empty() || text.contains(crate::usage::CLAUDE_CODE_LABEL),
-                    "{name}: {text}"
+                    string(&warns[0], "text").contains(crate::usage::CLAUDE_CODE_LABEL),
+                    "{name}: the warning names the row's label"
                 );
+            } else {
+                // Loading and a measured empty week are not failures: no warning.
+                assert!(warns.is_empty(), "{name}: no warning line");
             }
             // A scope saved on a tile before this change still selects it.
             let t = DashboardTile::new("t", "aiUsage", "AI Usage", "item:claude-today");
