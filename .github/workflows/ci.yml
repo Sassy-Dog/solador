@@ -37,8 +37,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every job here is also release.yml's pre-signing gate (#926), unless its `if:`
-# opts out with `!inputs.full`. scripts/ci_changes_test.py pins the set: adding,
-# removing or re-gating a job fails it until a person decides which side it is on.
+# opts out with `!inputs.full`. scripts/ci_changes_test.py pins the set: adding or
+# removing a job, or moving one across that line, fails it until a person decides
+# which side it is on. It reads only the first line of a job's `if:` and never
+# `continue-on-error`, so it does not catch every way of quietly dropping a gate
+# job: review any change to a gate job's condition as a change to the release gate.
 jobs:
   changes:
     name: Select CI work
