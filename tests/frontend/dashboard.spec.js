@@ -5141,7 +5141,7 @@ const inView = (locator) =>
     return r.bottom > 0 && r.top < window.innerHeight;
   });
 
-test("Configure on a tile below the fold opens a fixed right-edge sheet, headed with the tile's title, and leaves the page where it was", async ({ page, baseURL }) => {
+test("Configure on a tile below the fold opens a fixed edge sheet, headed with the tile's title, and leaves the page where it was", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 520 });
   await openDashboard(page, baseURL);
   await action(page, "edit").click();
@@ -5159,7 +5159,8 @@ test("Configure on a tile below the fold opens a fixed right-edge sheet, headed 
   await expect(sheet(page)).toHaveAttribute("aria-label", name);
   const box = await sheet(page).boundingBox();
   const viewport = page.viewportSize();
-  expect(box.x + box.width).toBe(viewport.width);
+  // On the edge away from its tile (#886): this tile is in the right column.
+  expect(box.x === 0 || box.x + box.width === viewport.width).toBe(true);
   const bar = await page.locator(".db-chrome").boundingBox();
   expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
   await page.mouse.wheel(0, 200);
@@ -5215,6 +5216,101 @@ test("below the narrowest breakpoint the Configure sheet is full width", async (
   await tile(page, "hosts").locator('[data-action="configure"]').click();
   const box = await sheet(page).boundingBox();
   expect(box).toMatchObject({ x: 0, width: 560 });
+});
+
+// #886: the sheet docks on the side away from its tile. Tiles are found by where
+// they render, not by name, so the spec follows whatever the fixture lays out.
+async function tileBoxes(page) {
+  return page.locator(".db-tile").evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { id: el.dataset.tile, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    }),
+  );
+}
+const overlaps = (a, b) => a.x < b.right && a.x + a.width > b.left;
+async function openOnSide(page, baseURL, side) {
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  const boxes = await tileBoxes(page);
+  const found = boxes.find((b) => (side === "right" ? b.left > 1024 / 2 : b.right <= 1024 - 440) && b.right - b.left < 1024 / 2 + 1);
+  expect(found, `a ${side}-column tile at 1024px`).toBeTruthy();
+  const el = page.locator(`[data-tile="${found.id}"]`);
+  await el.scrollIntoViewIfNeeded();
+  await el.locator('[data-action="configure"]').click();
+  await expect(sheet(page)).toBeVisible();
+  return el;
+}
+
+test("Configure docks away from its tile: left for a right-column tile, right for a left-column tile (#886)", async ({ page, baseURL }) => {
+  const right = await openOnSide(page, baseURL, "right");
+  await expect(sheet(page)).toHaveAttribute("data-dock", "left");
+  const box = await sheet(page).boundingBox();
+  expect(box.x).toBe(0);
+  const tileBox = await right.boundingBox();
+  expect(overlaps(box, { left: tileBox.x, right: tileBox.x + tileBox.width })).toBe(false);
+  const bar = await page.locator(".db-chrome").boundingBox();
+  expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
+  expect(await sheet(page).evaluate((el) => getComputedStyle(el).borderRightWidth)).toBe("1px");
+
+  const left = await openOnSide(page, baseURL, "left");
+  await expect(sheet(page)).not.toHaveAttribute("data-dock", /.+/);
+  const rbox = await sheet(page).boundingBox();
+  expect(rbox.x + rbox.width).toBe(1024);
+  const lbox = await left.boundingBox();
+  expect(overlaps(rbox, { left: lbox.x, right: lbox.x + lbox.width })).toBe(false);
+});
+
+test("the Configure sheet keeps its side while open: a Width change, a live repaint and a scroll do not flip it (#886)", async ({ page, baseURL }) => {
+  const right = await openOnSide(page, baseURL, "right");
+  await expect(sheet(page)).toHaveAttribute("data-dock", "left");
+  const before = await sheet(page).boundingBox();
+  // Widening the tile moves it under where a right-docked sheet would be, and
+  // across the left one; the side stays.
+  await page.locator("#dashboard-width").selectOption("wide");
+  await expect(page.locator("#dashboard-width")).toHaveValue("wide");
+  await page.mouse.wheel(0, 120);
+  const calls = () => page.evaluate(() => window.__CALLS__.filter((c) => c.command === "dashboard_view").length);
+  const reads = await calls();
+  await expect.poll(calls, { timeout: 5000 }).toBeGreaterThan(reads);
+  await expect(sheet(page)).toHaveAttribute("data-dock", "left");
+  expect((await sheet(page).boundingBox()).x).toBe(before.x);
+  await right.scrollIntoViewIfNeeded();
+  await expect(sheet(page)).toHaveAttribute("data-dock", "left");
+});
+
+test("Add tile and a Wide tile keep the Configure sheet on the right edge, and below 560px it is full width (#886)", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  await action(page, "catalog").click();
+  await page.locator('[data-action="preset"][data-id="linux-runners"]').click();
+  await expect(sheet(page)).toBeVisible();
+  await expect(sheet(page)).not.toHaveAttribute("data-dock", /.+/);
+  const draft = await sheet(page).boundingBox();
+  expect(draft.x + draft.width).toBe(1024);
+  await page.locator('#dashboardInspector [data-action="close"]').click();
+
+  // A Wide tile spans both sheet strips: neither side clears it, so the right edge stays.
+  const wide = (await tileBoxes(page)).find((b) => b.left < 440 && b.right > 1024 - 440);
+  expect(wide, "a Wide tile at 1024px").toBeTruthy();
+  await page.locator(`[data-tile="${wide.id}"]`).scrollIntoViewIfNeeded();
+  await page.locator(`[data-tile="${wide.id}"] [data-action="configure"]`).click();
+  await expect(sheet(page)).not.toHaveAttribute("data-dock", /.+/);
+  const wbox = await sheet(page).boundingBox();
+  expect(wbox.x + wbox.width).toBe(1024);
+});
+
+test("below 560px the Configure sheet is full width even for a right-column tile (#886)", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 540, height: 800 });
+  await openDashboard(page, baseURL);
+  await action(page, "edit").click();
+  const last = page.locator(".db-tile").last();
+  await last.scrollIntoViewIfNeeded();
+  await last.locator('[data-action="configure"]').click();
+  await expect(sheet(page)).not.toHaveAttribute("data-dock", /.+/);
+  expect(await sheet(page).boundingBox()).toMatchObject({ x: 0, width: 540 });
 });
 
 test("a successful save, hide and remove paint their message visibly and the next action clears it", async ({ page, baseURL }) => {

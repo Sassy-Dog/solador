@@ -1762,6 +1762,20 @@
     const bar = q(".db-chrome");
     box.style.setProperty("--sheet-top", `${Math.max(0, Math.round(bar?.getBoundingClientRect().bottom ?? 0))}px`);
   }
+  // The sheet docks on the side away from its tile (#886): right by default, left
+  // when the tile would sit under a right-docked sheet and sits clear of a
+  // left-docked one. Measured once, as the sheet opens, from the rendered boxes
+  // (painting; the columns themselves stay Rust's and the grid's), and never
+  // recomputed, so a repaint, a scroll or a Width change cannot flip it. A draft
+  // has no tile on screen and keeps the right edge, as does a sheet that is
+  // full width or a tile that fits clear of neither side.
+  function dockSheet(box, tileEl) {
+    delete box.dataset.dock;
+    if (!tileEl) return;
+    const sheet = box.getBoundingClientRect(), tileBox = tileEl.getBoundingClientRect();
+    if (!sheet.width || !tileBox.width || sheet.left <= 0) return;
+    if (tileBox.right > sheet.left + 0.5 && tileBox.left >= sheet.width) box.dataset.dock = "left";
+  }
   function openInspector(next, auto = false) {
     // A reading that re-opens a chip (`auto`) is not the user acting: it keeps the
     // status line, and moves focus only if it was inside the inspector.
@@ -1772,6 +1786,7 @@
     const box = q(".db-inspector");
     box.hidden = false;
     box.dataset.kind = next.kind;
+    delete box.dataset.dock;
     box.replaceChildren();
     const head = node("div", "db-inspector-head"),
       copy = node("div");
@@ -1943,6 +1958,7 @@
       // The sheet is fixed, so focusing must not scroll the page; the tile
       // being configured comes into view only if it is not already.
       pinSheet(box);
+      dockSheet(box, next.draft ? null : tiles.get(t.id));
       // Edit from a Full view opens on that view's own field when there is no
       // page to switch to.
       const target = single && next.page && next.page !== cfg.ownPage
