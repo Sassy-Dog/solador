@@ -29,6 +29,8 @@ const S = {
   editor: null,
   catalog: false,
   route: null,
+  /** What was asked of `settings_view` for `route`, so it can be asked again. */
+  routeAsk: null,
   /** A source's steps in progress: `{kind, picked, added, index, secret,
    *  addTile, dropTiles, problem}`. Everything the operator chose so far lives here and
    *  nowhere else until Finish, so Cancel has nothing to undo. Dropped with the
@@ -2295,6 +2297,12 @@ async function finishWalk(entry, control) {
     S.walk = null;
     S.editor = null;
     S.catalog = false;
+    // A page of rows chosen by Rust (the overview's setup chip) is Rust's to
+    // choose again: the saved row may no longer belong on it.
+    if (S.route?.rows && S.routeAsk) {
+      const fresh = await callRust("settings_view", { route: S.routeAsk }, "sample-settings.json");
+      if (fresh?.connectionRoute) S.route = fresh.connectionRoute;
+    }
     // An account that is still there lands on its card, where its repos are
     // tracked; a removal lands on the list.
     if (picked.length && "row" in entry.walk) {
@@ -2540,6 +2548,7 @@ async function openSettings(tab) {
     S.walk = null;
     S.catalog = false;
     S.route = route ? S.view.connectionRoute : null;
+    S.routeAsk = route;
     // Aggregate tiles don't identify one account/host/provider to edit. Their
     // links land on Sources so the operator can choose the right one.
     const kinds = { azure: "azure", openclaw: "openclaw", services: "services" };

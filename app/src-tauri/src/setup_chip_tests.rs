@@ -155,6 +155,11 @@ fn the_setup_route_leaves_a_row_that_is_set_up_out() {
     assert_eq!(route["rows"], json!(["sentry"]));
     assert_eq!(route["kinds"], json!([]));
     assert_eq!(route["empty"], "No source needs setup.");
+    assert_eq!(route["heading"], "Sources that need setup");
+    assert_eq!(
+        route["help"],
+        "Finish each source below, or remove it. Sources that are set up are on All sources."
+    );
     // Through the dispatcher Settings opens with, and an ordinary source
     // still routes as it did.
     let data = app.store.lock().unwrap();

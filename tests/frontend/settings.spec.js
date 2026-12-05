@@ -59,7 +59,7 @@ async function stubIpc(page, cockpit, settings, probe, updates, discover, search
             if (command === "cockpit") return cockpit;
             // The overview the page boots on, and the button that opens Settings.
             if (command === "dashboard_view") return (await fetch("/sample-dashboard.json")).json();
-            if (command === "settings_view") return settings;
+            if (command === "settings_view") return window.__SETTINGS_VIEW__ ? window.__SETTINGS_VIEW__(args) : settings;
             if (command === "settings_test_host") return { id: args.id, result: testResult };
             // A Check answers when the test says so, so the label shown while
             // it is pending can be read.
@@ -4688,14 +4688,13 @@ test.describe("Preferences checkboxes and About's links (#870)", () => {
 });
 
 test("the setup route lists only the rows it names, whatever their kind", async ({ page, baseURL }) => {
-  let needing;
-  await openSettings(page, baseURL, undefined, undefined, undefined, settings => {
-    needing = settings.connections.rows.filter(r => r.status.attention).map(r => r.id);
-    settings.connectionRoute = { editor: null, kinds: [], rows: needing, heading: "Sources that need setup", help: "", empty: "No source needs setup." };
-  });
+  // The route is Rust's own (`settings::setup_route` over the fixture's rows).
+  const settings = await openSettings(page, baseURL);
+  const { rows: needing, heading } = settings.connectionRoute;
+  expect(needing).toEqual(settings.connections.rows.filter(r => r.status.attention).map(r => r.id));
   expect(needing.length).toBeGreaterThan(0);
   await page.evaluate(() => window.__SOLADOR_SETTINGS_TEST__.open({ source: "setup" }));
-  await expect(page.locator(".connection-heading h2")).toHaveText("Sources that need setup");
+  await expect(page.locator(".connection-heading h2")).toHaveText(heading);
   await expect(page.locator(".all-connections")).toBeVisible();
   const listed = await page.locator(".connection-row").evaluateAll(rows => rows.map(r => r.dataset.connection));
   expect(listed).toEqual(needing);
@@ -4706,10 +4705,31 @@ test("the setup route lists only the rows it names, whatever their kind", async 
 });
 
 test("a setup route that names no row says so in Rust's words", async ({ page, baseURL }) => {
-  await openSettings(page, baseURL, undefined, undefined, undefined, settings => {
-    settings.connectionRoute = { editor: null, kinds: [], rows: [], heading: "Sources that need setup", help: "", empty: "No source needs setup." };
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, fixture => {
+    fixture.connectionRoute = { ...fixture.connectionRoute, rows: [] };
   });
   await page.evaluate(() => window.__SOLADOR_SETTINGS_TEST__.open({ source: "setup" }));
   await expect(page.locator(".connection-row")).toHaveCount(0);
-  await expect(page.locator(".connection-list")).toContainText("No source needs setup.");
+  await expect(page.locator(".connection-list")).toContainText(settings.connectionRoute.empty);
+});
+
+test("finishing a source on the setup page asks Rust for the page again", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const needing = settings.connectionRoute.rows;
+  expect(needing).toContain("openclaw");
+  await page.evaluate(() => window.__SOLADOR_SETTINGS_TEST__.open({ source: "setup" }));
+  await expect(page.locator(".connection-row")).toHaveCount(needing.length);
+  // After the save Rust's page no longer lists the row it just set up.
+  const left = needing.filter(id => id !== "openclaw");
+  await page.evaluate(view => { window.__SETTINGS_VIEW__ = () => view; },
+    { ...settings, connectionRoute: { ...settings.connectionRoute, rows: left } });
+  await page.locator('[data-connection="openclaw"]').click();
+  await page.locator(".walk-remove").click();
+  await page.locator(".walk-finish").click();
+  await expect(page.locator(".walk")).toHaveCount(0);
+  const asks = await page.evaluate(() => window.__CALLS__.filter(c => c.command === "settings_view").map(c => c.args));
+  expect(asks.at(-1)).toEqual({ route: { source: "setup" } });
+  await expect(page.locator(".connection-heading h2")).toHaveText(settings.connectionRoute.heading);
+  const listed = await page.locator(".connection-row").evaluateAll(rows => rows.map(r => r.dataset.connection));
+  expect(listed).toEqual(left);
 });

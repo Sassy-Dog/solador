@@ -5836,9 +5836,10 @@ test("a Sources chip counts the sources that need setup and opens Settings on on
   const entry = model.attention.find((a) => a.source === "setup");
   expect(entry.label).toBe(`Sources · ${needing.length}`);
   expect(entry.target).toEqual({ settings: { source: "setup" } });
-  await page.evaluate((rows) => {
-    window.__SETTINGS_ROUTE__ = { editor: null, kinds: [], rows, heading: "Sources that need setup", help: "", empty: "No source needs setup." };
-  }, needing.map((r) => r.id));
+  expect(settings.connectionRoute.rows).toEqual(needing.map((r) => r.id));
+  await page.evaluate((route) => {
+    window.__SETTINGS_ROUTE__ = route;
+  }, settings.connectionRoute);
   const sources = chip(page, "Sources");
   await expect(sources).toHaveText(entry.label);
   // It opens Settings, not an inspector, so it claims neither.

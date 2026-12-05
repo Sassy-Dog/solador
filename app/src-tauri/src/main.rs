@@ -8111,6 +8111,18 @@ fn dump_crons(kind: crons::Fixture, stale: bool) -> Value {
 /// and a hidden volume, one disabled host with neither, two credentials stored
 /// and two not — so the Playwright suite exercises both sides of every badge.
 fn dump_settings() -> Value {
+    let mut view = dump_settings_view();
+    // What Settings opened with route `setup` carries, so the specs take the
+    // setup page's words and rows from Rust rather than typing them (#871).
+    let rows = view["connections"]["rows"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    view["connectionRoute"] = settings::setup_route(&rows);
+    view
+}
+
+fn dump_settings_view() -> Value {
     let settings = store::Settings {
         local_hidden_volume_mounts: vec!["/Volumes/Time Machine".into()],
         // Sentry's token is stored below, and a token without its slug is a row
