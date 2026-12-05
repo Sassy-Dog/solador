@@ -324,7 +324,7 @@ input ended below the sheet). Both passed the Chromium suite.
 `test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. The selection
 rule for the focus half: a refresh-focus spec focuses an element, waits for a
 `dashboard_view` read from the 1 s interval, then asserts focus. Tagged today
-(24 specs; the width loop in `status-layout.spec.js` counts as two):
+(26 specs; the width loop in `status-layout.spec.js` counts as two):
 
 - the #854 armed Delete / Remove specs (the real-press ones and the two that
   replay WebKit's event order by hand);
@@ -346,6 +346,9 @@ rule for the focus half: a refresh-focus spec focuses an element, waits for a
   view choice" and "runner group Full view preserves the filter, tracks
   membership, and clears it". Both are tagged and green on repeats;
 - the Settings gear spec that repaints in a Full view on the 1 s read (#866).
+- the two #888 edit-strip guard specs (a stationary second mouse click after an
+  arrow move is ignored, a keyboard press and a failed move are not; real
+  mouse coordinates, so they depend on pointer and hover behaviour per engine).
 
 No "#866 gear-focus spec" exists: no gear spec asserts focus (none calls
 `toBeFocused`, and no spec cites #866 by number), so the Full-view repaint spec

@@ -5969,3 +5969,79 @@ test("the Sources chip leaves the row when a reading says nothing needs setup", 
   await expect(page.locator(".db-attention-items [data-action=\"attention\"]")).toHaveCount(without.length);
   await expect(chip(page, "Sources")).toHaveCount(0);
 });
+
+// #888: a mouse press on an arrow leaves the pointer where it was while the tile
+// slides away, so the next click lands on a neighbour's strip.
+const centreOf = async (page, selector) => {
+  const box = await page.locator(selector).boundingBox();
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+};
+const mouseClick = async (page, at) => {
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.up();
+};
+
+test("a second mouse click at the same point after an arrow move is ignored until the pointer moves (#888)", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  // Tall enough that the moved tile never needs scrolling into view, which would move the strips too.
+  await page.setViewportSize({ width: 1280, height: 2400 });
+  const original = await openDashboard(page, baseURL);
+  const visible = original.layout.tiles.filter((t) => !t.hidden);
+  // Two same-width neighbours in one row, so the swapped-in tile's strip sits where the
+  // pressed arrow was (the strip is right-aligned in its tile).
+  const [i, j] = visible.flatMap((t, n) => (n + 1 < visible.length && t.width === visible[n + 1].width ? [[n, n + 1]] : []))[0];
+  const first = visible[i].id;
+  await action(page, "edit").click();
+  const order = async () => (await savedLayout(page)).tiles.filter((t) => !t.hidden).map((t) => t.id);
+  const saves = async () => (await commandArgs(page, "dashboard_save")).length;
+  // The first save paints a sticky "Dashboard saved." note that pushes the grid down once. Take it
+  // out of the way with a keyboard move there and back, so the next move shifts nothing.
+  await page.locator(`[data-tile="${first}"] [data-action="later"]`).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".db-grid .db-tile").nth(j)).toHaveAttribute("data-tile", first);
+  await page.locator(`[data-tile="${first}"] [data-action="earlier"]`).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".db-grid .db-tile").nth(i)).toHaveAttribute("data-tile", first);
+  await expect(page.locator(".db-action-note")).toHaveText("Dashboard saved.");
+  const before = await saves();
+  const at = await centreOf(page, `[data-tile="${first}"] [data-action="later"]`);
+  await mouseClick(page, at);
+  await expect.poll(order).toEqual(visible.map((t) => (t.id === first ? visible[j].id : t.id === visible[j].id ? first : t.id)));
+  // Wait for the repaint too: the click must land on the repainted strips.
+  await expect(page.locator(".db-grid .db-tile").nth(j)).toHaveAttribute("data-tile", first);
+  await expect(page.locator(`[data-tile="${first}"] [data-action="later"]`)).toBeFocused();
+  // A neighbour's strip control now sits under the stationary pointer; the same click does nothing.
+  expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest("button[data-action]")?.closest(".db-tools"), [at.x, at.y])).toBe(true);
+  await mouseClick(page, at);
+  await page.waitForTimeout(300);
+  expect(await saves()).toBe(before + 1);
+  expect((await order()).indexOf(first)).toBe(j);
+  // Once the coordinates differ the guard is gone and the arrow works.
+  const later = await centreOf(page, `[data-tile="${first}"] [data-action="later"]`);
+  await page.mouse.move(later.x + 20, later.y + 20);
+  await mouseClick(page, later);
+  await expect.poll(async () => (await order()).indexOf(first)).toBe(j + 1);
+});
+
+test("the guard never blocks the keyboard and a failed move arms nothing (#888)", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  const original = await openDashboard(page, baseURL);
+  const first = original.layout.tiles.find((t) => !t.hidden).id;
+  await action(page, "edit").click();
+  const order = async () => (await savedLayout(page)).tiles.filter((t) => !t.hidden).map((t) => t.id);
+  const arrow = `[data-tile="${first}"] [data-action="later"]`;
+  const at = await centreOf(page, arrow);
+  // A save that fails does not arm the guard: the same click works once saves do.
+  await page.evaluate(() => { window.__FAIL_SAVE__ = true; });
+  await mouseClick(page, at);
+  await expect(page.locator(".db-live-note")).toContainText("Could not save");
+  await page.evaluate(() => { window.__FAIL_SAVE__ = false; });
+  // The note can shift the layout: aim at the arrow where it is now, one pixel off the old point.
+  const now = await centreOf(page, arrow);
+  await page.mouse.move(now.x + 1, now.y + 1);
+  await mouseClick(page, now);
+  await expect.poll(async () => (await order()).indexOf(first)).toBe(1);
+  // Armed now; a keyboard activation on the focused arrow still moves the tile.
+  await page.locator(arrow).focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await order()).indexOf(first)).toBe(2);
+});

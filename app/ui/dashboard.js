@@ -37,6 +37,8 @@
     dragged = null,
     initialized = false;
   let pointerDrag = null;
+  // {x, y} of the click that moved a tile with the mouse; null when unarmed (#888).
+  let stripGuard = null;
   let loadFailed = false, viewFailureLogged = false;
   let previewTimer = null, previewVersion = 0;
   let acknowledgementVersion = 0;
@@ -636,6 +638,7 @@
       el.dataset.scope = t.scopeLabel;
       el.setAttribute("aria-label", t.title);
       el.classList.toggle("db-editable", editing);
+      if (!editing) stripGuard = null;
       const tools = el.querySelector(".db-tools");
       tools.hidden = !editing;
       if (force || fresh) {
@@ -3308,6 +3311,11 @@
         b = next.tiles.indexOf(other);
       [next.tiles[a], next.tiles[b]] = [next.tiles[b], next.tiles[a]];
       if (!(await save(next))) return;
+      // A mouse press (detail >= 1; Enter and Space arrive with 0) leaves the
+      // pointer where it was while the tile slides away, so what now sits
+      // under it is a neighbour's strip. Guard the strip until the pointer
+      // moves (#888).
+      if (event.detail > 0) stripGuard = { x: event.clientX, y: event.clientY };
       // save() rebuilt every strip: look the arrow up again. Focus stays on
       // the pressed arrow so repeated presses keep moving this one tile; at
       // either end that arrow is disabled, so the other one takes it.
@@ -3327,6 +3335,31 @@
       }
     }
   }
+  // Moved means 2px or more: a click's coordinates are whole numbers where a
+  // pointermove's can be fractional, so exact equality would disarm on a
+  // pointer that never moved.
+  const pointerMoved = (e) => Math.hypot(e.clientX - stripGuard.x, e.clientY - stripGuard.y) >= 2;
+  // Mouse clicks on an edit strip are ignored after a mouse-initiated arrow
+  // move, until the pointer's coordinates move from the arming click's
+  // (#888). Capture phase, so handleAction never sees them. A keyboard
+  // activation (detail 0) is never blocked. The state is module-level because
+  // every repaint replaces the strip's elements.
+  root.addEventListener("click", (e) => {
+    if (!stripGuard || e.detail === 0) return;
+    if (!editing || pointerMoved(e)) {
+      stripGuard = null;
+      return;
+    }
+    if (!e.target.closest?.(".db-tools")) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  // pointermove, not mousemove, and compared by coordinates: the browser sends
+  // a synthetic move when the repaint slides content under a stationary
+  // pointer, which carries the same clientX/clientY and must not disarm.
+  document.addEventListener("pointermove", (e) => {
+    if (stripGuard && pointerMoved(e)) stripGuard = null;
+  });
   root.addEventListener("click", handleAction);
   fullView.addEventListener("click", handleAction);
   root.addEventListener("submit", (e) => {
