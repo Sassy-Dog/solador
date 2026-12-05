@@ -17,7 +17,8 @@ use store::{CredentialStore, Host, SecretKey, Store};
 use uuid::Uuid;
 
 use crate::{
-    add_host_connection, reload_hosts, restart_host_task, save_host_connection, settings, App,
+    add_host_connection, refresh_stored_secrets, reload_hosts, restart_host_task,
+    save_host_connection, settings, App,
 };
 
 /// Binds the hand-off channel (a socket on Unix, a named pipe on Windows) and
@@ -80,6 +81,9 @@ impl Live for App {
 
     fn reload(&self) {
         reload_hosts(self);
+        // The host's token was just written to (or kept from) the credential
+        // store with no Settings response to refresh the setup snapshot (#871).
+        refresh_stored_secrets(self);
     }
 }
 
@@ -279,6 +283,38 @@ mod tests {
 
     fn token_of(book: &AppBook<Recorder>, id: Uuid) -> Option<String> {
         book.0.credentials.secret(SecretKey::HostToken(id)).unwrap()
+    }
+
+    /// A host handed over on the channel has no Settings response to refresh
+    /// the overview's credential snapshot (#871), so making it live does.
+    #[test]
+    fn making_a_handed_over_host_live_refreshes_the_setup_snapshot() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let store = Store::open_in(dir.path(), false).unwrap();
+        let reporting = crate::start_crash_reporting(&store);
+        let app = crate::new_app(
+            store,
+            MemoryCredentialStore::new(),
+            rt.handle().clone(),
+            reporting,
+        );
+        let live = &app;
+        assert!(live.stored_secrets.lock().unwrap().is_none());
+        let host = {
+            let mut store = live.store();
+            add_host_connection(
+                &mut store,
+                live.credentials(),
+                ("ubu-01", "100.100.100.100", 7777),
+                "fixture-agent",
+                Some(pin(1)),
+            )
+            .unwrap()
+        };
+        live.reload();
+        let stored = live.stored_secrets.lock().unwrap().clone().expect("filled");
+        assert!(stored.hosts.contains(&host.id));
     }
 
     #[test]

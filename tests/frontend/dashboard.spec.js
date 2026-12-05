@@ -3544,6 +3544,8 @@ test("a hidden tile is never a chip's target", async ({ page, baseURL }) => {
 test("no chip reaches Solador's Full view, and the trouble panel paints only Rust's words", async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL, "chips");
   for (const { source, target } of model.attention) {
+    // The Sources chip opens Settings, not an inspector (its own spec below).
+    if (target.settings) continue;
     await action(page, "attention").nth(model.attention.findIndex((a) => a.source === source)).click();
     await expect(inspector(page)).toHaveAttribute("data-kind", target.tile ? "details" : "trouble");
     await expect(page.locator("#fullView")).toBeHidden();
@@ -5819,4 +5821,52 @@ test('the Settings gear picks up a waiting update inside a tile Full view', { ta
   await expect(gear).toHaveAttribute('aria-label', labels.settingsUpdate);
   await expect(gear).toHaveAttribute('data-update-waiting', 'true');
   await expect(page.locator('#fullView')).toBeVisible();
+});
+
+// The "Sources · N" chip (#871). Rust counts the sources whose Sources row
+// needs setup from its cached credential snapshot and words the chip; the
+// chips fixture carries it with the Settings fixture's own marked rows.
+test("a Sources chip counts the sources that need setup and opens Settings on only those rows", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL, "chips");
+  const settings = await (await fetch(`${baseURL}/sample-settings.json`)).json();
+  const needing = settings.connections.rows.filter((r) => r.status.attention);
+  const others = settings.connections.rows.filter((r) => !r.status.attention);
+  expect(needing.length).toBeGreaterThan(0);
+  expect(others.length).toBeGreaterThan(0);
+  const entry = model.attention.find((a) => a.source === "setup");
+  expect(entry.label).toBe(`Sources · ${needing.length}`);
+  expect(entry.target).toEqual({ settings: { source: "setup" } });
+  await page.evaluate((rows) => {
+    window.__SETTINGS_ROUTE__ = { editor: null, kinds: [], rows, heading: "Sources that need setup", help: "", empty: "No source needs setup." };
+  }, needing.map((r) => r.id));
+  const sources = chip(page, "Sources");
+  await expect(sources).toHaveText(entry.label);
+  // It opens Settings, not an inspector, so it claims neither.
+  await expect(sources).not.toHaveAttribute("aria-controls");
+  await expect(sources).not.toHaveAttribute("aria-expanded");
+  await sources.click();
+  await expect(page.locator("#settings")).toBeVisible();
+  await expect(inspector(page)).toBeHidden();
+  const route = await page.evaluate(() => window.__CALLS__.filter((c) => c.command === "settings_view").at(-1).args.route);
+  expect(route).toEqual({ source: "setup" });
+  await expect(page.locator(".connection-row")).toHaveCount(needing.length);
+  const listed = await page.locator(".connection-row").evaluateAll((rows) => rows.map((r) => r.dataset.connection));
+  expect(listed).toEqual(needing.map((r) => r.id));
+  for (const r of others) await expect(page.locator(`[data-connection="${r.id}"]`)).toHaveCount(0);
+  await expect(page.locator(".connection-group")).toHaveCount(0);
+});
+
+test("the Sources chip is absent when nothing needs setup", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  expect(model.attention.some((a) => a.source === "setup")).toBe(false);
+  await expect(chip(page, "Sources")).toHaveCount(0);
+});
+
+test("the Sources chip leaves the row when a reading says nothing needs setup", async ({ page, baseURL }) => {
+  const chips = await openDashboard(page, baseURL, "chips");
+  await expect(chip(page, "Sources")).toHaveCount(1);
+  const without = chips.attention.filter((a) => a.source !== "setup");
+  await page.evaluate((attention) => window.__SET_DASHBOARD__({ attention }), without);
+  await expect(page.locator(".db-attention-items [data-action=\"attention\"]")).toHaveCount(without.length);
+  await expect(chip(page, "Sources")).toHaveCount(0);
 });

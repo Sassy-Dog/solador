@@ -1822,7 +1822,10 @@ function connectionButton(entry, cls) {
 }
 
 function connectionsTab(t) {
-  const matches = entry => !S.route?.kinds?.length || S.route.kinds.includes(entry.kind);
+  const matchesKind = entry => !S.route?.kinds?.length || S.route.kinds.includes(entry.kind);
+  // A route that names rows (the overview's "Sources · N" chip) lists those
+  // rows and nothing else, whatever their kind.
+  const matches = entry => matchesKind(entry) && (!S.route?.rows || S.route.rows.includes(entry.id));
   const rows = t.rows.filter(matches);
   const heading = node("div", "connection-heading row");
   const title = node("div", "stack");
@@ -1838,7 +1841,7 @@ function connectionsTab(t) {
     const back = button(t.backLabel, "connection-back");
     back.addEventListener("click", () => navigate(showConnections));
     const catalog = node("div", "connection-catalog");
-    for (const entry of t.catalog.filter(matches)) {
+    for (const entry of t.catalog.filter(matchesKind)) {
       // Providers have one persisted configuration; the catalog opens that
       // same editor, while accounts/hosts/status pages can be added again.
       const existing = t.rows.find(row => row.kind === entry.kind && !row.entityId);
@@ -1873,9 +1876,9 @@ function connectionsTab(t) {
       if (!grouped.has(entry.id)) list.appendChild(connectionButton(entry, "connection-row"));
     }
   }
-  if (!rows.length) list.appendChild(help(t.empty));
+  if (!rows.length) list.appendChild(help(S.route?.empty || t.empty));
   const page = [heading, list];
-  if (S.view.accounts.unattributed.length && matches({kind:"account"})) {
+  if (S.view.accounts.unattributed.length && !S.route?.rows && matchesKind({kind:"account"})) {
     const orphaned = button(t.unattributedLabel, "connection-orphans");
     orphaned.addEventListener("click", () => openConnection({ kind: "unattributed", title: t.unattributedLabel }));
     page.push(orphaned);

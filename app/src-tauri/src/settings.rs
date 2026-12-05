@@ -1752,14 +1752,12 @@ fn connections_summary(count: usize, attention: usize) -> String {
 /// line on that part of the source's walk ([`attach_last_reads`]), under the
 /// part's summary on the pick step and above its field on its own step. A row's
 /// status never carries it.
-fn connections_section(
+fn connection_rows(
     store: StoreSections<'_>,
     stored: &StoredSecrets,
     openclaw: &openclaw::SettingsFacts,
-) -> Value {
+) -> Vec<Value> {
     let status = row_status;
-    let tile_sources: Vec<String> = store.tiles.iter().map(|tile| tile.source.clone()).collect();
-    let tile_sources = tile_sources.as_slice();
     let row = |id: String,
                kind: &str,
                entity: Option<String>,
@@ -1774,7 +1772,7 @@ fn connections_section(
     };
     let mut rows = Vec::new();
     for account in store.accounts {
-        let mut entry = row(
+        rows.push(row(
             format!("account:{}", account.id),
             "account",
             Some(account.id.to_string()),
@@ -1791,23 +1789,7 @@ fn connections_section(
             } else {
                 status("Token needed", true)
             },
-        );
-        // The one source whose steps differ by row: each account opens its own.
-        let orphaned = account_removal_impact(store.repos, account.id);
-        entry["walk"] = account_walk(
-            Some(account),
-            stored.account_key(account.id),
-            account_removal_prompt(&orphaned, &account.orgs.clone().unwrap_or_default()),
-            tile_sources,
-        );
-        attach_removal_tiles(
-            &mut entry["walk"],
-            "account",
-            Some(account.id),
-            &store,
-            stored,
-        );
-        rows.push(entry);
+        ));
     }
     let agent = AgentRelease {
         versions: store.agent_versions,
@@ -2133,6 +2115,97 @@ fn connections_section(
             ),
         ));
     }
+    rows
+}
+
+/// The rows whose status asks for the operator's attention, from the same
+/// builder the Sources page reads ([`connection_rows`]), so the overview's
+/// "Sources · N" chip and the page's own count cannot disagree. Pure over its
+/// inputs: it reads no credential store, which is why the overview may call it
+/// on every refresh with a cached [`StoredSecrets`].
+#[must_use]
+pub fn setup_rows(
+    store: StoreSections<'_>,
+    stored: &StoredSecrets,
+    openclaw: &openclaw::SettingsFacts,
+) -> Vec<Value> {
+    connection_rows(store, stored, openclaw)
+        .into_iter()
+        .filter(|r| r["status"]["attention"] == true)
+        .collect()
+}
+
+/// The overview chip's words: "Sources · N".
+#[must_use]
+pub fn setup_chip_label(count: usize) -> String {
+    format!("{SOURCES_LABEL} \u{b7} {count}")
+}
+
+/// The route the "Sources · N" chip opens Settings with. Not a source: it names
+/// the page of rows that need setup, which [`setup_route`] answers.
+pub const SETUP_ROUTE: &str = "setup";
+
+/// What Settings → Sources lists for the [`SETUP_ROUTE`]: only the rows whose
+/// status needs attention, by id, and no kind filter, so a GitHub account that
+/// is fine does not ride in with the one that is not. `rows` are the Sources
+/// page's own rows from the payload just built, never a second list of rules.
+#[must_use]
+pub fn setup_route(rows: &[Value]) -> Value {
+    let ids: Vec<&Value> = rows
+        .iter()
+        .filter(|r| r["status"]["attention"] == true)
+        .map(|r| &r["id"])
+        .collect();
+    json!({"editor":null,"kinds":[],"rows":ids,"heading":"Sources that need setup",
+        "empty":"No source needs setup.",
+        "help":"Finish each source below, or remove it. Sources that are set up are on All sources."})
+}
+
+/// The route Settings opens at: the page of rows that need setup for
+/// [`SETUP_ROUTE`], whose rows are the Sources page's own (`rows`, from the
+/// payload just built), and otherwise [`connection_route`].
+#[must_use]
+pub fn view_route(route: &ConnectionRoute, data: &store::StoreData, rows: &[Value]) -> Value {
+    if route.source == SETUP_ROUTE {
+        setup_route(rows)
+    } else {
+        connection_route(route, data)
+    }
+}
+
+fn connections_section(
+    store: StoreSections<'_>,
+    stored: &StoredSecrets,
+    openclaw: &openclaw::SettingsFacts,
+) -> Value {
+    let tile_sources: Vec<String> = store.tiles.iter().map(|tile| tile.source.clone()).collect();
+    let tile_sources = tile_sources.as_slice();
+    let mut rows = connection_rows(store, stored, openclaw);
+    // The one source whose steps differ by row: each account opens its own.
+    for entry in &mut rows {
+        let Some(account) = entry["entityId"]
+            .as_str()
+            .filter(|_| entry["kind"] == "account")
+            .and_then(|id| store.accounts.iter().find(|a| a.id.to_string() == id))
+        else {
+            continue;
+        };
+        let orphaned = account_removal_impact(store.repos, account.id);
+        entry["walk"] = account_walk(
+            Some(account),
+            stored.account_key(account.id),
+            account_removal_prompt(&orphaned, &account.orgs.clone().unwrap_or_default()),
+            tile_sources,
+        );
+        attach_removal_tiles(
+            &mut entry["walk"],
+            "account",
+            Some(account.id),
+            &store,
+            stored,
+        );
+    }
+    let s = store.settings;
     let attention = rows
         .iter()
         .filter(|r| r["status"]["attention"] == true)

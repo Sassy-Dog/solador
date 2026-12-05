@@ -2106,6 +2106,22 @@ pub fn preview(tile: &DashboardTile, snapshot: &Value) -> Result<Value, String> 
 }
 
 pub fn view(layout: &DashboardLayout, payloads: &[Value]) -> Value {
+    view_with_setup(layout, payloads, None)
+}
+
+/// The id the "Sources · N" chip goes by in `attention`: not one of
+/// [`SOURCES`], because it counts configured sources rather than a tile's.
+pub const SETUP_CHIP: &str = "setup";
+
+/// [`view`] with the sources that need setup (#871). `setup` is the rows
+/// [`crate::settings::setup_rows`] answers from the cached credential snapshot,
+/// or `None` while that snapshot has not been filled: unknown is not "0 need
+/// setup", so `None` and an empty list both add no chip.
+pub fn view_with_setup(
+    layout: &DashboardLayout,
+    payloads: &[Value],
+    setup: Option<&[Value]>,
+) -> Value {
     let sources: Vec<_> = SOURCES
         .iter()
         .map(|(id, title)| {
@@ -2142,6 +2158,11 @@ pub fn view(layout: &DashboardLayout, payloads: &[Value]) -> Value {
             json!({"source":s["id"],"label":s["attentionLabel"],"color":s["attentionColor"],"target":chip_target(s, &tiles)})
         })
         .collect();
+    // After the source chips, so within amber it sorts last: it is about
+    // configuration, not about a reading.
+    if let Some(count) = setup.map(<[Value]>::len).filter(|n| *n > 0) {
+        attention.push(setup_chip(count));
+    }
     // Severity first: red, then amber, then the rest; a stable sort keeps the
     // source order within a colour.
     attention.sort_by_key(|a| {
@@ -2161,6 +2182,14 @@ pub fn view(layout: &DashboardLayout, payloads: &[Value]) -> Value {
         "spacing":SPACING})
 }
 
+/// The "Sources · N" chip. It opens Settings, so its target is the route to open
+/// rather than a tile or a trouble panel; the Sources page answers which rows.
+fn setup_chip(count: usize) -> Value {
+    json!({"source":SETUP_CHIP,"label":crate::settings::setup_chip_label(count),
+        "color":color::hex(color::AMBER),
+        "target":{"settings":{"source":crate::settings::SETUP_ROUTE}}})
+}
+
 /// The sentence on every Manage source button.
 const MANAGE_LABEL: &str = "Manage source";
 
@@ -2177,8 +2206,9 @@ fn attention_all(attention: &[Value]) -> Value {
 /// Where an attention chip leads: `{"tile": id}` when exactly one visible tile
 /// of the source keeps every row needing attention (the rows `in_scope` and the
 /// tile's repository selection keep, the same ones its Detail shows), and
-/// otherwise `{"trouble": {..}}`, a panel built for the chip. A chip never
-/// leads to a hidden tile or to a source-wide panel.
+/// otherwise `{"trouble": {..}}`, a panel built for the chip. A source's chip
+/// never leads to a hidden tile or to a source-wide panel. (The one chip that
+/// is not a source's, `Sources · N`, opens Settings: [`setup_chip`].)
 ///
 /// `tiles` are the source's visible tiles, in overview order. A source whose
 /// trouble is only a warning has no row to miss, so any tile shows it: its

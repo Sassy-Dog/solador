@@ -4686,3 +4686,30 @@ test.describe("Preferences checkboxes and About's links (#870)", () => {
     await expect(page.locator(".settings-body a")).toHaveCount(0);
   });
 });
+
+test("the setup route lists only the rows it names, whatever their kind", async ({ page, baseURL }) => {
+  let needing;
+  await openSettings(page, baseURL, undefined, undefined, undefined, settings => {
+    needing = settings.connections.rows.filter(r => r.status.attention).map(r => r.id);
+    settings.connectionRoute = { editor: null, kinds: [], rows: needing, heading: "Sources that need setup", help: "", empty: "No source needs setup." };
+  });
+  expect(needing.length).toBeGreaterThan(0);
+  await page.evaluate(() => window.__SOLADOR_SETTINGS_TEST__.open({ source: "setup" }));
+  await expect(page.locator(".connection-heading h2")).toHaveText("Sources that need setup");
+  await expect(page.locator(".all-connections")).toBeVisible();
+  const listed = await page.locator(".connection-row").evaluateAll(rows => rows.map(r => r.dataset.connection));
+  expect(listed).toEqual(needing);
+  await expect(page.locator(".connection-group")).toHaveCount(0);
+  // All sources leaves the route, and the groups are back.
+  await page.locator(".all-connections").click();
+  await expect(page.locator(".connection-group").first()).toBeVisible();
+});
+
+test("a setup route that names no row says so in Rust's words", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, settings => {
+    settings.connectionRoute = { editor: null, kinds: [], rows: [], heading: "Sources that need setup", help: "", empty: "No source needs setup." };
+  });
+  await page.evaluate(() => window.__SOLADOR_SETTINGS_TEST__.open({ source: "setup" }));
+  await expect(page.locator(".connection-row")).toHaveCount(0);
+  await expect(page.locator(".connection-list")).toContainText("No source needs setup.");
+});
