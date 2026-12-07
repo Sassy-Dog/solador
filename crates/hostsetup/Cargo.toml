@@ -46,7 +46,7 @@ libc = "0.2"
 # ProcessId` -> process token -> `TokenUser`). 0.61 is the version `dirs-sys`
 # already resolves, so no crate is added to the lock; only the features this
 # module calls are enabled.
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",
