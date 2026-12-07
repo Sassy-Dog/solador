@@ -12,6 +12,6 @@
     "screenshots": "npm run fixtures:showcase && SCREENSHOTS=1 playwright test --project=chromium"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1"
+    "@playwright/test": "^1.65.2"
   }
 }
