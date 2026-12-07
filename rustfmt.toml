@@ -1,0 +1,2 @@
+# Edition for bare `rustfmt` on a single file; cargo already passes 2021.
+edition = "2021"
