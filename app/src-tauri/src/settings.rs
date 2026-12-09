@@ -1131,10 +1131,11 @@ fn attach_last_reads(kind: &str, walk: &mut Value, reads: &PartReads) {
 /// The sources a Check can read: each has a credential or an external read of
 /// its own. This machine, Service health, hosts and status pages are not here,
 /// and a GitHub account row is not either.
-pub const CHECKABLE: [&str; 8] = [
+pub const CHECKABLE: [&str; 9] = [
     "anthropic",
     "openai",
     "copilot",
+    "antigravity",
     "neon",
     "sentry",
     "vercel",
@@ -1142,16 +1143,19 @@ pub const CHECKABLE: [&str; 8] = [
     "azure",
 ];
 
-/// The poll loops a Check waits on. A part that no loop below reads (the two
-/// plan opt-ins' sign-in reads, which sit on their own rate-limit schedule) is
-/// never woken by a Check: forcing it would step past the schedule that keeps
-/// another program's token from being hammered.
+/// The poll loops a Check waits on. Claude and Codex's sign-in plan reads sit
+/// on their own rate-limit schedule and are never woken by a Check: forcing
+/// them would step past the schedule that keeps another program's token from
+/// being hammered. Antigravity invokes the local `agy` CLI directly and can be
+/// checked on demand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadLoop {
     /// The metered providers half of the usage loop.
     Providers,
     /// The Claude log walk half of the usage loop.
     Rollups,
+    /// The Antigravity CLI check inside the plan-usage loop.
+    AntigravityPlan,
     Crons,
     Azure,
     ActionsBilling,
@@ -1162,6 +1166,7 @@ pub enum ReadLoop {
 pub fn part_loop(kind: &str, part: &str) -> Option<ReadLoop> {
     match (kind, part) {
         ("anthropic", "local") => Some(ReadLoop::Rollups),
+        ("antigravity", "subscription") => Some(ReadLoop::AntigravityPlan),
         ("anthropic", "api")
         | ("openai", "api")
         | ("copilot", _)
@@ -1217,6 +1222,7 @@ impl ReadPass {
 pub struct ReadPasses {
     pub providers: ReadPass,
     pub rollups: ReadPass,
+    pub antigravity_plan: ReadPass,
     pub crons: ReadPass,
     pub azure: ReadPass,
     pub actions_billing: ReadPass,
@@ -1228,6 +1234,7 @@ impl ReadPasses {
         match read_loop {
             ReadLoop::Providers => &self.providers,
             ReadLoop::Rollups => &self.rollups,
+            ReadLoop::AntigravityPlan => &self.antigravity_plan,
             ReadLoop::Crons => &self.crons,
             ReadLoop::Azure => &self.azure,
             ReadLoop::ActionsBilling => &self.actions_billing,

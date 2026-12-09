@@ -247,3 +247,18 @@ test("the panel asks for its tile's reading, not the source's", async ({ page, b
   await gotoWithCrons(page, baseURL, await fixture(baseURL, "sample-crons.json"));
   expect(await lastArgs(page, "crons")).toEqual({ tile: tileIdFor("sentryCrons") });
 });
+
+test("at two panel columns, cron rows lay out side by side", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await gotoWithCrons(page, baseURL, await fixture(baseURL, "sample-crons.json"));
+  await expect(page.locator("#cronsPanel")).toHaveAttribute("data-cols", "2");
+  const boxes = await page.locator("#cronsBody .cron-row").evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { left: Math.round(r.left), top: Math.round(r.top) };
+    })
+  );
+  expect(boxes.length).toBeGreaterThanOrEqual(2);
+  expect(boxes[1].left).toBeGreaterThan(boxes[0].left + 100);
+  expect(Math.abs(boxes[1].top - boxes[0].top)).toBeLessThanOrEqual(2);
+});

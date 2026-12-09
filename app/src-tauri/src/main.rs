@@ -4342,6 +4342,7 @@ async fn plan_usage_loop(app: Arc<App>) {
             },
         )
         .await;
+        app.read_passes.antigravity_plan.begin();
         plan_usage::poll(
             &app.usage,
             subscription::Provider::Antigravity,
@@ -4361,6 +4362,7 @@ async fn plan_usage_loop(app: Arc<App>) {
             },
         )
         .await;
+        app.read_passes.antigravity_plan.end();
 
         for line in schedule.persist(&app.usage) {
             eprintln!("{line}");
@@ -6657,10 +6659,23 @@ async fn check_source_in(app: &App, kind: &str, wait: std::time::Duration) -> Va
             waiting.push((read_loop, app.read_passes.of(read_loop).next()));
         }
     }
-    // Nothing a loop reads is on: a subscription's sign-in is never read from
-    // here, and there is nothing else to wake.
+    // Nothing a loop reads is on: Claude and Codex sign-ins are never read from
+    // here, and there is nothing else to wake. Antigravity uses the local `agy`
+    // CLI, so forcing it clears only Antigravity's schedule wait and leaves
+    // Claude/Codex's schedules untouched when the plan loop wakes.
     if !waiting.is_empty() {
         wake_source_loops(app, spec.wake);
+        if waiting
+            .iter()
+            .any(|(read_loop, _)| *read_loop == settings::ReadLoop::AntigravityPlan)
+        {
+            app.usage
+                .lock()
+                .expect("usage state poisoned")
+                .plan_mut(subscription::Provider::Antigravity)
+                .force_due();
+            app.plan_usage_wake.notify_one();
+        }
     }
     let deadline = tokio::time::Instant::now() + wait;
     let finished = |waiting: &[(settings::ReadLoop, u64)]| {

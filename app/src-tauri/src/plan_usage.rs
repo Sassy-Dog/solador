@@ -201,6 +201,14 @@ impl PlanSource {
         self.state.unconfigure();
     }
 
+    /// Clears this provider's cadence and backoff waits without dropping its
+    /// retained reading, so an explicit operator Check runs on the next wake.
+    pub fn force_due(&mut self) {
+        self.last_attempt = None;
+        self.not_before = None;
+        self.parked = false;
+    }
+
     /// Parks the provider, as a refused keychain does. For tests elsewhere in
     /// the crate that need a parked provider without a keychain.
     #[cfg(test)]

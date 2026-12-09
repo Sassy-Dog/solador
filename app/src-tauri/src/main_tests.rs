@@ -3087,6 +3087,65 @@ fn a_check_never_wakes_the_plan_loop_with_the_opt_in_on_alone_or_beside_api() {
     assert_eq!(reply["check"]["pending"], true, "api did not finish");
 }
 
+#[test]
+fn checking_antigravity_forces_only_antigravity_and_leaves_claude_and_codex_waiting() {
+    let (_dir, rt, app) = test_app();
+    app.store
+        .lock()
+        .unwrap()
+        .settings_mut()
+        .antigravity_plan_usage_enabled = true;
+    // Pretend both Claude and Antigravity already have active schedules so we
+    // can assert Check clears only Antigravity's wait.
+    let now = 1_700_000_000;
+    {
+        let mut usage = app.usage.lock().expect("usage state poisoned");
+        let wait = subscription::schedule::Schedule {
+            last_attempt: Some(now),
+            not_before: Some(now + 600),
+            rate_limited: 1,
+            last_was_rate_limited: true,
+        };
+        let mut schedules = subscription::schedule::Schedules::default();
+        schedules.set(subscription::Provider::Claude, wait);
+        schedules.set(subscription::Provider::Antigravity, wait);
+        plan_usage::restore(&mut usage, &schedules, now, 15 * 60);
+    }
+    woken(&app.plan_usage_wake);
+
+    let reply = rt.block_on(check_source_in(
+        &app,
+        "antigravity",
+        std::time::Duration::from_millis(10),
+    ));
+    assert!(
+        woken(&app.plan_usage_wake),
+        "antigravity check wakes the plan loop"
+    );
+    assert_eq!(reply["check"]["pending"], true);
+    let usage = app.usage.lock().expect("usage state poisoned");
+    assert_eq!(
+        plan_usage::gate(
+            true,
+            usage.plan(subscription::Provider::Antigravity),
+            now,
+            15 * 60
+        ),
+        plan_usage::Gate::Due,
+        "antigravity wait was cleared for the explicit check"
+    );
+    assert_eq!(
+        plan_usage::gate(
+            true,
+            usage.plan(subscription::Provider::Claude),
+            now,
+            15 * 60
+        ),
+        plan_usage::Gate::Wait(15 * 60),
+        "claude's schedule was untouched"
+    );
+}
+
 /// A real `App` over a throwaway store: the same constructor startup uses,
 /// so the wake and cadence wiring under test is the wiring that ships.
 /// The runtime and directory are returned to keep them alive.

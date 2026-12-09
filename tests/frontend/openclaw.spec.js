@@ -250,3 +250,18 @@ test("the panel asks for its tile's reading, not the source's", async ({ page, b
   await gotoWith(page, baseURL);
   expect(await lastArgs(page, "openclaw")).toEqual({ tile: tileIdFor("openclawAgents") });
 });
+
+test("at two panel columns, a single runtime splits its agents into two columns", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await gotoWith(page, baseURL);
+  await expect(page.locator("#openclawPanel")).toHaveAttribute("data-cols", "2");
+  const boxes = await page.locator("#openclawBody .oc-agent").evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { left: Math.round(r.left), top: Math.round(r.top) };
+    })
+  );
+  expect(boxes.length).toBeGreaterThanOrEqual(2);
+  expect(boxes[1].left).toBeGreaterThan(boxes[0].left + 100);
+  expect(Math.abs(boxes[1].top - boxes[0].top)).toBeLessThanOrEqual(2);
+});

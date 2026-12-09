@@ -669,13 +669,12 @@
   reader never sees half a file; add it to the status-line script after it has
   read its input into `input` (`input=$(cat)`). It needs `jq`, and the Solador
   data directory to exist (it does once the app has run). Tested on macOS with a
-  sample input; **it is untested on Windows, and there is no PowerShell version**.
-  Under Git Bash on Windows `uname -s` is not `Darwin`, so the snippet falls to
-  the `*)` branch, looks in `~/.config/app.solador.desktop`, finds no directory
-  and writes nothing without reporting an error: set `SOLADOR_STORE_DIR` to the
-  Windows directory in the form Git Bash reads
-  (`/c/Users/<you>/AppData/Roaming/app.solador.desktop`) in the status line's
-  environment:
+  sample input. Under Git Bash on Windows `uname -s` is not `Darwin`, so the
+  bash snippet falls to the `*)` branch, looks in `~/.config/app.solador.desktop`,
+  finds no directory and writes nothing without reporting an error: set
+  `SOLADOR_STORE_DIR` to the Windows directory in the form Git Bash reads
+  (`/c/Users/<you>/AppData/Roaming/app.solador.desktop`), or use the PowerShell
+  snippet below:
 
   ```bash
   if command -v jq >/dev/null 2>&1; then
@@ -696,6 +695,30 @@
       fi
     fi
   fi
+  ```
+
+  On Windows with PowerShell (works in both Windows PowerShell 5.1 and PowerShell
+  7+, writing UTF-8 without a BOM and requiring no `jq`; add after reading stdin
+  into `$inputText`, e.g. `$inputText = [Console]::In.ReadToEnd()`):
+
+  ```powershell
+  $dir = if ($env:SOLADOR_STORE_DIR) { $env:SOLADOR_STORE_DIR } else { Join-Path $env:APPDATA 'app.solador.desktop' }
+  if (Test-Path -LiteralPath $dir -PathType Container) {
+    try {
+      $data = $inputText | ConvertFrom-Json
+      if ($null -ne $data.rate_limits) {
+        $payload = @{
+          written_at  = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          rate_limits = $data.rate_limits
+        } | ConvertTo-Json -Compress -Depth 6
+        $tmp = Join-Path $dir ".claude-statusline.json.$PID.tmp"
+        [System.IO.File]::WriteAllText($tmp, $payload, [System.Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $tmp -Destination (Join-Path $dir 'claude-statusline.json') -Force
+      }
+    } catch {
+      if ($tmp -and (Test-Path -LiteralPath $tmp)) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+  }
   ```
 
   What Solador reads is a typed parse (`subscription::statusline`) that names

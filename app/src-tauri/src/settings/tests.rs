@@ -4812,12 +4812,13 @@ fn the_vendor_id_is_the_one_the_store_serialises() {
 /// every one of the parts whose module keeps a last read. GitHub's Token
 /// and Organizations, Azure's Monthly budget, This machine and Service
 /// health are not here, because nothing records one.
-const READ_PARTS: [(&str, &str); 14] = [
+const READ_PARTS: [(&str, &str); 15] = [
     ("anthropic", "api"),
     ("anthropic", "subscription"),
     ("anthropic", "local"),
     ("openai", "api"),
     ("openai", "subscription"),
+    ("antigravity", "subscription"),
     ("copilot", "org"),
     ("copilot", "personal"),
     ("copilot", "billed"),
@@ -4843,6 +4844,7 @@ fn everything_on() -> (Settings, StoredSecrets) {
         claude_plan_usage_enabled: true,
         claude_local_logs_enabled: true,
         codex_plan_usage_enabled: true,
+        antigravity_plan_usage_enabled: true,
         copilot_org_enabled: true,
         copilot_seat_enabled: true,
         copilot_personal_billing_enabled: true,
@@ -5057,6 +5059,10 @@ fn every_polling_state_maps_to_its_own_part() {
         .plan_mut(Provider::Codex)
         .state
         .failed(msg("openai", "subscription"));
+    state
+        .plan_mut(Provider::Antigravity)
+        .state
+        .failed(msg("antigravity", "subscription"));
     state.copilot_org_mut().read.failed(msg("copilot", "org"));
     state
         .copilot_plan_mut()
@@ -5377,6 +5383,7 @@ fn a_plan_opt_in_alone_has_no_loop_and_a_reply_of_scheduled_parts_is_not_done() 
     };
     assert!(!has_loop("anthropic", &["subscription"]));
     assert!(!has_loop("openai", &["subscription"]));
+    assert!(has_loop("antigravity", &["subscription"]));
     assert!(has_loop("anthropic", &["subscription", "api"]));
     assert!(has_loop("openai", &["subscription", "api"]));
     let reads = PartReads {
