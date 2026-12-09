@@ -6115,3 +6115,36 @@ test("a 2-row tile spans two grid rows and packs shorter tiles beside it", async
   await page.locator("#dashboardForm [data-action='apply']").click();
   await expect.poll(async () => (await savedLayout(page))?.tiles.filter((t) => !t.hidden)[1]?.rowSpan).toBe(2);
 });
+
+test("wide AI Usage and Machines tiles pack inset cards into side-by-side columns", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  await openDashboard(page, baseURL, false, (view) => {
+    withAiUsageTile(view);
+    for (const src of ["hosts", "aiUsage"]) {
+      const lt = view.layout.tiles.find((t) => t.source === src);
+      if (lt) lt.width = "wide";
+      const vt = view.tiles.find((t) => t.source === src);
+      if (vt) vt.width = "wide";
+    }
+  });
+  // AI Usage: plan cards flow side-by-side on the first row; compact API/log rows span full width below.
+  const aiCards = await tile(page, "aiUsage")
+    .locator(".db-host")
+    .evaluateAll((els) => els.map((e) => e.getBoundingClientRect()));
+  expect(aiCards.length).toBeGreaterThanOrEqual(4);
+  expect(Math.abs(aiCards[0].top - aiCards[1].top)).toBeLessThan(2);
+  expect(aiCards[1].left).toBeGreaterThan(aiCards[0].right - 2);
+  const compact = await tile(page, "aiUsage")
+    .locator(".db-compact-row")
+    .first()
+    .evaluate((e) => e.getBoundingClientRect());
+  expect(compact.width).toBeGreaterThan(aiCards[0].width * 1.5);
+
+  // Machines: host cards flow side-by-side when wide.
+  const hostCards = await tile(page, "hosts")
+    .locator(".db-host")
+    .evaluateAll((els) => els.map((e) => e.getBoundingClientRect()));
+  expect(hostCards.length).toBeGreaterThanOrEqual(2);
+  expect(Math.abs(hostCards[0].top - hostCards[1].top)).toBeLessThan(2);
+  expect(hostCards[1].left).toBeGreaterThan(hostCards[0].right - 2);
+});
