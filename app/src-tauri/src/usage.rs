@@ -285,7 +285,7 @@ fn copilot_owner(id: &str, login: &str) -> Option<String> {
 /// An id nothing names falls back to itself rather than to nothing.
 #[must_use]
 pub fn section_name(id: &str, of: NameOf<'_>) -> String {
-    use crate::plan_usage::{plain_name, CLAUDE_ID, CODEX_ID, COPILOT_NAME};
+    use crate::plan_usage::{plain_name, ANTIGRAVITY_ID, CLAUDE_ID, CODEX_ID, COPILOT_NAME};
     let plan_title = |provider: &str| viewmodel::plan_usage::provider_label(provider, of.plan);
     match id {
         NEON_ID => crate::settings::NEON_TITLE.to_owned(),
@@ -300,6 +300,7 @@ pub fn section_name(id: &str, of: NameOf<'_>) -> String {
         CLAUDE_ID => plan_title(plain_name(Provider::Claude)),
         CODEX_ID => plan_title(plain_name(Provider::Codex)),
         COPILOT_PLAN_ID => plan_title(COPILOT_NAME),
+        ANTIGRAVITY_ID => plan_title(plain_name(Provider::Antigravity)),
         crate::dashboard::CLAUDE_TODAY_ID => CLAUDE_CODE_LABEL.to_owned(),
         other => other.to_owned(),
     }
@@ -719,6 +720,9 @@ pub struct UsageState {
     claude_plan: PlanSource,
     /// The Codex plan's limit windows, behind their own opt-in.
     codex_plan: PlanSource,
+    /// The Antigravity plan's limit windows, read via `agy usage --json` behind
+    /// their own opt-in.
+    antigravity_plan: PlanSource,
     /// This month's API spend, each from its vendor's Admin key.
     anthropic_api: ProviderState<ApiSpendSummary>,
     openai_api: ProviderState<ApiSpendSummary>,
@@ -811,6 +815,11 @@ impl UsageState {
                 "openai",
                 "subscription",
                 PartRead::of(&self.codex_plan.state),
+            ),
+            (
+                "antigravity",
+                "subscription",
+                PartRead::of(&self.antigravity_plan.state),
             ),
             ("copilot", "org", PartRead::of(&self.copilot_org.read)),
             ("copilot", "personal", PartRead::of(&self.copilot_plan.read)),
@@ -996,6 +1005,7 @@ impl UsageState {
         match provider {
             Provider::Claude => &self.claude_plan,
             Provider::Codex => &self.codex_plan,
+            Provider::Antigravity => &self.antigravity_plan,
         }
     }
 
@@ -1003,6 +1013,7 @@ impl UsageState {
         match provider {
             Provider::Claude => &mut self.claude_plan,
             Provider::Codex => &mut self.codex_plan,
+            Provider::Antigravity => &mut self.antigravity_plan,
         }
     }
 }
@@ -1678,6 +1689,12 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     let claude =
         crate::plan_usage::view(Provider::Claude, state.plan(Provider::Claude), inputs, now);
     let codex = crate::plan_usage::view(Provider::Codex, state.plan(Provider::Codex), inputs, now);
+    let antigravity = crate::plan_usage::view(
+        Provider::Antigravity,
+        state.plan(Provider::Antigravity),
+        inputs,
+        now,
+    );
     let anthropic = api_section(
         ANTHROPIC_API_ID,
         ANTHROPIC_API_LABEL,
@@ -1812,6 +1829,14 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
         plan_loading,
         plan_key,
     ));
+    lines.push(ai_line(
+        crate::plan_usage::ANTIGRAVITY_ID,
+        inputs.antigravity,
+        first(&antigravity.warnings),
+        first(&antigravity.clocks),
+        antigravity.loading,
+        KeyRead::default(),
+    ));
     for (id, key, view) in [
         (ANTHROPIC_API_ID, &state.anthropic_api, anthropic),
         (OPENAI_API_ID, &state.openai_api, openai),
@@ -1914,12 +1939,14 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
             copilot_seat_section,
             halves,
         ))
+        .chain(antigravity.sections)
         .collect();
     // The setup sentence is for no part at all; a rollups line or a plan or
     // spend figure is something to show instead.
     let any_part = logs_on
         || inputs.claude
         || inputs.codex
+        || inputs.antigravity
         || inputs.copilot_org
         || plan_on
         || !apis.is_empty()
@@ -2195,7 +2222,7 @@ pub fn fixture_state(kind: Fixture, claude_at: u64, providers_at: u64) -> UsageS
         }
         Fixture::StatusLine => {
             state.apply_claude(Some(fixture_summary()), claude_at, None);
-            let [(_, reading), _] = measured_plans(claude_at);
+            let [(_, reading), _, _] = measured_plans(claude_at);
             let source = state.plan_mut(Provider::Claude);
             source.state.succeeded(reading, at - 6 * 3_600, None);
             let throttled = subscription::PlanUsageError::new(
@@ -2317,8 +2344,8 @@ fn plan_window(
 /// `5h` meter; its Fable week is 78% used with 91 of 168 hours gone, which
 /// runs out in about a day, before the reset. Codex's session opened 20
 /// minutes ago, too early to project.
-fn measured_plans(at: u64) -> [(Provider, subscription::PlanUsage); 2] {
-    use subscription::{PlanUsage, SESSION_MINUTES, WEEK_MINUTES};
+fn measured_plans(at: u64) -> [(Provider, subscription::PlanUsage); 3] {
+    use subscription::{PlanUsage, PlanWindow, WindowSpan, SESSION_MINUTES, WEEK_MINUTES};
     let week_reset = 3 * 86_400 + 5 * 3_600;
     [
         (
@@ -2343,14 +2370,49 @@ fn measured_plans(at: u64) -> [(Provider, subscription::PlanUsage); 2] {
                 spend: None,
             },
         ),
+        (
+            Provider::Antigravity,
+            PlanUsage {
+                plan: None,
+                windows: vec![
+                    plan_window(
+                        at,
+                        SESSION_MINUTES,
+                        Some("Gemini Models"),
+                        5.0,
+                        4 * 3_600 + 8 * 60,
+                    ),
+                    plan_window(
+                        at,
+                        WEEK_MINUTES,
+                        Some("Gemini Models"),
+                        2.0,
+                        6 * 86_400 + 23 * 3_600,
+                    ),
+                    PlanWindow {
+                        span: WindowSpan::Minutes(SESSION_MINUTES),
+                        scope: Some("Claude and GPT models".into()),
+                        used_percent: 0.0,
+                        resets_at: None,
+                    },
+                    PlanWindow {
+                        span: WindowSpan::Minutes(WEEK_MINUTES),
+                        scope: Some("Claude and GPT models".into()),
+                        used_percent: 0.0,
+                        resets_at: None,
+                    },
+                ],
+                spend: None,
+            },
+        ),
     ]
 }
 
 /// The showcase's plans: every meter green and under pace, because the
 /// showcase's one anomaly is a failing repo
 /// (`the_showcase_dashboard_has_exactly_one_tile_out_of_true`).
-fn showcase_plans(at: u64) -> [(Provider, subscription::PlanUsage); 2] {
-    use subscription::{PlanUsage, SESSION_MINUTES, WEEK_MINUTES};
+fn showcase_plans(at: u64) -> [(Provider, subscription::PlanUsage); 3] {
+    use subscription::{PlanUsage, PlanWindow, WindowSpan, SESSION_MINUTES, WEEK_MINUTES};
     let week_reset = 3 * 86_400 + 5 * 3_600;
     [
         (
@@ -2371,6 +2433,41 @@ fn showcase_plans(at: u64) -> [(Provider, subscription::PlanUsage); 2] {
                 windows: vec![
                     plan_window(at, SESSION_MINUTES, None, 34.0, 2 * 3_600 + 14 * 60),
                     plan_window(at, WEEK_MINUTES, None, 22.0, 4 * 86_400 + 2 * 3_600),
+                ],
+                spend: None,
+            },
+        ),
+        (
+            Provider::Antigravity,
+            PlanUsage {
+                plan: None,
+                windows: vec![
+                    plan_window(
+                        at,
+                        SESSION_MINUTES,
+                        Some("Gemini Models"),
+                        5.0,
+                        4 * 3_600 + 8 * 60,
+                    ),
+                    plan_window(
+                        at,
+                        WEEK_MINUTES,
+                        Some("Gemini Models"),
+                        2.0,
+                        6 * 86_400 + 23 * 3_600,
+                    ),
+                    PlanWindow {
+                        span: WindowSpan::Minutes(SESSION_MINUTES),
+                        scope: Some("Claude and GPT models".into()),
+                        used_percent: 0.0,
+                        resets_at: None,
+                    },
+                    PlanWindow {
+                        span: WindowSpan::Minutes(WEEK_MINUTES),
+                        scope: Some("Claude and GPT models".into()),
+                        used_percent: 0.0,
+                        resets_at: None,
+                    },
                 ],
                 spend: None,
             },
@@ -2404,6 +2501,7 @@ fn budget_plan() -> subscription::PlanUsage {
 pub const FIXTURE_PLANS: PlanInputs = PlanInputs {
     claude: true,
     codex: true,
+    antigravity: true,
     cadence_secs: 15 * 60,
     claude_local_logs: true,
     spend_cadence_secs: 60 * 60,
@@ -2604,7 +2702,8 @@ mod tests {
             [
                 crate::plan_usage::CLAUDE_ID,
                 crate::plan_usage::CODEX_ID,
-                COPILOT_PLAN_ID
+                COPILOT_PLAN_ID,
+                crate::plan_usage::ANTIGRAVITY_ID,
             ]
         );
         assert_eq!(on["plans"][0]["label"], "Claude · Ultra");
@@ -2855,10 +2954,10 @@ mod tests {
         }
     }
 
-    /// The three plans appear, Claude's, Codex's then Copilot's own limit, and the panel carries no
-    /// metered provider section.
+    /// The four plans appear, Claude's, Codex's, Copilot's own limit then Antigravity's,
+    /// and the panel carries no metered provider section.
     #[test]
-    fn the_ai_usage_view_carries_three_plans_in_order() {
+    fn the_ai_usage_view_carries_four_plans_in_order() {
         let payload = ai_on(&measured());
         assert_eq!(payload["id"], "aiUsage");
         assert_eq!(payload["title"], "AI Usage");
@@ -2873,7 +2972,8 @@ mod tests {
             [
                 crate::plan_usage::CLAUDE_ID,
                 crate::plan_usage::CODEX_ID,
-                COPILOT_PLAN_ID
+                COPILOT_PLAN_ID,
+                crate::plan_usage::ANTIGRAVITY_ID,
             ]
         );
         assert!(payload.get("providers").is_none());
@@ -2947,7 +3047,7 @@ mod tests {
         let text = ai_usage_view(&state, PlanInputs::OFF, NOW)["message"]["text"].clone();
         assert_eq!(
             text,
-            "No AI usage yet \u{2014} add Anthropic, OpenAI or GitHub Copilot in Settings \u{2192} Sources \u{2192} Add source"
+            "No AI usage yet \u{2014} add Anthropic, OpenAI, GitHub Copilot or Google Antigravity in Settings \u{2192} Sources \u{2192} Add source"
         );
         assert_eq!(text, crate::settings::none_added_message());
     }
@@ -4279,6 +4379,7 @@ mod tests {
                 "claude-plan",
                 "codex-plan",
                 "copilot-plan",
+                "antigravity-plan",
                 "anthropic-api",
                 "openai-api",
                 "copilot-org",
@@ -4293,7 +4394,15 @@ mod tests {
             .iter()
             .map(|p| p["id"].as_str().unwrap())
             .collect();
-        assert_eq!(plan_ids, ["claude-plan", "codex-plan", "copilot-plan"]);
+        assert_eq!(
+            plan_ids,
+            [
+                "claude-plan",
+                "codex-plan",
+                "copilot-plan",
+                "antigravity-plan"
+            ]
+        );
         let org = copilot_row(&payload, COPILOT_ORG_ID).expect("org row");
         assert_eq!(org["label"], "Additional usage");
         assert_eq!(org["owner"], "example-org");

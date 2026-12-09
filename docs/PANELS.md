@@ -78,11 +78,11 @@
   `1 missing`, red) rather than a load figure, which moves to the line under
   it. Individual rows keep their state colours.
 - **AI Usage** — every AI vendor in one tile (`aiUsage`, command `ai_usage`,
-  `usage::ai_usage_view`). The **Anthropic**, **OpenAI** and **GitHub Copilot**
-  sources in Settings all feed it, so a part is set up in the source that owns it
+  `usage::ai_usage_view`). The **Anthropic**, **OpenAI**, **GitHub Copilot** and
+  **Google Antigravity** sources in Settings all feed it, so a part is set up in the source that owns it
   and a source adds the one tile, never two. The body reads, in this order: the
-  **plan limits** (Claude's, Codex's, then Copilot's one card, `copilot-plan`,
-  which carries its billing halves too), the **API spend** (`apis`,
+  **plan limits** (Claude's, Codex's, Copilot's one card, `copilot-plan`,
+  which carries its billing halves too, then Antigravity's `antigravity-plan`), the **API spend** (`apis`,
   Anthropic's then OpenAI's, each from its own Admin key), then this machine's
   Claude Code rollups last.
   Plans are **opt-in and off in a fresh store** (15 min by default, see
@@ -321,10 +321,10 @@
   `app/src-tauri/src/plan_usage.rs`, `crates/viewmodel/src/plan_usage.rs`): a plan
   is not an account, and its figures never merge into the rollups.
   *Scopes.* Besides `all` and `attention`, a tile can be narrowed to `plans`
-  (every plan limit: Claude's, Codex's and the Copilot card), `claude` (the Claude
+  (every plan limit: Claude's, Codex's, the Copilot card and Antigravity's), `claude` (the Claude
   Code row and its rollups), `anthropic` or `openai`
   (that vendor's plan, spend and, for Anthropic, the Claude Code row), `copilot`
-  (the one Copilot card), or one row (`item:<id>`). The Anthropic and OpenAI row
+  (the one Copilot card), `antigravity` (the Antigravity plan card), or one row (`item:<id>`). The Anthropic and OpenAI row
   ids are unchanged from the two tiles this one replaced, so a saved `item:`
   scope keeps working. The Copilot card is the one row `copilot-plan`; a saved
   `item:copilot-org` or `item:copilot-personal` (each a row of its own before the

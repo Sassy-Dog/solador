@@ -834,6 +834,9 @@ pub struct Settings {
     /// Read Codex's saved ChatGPT sign-in (`~/.codex/auth.json`) to show the
     /// Codex plan's limit windows. Off by default, for the same reasons.
     pub codex_plan_usage_enabled: bool,
+    /// Ask the Antigravity CLI (`agy usage --json`) for the Antigravity plan's
+    /// limit windows. Off by default, like the other plan-limits opt-ins.
+    pub antigravity_plan_usage_enabled: bool,
     /// Float the window's size (CSS px) at the top of the page, for an operator
     /// describing the breakpoints they want. Settings → Preferences.
     ///
@@ -1031,6 +1034,7 @@ impl Default for Settings {
             // Off: reading another program's sign-in is opt-in. See the fields.
             claude_plan_usage_enabled: false,
             codex_plan_usage_enabled: false,
+            antigravity_plan_usage_enabled: false,
             show_window_size: false,
             claude_local_logs_enabled: false,
             local_monitoring_enabled: false,
@@ -1102,7 +1106,11 @@ mod tests {
             !s.crash_reporting_enabled,
             "crash reporting is off by default and the toggle is the only opt-in"
         );
-        assert!(!s.claude_plan_usage_enabled && !s.codex_plan_usage_enabled);
+        assert!(
+            !s.claude_plan_usage_enabled
+                && !s.codex_plan_usage_enabled
+                && !s.antigravity_plan_usage_enabled
+        );
         assert!(s.local_hidden_volume_mounts.is_empty());
     }
 
@@ -1207,13 +1215,14 @@ mod tests {
             let s: Settings = serde_json::from_str(stored).expect("deserialize");
             assert!(!s.claude_plan_usage_enabled, "{stored}");
             assert!(!s.codex_plan_usage_enabled, "{stored}");
+            assert!(!s.antigravity_plan_usage_enabled, "{stored}");
         }
         let claude_only: Settings =
             serde_json::from_str(r#"{"claude_plan_usage_enabled":true}"#).expect("deserialize");
         assert!(claude_only.claude_plan_usage_enabled);
         assert!(
-            !claude_only.codex_plan_usage_enabled,
-            "the two sources are independent switches"
+            !claude_only.codex_plan_usage_enabled && !claude_only.antigravity_plan_usage_enabled,
+            "the plan sources are independent switches"
         );
     }
 
@@ -1286,6 +1295,7 @@ mod tests {
             crash_reporting_enabled: true,
             claude_plan_usage_enabled: true,
             codex_plan_usage_enabled: true,
+            antigravity_plan_usage_enabled: true,
             show_window_size: true,
             claude_local_logs_enabled: true,
             local_monitoring_enabled: true,

@@ -327,17 +327,19 @@ mod tests {
         "Azure CLI",
         "Azure Storage",
         // The AI Usage panel's plan rows (`crates/subscription`): the service each
-        // request goes to, and the program whose saved sign-in it borrows.
+        // request goes to, and the program whose saved sign-in or CLI it uses.
         "Anthropic",
         "ChatGPT",
+        "Antigravity",
         "Claude Code",
         "Codex",
+        "Antigravity CLI",
     ];
 
     /// The proper nouns that are **programs holding a sign-in Solador only
     /// borrows** — the only names [`Fault::SignInExpired`] is rendered against,
     /// because its sentence tells the operator to go and run what it names.
-    const SIGN_IN_HOLDERS: &[&str] = &["Claude Code", "Codex"];
+    const SIGN_IN_HOLDERS: &[&str] = &["Claude Code", "Codex", "Antigravity CLI"];
 
     /// …and the ones that **carry their own determiner**. These three arrived
     /// with #354 and are the reason `Undecodable` is possessive.

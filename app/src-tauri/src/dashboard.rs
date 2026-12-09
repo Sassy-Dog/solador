@@ -273,6 +273,7 @@ fn fixed_scopes(source: &str) -> Vec<(&'static str, &'static str)> {
             ("anthropic", "Anthropic"),
             ("openai", "OpenAI"),
             ("copilot", "GitHub Copilot"),
+            ("antigravity", "Google Antigravity"),
         ]),
         _ => (),
     }
@@ -303,19 +304,21 @@ fn tint(v: &Value) -> Value {
 pub(crate) const CLAUDE_TODAY_ID: &str = "claude-today";
 
 /// The AI Usage plan rows, in body order: the rows the `plans` scope speaks for.
-pub(crate) const PLAN_ROW_IDS: [&str; 3] = [
+pub(crate) const PLAN_ROW_IDS: [&str; 4] = [
     crate::plan_usage::CLAUDE_ID,
     crate::plan_usage::CODEX_ID,
     crate::usage::COPILOT_PLAN_ID,
+    crate::plan_usage::ANTIGRAVITY_ID,
 ];
 
 /// The AI Usage rows, in body order. Its plans are [`PLAN_ROW_IDS`], indexed in
 /// because a const array cannot splice one in;
 /// `plan_row_ids_lead_the_ai_rows` fails if the two drift.
-pub(crate) const AI_ROW_IDS: [&str; 8] = [
+pub(crate) const AI_ROW_IDS: [&str; 9] = [
     PLAN_ROW_IDS[0],
     PLAN_ROW_IDS[1],
     PLAN_ROW_IDS[2],
+    PLAN_ROW_IDS[3],
     crate::usage::ANTHROPIC_API_ID,
     crate::usage::OPENAI_API_ID,
     crate::usage::COPILOT_ORG_ID,
@@ -347,6 +350,7 @@ pub(crate) fn ai_scope_rows(scope: &str) -> Vec<&'static str> {
         "anthropic" => vendor("anthropic"),
         "openai" => vendor("openai"),
         "copilot" => vendor("copilot"),
+        "antigravity" => vendor("antigravity"),
         other => match other.strip_prefix("item:") {
             // The one Copilot card carries both billing halves, so all three
             // of its sources speak for it.
@@ -363,7 +367,7 @@ pub(crate) fn ai_scope_rows(scope: &str) -> Vec<&'static str> {
 /// Copilot counterparts); a row id this does not know (a saved `item:` for a
 /// source no longer there) belongs to no vendor.
 pub(crate) fn vendor_of(row_id: &str) -> Option<&'static str> {
-    use crate::plan_usage::{CLAUDE_ID, CODEX_ID};
+    use crate::plan_usage::{ANTIGRAVITY_ID, CLAUDE_ID, CODEX_ID};
     use crate::usage::{
         ANTHROPIC_API_ID, COPILOT_ORG_ID, COPILOT_PERSONAL_ID, COPILOT_PLAN_ID, OPENAI_API_ID,
     };
@@ -371,6 +375,7 @@ pub(crate) fn vendor_of(row_id: &str) -> Option<&'static str> {
         CLAUDE_ID | ANTHROPIC_API_ID | CLAUDE_TODAY_ID => Some("anthropic"),
         CODEX_ID | OPENAI_API_ID => Some("openai"),
         COPILOT_ORG_ID | COPILOT_PERSONAL_ID | COPILOT_PLAN_ID => Some("copilot"),
+        ANTIGRAVITY_ID => Some("antigravity"),
         _ => None,
     }
 }
@@ -4798,11 +4803,14 @@ mod tests {
         // read is not its to wait for, and its flag already says it is not set
         // up, as the organization half's does.
         let c = off(crate::settings::COPILOT_TITLE);
+        let g = off(crate::settings::ANTIGRAVITY_TITLE);
         for scope in ["item:copilot-plan", "item:copilot-personal"] {
             assert_eq!(empty(&state, none, scope), c, "{scope}");
         }
         state.copilot_personal_unconfigure();
-        assert_eq!(empty(&state, none, "plans"), format!("{a} {o} {c}"));
+        assert_eq!(empty(&state, none, "plans"), format!("{a} {o} {c} {g}"));
+        assert_eq!(empty(&state, none, "antigravity"), g);
+        assert_eq!(empty(&state, none, "item:antigravity-plan"), g);
         assert_eq!(empty(&state, none, "item:claude-plan"), a);
         assert_eq!(empty(&state, none, "item:anthropic-api"), a);
         assert_eq!(empty(&state, none, "item:claude-today"), a);

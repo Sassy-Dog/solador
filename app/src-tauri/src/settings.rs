@@ -1520,12 +1520,16 @@ pub fn connection_route(route: &ConnectionRoute, data: &store::StoreData) -> Val
                 "anthropic" | "claude" => Some("anthropic"),
                 "openai" => Some("openai"),
                 "copilot" => Some("copilot"),
+                "antigravity" => Some("antigravity"),
                 _ => resource.and_then(crate::dashboard::vendor_of),
             };
             if let Some(vendor) = vendor {
                 target = editor(vendor, None);
             }
-            ("AI Usage sources", &["anthropic", "openai", "copilot"])
+            (
+                "AI Usage sources",
+                &["anthropic", "openai", "copilot", "antigravity"],
+            )
         }
         "usage" => {
             if let Some((provider, _)) = resource.and_then(|id| id.split_once(':')) {
@@ -1572,10 +1576,17 @@ pub const ANTHROPIC_TITLE: &str = store::source_save::ANTHROPIC_TITLE;
 pub const OPENAI_TITLE: &str = store::source_save::OPENAI_TITLE;
 /// GitHub Copilot: its plan or seat limit, and additional usage for an organization and for a person.
 pub const COPILOT_TITLE: &str = store::source_save::COPILOT_TITLE;
+/// Google Antigravity: plan limits read from the `agy` CLI.
+pub const ANTIGRAVITY_TITLE: &str = store::source_save::ANTIGRAVITY_TITLE;
 /// The AI sources that feed the AI Usage tile, in the order its body lists them.
 /// The sentence below is built from this, so a source added to the tile is named
 /// by adding it here.
-pub const AI_SOURCE_TITLES: &[&str] = &[ANTHROPIC_TITLE, OPENAI_TITLE, COPILOT_TITLE];
+pub const AI_SOURCE_TITLES: &[&str] = &[
+    ANTHROPIC_TITLE,
+    OPENAI_TITLE,
+    COPILOT_TITLE,
+    ANTIGRAVITY_TITLE,
+];
 
 /// The one sentence the AI Usage tile shows when no part of any AI source is on:
 /// "Anthropic, OpenAI or GitHub Copilot", built from [`AI_SOURCE_TITLES`].
@@ -1677,7 +1688,10 @@ const SOURCE_GROUPS: [(&str, &[&str]); 8] = [
     ("ghWorkflows", &["account"]),
     ("hosts", &["host", "local"]),
     ("usage", &["neon", "sentry", "vercel"]),
-    ("aiUsage", &["anthropic", "openai", "copilot"]),
+    (
+        "aiUsage",
+        &["anthropic", "openai", "copilot", "antigravity"],
+    ),
     ("azureCost", &["azure"]),
     ("actionsBilling", &["actionsBilling"]),
     ("services", &["services", "vendor"]),
@@ -2086,6 +2100,17 @@ fn connection_rows(
             },
         ));
     }
+    if s.antigravity_plan_usage_enabled {
+        rows.push(row(
+            "antigravity".into(),
+            "antigravity",
+            None,
+            ANTIGRAVITY_TITLE,
+            String::new(),
+            SUBSCRIPTION_PART_TITLE,
+            status("Configured", false),
+        ));
+    }
     if s.service_health_enabled {
         rows.push(row(
             "services".into(),
@@ -2220,6 +2245,7 @@ fn connections_section(
             anthropic_entry(s, stored, tile_sources),
             openai_entry(s, stored, tile_sources),
             copilot_entry(s, stored, tile_sources),
+            antigravity_entry(s, tile_sources),
             neon_entry(s, stored, tile_sources),
             sentry_entry(s, stored, tile_sources),
             vercel_entry(s, stored, tile_sources),
@@ -3108,6 +3134,25 @@ fn openai_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
     })
 }
 
+fn antigravity_entry(s: &Settings, tile_sources: &[String]) -> Value {
+    json!({
+        "kind": "antigravity", "title": ANTIGRAVITY_TITLE,
+        "feeds": "Plan limits",
+        "walk": {
+            "parts": [
+                subscription_part(
+                    &plan_usage_section(s)["antigravity"],
+                    s.antigravity_plan_usage_enabled,
+                    "Your Antigravity plan\u{2019}s limits",
+                    "Runs the Antigravity CLI (`agy usage --json`) on each poll using its own sign-in; Solador never reads, stores or changes any credential.",
+                    "Off by default. Requires the Antigravity CLI (`agy`) to be installed and signed in. Solador runs `agy usage --json` on the plan-limits cadence (default 15 minutes) and displays each model group\u{2019}s 5-hour and weekly quota meters. Nothing is stored in the credential store.",
+                ),
+            ],
+            "tile": tile_offer("aiUsage", tile_sources),
+        },
+    })
+}
+
 /// What the Copilot source's status in Settings → Sources says while its organization part is
 /// on and Actions billing, whose token and organization that part reads, is not set up. The organization part's
 /// own summary opens with the same text.
@@ -3343,6 +3388,16 @@ fn plan_usage_section(settings: &Settings) -> Value {
             "Codex",
             "Off by default. When on, Solador reads Codex's saved ChatGPT sign-in on each poll ($CODEX_HOME/auth.json, else ~/.codex/auth.json), sends one read-only request for the plan's limits to ChatGPT, and drops the token. It never stores, refreshes or changes the sign-in, and never starts Codex. A Codex set to keep its sign-in in the OS keyring has no file, and reads as not signed in. The endpoint is undocumented and may change.",
         ),
+        "antigravity": json!({
+            "label": "Run Antigravity CLI for plan limits",
+            "value": settings.antigravity_plan_usage_enabled,
+            "status": if settings.antigravity_plan_usage_enabled {
+                format!("On. Runs Antigravity CLI every {cadence}.")
+            } else {
+                "Off. Nothing is run.".to_owned()
+            },
+            "help": "Off by default. When on, Solador runs `agy usage --json` on each poll and shows each model group\u{2019}s 5-hour and weekly quota limits. The Antigravity CLI manages its own sign-in; Solador never reads, stores or refreshes any credential.",
+        }),
     })
 }
 
@@ -4306,6 +4361,8 @@ mod tests {
             ("item:copilot-org", "copilot"),
             ("item:copilot-personal", "copilot"),
             ("item:copilot-plan", "copilot"),
+            ("antigravity", "antigravity"),
+            ("item:antigravity-plan", "antigravity"),
         ] {
             assert_eq!(
                 route("aiUsage", scope, &data)["editor"]["kind"],
@@ -4319,7 +4376,7 @@ mod tests {
             assert!(routed["editor"].is_null(), "{scope}");
             assert_eq!(
                 routed["kinds"],
-                json!(["anthropic", "openai", "copilot"]),
+                json!(["anthropic", "openai", "copilot", "antigravity"]),
                 "{scope}"
             );
             assert_eq!(routed["heading"], "AI Usage sources", "{scope}");
@@ -5163,7 +5220,7 @@ mod tests {
             &facts(),
         );
         assert_eq!(vm["connections"]["rows"], json!([]));
-        assert_eq!(vm["connections"]["catalog"].as_array().unwrap().len(), 14);
+        assert_eq!(vm["connections"]["catalog"].as_array().unwrap().len(), 15);
         assert!(vm["connections"].get("automatic").is_none());
     }
 
@@ -6414,7 +6471,7 @@ mod tests {
             }
         }
         // Every part but the four above, so a new part cannot skip the rule.
-        assert_eq!(seen, 16);
+        assert_eq!(seen, 17);
     }
 
     fn tile(id: &str, title: &str, source: &str) -> OverviewTile {

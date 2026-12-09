@@ -1256,7 +1256,7 @@ The shell sits at the top of the root Cargo workspace, alongside `agent/`:
 | [`localhost`](../crates/localhost) | this machine's metrics; every field the platform can decline is an `Option` |
 | [`github`](../crates/github) | the GitHub client (REST, plus one GraphQL walk for the board's Ready column): workflows, runners, roster/presence |
 | [`usage`](../crates/usage) | Claude Code log rollups, Neon consumption, Sentry stats, Vercel spend, and Anthropic and OpenAI API spend (`api_spend`) |
-| [`subscription`](../crates/subscription) | the Claude and Codex plans' limits (windows, and an Enterprise seat's spend cap) and the plan's name: reads each tool's own saved sign-in (read-only), one undocumented usage endpoint each, and one field of `~/.claude.json`; app-only |
+| [`subscription`](../crates/subscription) | the Claude, Codex and Antigravity plans' limits (windows, and an Enterprise seat's spend cap) and the plan's name: reads Claude Code's and Codex's saved sign-in (read-only) against one undocumented usage endpoint each (plus one field of `~/.claude.json`), and runs the official Antigravity CLI (`agy usage --json`) using its own sign-in; app-only |
 | [`copilotusage`](../crates/copilotusage) | the GitHub Copilot usage reader (#789): month-to-date AI credits (every GitHub product's, folded per product with at most three models across the report beneath their products; and premium requests, where the plan still bills them) for an organization or a person, from the Actions billing token or the personal token (Plan: read, for Billed to you). The billing API reports no plan pool, so those halves have no meter; the token owner's own plan or seat limit (`seat`, #797) comes from the undocumented `/copilot_internal/user` and is the Copilot card's (`copilot-plan`) meter. App-only: `agent/` never resolves it |
 | [`azurecost`](../crates/azurecost) | the Cost Management export reader (SAS blob list + RFC4180 CSV) |
 | [`actionsbilling`](../crates/actionsbilling) | the GitHub org billing reader (#768): month-to-date Actions minutes and net spend by SKU and repo, and the org's Actions budget, from a dedicated billing token. App-only: `agent/` never resolves it |
@@ -2045,7 +2045,7 @@ vendor's failure from reading as the other's.
   //   ^ this machine's token counts; LAST 5H / LAST 7D, never 5H / WEEK, so
   //     they cannot be read as the plan meters' 5h / Week
   "projects": {"label": "TOP PROJECTS (7D)", "rows": [{"name": …, "value": …, "dotColor": …}]},
-  "plans": [        // each plan while it is ON, painted FIRST: Claude's, then Codex's, then Copilot's
+  "plans": [        // each plan while it is ON, painted FIRST: Claude's, Codex's, Copilot's, then Antigravity's
     {"id": "claude-plan",
      "label": "Claude · Ultra",          // the tool's own plan name, or "Claude"
      "value": "out in ~1d 1h",           // the tightest verdict: "limit reached"
@@ -2090,6 +2090,7 @@ vendor's failure from reading as the other's.
     //     missing or blank `login`, `unlimited` or `token_based_billing`,
     //     another account's login) is "—" with
     //     `metrics: []` and the reason as a `⚠ Copilot · <plan>:` line (`⚠ Copilot:` before any plan is known), never a zero.
+    {"id": "antigravity-plan", "label": "Antigravity", …} // 5h and Week per model group (`agy usage --json`)
   ],
   "apis": [         // ALWAYS a list, empty when neither Admin key is there; Anthropic's
                     //   then OpenAI's, each only once a pass has found its key
@@ -2139,8 +2140,8 @@ vendor's failure from reading as the other's.
   "loading": false,     // the OR of every enabled part's, and true while a key is
                         //   still unread (an unread key counts, though it has no
                         //   section yet)
-  "lines": [            // always the eight row ids in body order (claude-plan,
-                        //   codex-plan, copilot-plan, anthropic-api, openai-api,
+  "lines": [            // always the nine row ids in body order (claude-plan,
+                        //   codex-plan, copilot-plan, antigravity-plan, anthropic-api, openai-api,
                         //   copilot-org, copilot-personal, claude-today):
                         //   {"id", "on", "warning", "clock", "loading",
                         //   "undecided", "unreadable"}; `on`: the part is set up;

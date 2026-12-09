@@ -377,11 +377,15 @@
   it recovers (`plan_usage::SchedulePersistence`).
   **While Claude's latest read was a 429, its card shows Claude Code's
   status-line figures** (below).
-- **AI Usage is one tile over three sources.** The Anthropic, OpenAI and GitHub
-  Copilot sources (Settings → Sources) each keep their own typed key (the first
-  two an Admin key, Copilot a personal token), because a source carries one typed
-  key (`store::source_save`), and all three set `tile_source: "aiUsage"`, so
-  `with_source_tile` offers one AI Usage tile and never two. The tile is read by
+- **AI Usage is one tile over four sources.** The Anthropic, OpenAI, GitHub
+  Copilot and Google Antigravity sources (Settings → Sources) all set `tile_source: "aiUsage"`, so
+  `with_source_tile` offers one AI Usage tile and never two. Anthropic and OpenAI
+  each keep an Admin key, Copilot keeps its personal token, and Google Antigravity
+  stores no credential: its `Plan limits` opt-in (`antigravity_plan_usage_enabled`,
+  off by default) runs the official Antigravity CLI (`agy usage --json`) on the
+  `PanelInterval::PlanUsage` loop (`crates/subscription::antigravity`), rendering
+  an `Antigravity` card (`antigravity-plan`) with each reported model group's
+  5-hour and weekly quota meters. The tile is read by
   one command, `ai_usage` (fixture `sample-ai-usage.json`, dump flag
   `--dump-ai-usage`), whose payload is `usage::ai_usage_view`: `plans` (Claude's
   then Codex's `plan_usage::view` sections, then the one Copilot card

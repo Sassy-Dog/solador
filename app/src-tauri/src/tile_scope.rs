@@ -316,6 +316,7 @@ pub(crate) fn ai_header(inputs: &Value, scope: &str) -> Option<AiHeader> {
                 let title = match *v {
                     "anthropic" => crate::settings::ANTHROPIC_TITLE,
                     "copilot" => crate::settings::COPILOT_TITLE,
+                    "antigravity" => crate::settings::ANTIGRAVITY_TITLE,
                     _ => crate::settings::OPENAI_TITLE,
                 };
                 crate::settings::not_set_up_message(title)
@@ -833,6 +834,10 @@ mod tests {
             .state
             .failed("Codex sign-in expired".into());
         state
+            .plan_mut(subscription::Provider::Antigravity)
+            .state
+            .failed("Antigravity CLI not found".into());
+        state
             .anthropic_api_mut()
             .failed("Anthropic key rejected".into());
         state.openai_api_mut().failed("OpenAI key rejected".into());
@@ -1084,6 +1089,7 @@ mod tests {
     const ANTHROPIC_OFF: &str = "Anthropic isn\u{2019}t set up \u{2014} add it in Settings \u{2192} Sources \u{2192} Add source";
     const OPENAI_OFF: &str = "OpenAI isn\u{2019}t set up \u{2014} add it in Settings \u{2192} Sources \u{2192} Add source";
     const COPILOT_OFF: &str = "GitHub Copilot isn\u{2019}t set up \u{2014} add it in Settings \u{2192} Sources \u{2192} Add source";
+    const ANTIGRAVITY_OFF: &str = "Google Antigravity isn\u{2019}t set up \u{2014} add it in Settings \u{2192} Sources \u{2192} Add source";
 
     /// Every scope: the ids it keeps, and what stays scoped (clocks, loading,
     /// message, lines) beside what does not (every row's warning). The state has
@@ -1095,6 +1101,7 @@ mod tests {
             "claude-plan",
             "codex-plan",
             "copilot-plan",
+            "antigravity-plan",
             "anthropic-api",
             "openai-api",
             "copilot-org",
@@ -1102,7 +1109,7 @@ mod tests {
             "claude-today",
         ];
         // (scope, the ids it speaks for)
-        let matrix: [(&str, &[&str]); 14] = [
+        let matrix: [(&str, &[&str]); 16] = [
             (
                 "copilot",
                 &["copilot-org", "copilot-personal", "copilot-plan"],
@@ -1114,6 +1121,8 @@ mod tests {
                 "item:copilot-plan",
                 &["copilot-org", "copilot-personal", "copilot-plan"],
             ),
+            ("antigravity", &["antigravity-plan"]),
+            ("item:antigravity-plan", &["antigravity-plan"]),
             ("all", &all_ids),
             ("attention", &all_ids),
             (
@@ -1128,6 +1137,7 @@ mod tests {
                     "claude-plan",
                     "codex-plan",
                     "copilot-plan",
+                    "antigravity-plan",
                     "copilot-org",
                     "copilot-personal",
                 ],
@@ -1253,8 +1263,10 @@ mod tests {
         let out = scoped(&p, "plans");
         assert_eq!(
             text(&out),
-            format!("{ANTHROPIC_OFF} {OPENAI_OFF} {COPILOT_OFF}")
+            format!("{ANTHROPIC_OFF} {OPENAI_OFF} {COPILOT_OFF} {ANTIGRAVITY_OFF}")
         );
+        assert_eq!(text(&scoped(&p, "antigravity")), ANTIGRAVITY_OFF);
+        assert_eq!(text(&scoped(&p, "item:antigravity-plan")), ANTIGRAVITY_OFF);
         // The whole tile keeps its own sentence.
         assert_eq!(scoped(&p, "all")["message"]["text"], whole);
     }

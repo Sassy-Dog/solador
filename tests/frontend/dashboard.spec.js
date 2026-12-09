@@ -750,15 +750,15 @@ test('the AI Usage tile leads with its plans as rows of the Machines tile\'s met
   const view = await openDashboard(page, baseURL, false, withAiUsageTile);
   const source = view.sources.find(s => s.id === 'aiUsage');
   const plans = source.rows.filter(r => r.scopes.includes('plans'));
-  expect(plans.map(r => r.id), 'Claude\'s plan, Codex\'s, then the one Copilot card, first').toEqual(['claude-plan', 'codex-plan', 'copilot-plan']);
+  expect(plans.map(r => r.id), 'Claude\'s plan, Codex\'s, the one Copilot card, then Antigravity, first').toEqual(['claude-plan', 'codex-plan', 'copilot-plan', 'antigravity-plan']);
   expect(plans.map(r => r.id), 'one row per plan, first').toEqual(source.rows.slice(0, plans.length).map(r => r.id));
   // Body order: plans, API spend, then the Claude Code line last. Copilot's
   // billing halves are the card's, not rows of their own.
-  expect(source.rows.map(r => r.id)).toEqual(['claude-plan', 'codex-plan', 'copilot-plan', 'anthropic-api', 'openai-api', 'claude-today']);
+  expect(source.rows.map(r => r.id)).toEqual(['claude-plan', 'codex-plan', 'copilot-plan', 'antigravity-plan', 'anthropic-api', 'openai-api', 'claude-today']);
   expect(source.rows.filter(r => r.label === 'Claude Code'), 'the tokens are one line').toHaveLength(1);
   // Every row answers to its vendor, so a tile can be narrowed to one.
-  const vendors = Object.fromEntries(source.rows.map(r => [r.id, r.scopes.filter(s => s === 'anthropic' || s === 'openai' || s === 'copilot')]));
-  expect(vendors).toEqual({'claude-plan': ['anthropic'], 'codex-plan': ['openai'], 'copilot-plan': ['copilot'], 'anthropic-api': ['anthropic'],
+  const vendors = Object.fromEntries(source.rows.map(r => [r.id, r.scopes.filter(s => s === 'anthropic' || s === 'openai' || s === 'copilot' || s === 'antigravity')]));
+  expect(vendors).toEqual({'claude-plan': ['anthropic'], 'codex-plan': ['openai'], 'copilot-plan': ['copilot'], 'antigravity-plan': ['antigravity'], 'anthropic-api': ['anthropic'],
     'openai-api': ['openai'], 'claude-today': ['anthropic']});
   // The Copilot billing halves never ask for attention: they cannot raise the
   // red chip. The card is a plan, so only a red seat meter would (this one is green).
@@ -781,9 +781,14 @@ test('the AI Usage tile leads with its plans as rows of the Machines tile\'s met
     for (const [j, m] of plan.metrics.entries()) {
       const meter = tile(page, 'aiUsage').getByRole('meter', {name:`${plan.label} ${m.label}`, exact:true});
       await expect(meter).toHaveAttribute('aria-valuetext', m.value);
-      await expect(meter).toHaveAttribute('aria-description', m.note);
-      // The note is the hover title on the tile, not a line under the meter.
-      await expect(metrics.nth(j)).toHaveAttribute('title', m.note);
+      if (m.note) {
+        await expect(meter).toHaveAttribute('aria-description', m.note);
+        // The note is the hover title on the tile, not a line under the meter.
+        await expect(metrics.nth(j)).toHaveAttribute('title', m.note);
+      } else {
+        await expect(meter).not.toHaveAttribute('aria-description');
+        await expect(metrics.nth(j)).not.toHaveAttribute('title');
+      }
       await expect(metrics.nth(j).locator('.db-meter-note')).toHaveCount(0);
       await expect(meter.locator('.db-meter-pace')).toHaveCount(m.pace === null ? 0 : 1);
     }

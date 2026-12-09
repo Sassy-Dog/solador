@@ -61,6 +61,7 @@
 //! `now` is always an argument, and chrono's `clock` feature is off. That is
 //! `crates/usage`'s rule, and for the same reason.
 
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 mod http;
@@ -91,16 +92,19 @@ pub const NO_WINDOWS_MESSAGE: &str = "no plan windows reported";
 pub enum Provider {
     Claude,
     Codex,
+    Antigravity,
 }
 
 impl Provider {
-    /// The program whose saved sign-in is borrowed. Credential states name it,
+    /// The program whose saved sign-in is borrowed (or, for Antigravity, the
+    /// official CLI asked for its usage). Credential and tool states name it,
     /// because the fix for every one of them is in that program.
     #[must_use]
     pub const fn holder(self) -> &'static str {
         match self {
             Provider::Claude => "Claude Code",
             Provider::Codex => "Codex",
+            Provider::Antigravity => "Antigravity CLI",
         }
     }
 
@@ -112,6 +116,7 @@ impl Provider {
         match self {
             Provider::Claude => "Anthropic",
             Provider::Codex => "ChatGPT",
+            Provider::Antigravity => "Antigravity",
         }
     }
 }
@@ -289,6 +294,7 @@ impl PlanUsageError {
             PlanErrorKind::Http { status } => fault::http_status_message(*status, service),
             PlanErrorKind::Unreachable(_) => Fault::Unreachable.message(service),
             PlanErrorKind::Undecodable(_) => Fault::Undecodable.message(service),
+            PlanErrorKind::CliFailed(_) => Fault::Unexpected.message(holder),
         }
     }
 }
@@ -336,6 +342,9 @@ pub enum PlanErrorKind {
     Unreachable(String),
     #[error("undecodable: {0}")]
     Undecodable(String),
+    /// A CLI-backed reader (`agy`) ran and failed.
+    #[error("cli failed: {0}")]
+    CliFailed(String),
 }
 
 #[cfg(test)]
@@ -384,7 +393,7 @@ mod tests {
     /// "update it in Settings", because Settings holds no copy of it.
     #[test]
     fn an_expired_sign_in_never_reads_as_a_network_or_settings_problem() {
-        for provider in [Provider::Claude, Provider::Codex] {
+        for provider in [Provider::Claude, Provider::Codex, Provider::Antigravity] {
             let expired = message(provider, PlanErrorKind::SignInExpired);
             assert_ne!(
                 expired,
@@ -411,8 +420,9 @@ mod tests {
             PlanErrorKind::Http { status: 400 },
             PlanErrorKind::Unreachable("https://secret.example/?token=abc".into()),
             PlanErrorKind::Undecodable("expected value at line 1".into()),
+            PlanErrorKind::CliFailed("exit 1".into()),
         ];
-        for provider in [Provider::Claude, Provider::Codex] {
+        for provider in [Provider::Claude, Provider::Codex, Provider::Antigravity] {
             let sentences: Vec<String> =
                 kinds.iter().map(|k| message(provider, k.clone())).collect();
             for s in &sentences {

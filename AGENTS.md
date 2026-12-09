@@ -155,8 +155,8 @@ Detail for each is in `docs/APP-INTERNALS.md` and `docs/PANELS.md`.
   Full view of Solador itself (#647).
 - **Every source is added; none is built in.** A fresh store has none, and a
   store written before the switches keeps what it had
-  (`on_before_sources_were_added`). Anthropic, OpenAI and GitHub Copilot are
-  three sources that all feed the one AI Usage tile (`aiUsage`); each is added
+  (`on_before_sources_were_added`). Anthropic, OpenAI, GitHub Copilot and Google
+  Antigravity are four sources that all feed the one AI Usage tile (`aiUsage`); each is added
   when any part is on (Copilot: its organization flag, or its personal token
   stored, which feeds two flagged parts, Personal's seat and Billed to you, as
   Sentry's token feeds its two), which is derived, never stored. A part not set

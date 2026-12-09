@@ -68,6 +68,8 @@ use crate::usage::{ProviderState, UsageState};
 pub const CLAUDE_ID: &str = "claude-plan";
 /// The Codex plan section's id.
 pub const CODEX_ID: &str = "codex-plan";
+/// The Antigravity plan section's id.
+pub const ANTIGRAVITY_ID: &str = "antigravity-plan";
 
 /// The longest a run of 429s backs a provider off, as a multiple of the cadence.
 pub const BACKOFF_CAP_FACTOR: u64 = 8;
@@ -103,6 +105,7 @@ pub const fn section_id(provider: Provider) -> &'static str {
     match provider {
         Provider::Claude => CLAUDE_ID,
         Provider::Codex => CODEX_ID,
+        Provider::Antigravity => ANTIGRAVITY_ID,
     }
 }
 
@@ -111,6 +114,7 @@ pub(crate) const fn plain_name(provider: Provider) -> &'static str {
     match provider {
         Provider::Claude => "Claude",
         Provider::Codex => "Codex",
+        Provider::Antigravity => "Antigravity",
     }
 }
 
@@ -240,6 +244,7 @@ fn kind_label(kind: &PlanErrorKind) -> String {
         PlanErrorKind::Http { status } => return format!("http-status {status}"),
         PlanErrorKind::Unreachable(_) => "unreachable",
         PlanErrorKind::Undecodable(_) => "undecodable",
+        PlanErrorKind::CliFailed(_) => "cli-failed",
     };
     word.to_owned()
 }
@@ -470,14 +475,14 @@ where
 /// `cadence_secs` and at least one second.
 #[must_use]
 pub fn next_wake(
-    sources: [(bool, &PlanSource); 2],
+    sources: &[(bool, &PlanSource)],
     now: u64,
     cadence_secs: u64,
 ) -> std::time::Duration {
     let soonest = sources
-        .into_iter()
+        .iter()
         .filter_map(
-            |(enabled, source)| match gate(enabled, source, now, cadence_secs) {
+            |&(enabled, source)| match gate(enabled, source, now, cadence_secs) {
                 Gate::Wait(secs) => Some(secs),
                 Gate::Due => Some(0),
                 Gate::Off | Gate::Parked => None,
@@ -488,11 +493,11 @@ pub fn next_wake(
     std::time::Duration::from_secs(soonest.clamp(1, cadence_secs.max(1)))
 }
 
-/// Both providers' schedules, as the poll loop persists them.
+/// Every provider's schedule, as the poll loop persists them.
 #[must_use]
 pub fn snapshot(usage: &UsageState) -> Schedules {
     let mut schedules = Schedules::default();
-    for provider in [Provider::Claude, Provider::Codex] {
+    for provider in [Provider::Claude, Provider::Codex, Provider::Antigravity] {
         schedules.set(provider, usage.plan(provider).schedule());
     }
     schedules
@@ -508,7 +513,7 @@ pub fn restore(
     cadence_secs: u64,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    for provider in [Provider::Claude, Provider::Codex] {
+    for provider in [Provider::Claude, Provider::Codex, Provider::Antigravity] {
         if usage
             .plan_mut(provider)
             .restore(provider, schedules.get(provider), now, cadence_secs)
@@ -622,6 +627,7 @@ pub fn refresh_status_line(usage: &Mutex<UsageState>, enabled: bool, dir: Option
 pub struct PlanInputs {
     pub claude: bool,
     pub codex: bool,
+    pub antigravity: bool,
     /// `PanelInterval::PlanUsage`, what each section's clock is dated against.
     pub cadence_secs: u64,
     /// Whether this machine's Claude Code logs are read at all.
@@ -644,6 +650,7 @@ impl PlanInputs {
     pub const OFF: PlanInputs = PlanInputs {
         claude: false,
         codex: false,
+        antigravity: false,
         cadence_secs: 15 * 60,
         claude_local_logs: false,
         spend_cadence_secs: 60 * 60,
@@ -656,6 +663,7 @@ impl PlanInputs {
         match provider {
             Provider::Claude => self.claude,
             Provider::Codex => self.codex,
+            Provider::Antigravity => self.antigravity,
         }
     }
 }
@@ -2346,16 +2354,16 @@ mod tests {
         let mut codex = PlanSource::default();
         claude.last_attempt = Some(NOW - 100);
         codex.last_attempt = Some(NOW - 800);
-        fn secs(sources: [(bool, &PlanSource); 2]) -> u64 {
+        fn secs(sources: &[(bool, &PlanSource)]) -> u64 {
             next_wake(sources, NOW, CADENCE).as_secs()
         }
-        assert_eq!(secs([(true, &claude), (true, &codex)]), CADENCE - 800);
+        assert_eq!(secs(&[(true, &claude), (true, &codex)]), CADENCE - 800);
         // An off or parked provider does not set the alarm.
-        assert_eq!(secs([(true, &claude), (false, &codex)]), CADENCE - 100);
-        assert_eq!(secs([(false, &claude), (false, &codex)]), CADENCE);
+        assert_eq!(secs(&[(true, &claude), (false, &codex)]), CADENCE - 100);
+        assert_eq!(secs(&[(false, &claude), (false, &codex)]), CADENCE);
         codex.last_attempt = Some(NOW - 5 * CADENCE);
         assert_eq!(
-            secs([(true, &claude), (true, &codex)]),
+            secs(&[(true, &claude), (true, &codex)]),
             1,
             "never a zero-length sleep"
         );

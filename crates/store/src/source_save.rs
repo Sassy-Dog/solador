@@ -53,12 +53,15 @@ pub const OPENCLAW_TITLE: &str = "OpenClaw";
 pub const GITHUB_TITLE: &str = "GitHub";
 /// GitHub's AI credits, for an organization and for a person.
 pub const COPILOT_TITLE: &str = "GitHub Copilot";
+/// Google Antigravity's plan limits, read from the `agy` CLI.
+pub const ANTIGRAVITY_TITLE: &str = "Google Antigravity";
 
-/// A provider whose own sign-in a plan opt-in reads.
+/// A provider whose plan limits a plan opt-in reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanProvider {
     Claude,
     Codex,
+    Antigravity,
 }
 
 /// The in-memory API spend figure an Admin key feeds, which goes with the key
@@ -466,7 +469,7 @@ fn account_orgs(
 /// budget). A source with no key at all is a source whose reads are signed
 /// elsewhere; Azure Cost's are by the `az` CLI session, so its parts hold inputs
 /// and nothing else.
-pub const SOURCES: [SourceSpec; 12] = [
+pub const SOURCES: [SourceSpec; 13] = [
     SourceSpec {
         kind: "anthropic",
         title: ANTHROPIC_TITLE,
@@ -555,6 +558,17 @@ pub const SOURCES: [SourceSpec; 12] = [
             },
         ],
         wake: SourceWake::UsageProviders,
+        rows: None,
+    },
+    SourceSpec {
+        kind: "antigravity",
+        title: ANTIGRAVITY_TITLE,
+        tile_source: "aiUsage",
+        parts: &[SourcePart {
+            plan: Some(PlanProvider::Antigravity),
+            ..SourcePart::new("subscription")
+        }],
+        wake: SourceWake::StatusPagesOnly,
         rows: None,
     },
     SourceSpec {
@@ -936,6 +950,7 @@ pub fn source_added(kind: &str, facts: &FeedFacts<'_>, skip: Option<Uuid>) -> bo
         }
         "openai" => there(SecretKey::OpenAiAdminKey) || s.codex_plan_usage_enabled,
         "copilot" => s.copilot_org_enabled || there(SecretKey::CopilotPersonalToken),
+        "antigravity" => s.antigravity_plan_usage_enabled,
         "local" => s.local_source_added(),
         "services" => s.service_health_enabled,
         "neon" => !s.neon_org_id.is_empty() || there(SecretKey::NeonApiKey),
@@ -1884,6 +1899,7 @@ mod tests {
                 "anthropic",
                 "openai",
                 "copilot",
+                "antigravity",
                 "local",
                 "services",
                 "neon",

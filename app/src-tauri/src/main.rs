@@ -4228,15 +4228,16 @@ async fn usage_loop(app: Arc<App>) {
 // borrow another program's sign-in. Keeping them apart keeps the opt-in auditable in
 // one place (`plan_usage::poll`).
 
-/// The two plan opt-ins and their cadence, as the store holds them now.
+/// The plan opt-ins and their cadence, as the store holds them now.
 fn plan_inputs(store: &Mutex<Store>) -> plan_usage::PlanInputs {
     assert_store_not_held(store);
-    let (claude, codex, claude_local_logs, copilot_org, copilot_personal) = {
+    let (claude, codex, antigravity, claude_local_logs, copilot_org, copilot_personal) = {
         let store = store.lock().expect("store poisoned");
         let settings = store.settings();
         (
             settings.claude_plan_usage_enabled,
             settings.codex_plan_usage_enabled,
+            settings.antigravity_plan_usage_enabled,
             settings.claude_local_logs_enabled,
             settings.copilot_org_enabled,
             copilot_personal_reads(settings),
@@ -4245,6 +4246,7 @@ fn plan_inputs(store: &Mutex<Store>) -> plan_usage::PlanInputs {
     plan_usage::PlanInputs {
         claude,
         codex,
+        antigravity,
         cadence_secs: panel_interval(store, PanelInterval::PlanUsage).as_secs(),
         claude_local_logs,
         spend_cadence_secs: panel_interval(store, PanelInterval::UsageProviders).as_secs(),
@@ -4340,6 +4342,25 @@ async fn plan_usage_loop(app: Arc<App>) {
             },
         )
         .await;
+        plan_usage::poll(
+            &app.usage,
+            subscription::Provider::Antigravity,
+            || plan_inputs(&app.store).antigravity,
+            panel::now_unix(),
+            cadence_secs,
+            || async { Ok(()) },
+            |()| async move {
+                tokio::task::spawn_blocking(subscription::antigravity::read_this_machine)
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(subscription::PlanUsageError::new(
+                            subscription::Provider::Antigravity,
+                            subscription::PlanErrorKind::CliFailed("task panicked".into()),
+                        ))
+                    })
+            },
+        )
+        .await;
 
         for line in schedule.persist(&app.usage) {
             eprintln!("{line}");
@@ -4349,9 +4370,13 @@ async fn plan_usage_loop(app: Arc<App>) {
         let wait = {
             let usage = app.usage.lock().expect("usage state poisoned");
             plan_usage::next_wake(
-                [
+                &[
                     (inputs.claude, usage.plan(subscription::Provider::Claude)),
                     (inputs.codex, usage.plan(subscription::Provider::Codex)),
+                    (
+                        inputs.antigravity,
+                        usage.plan(subscription::Provider::Antigravity),
+                    ),
                 ],
                 panel::now_unix(),
                 inputs.cadence_secs,
@@ -5812,6 +5837,7 @@ const fn plan_provider(provider: store::source_save::PlanProvider) -> subscripti
     match provider {
         store::source_save::PlanProvider::Claude => subscription::Provider::Claude,
         store::source_save::PlanProvider::Codex => subscription::Provider::Codex,
+        store::source_save::PlanProvider::Antigravity => subscription::Provider::Antigravity,
     }
 }
 
@@ -5927,6 +5953,7 @@ const fn provider_id(provider: subscription::Provider) -> &'static str {
     match provider {
         subscription::Provider::Claude => "claude",
         subscription::Provider::Codex => "codex",
+        subscription::Provider::Antigravity => "antigravity",
     }
 }
 
@@ -5987,6 +6014,7 @@ fn apply_plan_usage(
     let provider = match provider {
         "claude" => subscription::Provider::Claude,
         "codex" => subscription::Provider::Codex,
+        "antigravity" => subscription::Provider::Antigravity,
         _ => return PlanApply::Skipped("Skipped — unknown provider.".into()),
     };
     let set = |store: &mut Store, on: bool| {
@@ -5994,6 +6022,7 @@ fn apply_plan_usage(
         match provider {
             subscription::Provider::Claude => settings.claude_plan_usage_enabled = on,
             subscription::Provider::Codex => settings.codex_plan_usage_enabled = on,
+            subscription::Provider::Antigravity => settings.antigravity_plan_usage_enabled = on,
         }
     };
     let name = provider.holder();
@@ -6002,10 +6031,15 @@ fn apply_plan_usage(
         set(&mut store, enabled);
         let status = save_status(
             &store,
-            if enabled {
-                format!("Reading {name}'s sign-in for plan limits.")
-            } else {
-                format!("Stopped reading {name}'s sign-in.")
+            match (provider, enabled) {
+                (subscription::Provider::Antigravity, true) => {
+                    format!("Reading {name} for plan limits.")
+                }
+                (subscription::Provider::Antigravity, false) => {
+                    format!("Stopped reading {name}.")
+                }
+                (_, true) => format!("Reading {name}'s sign-in for plan limits."),
+                (_, false) => format!("Stopped reading {name}'s sign-in."),
             },
         );
         let persisted = status.as_deref().is_some_and(|s| !s.starts_with("Failed"));
@@ -8085,6 +8119,7 @@ fn dump_plan_inputs(kind: usage::Fixture) -> plan_usage::PlanInputs {
         // not about that.
         plan_usage::PlanInputs {
             copilot_org: false,
+            antigravity: false,
             ..usage::FIXTURE_PLANS
         }
     } else {
@@ -16867,8 +16902,8 @@ mod tests {
     #[test]
     fn the_showcase_dumps_have_each_plan_and_three_providers() {
         let ai_usage = dump_ai_usage(usage::Fixture::Showcase, false);
-        // Claude's, Codex's and Copilot's own-limit row.
-        assert_eq!(ai_usage["plans"].as_array().expect("plans").len(), 3);
+        // Claude's, Codex's, Copilot's and Antigravity's own-limit rows.
+        assert_eq!(ai_usage["plans"].as_array().expect("plans").len(), 4);
         let usage = dump_usage(usage::Fixture::Showcase, false, SHOWCASE_USAGE_QUOTA);
         assert_eq!(usage["providers"].as_array().expect("providers").len(), 3);
     }

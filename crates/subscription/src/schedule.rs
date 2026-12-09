@@ -55,12 +55,13 @@ pub struct Schedule {
     pub last_was_rate_limited: bool,
 }
 
-/// Both providers' schedules, as the file holds them.
+/// Every provider's schedule, as the file holds them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Schedules {
     pub claude: Schedule,
     pub codex: Schedule,
+    pub antigravity: Schedule,
 }
 
 impl Schedules {
@@ -69,6 +70,7 @@ impl Schedules {
         match provider {
             Provider::Claude => self.claude,
             Provider::Codex => self.codex,
+            Provider::Antigravity => self.antigravity,
         }
     }
 
@@ -76,6 +78,7 @@ impl Schedules {
         match provider {
             Provider::Claude => self.claude = schedule,
             Provider::Codex => self.codex = schedule,
+            Provider::Antigravity => self.antigravity = schedule,
         }
     }
 }
@@ -225,7 +228,7 @@ mod tests {
         );
         assert_eq!(
             value.as_object().unwrap().len(),
-            2,
+            3,
             "one entry per provider"
         );
     }
