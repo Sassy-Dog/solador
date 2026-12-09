@@ -4369,18 +4369,7 @@ async fn plan_usage_loop(app: Arc<App>) {
         let inputs = plan_inputs(&app.store);
         let wait = {
             let usage = app.usage.lock().expect("usage state poisoned");
-            plan_usage::next_wake(
-                &[
-                    (inputs.claude, usage.plan(subscription::Provider::Claude)),
-                    (inputs.codex, usage.plan(subscription::Provider::Codex)),
-                    (
-                        inputs.antigravity,
-                        usage.plan(subscription::Provider::Antigravity),
-                    ),
-                ],
-                panel::now_unix(),
-                inputs.cadence_secs,
-            )
+            plan_usage::next_wake_all(inputs, &usage, panel::now_unix())
         };
         tokio::select! {
             () = tokio::time::sleep(wait) => {}
@@ -5893,7 +5882,7 @@ impl store::source_save::SourceSaveEnv for AppSourceSave<'_> {
         provider: store::source_save::PlanProvider,
         enabled: bool,
     ) -> Option<String> {
-        set_plan_usage(self.0, provider_id(plan_provider(provider)), enabled)
+        set_plan_usage(self.0, plan_provider(provider).id(), enabled)
     }
 
     fn unconfigure_spend(&self, spend: store::source_save::SpendFigure) {
@@ -5948,17 +5937,8 @@ impl store::source_save::SourceSaveEnv for AppSourceSave<'_> {
     }
 }
 
-/// The command vocabulary [`apply_plan_usage`] takes.
-const fn provider_id(provider: subscription::Provider) -> &'static str {
-    match provider {
-        subscription::Provider::Claude => "claude",
-        subscription::Provider::Codex => "codex",
-        subscription::Provider::Antigravity => "antigravity",
-    }
-}
-
-/// One plan opt-in (`provider` is `"claude"` or `"codex"`), applied with the
-/// rest of a source's Finish.
+/// One plan opt-in (`provider` is a [`subscription::Provider::id`]), applied
+/// with the rest of a source's Finish.
 ///
 /// **Off is applied before the save and regardless of it.** The loop reads the
 /// in-memory store, so a provider switched off is never read again in this
@@ -6011,35 +5991,22 @@ fn apply_plan_usage(
     provider: &str,
     enabled: bool,
 ) -> PlanApply {
-    let provider = match provider {
-        "claude" => subscription::Provider::Claude,
-        "codex" => subscription::Provider::Codex,
-        "antigravity" => subscription::Provider::Antigravity,
-        _ => return PlanApply::Skipped("Skipped — unknown provider.".into()),
+    let Some(provider) = subscription::Provider::from_id(provider) else {
+        return PlanApply::Skipped("Skipped — unknown provider.".into());
     };
-    let set = |store: &mut Store, on: bool| {
-        let settings = store.settings_mut();
-        match provider {
-            subscription::Provider::Claude => settings.claude_plan_usage_enabled = on,
-            subscription::Provider::Codex => settings.codex_plan_usage_enabled = on,
-            subscription::Provider::Antigravity => settings.antigravity_plan_usage_enabled = on,
-        }
-    };
+    let meta = plan_usage::meta(provider);
+    let set = |store: &mut Store, on: bool| (meta.set_enabled)(store.settings_mut(), on);
     let name = provider.holder();
     let status = {
         let mut store = store.lock().expect("store poisoned");
         set(&mut store, enabled);
         let status = save_status(
             &store,
-            match (provider, enabled) {
-                (subscription::Provider::Antigravity, true) => {
-                    format!("Reading {name} for plan limits.")
-                }
-                (subscription::Provider::Antigravity, false) => {
-                    format!("Stopped reading {name}.")
-                }
-                (_, true) => format!("Reading {name}'s sign-in for plan limits."),
-                (_, false) => format!("Stopped reading {name}'s sign-in."),
+            match (meta.borrows_sign_in, enabled) {
+                (true, true) => format!("Reading {name}'s sign-in for plan limits."),
+                (true, false) => format!("Stopped reading {name}'s sign-in."),
+                (false, true) => format!("Reading {name} for plan limits."),
+                (false, false) => format!("Stopped reading {name}."),
             },
         );
         let persisted = status.as_deref().is_some_and(|s| !s.starts_with("Failed"));

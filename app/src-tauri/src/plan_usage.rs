@@ -99,23 +99,67 @@ pub fn longest_wait_secs(cadence_secs: u64) -> u64 {
 #[cfg(test)]
 pub const RECOMMENDED_POLL_INTERVAL_SECS: u64 = 15 * 60;
 
+/// Static metadata for a [`Provider`] in the shell — one exhaustive table so
+/// adding a new subscription plan provider cannot miss a section id, card
+/// label, vendor scope, Settings title, or store setting.
+#[derive(Clone, Copy)]
+pub(crate) struct ProviderMeta {
+    pub section_id: &'static str,
+    pub plain_name: &'static str,
+    pub vendor_scope: &'static str,
+    pub settings_title: &'static str,
+    pub set_enabled: fn(&mut store::Settings, bool),
+    /// Whether this provider borrows another program's saved sign-in (Claude
+    /// Code / Codex) rather than asking an official CLI directly (Antigravity).
+    pub borrows_sign_in: bool,
+}
+
+/// The shell's single descriptor table for every [`Provider`].
+#[must_use]
+pub(crate) const fn meta(provider: Provider) -> ProviderMeta {
+    match provider {
+        Provider::Claude => ProviderMeta {
+            section_id: CLAUDE_ID,
+            plain_name: "Claude",
+            vendor_scope: "anthropic",
+            settings_title: crate::settings::ANTHROPIC_TITLE,
+            set_enabled: |s, on| s.claude_plan_usage_enabled = on,
+            borrows_sign_in: true,
+        },
+        Provider::Codex => ProviderMeta {
+            section_id: CODEX_ID,
+            plain_name: "Codex",
+            vendor_scope: "openai",
+            settings_title: crate::settings::OPENAI_TITLE,
+            set_enabled: |s, on| s.codex_plan_usage_enabled = on,
+            borrows_sign_in: true,
+        },
+        Provider::Antigravity => ProviderMeta {
+            section_id: ANTIGRAVITY_ID,
+            plain_name: "Antigravity",
+            vendor_scope: "antigravity",
+            settings_title: crate::settings::ANTIGRAVITY_TITLE,
+            set_enabled: |s, on| s.antigravity_plan_usage_enabled = on,
+            borrows_sign_in: false,
+        },
+    }
+}
+
 /// The section id for a provider.
 #[must_use]
 pub const fn section_id(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => CLAUDE_ID,
-        Provider::Codex => CODEX_ID,
-        Provider::Antigravity => ANTIGRAVITY_ID,
-    }
+    meta(provider).section_id
+}
+
+/// Looks up the [`Provider`] whose section id is `id`.
+#[must_use]
+pub(crate) fn from_section_id(id: &str) -> Option<Provider> {
+    Provider::ALL.into_iter().find(|p| section_id(*p) == id)
 }
 
 /// The provider's name, in its plan row.
 pub(crate) const fn plain_name(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => "Claude",
-        Provider::Codex => "Codex",
-        Provider::Antigravity => "Antigravity",
-    }
+    meta(provider).plain_name
 }
 
 /// One provider's published state, and its schedule.
@@ -493,11 +537,21 @@ pub fn next_wake(
     std::time::Duration::from_secs(soonest.clamp(1, cadence_secs.max(1)))
 }
 
+/// How long the loop should sleep across every [`Provider::ALL`] entry.
+#[must_use]
+pub fn next_wake_all(inputs: PlanInputs, usage: &UsageState, now: u64) -> std::time::Duration {
+    let entries: Vec<(bool, &PlanSource)> = Provider::ALL
+        .into_iter()
+        .map(|p| (inputs.enabled(p), usage.plan(p)))
+        .collect();
+    next_wake(&entries, now, inputs.cadence_secs)
+}
+
 /// Every provider's schedule, as the poll loop persists them.
 #[must_use]
 pub fn snapshot(usage: &UsageState) -> Schedules {
     let mut schedules = Schedules::default();
-    for provider in [Provider::Claude, Provider::Codex, Provider::Antigravity] {
+    for provider in Provider::ALL {
         schedules.set(provider, usage.plan(provider).schedule());
     }
     schedules
@@ -513,7 +567,7 @@ pub fn restore(
     cadence_secs: u64,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    for provider in [Provider::Claude, Provider::Codex, Provider::Antigravity] {
+    for provider in Provider::ALL {
         if usage
             .plan_mut(provider)
             .restore(provider, schedules.get(provider), now, cadence_secs)
@@ -665,6 +719,11 @@ impl PlanInputs {
             Provider::Codex => self.codex,
             Provider::Antigravity => self.antigravity,
         }
+    }
+
+    #[must_use]
+    pub fn any_plan_enabled(self) -> bool {
+        Provider::ALL.into_iter().any(|p| self.enabled(p))
     }
 }
 

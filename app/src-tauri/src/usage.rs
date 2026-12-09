@@ -285,7 +285,7 @@ fn copilot_owner(id: &str, login: &str) -> Option<String> {
 /// An id nothing names falls back to itself rather than to nothing.
 #[must_use]
 pub fn section_name(id: &str, of: NameOf<'_>) -> String {
-    use crate::plan_usage::{plain_name, ANTIGRAVITY_ID, CLAUDE_ID, CODEX_ID, COPILOT_NAME};
+    use crate::plan_usage::{plain_name, COPILOT_NAME};
     let plan_title = |provider: &str| viewmodel::plan_usage::provider_label(provider, of.plan);
     match id {
         NEON_ID => crate::settings::NEON_TITLE.to_owned(),
@@ -297,12 +297,10 @@ pub fn section_name(id: &str, of: NameOf<'_>) -> String {
             Some(owner) => format!("{COPILOT_HALF_LABEL} \u{b7} {owner}"),
             None => COPILOT_HALF_LABEL.to_owned(),
         },
-        CLAUDE_ID => plan_title(plain_name(Provider::Claude)),
-        CODEX_ID => plan_title(plain_name(Provider::Codex)),
         COPILOT_PLAN_ID => plan_title(COPILOT_NAME),
-        ANTIGRAVITY_ID => plan_title(plain_name(Provider::Antigravity)),
         crate::dashboard::CLAUDE_TODAY_ID => CLAUDE_CODE_LABEL.to_owned(),
-        other => other.to_owned(),
+        other => crate::plan_usage::from_section_id(other)
+            .map_or_else(|| other.to_owned(), |p| plan_title(plain_name(p))),
     }
 }
 
@@ -1686,15 +1684,10 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
         Rollups::off()
     };
     let mut apis: Vec<Value> = Vec::new();
-    let claude =
-        crate::plan_usage::view(Provider::Claude, state.plan(Provider::Claude), inputs, now);
-    let codex = crate::plan_usage::view(Provider::Codex, state.plan(Provider::Codex), inputs, now);
-    let antigravity = crate::plan_usage::view(
-        Provider::Antigravity,
-        state.plan(Provider::Antigravity),
-        inputs,
-        now,
-    );
+    let plan_views: Vec<(Provider, crate::plan_usage::PlanView)> = Provider::ALL
+        .into_iter()
+        .map(|p| (p, crate::plan_usage::view(p, state.plan(p), inputs, now)))
+        .collect();
     let anthropic = api_section(
         ANTHROPIC_API_ID,
         ANTHROPIC_API_LABEL,
@@ -1777,28 +1770,19 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     // `message` from its own rows (`tile_scope::ai_header`).
     let first = |v: &[Value]| v.first().cloned().unwrap_or(Value::Null);
     let claude_loading = logs_on && state.claude_loading;
-    let mut lines = vec![
+    let plan_line = |provider: Provider, view: &crate::plan_usage::PlanView| {
         ai_line(
-            crate::plan_usage::CLAUDE_ID,
-            inputs.claude,
-            first(&claude.warnings),
-            first(&claude.clocks),
-            claude.loading,
+            crate::plan_usage::section_id(provider),
+            inputs.enabled(provider),
+            first(&view.warnings),
+            first(&view.clocks),
+            view.loading,
             KeyRead::default(),
-        ),
-        ai_line(
-            crate::plan_usage::CODEX_ID,
-            inputs.codex,
-            first(&codex.warnings),
-            first(&codex.clocks),
-            codex.loading,
-            KeyRead::default(),
-        ),
-    ];
-    // The Copilot card's seat read, the third of the plans: it rides Personal's
-    // token like the personal half and is on, loading or unreadable on the same
-    // terms, but its warning and clock are its own. With its part off it says
-    // nothing at all, as the personal half does.
+        )
+    };
+    let mut lines: Vec<Value> = Vec::new();
+    // Copilot's seat sits between Codex and Antigravity in body order, matching
+    // `dashboard::PLAN_ROW_IDS`.
     let plan_read = &state.copilot_plan.read;
     let plan_key = if personal.seat {
         plan_read.key_read()
@@ -1821,7 +1805,7 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
             None,
         ),
     };
-    lines.push(ai_line(
+    let mut copilot_line = Some(ai_line(
         COPILOT_PLAN_ID,
         plan_on,
         plan_warning,
@@ -1829,14 +1813,17 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
         plan_loading,
         plan_key,
     ));
-    lines.push(ai_line(
-        crate::plan_usage::ANTIGRAVITY_ID,
-        inputs.antigravity,
-        first(&antigravity.warnings),
-        first(&antigravity.clocks),
-        antigravity.loading,
-        KeyRead::default(),
-    ));
+    for (provider, view) in &plan_views {
+        if *provider == Provider::Antigravity {
+            if let Some(line) = copilot_line.take() {
+                lines.push(line);
+            }
+        }
+        lines.push(plan_line(*provider, view));
+    }
+    if let Some(line) = copilot_line.take() {
+        lines.push(line);
+    }
     for (id, key, view) in [
         (ANTHROPIC_API_ID, &state.anthropic_api, anthropic),
         (OPENAI_API_ID, &state.openai_api, openai),
@@ -1931,22 +1918,23 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     let clocks: Vec<Value> = lines.iter().map(|l| l["clock"].clone()).collect();
     let loading = lines.iter().any(|l| l["loading"] == true);
 
-    let plans: Vec<Value> = claude
-        .sections
-        .into_iter()
-        .chain(codex.sections)
-        .chain(crate::plan_usage::copilot_card(
-            copilot_seat_section,
-            halves,
-        ))
-        .chain(antigravity.sections)
-        .collect();
+    let mut copilot_card = crate::plan_usage::copilot_card(copilot_seat_section, halves);
+    let mut plans: Vec<Value> = Vec::new();
+    for (provider, view) in plan_views {
+        if provider == Provider::Antigravity {
+            if let Some(card) = copilot_card.take() {
+                plans.push(card);
+            }
+        }
+        plans.extend(view.sections);
+    }
+    if let Some(card) = copilot_card.take() {
+        plans.push(card);
+    }
     // The setup sentence is for no part at all; a rollups line or a plan or
     // spend figure is something to show instead.
     let any_part = logs_on
-        || inputs.claude
-        || inputs.codex
-        || inputs.antigravity
+        || inputs.any_plan_enabled()
         || inputs.copilot_org
         || plan_on
         || !apis.is_empty()

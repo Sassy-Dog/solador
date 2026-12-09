@@ -366,22 +366,38 @@ pub(crate) fn ai_scope_rows(scope: &str) -> Vec<&'static str> {
     }
 }
 
-/// The vendor scope (`anthropic`, `openai` or `copilot`) an AI Usage row answers
-/// to, beside the block scopes `plans` and `claude`. The ids are the payload's
-/// (`plan_usage::CLAUDE_ID`, `usage::ANTHROPIC_API_ID` and their OpenAI and
-/// Copilot counterparts); a row id this does not know (a saved `item:` for a
-/// source no longer there) belongs to no vendor.
+/// The vendor scope (`anthropic`, `openai`, `copilot`, or `antigravity`) an AI
+/// Usage row answers to, beside the block scopes `plans` and `claude`. Plan
+/// rows come from [`crate::plan_usage::meta`]; a row id this does not know (a
+/// saved `item:` for a source no longer there) belongs to no vendor.
 pub(crate) fn vendor_of(row_id: &str) -> Option<&'static str> {
-    use crate::plan_usage::{ANTIGRAVITY_ID, CLAUDE_ID, CODEX_ID};
     use crate::usage::{
         ANTHROPIC_API_ID, COPILOT_ORG_ID, COPILOT_PERSONAL_ID, COPILOT_PLAN_ID, OPENAI_API_ID,
     };
+    if let Some(provider) = crate::plan_usage::from_section_id(row_id) {
+        return Some(crate::plan_usage::meta(provider).vendor_scope);
+    }
     match row_id {
-        CLAUDE_ID | ANTHROPIC_API_ID | CLAUDE_TODAY_ID => Some("anthropic"),
-        CODEX_ID | OPENAI_API_ID => Some("openai"),
+        ANTHROPIC_API_ID | CLAUDE_TODAY_ID => Some("anthropic"),
+        OPENAI_API_ID => Some("openai"),
         COPILOT_ORG_ID | COPILOT_PERSONAL_ID | COPILOT_PLAN_ID => Some("copilot"),
-        ANTIGRAVITY_ID => Some("antigravity"),
         _ => None,
+    }
+}
+
+/// The Settings → Sources title for an AI Usage vendor scope (`anthropic`,
+/// `openai`, `copilot`, or `antigravity`). Plan vendors come from
+/// [`crate::plan_usage::meta`].
+pub(crate) fn vendor_title(vendor: &str) -> &'static str {
+    if let Some(provider) = subscription::Provider::ALL
+        .into_iter()
+        .find(|p| crate::plan_usage::meta(*p).vendor_scope == vendor)
+    {
+        return crate::plan_usage::meta(provider).settings_title;
+    }
+    match vendor {
+        "copilot" => crate::settings::COPILOT_TITLE,
+        _ => crate::settings::OPENAI_TITLE,
     }
 }
 
@@ -1246,7 +1262,7 @@ fn source_view(id: &str, title: &str, payload: &Value) -> Value {
         "sentryCrons" => "Scheduled jobs from your Sentry source",
         "containers" => "Containers and virtual machines on monitored hosts",
         "aiUsage" => {
-            "Claude, Codex and Copilot plan limits, API spend, Copilot's additional usage and Claude Code logs"
+            "Claude, Codex, Copilot and Antigravity plan limits, API spend, Copilot's additional usage and Claude Code logs"
         }
         "usage" => "Neon, Sentry and Vercel usage and spend",
         "azureCost" => "Cost exports from your Azure source",

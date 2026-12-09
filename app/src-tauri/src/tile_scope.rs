@@ -312,15 +312,7 @@ pub(crate) fn ai_header(inputs: &Value, scope: &str) -> Option<AiHeader> {
         }
         let sentences: Vec<String> = vendors
             .iter()
-            .map(|v| {
-                let title = match *v {
-                    "anthropic" => crate::settings::ANTHROPIC_TITLE,
-                    "copilot" => crate::settings::COPILOT_TITLE,
-                    "antigravity" => crate::settings::ANTIGRAVITY_TITLE,
-                    _ => crate::settings::OPENAI_TITLE,
-                };
-                crate::settings::not_set_up_message(title)
-            })
+            .map(|v| crate::settings::not_set_up_message(crate::dashboard::vendor_title(v)))
             .collect();
         crate::usage::state_message(&sentences.join(" "))
     };

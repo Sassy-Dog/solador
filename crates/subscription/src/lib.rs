@@ -96,6 +96,26 @@ pub enum Provider {
 }
 
 impl Provider {
+    /// Every subscription plan provider, in canonical order.
+    pub const ALL: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Antigravity];
+
+    /// Stable wire/command identifier for this provider (`"claude"`, `"codex"`,
+    /// `"antigravity"`).
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Provider::Claude => "claude",
+            Provider::Codex => "codex",
+            Provider::Antigravity => "antigravity",
+        }
+    }
+
+    /// Parses a [`Self::id`] back into a [`Provider`].
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.id() == id)
+    }
+
     /// The program whose saved sign-in is borrowed (or, for Antigravity, the
     /// official CLI asked for its usage). Credential and tool states name it,
     /// because the fix for every one of them is in that program.
@@ -393,7 +413,7 @@ mod tests {
     /// "update it in Settings", because Settings holds no copy of it.
     #[test]
     fn an_expired_sign_in_never_reads_as_a_network_or_settings_problem() {
-        for provider in [Provider::Claude, Provider::Codex, Provider::Antigravity] {
+        for provider in Provider::ALL {
             let expired = message(provider, PlanErrorKind::SignInExpired);
             assert_ne!(
                 expired,
@@ -422,7 +442,7 @@ mod tests {
             PlanErrorKind::Undecodable("expected value at line 1".into()),
             PlanErrorKind::CliFailed("exit 1".into()),
         ];
-        for provider in [Provider::Claude, Provider::Codex, Provider::Antigravity] {
+        for provider in Provider::ALL {
             let sentences: Vec<String> =
                 kinds.iter().map(|k| message(provider, k.clone())).collect();
             for s in &sentences {
@@ -450,5 +470,16 @@ mod tests {
         assert_eq!(throttled.retry_after_secs(), Some(90));
         let expired = PlanUsageError::new(Provider::Claude, PlanErrorKind::SignInExpired);
         assert_eq!(expired.retry_after_secs(), None);
+    }
+
+    #[test]
+    fn provider_ids_are_unique_and_round_trip_over_all() {
+        let mut seen = std::collections::BTreeSet::new();
+        for provider in Provider::ALL {
+            let id = provider.id();
+            assert!(seen.insert(id), "duplicate provider id {id}");
+            assert_eq!(Provider::from_id(id), Some(provider));
+        }
+        assert_eq!(Provider::from_id("unknown"), None);
     }
 }

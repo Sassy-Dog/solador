@@ -1638,3 +1638,40 @@ fn staleness_is_judged_against_the_plan_cadence() {
         .starts_with("⚠ Claude: stale"));
     assert_eq!(past.clocks.len(), 1);
 }
+
+#[test]
+fn every_provider_in_all_is_wired_through_the_table_and_dashboard_scopes() {
+    let mut section_ids = std::collections::BTreeSet::new();
+    for provider in Provider::ALL {
+        let m = meta(provider);
+        assert!(
+            section_ids.insert(m.section_id),
+            "duplicate {}",
+            m.section_id
+        );
+        assert_eq!(from_section_id(m.section_id), Some(provider));
+        assert!(
+            crate::dashboard::PLAN_ROW_IDS.contains(&m.section_id),
+            "{} missing from PLAN_ROW_IDS",
+            m.section_id
+        );
+        assert!(
+            crate::dashboard::AI_ROW_IDS.contains(&m.section_id),
+            "{} missing from AI_ROW_IDS",
+            m.section_id
+        );
+        assert_eq!(
+            crate::dashboard::vendor_of(m.section_id),
+            Some(m.vendor_scope)
+        );
+        assert_eq!(
+            crate::dashboard::vendor_title(m.vendor_scope),
+            m.settings_title
+        );
+        let mut settings = store::Settings::default();
+        (m.set_enabled)(&mut settings, true);
+        let mut usage = UsageState::new();
+        usage.plan_mut(provider).reset();
+    }
+    assert_eq!(from_section_id("not-a-plan"), None);
+}
