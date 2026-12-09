@@ -47,12 +47,14 @@ use serde::{Deserialize, Deserializer};
 /// The file's name, in the directory `store.json` lives in.
 pub const FILE_NAME: &str = "claude-statusline.json";
 
-/// The oldest a file may be and still be used: a day. Past it, the figures
-/// describe a session the operator has not had for a day, and the card would be
-/// showing a number nobody can place; the card is then the dash with its
-/// header, as it was before this existed. The edge is inclusive: a file exactly
-/// this old is used.
-pub const MAX_AGE_SECS: u64 = 24 * 60 * 60;
+/// The oldest a file may be and still be used: seven days (the length of the
+/// weekly window). Individual windows are still dropped as soon as their
+/// `resets_at` passes (or their own span elapses when unstated), so a 5-hour
+/// window never lingers past 5 hours, while a still-open weekly limit remains
+/// visible across a weekend or multi-day break — stamped with its write age.
+/// Past a week the whole file is ignored and the card returns to the dash. The
+/// edge is inclusive: a file exactly this old is used.
+pub const MAX_AGE_SECS: u64 = 7 * 24 * 60 * 60;
 
 /// How far ahead of `now` a write time may be before the file is distrusted. A
 /// status line run a moment after the caller took `now` is not in the future.
@@ -343,9 +345,22 @@ mod tests {
     }
 
     #[test]
-    fn a_file_older_than_a_day_is_not_used_and_exactly_a_day_is() {
+    fn a_file_older_than_a_week_is_not_used_and_exactly_a_week_is() {
+        assert_eq!(MAX_AGE_SECS, 7 * 24 * 60 * 60);
         assert!(parse(&file(NOW - MAX_AGE_SECS, BOTH), NOW).is_some());
         assert_eq!(parse(&file(NOW - MAX_AGE_SECS - 1, BOTH), NOW), None);
+        // A 2-day-old file keeps an open weekly window while dropping an
+        // expired 5-hour window.
+        let two_days = 2 * 24 * 60 * 60;
+        let line = parse(
+            &file(
+                NOW - two_days,
+                r#"{"five_hour":{"used_percentage":20,"resets_at":1792700000},"seven_day":{"used_percentage":51,"resets_at":1793008400}}"#,
+            ),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(kinds(&line, NOW), [Kind::SevenDay]);
     }
 
     #[test]
