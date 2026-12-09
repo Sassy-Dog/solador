@@ -186,6 +186,10 @@ pub struct PlanSource {
     /// Bumped by every reset, so a read that was in flight when the operator
     /// turned the provider off cannot land its result afterwards.
     generation: u64,
+    /// A poll pass is currently awaiting `read()` / `fetch()`. Kept apart from
+    /// `last_attempt` so a restored cadence wait does not masquerade as an
+    /// active read, and an active read does not flip to "next read in …".
+    in_flight: bool,
 }
 
 impl PlanSource {
@@ -242,11 +246,20 @@ impl PlanSource {
         now: u64,
         cadence_secs: u64,
     ) -> bool {
-        let last_attempt = schedule.last_attempt.filter(|at| *at <= now);
+        // Borrowed-sign-in providers (Claude, Codex) honor their persisted
+        // `last_attempt` across relaunches so restarts do not re-hit private
+        // endpoints inside the cadence. Local CLI providers (Antigravity) read
+        // immediately on launch unless an explicit `not_before` wait is active.
+        let raw_last_attempt = if meta(provider).borrows_sign_in {
+            schedule.last_attempt
+        } else {
+            None
+        };
+        let last_attempt = raw_last_attempt.filter(|at| *at <= now);
         let not_before = schedule
             .not_before
             .filter(|at| *at <= now.saturating_add(longest_wait_secs(cadence_secs)));
-        let dropped = last_attempt != schedule.last_attempt || not_before != schedule.not_before;
+        let dropped = last_attempt != raw_last_attempt || not_before != schedule.not_before;
         self.last_attempt = last_attempt;
         self.rate_limited = schedule.rate_limited;
         self.not_before = not_before;
@@ -273,6 +286,20 @@ impl PlanSource {
     #[must_use]
     pub fn is_loading(&self, enabled: bool) -> bool {
         enabled && self.state.summary.is_none() && self.state.last_error.is_none()
+    }
+
+    /// Remaining seconds until the first read when this provider has no reading
+    /// or error yet, no read is in flight, and a restored schedule is holding
+    /// the gate closed.
+    #[must_use]
+    pub fn waiting_secs(&self, enabled: bool, now: u64, cadence_secs: u64) -> Option<u64> {
+        if !self.is_loading(enabled) || self.in_flight {
+            return None;
+        }
+        match gate(enabled, self, now, cadence_secs) {
+            Gate::Wait(secs) => Some(secs),
+            _ => None,
+        }
     }
 }
 
@@ -486,6 +513,7 @@ where
                 // trip to learn it exists.
                 source.state.begin();
                 source.last_attempt = Some(now);
+                source.in_flight = true;
                 source.generation
             }
             other => return other,
@@ -503,6 +531,7 @@ where
         // Turned off (or off and on) while this read was in flight.
         return Gate::Due;
     }
+    source.in_flight = false;
     let lines = match outcome {
         Ok(reading) => {
             let lines = record_outcome(source, provider, None, now, cadence_secs);
@@ -792,7 +821,10 @@ pub fn view(provider: Provider, source: &PlanSource, inputs: PlanInputs, now: u6
             inputs.cadence_secs,
         ),
     ));
-    plan.loading = source.is_loading(enabled);
+    plan.loading = source.is_loading(enabled)
+        && source
+            .waiting_secs(enabled, now, inputs.cadence_secs)
+            .is_none();
     plan
 }
 
@@ -826,7 +858,11 @@ fn section(
             .as_ref()
             .and_then(|reading| reading.plan.as_deref());
         let label = vm::provider_label(name, plan);
-        return row_json(id, &vm::placeholder_row(&label, source.is_loading(enabled)));
+        let row = match source.waiting_secs(enabled, now, cadence_secs) {
+            Some(secs) => vm::waiting_row(&label, secs),
+            None => vm::placeholder_row(&label, source.is_loading(enabled)),
+        };
+        return row_json(id, &row);
     };
     // Pace is judged at the reading's own time, and only while it is inside the
     // same stale edge the header warns at. A reading with no time is not fresh.

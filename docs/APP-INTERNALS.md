@@ -370,7 +370,12 @@
   restored time no wait could honestly have is dropped with one log line (a
   `last_attempt` after now, or a `not_before` further ahead than the longer of
   `8 × cadence` and a `Retry-After`'s day), so a clock set ahead and corrected
-  cannot park a provider. **Turning the Plan limits part off and on again is
+  cannot park a provider. Antigravity invokes the local `agy` CLI rather than a
+  rate-limited borrowed sign-in, so `restore` ignores a normal `last_attempt`
+  for it (reading at once on launch) while still honoring any `not_before` wait.
+  When a provider has no reading in memory yet and is sleeping out a restored
+  cadence, its row says `next read in …` (`viewmodel::plan_usage::waiting_row`)
+  rather than `reading…`. **Turning the Plan limits part off and on again is
   not a relaunch**: any toggle calls `PlanSource::reset`, which clears the count
   and the wait, so the provider reads at once; a relaunch keeps both. A save
   that fails is logged once and tried again on the next pass, and once more when
