@@ -26,6 +26,12 @@ pub const REFRESH_INTERVAL_CHOICES: [u32; 3] = [30, 60, 300];
 /// unconfigured store polls exactly as it always did.
 pub const DEFAULT_REFRESH_INTERVAL_SECS: u32 = 60;
 
+/// Inclusive bounds for a dashboard tile's grid row span (`rowSpan`).
+pub const TILE_ROW_SPAN_RANGE: std::ops::RangeInclusive<u8> = 1..=2;
+
+/// Default overview tile height: one grid row.
+pub const DEFAULT_TILE_ROW_SPAN: u8 = 1;
+
 /// Inclusive bounds for the CPU-core grid's row span (`coreRowSpan`).
 pub const CORE_ROW_SPAN_RANGE: std::ops::RangeInclusive<u8> = 1..=4;
 

@@ -232,6 +232,10 @@ fn default_tile(source: &str, title: &str) -> Value {
     serde_json::to_value(&tile).expect("a tile serialises")
 }
 
+fn tile_row_span_refusal() -> String {
+    "Choose 1 or 2 rows for a tile\u{2019}s height.".into()
+}
+
 fn core_rows_refusal() -> String {
     "Choose between 1 and 4 CPU core rows, on a Machines tile.".into()
 }
@@ -250,6 +254,7 @@ fn row_gap_refusal() -> String {
 /// this only words the refusal, and [`validate`] checks the rest.
 pub fn layout_from_ipc(raw: Value) -> Result<DashboardLayout, String> {
     DashboardLayout::from_ipc_value(raw).map_err(|e| match e {
+        TileReadError::OutOfRange(TileRangeField::RowSpan) => tile_row_span_refusal(),
         TileReadError::OutOfRange(TileRangeField::CoreRowSpan) => core_rows_refusal(),
         TileReadError::OutOfRange(TileRangeField::RowGapPx) => row_gap_refusal(),
         TileReadError::Unreadable => "That dashboard edit could not be read.".to_string(),
@@ -1379,6 +1384,9 @@ mod detail_table_tests {
         let saved = crate::persist_dashboard(&mut store, default_layout(), 0).unwrap();
         let original = std::fs::read(store.path()).unwrap();
         for (key, value, reason) in [
+            ("rowSpan", json!(0), tile_row_span_refusal()),
+            ("rowSpan", json!(3), tile_row_span_refusal()),
+            ("rowSpan", json!("2"), tile_row_span_refusal()),
             ("coreRowSpan", json!(9), core_rows_refusal()),
             ("coreRowSpan", json!(0), core_rows_refusal()),
             ("coreRowSpan", json!(300), core_rows_refusal()),
@@ -1983,17 +1991,23 @@ fn tile_view(tile: &DashboardTile, source: &Value) -> Value {
     let (owner_groups, card_order, card_columns) = by_owner
         .map(|o| (json!(o.groups), json!(o.card_order), json!(o.card_columns)))
         .unwrap_or((Value::Null, Value::Null, Value::Null));
+    let sort_columns = if tile.source == "ghWorkflows" {
+        json!([
+            {"key":"name","label":"Repo","header":null},{"key":"issues","label":"Issues","header":crate::github::COL_ISSUES},
+            {"key":"ready","label":"Ready","header":crate::github::COL_READY},{"key":"prs","label":"PRs","header":crate::github::COL_PRS},
+            {"key":"dependabot","label":"Dep","header":crate::github::COL_DEP},{"key":"status","label":"Status","header":null}
+        ])
+    } else {
+        json!([])
+    };
     let mut view = json!({"ownerGroups":owner_groups,"cardOrder":card_order,"cardColumns":card_columns,"cardCounts":card_counts,
         "id":tile.id,"source":tile.source,"title":title_case(&tile.title),"width":tile.width,"presentation":tile.presentation,"scopeLabel":scope_label,"rows":shown,"empty":empty,"emptyAction":empty_action,"warnings":warnings,"moreLabel":more,"moreCount":hidden,"footer":footer,
         "rowLimit":tile.row_limit,"runnerView":tile.runner_view,"showDisk":tile.show_disk,"sortBy":tile.sort_by,"sortDescending":tile.sort_descending,"selectedRepos":tile.selected_repos,
         "coreRowSpan":tile.core_row_span,"hostOverflow":tile.host_overflow.as_str(),"rowGapPx":tile.row_gap_px,"detailView":tile.detail_view,"runnerFullView":tile.runner_full_view,"repoLayout":tile.repo_layout,
         "fullLoading":FULL_LOADING,"views":TILE_VIEWS.iter().chain(std::iter::once(&CONFIGURE_ACTION)).map(|(id, label)| json!({"id":id,"label":label})).collect::<Vec<_>>(),"fullNote":full_note,
-        "sortColumns":if tile.source == "ghWorkflows" { json!([
-            {"key":"name","label":"Repo","header":null},{"key":"issues","label":"Issues","header":crate::github::COL_ISSUES},
-            {"key":"ready","label":"Ready","header":crate::github::COL_READY},{"key":"prs","label":"PRs","header":crate::github::COL_PRS},
-            {"key":"dependabot","label":"Dep","header":crate::github::COL_DEP},{"key":"status","label":"Status","header":null}
-        ]) } else {json!([])}});
-    // Set apart: one more key in the literal passes `json!`'s recursion limit.
+        "sortColumns":sort_columns});
+    // Set apart: keeps the `json!` literal well under the macro recursion limit.
+    view["rowSpan"] = json!(tile.row_span);
     view["warningAction"] = warning_action;
     view
 }
@@ -2475,6 +2489,9 @@ pub(crate) fn labels() -> Value {
         ("scope", "Show"),
         ("presentation", "Presentation"),
         ("width", "Width"),
+        ("rowSpan", "Height"),
+        ("rowSpan1", "1 row"),
+        ("rowSpan2", "2 rows"),
         ("rowLimit", "Rows to show"),
         ("auto", "Automatic"),
         ("all", "All"),

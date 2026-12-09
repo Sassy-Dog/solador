@@ -6079,3 +6079,39 @@ test("a failed arrow move arms nothing, so the same click works once saves do (#
   await mouseClick(page, at);
   await expect.poll(async () => (await order()).indexOf(first)).toBe(1);
 });
+
+test("a 2-row tile spans two grid rows and packs shorter tiles beside it", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  await openDashboard(page, baseURL, false, (view) => {
+    const tiles = view.layout.tiles.filter((t) => !t.hidden);
+    // Make the first tile tall (2 rows, small) and the next four small (1 row).
+    tiles[0].width = "small";
+    tiles[0].rowSpan = 2;
+    view.tiles.find((t) => t.id === tiles[0].id).width = "small";
+    view.tiles.find((t) => t.id === tiles[0].id).rowSpan = 2;
+    for (let i = 1; i < Math.min(5, tiles.length); i++) {
+      tiles[i].width = "small";
+      tiles[i].rowSpan = 1;
+      const vt = view.tiles.find((t) => t.id === tiles[i].id);
+      if (vt) {
+        vt.width = "small";
+        vt.rowSpan = 1;
+      }
+    }
+  });
+  const gridTiles = page.locator(".db-grid .db-tile");
+  await expect(gridTiles.nth(0)).toHaveAttribute("data-row-span", "2");
+  const boxes = await gridTiles.evaluateAll((els) => els.slice(0, 5).map((e) => e.getBoundingClientRect()));
+  // Tile 0 (row-span 2) sits in column 1 across both rows; tiles 1 & 2 fill row 1 cols 2-3,
+  // and tiles 3 & 4 pack into row 2 cols 2-3 beside tile 0 (never pushed under tile 0).
+  expect(boxes[3].left).toBeGreaterThan(boxes[0].right - 2);
+  expect(boxes[3].top).toBeLessThan(boxes[0].bottom);
+  expect(boxes[0].height).toBeGreaterThan(boxes[1].height * 1.4);
+
+  // Configure persists Height = 2 rows on a tile.
+  await action(page, "edit").click();
+  await gridTiles.nth(1).locator('[data-action="configure"]').click();
+  await page.locator("#dashboardForm select[name='rowSpan']").selectOption("2");
+  await page.locator("#dashboardForm [data-action='apply']").click();
+  await expect.poll(async () => (await savedLayout(page))?.tiles.filter((t) => !t.hidden)[1]?.rowSpan).toBe(2);
+});

@@ -288,6 +288,7 @@
 #dashboardOverview .db-placement-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-auto-flow: dense;
   gap: 12px;
   align-items: stretch;
 }
@@ -312,6 +313,11 @@
 #dashboardOverview .db-preview-tile[data-width="wide"],
 #dashboardOverview .db-placement-tile[data-width="wide"] {
   grid-column: span 12;
+}
+#dashboardOverview .db-tile[data-row-span="2"],
+#dashboardOverview .db-preview-tile[data-row-span="2"],
+#dashboardOverview .db-placement-tile[data-row-span="2"] {
+  grid-row: span 2;
 }
 #dashboardOverview .db-tile.db-editable {
   border-style: dashed;
@@ -1070,6 +1076,11 @@
   #dashboardOverview .db-placement-tile,
   #dashboardOverview .db-placement-tile[data-width="medium"] {
     grid-column: span 12;
+  }
+  #dashboardOverview .db-tile[data-row-span="2"],
+  #dashboardOverview .db-preview-tile[data-row-span="2"],
+  #dashboardOverview .db-placement-tile[data-row-span="2"] {
+    grid-row: auto;
   }
   #dashboardOverview .db-fields {
     grid-template-columns: 1fr;
