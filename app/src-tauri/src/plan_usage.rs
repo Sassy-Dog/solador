@@ -246,21 +246,15 @@ impl PlanSource {
         now: u64,
         cadence_secs: u64,
     ) -> bool {
-        // Borrowed-sign-in providers (Claude, Codex) honor their persisted
-        // `last_attempt` across relaunches so restarts do not re-hit private
-        // endpoints inside the cadence. Local CLI providers (Antigravity) read
-        // immediately on launch unless an explicit `not_before` wait is active.
-        let raw_last_attempt = if meta(provider).borrows_sign_in {
-            schedule.last_attempt
-        } else {
-            None
-        };
-        let last_attempt = raw_last_attempt.filter(|at| *at <= now);
+        // On relaunch, only a rate-limit backoff (`not_before`) defers the
+        // first read. Readings are not persisted across restarts, so restoring
+        // a normal `last_attempt` would leave a healthy provider blank until
+        // the next 15-minute slot.
         let not_before = schedule
             .not_before
             .filter(|at| *at <= now.saturating_add(longest_wait_secs(cadence_secs)));
-        let dropped = last_attempt != raw_last_attempt || not_before != schedule.not_before;
-        self.last_attempt = last_attempt;
+        let dropped = not_before != schedule.not_before;
+        self.last_attempt = None;
         self.rate_limited = schedule.rate_limited;
         self.not_before = not_before;
         if schedule.last_was_rate_limited {

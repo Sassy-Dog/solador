@@ -645,9 +645,9 @@ fn a_restored_time_is_kept_up_to_the_longest_honest_wait() {
     };
     assert_eq!(
         restored(Some(NOW), Some(NOW + longest)),
-        (Some(NOW), Some(NOW + longest), false)
+        (None, Some(NOW + longest), false)
     );
-    assert_eq!(restored(Some(NOW + 1), None), (None, None, true));
+    assert_eq!(restored(Some(NOW + 1), None), (None, None, false));
     assert_eq!(restored(None, Some(NOW + longest + 1)), (None, None, true));
     assert_eq!(restored(None, None), (None, None, false));
 }
@@ -1677,54 +1677,55 @@ fn every_provider_in_all_is_wired_through_the_table_and_dashboard_scopes() {
 }
 
 #[test]
-fn antigravity_reads_at_once_on_relaunch_unless_rate_limited() {
-    let mut usage = UsageState::new();
-    let mut schedules = Schedules::default();
-    schedules.set(
-        Provider::Antigravity,
-        Schedule {
-            last_attempt: Some(NOW - 300),
-            rate_limited: 0,
-            not_before: None,
-            last_was_rate_limited: false,
-        },
-    );
-    let lines = restore(&mut usage, &schedules, NOW, CADENCE);
-    assert!(lines.is_empty(), "no spurious dropped-wait line: {lines:?}");
-    assert_eq!(
-        gate(true, usage.plan(Provider::Antigravity), NOW, CADENCE),
-        Gate::Due,
-        "local CLI provider does not defer launch reads for a normal last_attempt"
-    );
+fn healthy_providers_read_at_once_on_relaunch_while_backoffs_wait() {
+    for provider in Provider::ALL {
+        let mut usage = UsageState::new();
+        let mut schedules = Schedules::default();
+        schedules.set(
+            provider,
+            Schedule {
+                last_attempt: Some(NOW - 300),
+                rate_limited: 0,
+                not_before: None,
+                last_was_rate_limited: false,
+            },
+        );
+        let lines = restore(&mut usage, &schedules, NOW, CADENCE);
+        assert!(lines.is_empty(), "no spurious dropped-wait line: {lines:?}");
+        assert_eq!(
+            gate(true, usage.plan(provider), NOW, CADENCE),
+            Gate::Due,
+            "{provider:?} reads at once on relaunch when not backed off"
+        );
 
-    // An explicit `not_before` backoff is still respected.
-    let mut backed_off = UsageState::new();
-    schedules.set(
-        Provider::Antigravity,
-        Schedule {
-            last_attempt: Some(NOW - 300),
-            rate_limited: 1,
-            not_before: Some(NOW + 600),
-            last_was_rate_limited: true,
-        },
-    );
-    assert!(restore(&mut backed_off, &schedules, NOW, CADENCE).is_empty());
-    assert_eq!(
-        gate(true, backed_off.plan(Provider::Antigravity), NOW, CADENCE),
-        Gate::Wait(600)
-    );
+        let mut backed_off = UsageState::new();
+        schedules.set(
+            provider,
+            Schedule {
+                last_attempt: Some(NOW - 300),
+                rate_limited: 1,
+                not_before: Some(NOW + 600),
+                last_was_rate_limited: true,
+            },
+        );
+        assert!(restore(&mut backed_off, &schedules, NOW, CADENCE).is_empty());
+        assert_eq!(
+            gate(true, backed_off.plan(provider), NOW, CADENCE),
+            Gate::Wait(600)
+        );
+    }
 }
 
 #[test]
-fn a_restored_cadence_wait_says_next_read_in_instead_of_reading() {
+fn a_restored_wait_says_next_read_in_instead_of_reading() {
     let mut usage = UsageState::new();
     let mut schedules = Schedules::default();
     schedules.set(
         Provider::Codex,
         Schedule {
-            last_attempt: Some(NOW - 480),
+            last_attempt: None,
             rate_limited: 0,
-            not_before: None,
+            not_before: Some(NOW + 420),
             last_was_rate_limited: false,
         },
     );
@@ -1738,16 +1739,16 @@ fn a_restored_cadence_wait_says_next_read_in_instead_of_reading() {
     );
     assert!(
         !waiting.loading,
-        "sleeping on a cadence is not actively reading"
+        "sleeping on a wait is not actively reading"
     );
     assert_eq!(waiting.sections[0]["value"], "next read in 7m");
 
-    // Once the cadence expires (or while a read is actually in flight), it says reading…
+    // Once the wait expires (or while a read is actually in flight), it says reading…
     let due = view(
         Provider::Codex,
         usage.plan(Provider::Codex),
         on(false, true),
-        NOW + CADENCE,
+        NOW + 420,
     );
     assert!(due.loading);
     assert_eq!(due.sections[0]["value"], vm::LOADING_VALUE);

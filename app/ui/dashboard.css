@@ -570,6 +570,8 @@
 }
 #dashboardOverview .db-stat-label strong,
 #aiUsagePanel .db-stat-label strong {
+  flex: none;
+  white-space: nowrap;
   color: var(--db-text);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
@@ -777,6 +779,7 @@
   #dashboardOverview :is(.db-tile, .db-preview-tile):is([data-source="hosts"], [data-source="aiUsage"]) .db-tile-rows {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    grid-auto-flow: dense;
     gap: 8px;
     align-items: start;
   }
