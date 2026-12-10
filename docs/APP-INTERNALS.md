@@ -425,7 +425,7 @@
   `claude-today` is not kept. `scope_payload` ignores a kind it has no arm for,
   so that arm is what keeps a vendor-scoped tile from showing the other
   vendor's figures. **A scope picks figures only.** The payload's `footer`, the
-  merged all-rows `⚠` line (all three plans, both API rows, both Copilot billing halves,
+  merged all-rows `⚠` line (all four plans, both API rows, both Copilot billing halves,
   `claude-today`, each named by its card's words (`Claude · Ultra`, `Anthropic API spend`, `Additional usage · {owner}`, `Claude Code`), wording and colour as the
   `all` tile's), is on every AI Usage tile, and an overview card's `⚠` entry is
   the source's for every scope; the card's clock entry is the kept rows' clocks,
@@ -433,7 +433,7 @@
   credential store would not read has no section, so
   `ai_usage_view` gives its row a `⚠ Anthropic API spend: <reason>` segment itself; a
   key merely unread warns of nothing. The payload also carries `lines` (always
-  the eight row ids in body order, each `{id, on, warning, clock, loading,
+  the nine row ids in body order, each `{id, on, warning, clock, loading,
   undecided, unreadable}`: `on` is the part being set up; `warning` its `⚠`
   segment, merged into `footer`; `clock` its freshness segment; `undecided` and
   `unreadable` its own key's read) and `rollupsMessage`. A tile narrowed by any
@@ -856,12 +856,16 @@
   pass already in flight, never an earlier one. The answer is `check_reply`: for
   each part that is **on**, the part's `lastRead` line once its loop finished, or
   Rust's "still reading" sentence when the wait ran out, never an earlier OK. A
-  part that is off is neither waited for nor answered. The two plan opt-ins'
-  sign-in reads (`part_loop` gives them no loop) are not woken: they sit on the
-  plan loop's rate-limit schedule, and forcing a read of another program's token
-  past it is not a Check's to do, so such a part answers its last recorded line
-  with a note saying so, or nothing; a reply with no settled part is never
-  "Checked just now." (`CHECK_NONE_FORCED`). A source whose parts are all off wakes
+  part that is off is neither waited for nor answered. Claude and Codex's
+  sign-in plan reads (`part_loop` gives them no loop) are not woken: they sit on
+  the plan loop's rate-limit schedule, and forcing a read of another program's
+  token past it is not a Check's to do, so such a part answers its last recorded
+  line with a note saying so, or nothing; a reply with no settled part is never
+  "Checked just now." (`CHECK_NONE_FORCED`). Google Antigravity invokes the
+  local `agy` CLI rather than a rate-limited borrowed sign-in, so it is in
+  `CHECKABLE` (`ReadLoop::AntigravityPlan`): Check clears only Antigravity's
+  wait (`PlanSource::force_due`) and wakes the plan loop without touching
+  Claude's or Codex's schedules. A source whose parts are all off wakes
   nothing. The usage loop's providers half is one pass for every provider in
   it, so a Check on one of Neon, Sentry, Vercel or Copilot reads all of them,
   as a Finish does.

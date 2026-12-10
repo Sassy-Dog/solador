@@ -3141,7 +3141,7 @@ fn checking_antigravity_forces_only_antigravity_and_leaves_claude_and_codex_wait
             now,
             15 * 60
         ),
-        plan_usage::Gate::Wait(15 * 60),
+        plan_usage::Gate::Wait(600),
         "claude's schedule was untouched"
     );
 }

@@ -333,11 +333,11 @@
   mechanism (`dashboard::vendor_of` maps each id to its vendor scope, and all
   three Copilot sources speak for the card's header lines and loading). A tile that does not keep `claude-today` also drops the
   header's Claude Code figure. **A tile's scope picks only which
-  figures it shows.** Every `⚠` warning from a configured AI source (all three plans,
+  figures it shows.** Every `⚠` warning from a configured AI source (all four plans,
   both keys, each Copilot source, the Claude Code logs, and a key the credential
   store would not read) shows on every AI Usage tile, overview card and Full view
   alike, in body order and named as the header names it (see above; the row ids `claude-plan`, `codex-plan`,
-  `copilot-plan`, `anthropic-api`, `openai-api`, `copilot-org`, `copilot-personal`,
+  `copilot-plan`, `antigravity-plan`, `anthropic-api`, `openai-api`, `copilot-org`, `copilot-personal`,
   `claude-today` stay the keys). A key whose read failed has no
   section, so it warns as `⚠ Anthropic API spend: <reason>`; a key merely unread warns
   of nothing, it is loading. Only the freshness clock, `loading` and the
@@ -355,13 +355,13 @@
   shows `Codex · <plan>: as of …` (`Codex: as of …` before a plan name is known).
   Every scope but `all` and `attention` looks at its **relevant set**
   (`anthropic`: the Anthropic vendor, meaning its plan, key and logs; `claude`
-  and `item:claude-today`: the logs; `item:claude-plan`, `item:codex-plan`: that
-  plan; `item:anthropic-api`, `item:openai-api`: that key; `openai`: the OpenAI
-  vendor; `copilot`, and an `item:` naming any Copilot id: the card's three sources
-  and the personal key; `plans`: all
-  three plans (Copilot's included, so a `plans` tile also waits on the personal
-  key and, with nothing set up, names GitHub Copilot among the vendors it says
-  are not set up);
+  and `item:claude-today`: the logs; `item:claude-plan`, `item:codex-plan`,
+  `item:antigravity-plan`: that plan; `item:anthropic-api`, `item:openai-api`:
+  that key; `openai`: the OpenAI vendor; `antigravity`: the Google Antigravity
+  vendor; `copilot`, and an `item:` naming any Copilot id: the card's three
+  sources and the personal key; `plans`: all four plans (Copilot's included, so
+  a `plans` tile also waits on the personal key and, with nothing set up, names
+  GitHub Copilot among the vendors it says are not set up);
   an unknown `item:`: nothing, so no message and not loading). Its `freshness`
   carries only the relevant rows' clocks; it is loading when a relevant row is or
   a relevant key is unread; and its message is, in order: (1) the loading line if
