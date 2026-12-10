@@ -66,10 +66,18 @@ async function expectPlan(page, plan) {
     await expect(metric).toHaveClass(m.span === "full" ? /db-metric-full/ : /^db-metric$/);
     await expect(metric.locator(".db-stat-label > span")).toHaveText(m.label);
     await expect(metric.locator(".db-stat-label strong")).toHaveText(m.value);
-    await expect(metric.locator(".db-meter-note")).toHaveText(m.note);
+    if (m.note) {
+      await expect(metric.locator(".db-meter-note")).toHaveText(m.note);
+    } else {
+      await expect(metric.locator(".db-meter-note")).toHaveCount(0);
+    }
     const track = metric.locator(".db-meter");
     await expect(track).toHaveAttribute("aria-label", `${plan.label} ${m.label}`);
-    await expect(track).toHaveAttribute("aria-description", m.note);
+    if (m.note) {
+      await expect(track).toHaveAttribute("aria-description", m.note);
+    } else {
+      await expect(track).not.toHaveAttribute("aria-description");
+    }
     // The same 5px track the Machines tile draws: the meter rules reach this
     // panel, not only the overview.
     await expect(track).toHaveCSS("height", "5px");
@@ -148,9 +156,12 @@ test("the top-projects list is capped and every row keeps its own figure", async
   await expect(rows.locator(".val")).toHaveText(payload.projects.rows.map((r) => r.value));
 });
 
-test("the three plans lead, then each vendor's spend, then this machine's rollups", async ({ page, baseURL }) => {
+test("the four plans lead, then each vendor's spend, then this machine's rollups", async ({ page, baseURL }) => {
   const payload = await gotoAiUsage(page, baseURL);
-  expect(payload.plans.map((p) => p.id), "Claude's plan, Codex's, then Copilot's own limit").toEqual(["claude-plan", "codex-plan", "copilot-plan"]);
+  expect(
+    payload.plans.map((p) => p.id),
+    "Claude's plan, Codex's, Copilot's own limit, then Antigravity's",
+  ).toEqual(["claude-plan", "codex-plan", "copilot-plan", "antigravity-plan"]);
   expect(payload.apis.map((a) => a.id), "Anthropic's spend, then OpenAI's").toEqual(["anthropic-api", "openai-api"]);
   await expect(page.locator("#aiUsageBody .pv-message"), "and so no setup line").toHaveCount(0);
   expect(
@@ -175,7 +186,7 @@ test("the three plans lead, then each vendor's spend, then this machine's rollup
     await page
       .locator("#aiUsageBody .ai-plans")
       .evaluate((el) => [...el.children].map((c) => c.dataset.plan ?? c.dataset.api)),
-  ).toEqual(["claude-plan", "codex-plan", "copilot-plan", "anthropic-api", "openai-api"]);
+  ).toEqual(["claude-plan", "codex-plan", "copilot-plan", "antigravity-plan", "anthropic-api", "openai-api"]);
   expect(await classes("#aiUsageBody .ai-rollups")).toEqual([
     "lbl pv-heading",
     "pv-row window",

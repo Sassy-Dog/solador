@@ -288,6 +288,7 @@
 #dashboardOverview .db-placement-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-auto-flow: dense;
   gap: 12px;
   align-items: stretch;
 }
@@ -312,6 +313,11 @@
 #dashboardOverview .db-preview-tile[data-width="wide"],
 #dashboardOverview .db-placement-tile[data-width="wide"] {
   grid-column: span 12;
+}
+#dashboardOverview .db-tile[data-row-span="2"],
+#dashboardOverview .db-preview-tile[data-row-span="2"],
+#dashboardOverview .db-placement-tile[data-row-span="2"] {
+  grid-row: span 2;
 }
 #dashboardOverview .db-tile.db-editable {
   border-style: dashed;
@@ -543,7 +549,7 @@
    look like it. */
 :is(#dashboardOverview, #aiUsagePanel) .db-host-stats {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px 16px;
   margin-top: 7px;
 }
@@ -564,6 +570,8 @@
 }
 #dashboardOverview .db-stat-label strong,
 #aiUsagePanel .db-stat-label strong {
+  flex: none;
+  white-space: nowrap;
   color: var(--db-text);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
@@ -763,6 +771,26 @@
 :is(#dashboardOverview, #fullView) .db-label-chip[data-kind="standard"] { color: var(--db-muted); border-style: dashed; }
 :is(#dashboardOverview, #fullView) .db-label-none { color: var(--db-muted); }
 #dashboardOverview .db-tile-content { container: tile / inline-size; }
+/* When a Machines or AI Usage tile is wide enough to hold two inset cards
+   side by side at >= 300px each, pack its `.db-host` cards across columns (as
+   Repos packs owner cards) while keeping compact summary rows and `N more`
+   full-width underneath. */
+@container tile (min-width: 680px) {
+  #dashboardOverview :is(.db-tile, .db-preview-tile):is([data-source="hosts"], [data-source="aiUsage"]) .db-tile-rows {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    grid-auto-flow: dense;
+    gap: 8px;
+    align-items: start;
+  }
+  #dashboardOverview :is(.db-tile, .db-preview-tile):is([data-source="hosts"], [data-source="aiUsage"]) .db-tile-rows > .db-host {
+    margin-top: 0;
+    min-width: 0;
+  }
+  #dashboardOverview :is(.db-tile, .db-preview-tile):is([data-source="hosts"], [data-source="aiUsage"]) .db-tile-rows > :not(.db-host) {
+    grid-column: 1 / -1;
+  }
+}
 #dashboardOverview :is(.db-tile, .db-preview-tile)[data-presentation] .db-runner-group .db-row-description { height: auto; min-height: 33px; white-space: normal; overflow: visible; }
 #dashboardOverview .db-tools {
   display: flex;
@@ -1070,6 +1098,11 @@
   #dashboardOverview .db-placement-tile,
   #dashboardOverview .db-placement-tile[data-width="medium"] {
     grid-column: span 12;
+  }
+  #dashboardOverview .db-tile[data-row-span="2"],
+  #dashboardOverview .db-preview-tile[data-row-span="2"],
+  #dashboardOverview .db-placement-tile[data-row-span="2"] {
+    grid-row: auto;
   }
   #dashboardOverview .db-fields {
     grid-template-columns: 1fr;

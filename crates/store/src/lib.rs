@@ -1677,6 +1677,7 @@ mod tests {
             // Both opt-ins on, for the same reason: a *yes* must survive the file.
             claude_plan_usage_enabled: true,
             codex_plan_usage_enabled: true,
+            antigravity_plan_usage_enabled: true,
             // On, off its default, so the round trip proves it persists.
             show_window_size: true,
             claude_local_logs_enabled: true,

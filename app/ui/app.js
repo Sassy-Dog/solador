@@ -459,7 +459,8 @@ const PANEL_SECTIONS = {
  * no-op.
  *
  * The count lands as a custom property, which is enough on its own for the
- * panels whose split is pure CSS (Containers', the AI panels', Usage's and Azure Cost's grids).
+ * panels whose split is pure CSS (Containers', the AI panels', Usage's, Azure
+ * Cost's, Actions billing's, Services', Sentry Crons' and OpenClaw's grids).
  * Runners is handed a count but paints no split. A panel that has to rebuild
  * its DOM to re-split (Repos, whose columns each carry their own header) also
  * gets an event, so it re-renders now rather than at the far end of its own

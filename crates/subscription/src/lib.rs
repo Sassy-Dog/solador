@@ -61,6 +61,7 @@
 //! `now` is always an argument, and chrono's `clock` feature is off. That is
 //! `crates/usage`'s rule, and for the same reason.
 
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 mod http;
@@ -91,16 +92,39 @@ pub const NO_WINDOWS_MESSAGE: &str = "no plan windows reported";
 pub enum Provider {
     Claude,
     Codex,
+    Antigravity,
 }
 
 impl Provider {
-    /// The program whose saved sign-in is borrowed. Credential states name it,
+    /// Every subscription plan provider, in canonical order.
+    pub const ALL: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Antigravity];
+
+    /// Stable wire/command identifier for this provider (`"claude"`, `"codex"`,
+    /// `"antigravity"`).
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Provider::Claude => "claude",
+            Provider::Codex => "codex",
+            Provider::Antigravity => "antigravity",
+        }
+    }
+
+    /// Parses a [`Self::id`] back into a [`Provider`].
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.id() == id)
+    }
+
+    /// The program whose saved sign-in is borrowed (or, for Antigravity, the
+    /// official CLI asked for its usage). Credential and tool states name it,
     /// because the fix for every one of them is in that program.
     #[must_use]
     pub const fn holder(self) -> &'static str {
         match self {
             Provider::Claude => "Claude Code",
             Provider::Codex => "Codex",
+            Provider::Antigravity => "Antigravity CLI",
         }
     }
 
@@ -112,6 +136,7 @@ impl Provider {
         match self {
             Provider::Claude => "Anthropic",
             Provider::Codex => "ChatGPT",
+            Provider::Antigravity => "Antigravity",
         }
     }
 }
@@ -289,6 +314,7 @@ impl PlanUsageError {
             PlanErrorKind::Http { status } => fault::http_status_message(*status, service),
             PlanErrorKind::Unreachable(_) => Fault::Unreachable.message(service),
             PlanErrorKind::Undecodable(_) => Fault::Undecodable.message(service),
+            PlanErrorKind::CliFailed(_) => Fault::Unexpected.message(holder),
         }
     }
 }
@@ -336,6 +362,9 @@ pub enum PlanErrorKind {
     Unreachable(String),
     #[error("undecodable: {0}")]
     Undecodable(String),
+    /// A CLI-backed reader (`agy`) ran and failed.
+    #[error("cli failed: {0}")]
+    CliFailed(String),
 }
 
 #[cfg(test)]
@@ -384,7 +413,7 @@ mod tests {
     /// "update it in Settings", because Settings holds no copy of it.
     #[test]
     fn an_expired_sign_in_never_reads_as_a_network_or_settings_problem() {
-        for provider in [Provider::Claude, Provider::Codex] {
+        for provider in Provider::ALL {
             let expired = message(provider, PlanErrorKind::SignInExpired);
             assert_ne!(
                 expired,
@@ -411,8 +440,9 @@ mod tests {
             PlanErrorKind::Http { status: 400 },
             PlanErrorKind::Unreachable("https://secret.example/?token=abc".into()),
             PlanErrorKind::Undecodable("expected value at line 1".into()),
+            PlanErrorKind::CliFailed("exit 1".into()),
         ];
-        for provider in [Provider::Claude, Provider::Codex] {
+        for provider in Provider::ALL {
             let sentences: Vec<String> =
                 kinds.iter().map(|k| message(provider, k.clone())).collect();
             for s in &sentences {
@@ -440,5 +470,16 @@ mod tests {
         assert_eq!(throttled.retry_after_secs(), Some(90));
         let expired = PlanUsageError::new(Provider::Claude, PlanErrorKind::SignInExpired);
         assert_eq!(expired.retry_after_secs(), None);
+    }
+
+    #[test]
+    fn provider_ids_are_unique_and_round_trip_over_all() {
+        let mut seen = std::collections::BTreeSet::new();
+        for provider in Provider::ALL {
+            let id = provider.id();
+            assert!(seen.insert(id), "duplicate provider id {id}");
+            assert_eq!(Provider::from_id(id), Some(provider));
+        }
+        assert_eq!(Provider::from_id("unknown"), None);
     }
 }

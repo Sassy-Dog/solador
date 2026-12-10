@@ -368,20 +368,30 @@
   rewritten after a pass only when it changed, and an absent or unreadable file
   is "no wait owed". A provider that is off at launch drops what it held, and a
   restored time no wait could honestly have is dropped with one log line (a
-  `last_attempt` after now, or a `not_before` further ahead than the longer of
-  `8 × cadence` and a `Retry-After`'s day), so a clock set ahead and corrected
-  cannot park a provider. **Turning the Plan limits part off and on again is
+  `not_before` further ahead than the longer of `8 × cadence` and a
+  `Retry-After`'s day), so a clock set ahead and corrected cannot park a
+  provider. On relaunch only an active `not_before` backoff defers the first
+  read — a healthy `last_attempt` is not restored because readings are not
+  persisted across restarts, so healthy providers populate immediately on launch
+  instead of sitting blank for up to a full cadence. When a provider has no
+  reading in memory yet and is sleeping out a restored wait, its row says
+  `next read in …` (`viewmodel::plan_usage::waiting_row`) rather than
+  `reading…`. **Turning the Plan limits part off and on again is
   not a relaunch**: any toggle calls `PlanSource::reset`, which clears the count
   and the wait, so the provider reads at once; a relaunch keeps both. A save
   that fails is logged once and tried again on the next pass, and once more when
   it recovers (`plan_usage::SchedulePersistence`).
   **While Claude's latest read was a 429, its card shows Claude Code's
   status-line figures** (below).
-- **AI Usage is one tile over three sources.** The Anthropic, OpenAI and GitHub
-  Copilot sources (Settings → Sources) each keep their own typed key (the first
-  two an Admin key, Copilot a personal token), because a source carries one typed
-  key (`store::source_save`), and all three set `tile_source: "aiUsage"`, so
-  `with_source_tile` offers one AI Usage tile and never two. The tile is read by
+- **AI Usage is one tile over four sources.** The Anthropic, OpenAI, GitHub
+  Copilot and Google Antigravity sources (Settings → Sources) all set `tile_source: "aiUsage"`, so
+  `with_source_tile` offers one AI Usage tile and never two. Anthropic and OpenAI
+  each keep an Admin key, Copilot keeps its personal token, and Google Antigravity
+  stores no credential: its `Plan limits` opt-in (`antigravity_plan_usage_enabled`,
+  off by default) runs the official Antigravity CLI (`agy usage --json`) on the
+  `PanelInterval::PlanUsage` loop (`crates/subscription::antigravity`), rendering
+  an `Antigravity` card (`antigravity-plan`) with each reported model group's
+  5-hour and weekly quota meters. The tile is read by
   one command, `ai_usage` (fixture `sample-ai-usage.json`, dump flag
   `--dump-ai-usage`), whose payload is `usage::ai_usage_view`: `plans` (Claude's
   then Codex's `plan_usage::view` sections, then the one Copilot card
@@ -415,7 +425,7 @@
   `claude-today` is not kept. `scope_payload` ignores a kind it has no arm for,
   so that arm is what keeps a vendor-scoped tile from showing the other
   vendor's figures. **A scope picks figures only.** The payload's `footer`, the
-  merged all-rows `⚠` line (all three plans, both API rows, both Copilot billing halves,
+  merged all-rows `⚠` line (all four plans, both API rows, both Copilot billing halves,
   `claude-today`, each named by its card's words (`Claude · Ultra`, `Anthropic API spend`, `Additional usage · {owner}`, `Claude Code`), wording and colour as the
   `all` tile's), is on every AI Usage tile, and an overview card's `⚠` entry is
   the source's for every scope; the card's clock entry is the kept rows' clocks,
@@ -423,7 +433,7 @@
   credential store would not read has no section, so
   `ai_usage_view` gives its row a `⚠ Anthropic API spend: <reason>` segment itself; a
   key merely unread warns of nothing. The payload also carries `lines` (always
-  the eight row ids in body order, each `{id, on, warning, clock, loading,
+  the nine row ids in body order, each `{id, on, warning, clock, loading,
   undecided, unreadable}`: `on` is the part being set up; `warning` its `⚠`
   segment, merged into `footer`; `clock` its freshness segment; `undecided` and
   `unreadable` its own key's read) and `rollupsMessage`. A tile narrowed by any
@@ -665,13 +675,12 @@
   reader never sees half a file; add it to the status-line script after it has
   read its input into `input` (`input=$(cat)`). It needs `jq`, and the Solador
   data directory to exist (it does once the app has run). Tested on macOS with a
-  sample input; **it is untested on Windows, and there is no PowerShell version**.
-  Under Git Bash on Windows `uname -s` is not `Darwin`, so the snippet falls to
-  the `*)` branch, looks in `~/.config/app.solador.desktop`, finds no directory
-  and writes nothing without reporting an error: set `SOLADOR_STORE_DIR` to the
-  Windows directory in the form Git Bash reads
-  (`/c/Users/<you>/AppData/Roaming/app.solador.desktop`) in the status line's
-  environment:
+  sample input. Under Git Bash on Windows `uname -s` is not `Darwin`, so the
+  bash snippet falls to the `*)` branch, looks in `~/.config/app.solador.desktop`,
+  finds no directory and writes nothing without reporting an error: set
+  `SOLADOR_STORE_DIR` to the Windows directory in the form Git Bash reads
+  (`/c/Users/<you>/AppData/Roaming/app.solador.desktop`), or use the PowerShell
+  snippet below:
 
   ```bash
   if command -v jq >/dev/null 2>&1; then
@@ -694,6 +703,30 @@
   fi
   ```
 
+  On Windows with PowerShell (works in both Windows PowerShell 5.1 and PowerShell
+  7+, writing UTF-8 without a BOM and requiring no `jq`; add after reading stdin
+  into `$inputText`, e.g. `$inputText = [Console]::In.ReadToEnd()`):
+
+  ```powershell
+  $dir = if ($env:SOLADOR_STORE_DIR) { $env:SOLADOR_STORE_DIR } else { Join-Path $env:APPDATA 'app.solador.desktop' }
+  if (Test-Path -LiteralPath $dir -PathType Container) {
+    try {
+      $data = $inputText | ConvertFrom-Json
+      if ($null -ne $data.rate_limits) {
+        $payload = @{
+          written_at  = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          rate_limits = $data.rate_limits
+        } | ConvertTo-Json -Compress -Depth 6
+        $tmp = Join-Path $dir ".claude-statusline.json.$PID.tmp"
+        [System.IO.File]::WriteAllText($tmp, $payload, [System.Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $tmp -Destination (Join-Path $dir 'claude-statusline.json') -Force
+      }
+    } catch {
+      if ($tmp -and (Test-Path -LiteralPath $tmp)) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+  }
+  ```
+
   What Solador reads is a typed parse (`subscription::statusline`) that names
   `written_at` and, in `rate_limits`, `five_hour` / `seven_day` with their
   `used_percentage` and `resets_at`, and skips every other key unread
@@ -701,7 +734,7 @@
   0%: an absent file, field or window shows nothing, and a window whose
   `resets_at` has passed is not shown; a window that states no `resets_at` is
   shown only while the file is younger than the window's span (under 5 hours for
-  `5h`, under 7 days for `Week`). **A file written more than a day ago
+  `5h`, under 7 days for `Week`). **A file written more than a week ago
   (`statusline::MAX_AGE_SECS`, inclusive) is not used**, nor one dated more than a
   minute ahead of the clock; the card is then the dash with its header, as before.
   The status line is set aside when the last successful plan read is newer than
@@ -823,12 +856,16 @@
   pass already in flight, never an earlier one. The answer is `check_reply`: for
   each part that is **on**, the part's `lastRead` line once its loop finished, or
   Rust's "still reading" sentence when the wait ran out, never an earlier OK. A
-  part that is off is neither waited for nor answered. The two plan opt-ins'
-  sign-in reads (`part_loop` gives them no loop) are not woken: they sit on the
-  plan loop's rate-limit schedule, and forcing a read of another program's token
-  past it is not a Check's to do, so such a part answers its last recorded line
-  with a note saying so, or nothing; a reply with no settled part is never
-  "Checked just now." (`CHECK_NONE_FORCED`). A source whose parts are all off wakes
+  part that is off is neither waited for nor answered. Claude and Codex's
+  sign-in plan reads (`part_loop` gives them no loop) are not woken: they sit on
+  the plan loop's rate-limit schedule, and forcing a read of another program's
+  token past it is not a Check's to do, so such a part answers its last recorded
+  line with a note saying so, or nothing; a reply with no settled part is never
+  "Checked just now." (`CHECK_NONE_FORCED`). Google Antigravity invokes the
+  local `agy` CLI rather than a rate-limited borrowed sign-in, so it is in
+  `CHECKABLE` (`ReadLoop::AntigravityPlan`): Check clears only Antigravity's
+  wait (`PlanSource::force_due`) and wakes the plan loop without touching
+  Claude's or Codex's schedules. A source whose parts are all off wakes
   nothing. The usage loop's providers half is one pass for every provider in
   it, so a Check on one of Neon, Sentry, Vercel or Copilot reads all of them,
   as a Finish does.

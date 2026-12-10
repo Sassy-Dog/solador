@@ -682,6 +682,20 @@ pub fn placeholder_row(label: &str, loading: bool) -> PlanRow {
     }
 }
 
+/// A plan's single row while it has no reading yet and is waiting out a
+/// restored cadence before its next poll.
+#[must_use]
+pub fn waiting_row(label: &str, wait_secs: u64) -> PlanRow {
+    PlanRow {
+        label: label.to_owned(),
+        value: format!("next read in {}", countdown(wait_secs.max(1))),
+        value_color: color::MUTED,
+        color: color::MUTED,
+        detail: String::new(),
+        metrics: Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1321,6 +1335,11 @@ mod tests {
         let none = placeholder_row("Codex · Plus", false);
         assert_eq!(none.value, NO_READING_VALUE);
         assert_eq!(none.value_color, color::MUTED);
+        let waiting = waiting_row("Codex", 424);
+        assert_eq!(waiting.value, "next read in 7m");
+        assert_eq!(waiting.color, color::MUTED);
+        assert!(waiting.metrics.is_empty());
+        assert_eq!(waiting_row("Codex", 0).value, "next read in 1s");
     }
 
     /// A seat has only a budget. Once its period has reset the card says so, as

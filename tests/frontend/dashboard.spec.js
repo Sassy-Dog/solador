@@ -750,15 +750,15 @@ test('the AI Usage tile leads with its plans as rows of the Machines tile\'s met
   const view = await openDashboard(page, baseURL, false, withAiUsageTile);
   const source = view.sources.find(s => s.id === 'aiUsage');
   const plans = source.rows.filter(r => r.scopes.includes('plans'));
-  expect(plans.map(r => r.id), 'Claude\'s plan, Codex\'s, then the one Copilot card, first').toEqual(['claude-plan', 'codex-plan', 'copilot-plan']);
+  expect(plans.map(r => r.id), 'Claude\'s plan, Codex\'s, the one Copilot card, then Antigravity, first').toEqual(['claude-plan', 'codex-plan', 'copilot-plan', 'antigravity-plan']);
   expect(plans.map(r => r.id), 'one row per plan, first').toEqual(source.rows.slice(0, plans.length).map(r => r.id));
   // Body order: plans, API spend, then the Claude Code line last. Copilot's
   // billing halves are the card's, not rows of their own.
-  expect(source.rows.map(r => r.id)).toEqual(['claude-plan', 'codex-plan', 'copilot-plan', 'anthropic-api', 'openai-api', 'claude-today']);
+  expect(source.rows.map(r => r.id)).toEqual(['claude-plan', 'codex-plan', 'copilot-plan', 'antigravity-plan', 'anthropic-api', 'openai-api', 'claude-today']);
   expect(source.rows.filter(r => r.label === 'Claude Code'), 'the tokens are one line').toHaveLength(1);
   // Every row answers to its vendor, so a tile can be narrowed to one.
-  const vendors = Object.fromEntries(source.rows.map(r => [r.id, r.scopes.filter(s => s === 'anthropic' || s === 'openai' || s === 'copilot')]));
-  expect(vendors).toEqual({'claude-plan': ['anthropic'], 'codex-plan': ['openai'], 'copilot-plan': ['copilot'], 'anthropic-api': ['anthropic'],
+  const vendors = Object.fromEntries(source.rows.map(r => [r.id, r.scopes.filter(s => s === 'anthropic' || s === 'openai' || s === 'copilot' || s === 'antigravity')]));
+  expect(vendors).toEqual({'claude-plan': ['anthropic'], 'codex-plan': ['openai'], 'copilot-plan': ['copilot'], 'antigravity-plan': ['antigravity'], 'anthropic-api': ['anthropic'],
     'openai-api': ['openai'], 'claude-today': ['anthropic']});
   // The Copilot billing halves never ask for attention: they cannot raise the
   // red chip. The card is a plan, so only a red seat meter would (this one is green).
@@ -781,9 +781,14 @@ test('the AI Usage tile leads with its plans as rows of the Machines tile\'s met
     for (const [j, m] of plan.metrics.entries()) {
       const meter = tile(page, 'aiUsage').getByRole('meter', {name:`${plan.label} ${m.label}`, exact:true});
       await expect(meter).toHaveAttribute('aria-valuetext', m.value);
-      await expect(meter).toHaveAttribute('aria-description', m.note);
-      // The note is the hover title on the tile, not a line under the meter.
-      await expect(metrics.nth(j)).toHaveAttribute('title', m.note);
+      if (m.note) {
+        await expect(meter).toHaveAttribute('aria-description', m.note);
+        // The note is the hover title on the tile, not a line under the meter.
+        await expect(metrics.nth(j)).toHaveAttribute('title', m.note);
+      } else {
+        await expect(meter).not.toHaveAttribute('aria-description');
+        await expect(metrics.nth(j)).not.toHaveAttribute('title');
+      }
       await expect(metrics.nth(j).locator('.db-meter-note')).toHaveCount(0);
       await expect(meter.locator('.db-meter-pace')).toHaveCount(m.pace === null ? 0 : 1);
     }
@@ -6073,4 +6078,73 @@ test("a failed arrow move arms nothing, so the same click works once saves do (#
   // Same point, pointer still: a guard armed by the failed move would swallow this.
   await mouseClick(page, at);
   await expect.poll(async () => (await order()).indexOf(first)).toBe(1);
+});
+
+test("a 2-row tile spans two grid rows and packs shorter tiles beside it", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  await openDashboard(page, baseURL, false, (view) => {
+    const tiles = view.layout.tiles.filter((t) => !t.hidden);
+    // Make the first tile tall (2 rows, small) and the next four small (1 row).
+    tiles[0].width = "small";
+    tiles[0].rowSpan = 2;
+    view.tiles.find((t) => t.id === tiles[0].id).width = "small";
+    view.tiles.find((t) => t.id === tiles[0].id).rowSpan = 2;
+    for (let i = 1; i < Math.min(5, tiles.length); i++) {
+      tiles[i].width = "small";
+      tiles[i].rowSpan = 1;
+      const vt = view.tiles.find((t) => t.id === tiles[i].id);
+      if (vt) {
+        vt.width = "small";
+        vt.rowSpan = 1;
+      }
+    }
+  });
+  const gridTiles = page.locator(".db-grid .db-tile");
+  await expect(gridTiles.nth(0)).toHaveAttribute("data-row-span", "2");
+  const boxes = await gridTiles.evaluateAll((els) => els.slice(0, 5).map((e) => e.getBoundingClientRect()));
+  // Tile 0 (row-span 2) sits in column 1 across both rows; tiles 1 & 2 fill row 1 cols 2-3,
+  // and tiles 3 & 4 pack into row 2 cols 2-3 beside tile 0 (never pushed under tile 0).
+  expect(boxes[3].left).toBeGreaterThan(boxes[0].right - 2);
+  expect(boxes[3].top).toBeLessThan(boxes[0].bottom);
+  expect(boxes[0].height).toBeGreaterThan(boxes[1].height * 1.4);
+
+  // Configure persists Height = 2 rows on a tile.
+  await action(page, "edit").click();
+  await gridTiles.nth(1).locator('[data-action="configure"]').click();
+  await page.locator("#dashboardForm select[name='rowSpan']").selectOption("2");
+  await page.locator("#dashboardForm [data-action='apply']").click();
+  await expect.poll(async () => (await savedLayout(page))?.tiles.filter((t) => !t.hidden)[1]?.rowSpan).toBe(2);
+});
+
+test("wide AI Usage and Machines tiles pack inset cards into side-by-side columns", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  await openDashboard(page, baseURL, false, (view) => {
+    withAiUsageTile(view);
+    for (const src of ["hosts", "aiUsage"]) {
+      const lt = view.layout.tiles.find((t) => t.source === src);
+      if (lt) lt.width = "wide";
+      const vt = view.tiles.find((t) => t.source === src);
+      if (vt) vt.width = "wide";
+    }
+  });
+  // AI Usage: plan cards flow side-by-side on the first row; compact API/log rows span full width below.
+  const aiCards = await tile(page, "aiUsage")
+    .locator(".db-host")
+    .evaluateAll((els) => els.map((e) => e.getBoundingClientRect()));
+  expect(aiCards.length).toBeGreaterThanOrEqual(4);
+  expect(Math.abs(aiCards[0].top - aiCards[1].top)).toBeLessThan(2);
+  expect(aiCards[1].left).toBeGreaterThan(aiCards[0].right - 2);
+  const compact = await tile(page, "aiUsage")
+    .locator(".db-compact-row")
+    .first()
+    .evaluate((e) => e.getBoundingClientRect());
+  expect(compact.width).toBeGreaterThan(aiCards[0].width * 1.5);
+
+  // Machines: host cards flow side-by-side when wide.
+  const hostCards = await tile(page, "hosts")
+    .locator(".db-host")
+    .evaluateAll((els) => els.map((e) => e.getBoundingClientRect()));
+  expect(hostCards.length).toBeGreaterThanOrEqual(2);
+  expect(Math.abs(hostCards[0].top - hostCards[1].top)).toBeLessThan(2);
+  expect(hostCards[1].left).toBeGreaterThan(hostCards[0].right - 2);
 });

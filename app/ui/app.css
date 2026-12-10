@@ -516,11 +516,15 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
   white-space:nowrap; opacity:.92; }
 
 /* ---- Services -----------------------------------------------------------
-   One-line rows: dot, vendor, state word. No `--panel-cols` split — the list is
-   short (the five built-ins this stack derives, plus whatever status pages the
-   operator added) and a second column would buy a gutter and cost the scan,
-   which is the same argument `PanelKind::Services`'s 240pt minimum makes. Every
-   colour here is Rust's, applied via CSSOM. */
+   One-line rows: dot, vendor, state word. At `--panel-cols: 2` (from
+   `panel_columns`), rows flow into two columns with a gutter so a wide Full
+   view does not leave hundreds of pixels of air between vendor and state.
+   Every colour here is Rust's, applied via CSSOM. */
+#servicesBody {
+  display:grid; grid-template-columns: repeat(var(--panel-cols, 1), minmax(0, 1fr));
+  gap:var(--row-gap) 24px; align-items:start;
+}
+#servicesBody > .svc-empty { grid-column: 1 / -1; }
 .svc-row { display:flex; align-items:baseline; gap:8px; min-width:0; }
 .svc-name { font-size:11px; font-weight:700; white-space:nowrap;
   overflow:hidden; text-overflow:ellipsis; }
@@ -540,13 +544,18 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 
    The age is `flex:none` and the name is the designated give: an age reading
    `never checked in` must not ellipsise, because the whole panel is about how
-   long something has been broken. No `--panel-cols` split, for the Services
-   panel's reason: the list is short and a second column would buy a gutter and
-   cost the scan.
+   long something has been broken. At `--panel-cols: 2` (from `panel_columns`),
+   rows split into two columns with a gutter while the panel's summary message
+   spans both tracks.
 
    Every colour here is Rust's, applied via CSSOM -- including the amber that
    marks an age derived from a check-in rather than from an incident's start.
    This file cannot tell the two apart and must not try. */
+#cronsBody {
+  display:grid; grid-template-columns: repeat(var(--panel-cols, 1), minmax(0, 1fr));
+  gap:var(--row-gap) 24px; align-items:start;
+}
+#cronsBody > .cron-message { grid-column: 1 / -1; }
 .cron-row { display:flex; flex-direction:column; gap:1px; min-width:0; }
 .cron-head { display:flex; align-items:baseline; gap:8px; min-width:0; }
 .cron-name { font-size:11px; font-weight:700; white-space:nowrap;
@@ -702,8 +711,27 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
    `disabled` share one muted colour, so the opacity is the only thing that
    tells a switched-off channel from one nobody has heard from — which is why
    there is no `.dot[data-state]` rule here dimming anything on its own. */
+/* At `--panel-cols: 2` (from `panel_columns`), multiple runtimes sit side by
+   side; a lone runtime spans both tracks and splits its agent list into two
+   columns instead so wide Full views stay compact. */
+#openclawBody {
+  display:grid; grid-template-columns: repeat(var(--panel-cols, 1), minmax(0, 1fr));
+  gap:10px 24px; align-items:start;
+}
+#openclawBody > .oc-message,
+#openclawBody > .oc-runtime:only-child { grid-column: 1 / -1; }
 .oc-runtime { display:flex; flex-direction:column; gap:8px; min-width:0; }
 .oc-runtime + .oc-runtime { padding-top:6px; border-top:1px solid var(--line); }
+#openclawPanel[data-cols="2"] #openclawBody > .oc-runtime:nth-child(2) {
+  padding-top:0; border-top:none;
+}
+#openclawPanel[data-cols="2"] #openclawBody > .oc-runtime:only-child .oc-section[data-section="agents"] {
+  display:grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap:var(--row-gap) 24px; align-items:start;
+}
+#openclawPanel[data-cols="2"] #openclawBody > .oc-runtime:only-child .oc-section[data-section="agents"] > .oc-hdr {
+  grid-column: 1 / -1;
+}
 .oc-runtime-hdr { font-size:10px; font-weight:700; }
 /* A heading and its rows, the same shape as `.cont-section` — and the same
    `--row-gap`. It is not in #357's inventory table, which counted the four

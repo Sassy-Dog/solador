@@ -889,12 +889,13 @@ with a failure (`ProviderState::succeeded`'s `error`), so it paints as that
 sentence beside the age of its last good read.
 
 **Check** (`settings_check_source`) is the one thing that makes those loops read
-on request. A source that reads a vendor (Anthropic, OpenAI, GitHub Copilot, Neon,
-Sentry, Vercel, Actions billing, Azure Cost) shows a **Check** button in the
-header of its steps while a part that a loop reads is on (a plan opt-in
-alone has no such loop, so a source whose only part is Plan limits shows
-none); a source with nothing on, This machine, Service health and a GitHub
-account show none. Pressing it wakes the loops that
+on request. A source that reads a vendor (Anthropic, OpenAI, GitHub Copilot,
+Google Antigravity, Neon, Sentry, Vercel, Actions billing, Azure Cost) shows a
+**Check** button in the header of its steps while a part that a loop reads is on
+(Anthropic and OpenAI's borrowed-sign-in plan opt-ins have no such loop, so
+those two show none when only Plan limits is on; Google Antigravity invokes the
+local `agy` CLI and is checkable); a source with nothing on, This machine,
+Service health and a GitHub account show none. Pressing it wakes the loops that
 read the source, forced past their cadence as Finish does, and waits up to 15
 seconds for that pass to finish. It reads what is **saved**, not what is typed
 on the step, and writes nothing. The answer lists each part that is on with the
@@ -1256,7 +1257,7 @@ The shell sits at the top of the root Cargo workspace, alongside `agent/`:
 | [`localhost`](../crates/localhost) | this machine's metrics; every field the platform can decline is an `Option` |
 | [`github`](../crates/github) | the GitHub client (REST, plus one GraphQL walk for the board's Ready column): workflows, runners, roster/presence |
 | [`usage`](../crates/usage) | Claude Code log rollups, Neon consumption, Sentry stats, Vercel spend, and Anthropic and OpenAI API spend (`api_spend`) |
-| [`subscription`](../crates/subscription) | the Claude and Codex plans' limits (windows, and an Enterprise seat's spend cap) and the plan's name: reads each tool's own saved sign-in (read-only), one undocumented usage endpoint each, and one field of `~/.claude.json`; app-only |
+| [`subscription`](../crates/subscription) | the Claude, Codex and Antigravity plans' limits (windows, and an Enterprise seat's spend cap) and the plan's name: reads Claude Code's and Codex's saved sign-in (read-only) against one undocumented usage endpoint each (plus one field of `~/.claude.json`), and runs the official Antigravity CLI (`agy usage --json`) using its own sign-in; app-only |
 | [`copilotusage`](../crates/copilotusage) | the GitHub Copilot usage reader (#789): month-to-date AI credits (every GitHub product's, folded per product with at most three models across the report beneath their products; and premium requests, where the plan still bills them) for an organization or a person, from the Actions billing token or the personal token (Plan: read, for Billed to you). The billing API reports no plan pool, so those halves have no meter; the token owner's own plan or seat limit (`seat`, #797) comes from the undocumented `/copilot_internal/user` and is the Copilot card's (`copilot-plan`) meter. App-only: `agent/` never resolves it |
 | [`azurecost`](../crates/azurecost) | the Cost Management export reader (SAS blob list + RFC4180 CSV) |
 | [`actionsbilling`](../crates/actionsbilling) | the GitHub org billing reader (#768): month-to-date Actions minutes and net spend by SKU and repo, and the org's Actions budget, from a dedicated billing token. App-only: `agent/` never resolves it |
@@ -2045,7 +2046,7 @@ vendor's failure from reading as the other's.
   //   ^ this machine's token counts; LAST 5H / LAST 7D, never 5H / WEEK, so
   //     they cannot be read as the plan meters' 5h / Week
   "projects": {"label": "TOP PROJECTS (7D)", "rows": [{"name": …, "value": …, "dotColor": …}]},
-  "plans": [        // each plan while it is ON, painted FIRST: Claude's, then Codex's, then Copilot's
+  "plans": [        // each plan while it is ON, painted FIRST: Claude's, Codex's, Copilot's, then Antigravity's
     {"id": "claude-plan",
      "label": "Claude · Ultra",          // the tool's own plan name, or "Claude"
      "value": "out in ~1d 1h",           // the tightest verdict: "limit reached"
@@ -2090,6 +2091,7 @@ vendor's failure from reading as the other's.
     //     missing or blank `login`, `unlimited` or `token_based_billing`,
     //     another account's login) is "—" with
     //     `metrics: []` and the reason as a `⚠ Copilot · <plan>:` line (`⚠ Copilot:` before any plan is known), never a zero.
+    {"id": "antigravity-plan", "label": "Antigravity", …} // 5h and Week per model group (`agy usage --json`)
   ],
   "apis": [         // ALWAYS a list, empty when neither Admin key is there; Anthropic's
                     //   then OpenAI's, each only once a pass has found its key
@@ -2139,8 +2141,8 @@ vendor's failure from reading as the other's.
   "loading": false,     // the OR of every enabled part's, and true while a key is
                         //   still unread (an unread key counts, though it has no
                         //   section yet)
-  "lines": [            // always the eight row ids in body order (claude-plan,
-                        //   codex-plan, copilot-plan, anthropic-api, openai-api,
+  "lines": [            // always the nine row ids in body order (claude-plan,
+                        //   codex-plan, copilot-plan, antigravity-plan, anthropic-api, openai-api,
                         //   copilot-org, copilot-personal, claude-today):
                         //   {"id", "on", "warning", "clock", "loading",
                         //   "undecided", "unreadable"}; `on`: the part is set up;
@@ -2932,7 +2934,7 @@ capability](#the-one-granted-capability) for the single entry that does.
 | `settings_probe_host_certificate` | pairing step one (#448): the certificate an address presents, fetched **without trusting it** → `{status: "tls" \| "no-tls" \| "failed", fingerprint, message}`. One unauthenticated request; nothing stored, no token sent |
 | `settings_save_host` | **async**; edit a host's name / address / port and, on request, replace its token, then probe the saved host as Add does: the status is `Saved.` plus the Test line (#856), and a refused save probes nothing. An optional `tlsFingerprint` **replaces the pin** (Re-pair); absent leaves it exactly as it is, so a rename can never touch it |
 | `settings_test_host` | **async**; one `/v1/health` probe of the *stored* host (so a token typed but not yet saved is not tried; Save changes probes it after saving) → the original result line, through the pinned client for a paired host. The answer also carries `certificateChanged`, which is what offers **Re-pair** the moment Test finds it |
-| `settings_check_source` | the **Check** button on a source's steps (#872): `kind` only. Wakes the loops that read it (`wake_source_loops`), waits up to 15 s for the pass it forced to finish, and answers `{status, settings, check}`: the refreshed payload, and `check` = `{kind, summary, pending, parts: [{id, title, line}]}` with each part that is **on** and its Rust-worded line (`settings::check_reply`). A wait that ran out says "still reading" and never an OK. Writes nothing, wakes no Services pass, and never wakes the plan loop. A `kind` that reads no vendor answers a `status` and no `check` |
+| `settings_check_source` | the **Check** button on a source's steps (#872): `kind` only. Wakes the loops that read it (`wake_source_loops`, plus `plan_usage_wake` after clearing only Antigravity's wait when checking `antigravity`), waits up to 15 s for the pass it forced to finish, and answers `{status, settings, check}`: the refreshed payload, and `check` = `{kind, summary, pending, parts: [{id, title, line}]}` with each part that is **on** and its Rust-worded line (`settings::check_reply`). A wait that ran out says "still reading" and never an OK. Writes nothing, wakes no Services pass, and never forces Claude or Codex's plan reads. A `kind` that reads no vendor answers a `status` and no `check` |
 | `settings_set_account_enabled` | one account in or out of the GitHub pass, without deleting it or its token |
 | `settings_add_repo` / `settings_remove_repo` / `settings_set_repo_enabled` / `settings_set_repo_workflows` | the tracked-repo portfolio. Add takes an optional `accountId` — the per-account "add by name" path, where the attribution is the operator's own answer. Without one it **attributes the repo to an account only when the store holds exactly one** (`settings::new_repo`) — with two or more there is no correct default, so it lands unattributed and the row's picker asks |
 | `settings_discover_repos` | the discovery probe: everything one account's token can see (`GET /user/repos`, Link-paged to a 5,000-repo backstop whose cut is **reported**, never silent), kept in `App::discovered` for the search and summarised as `{id, total, totalLabel, truncatedNote, orgs, reason}` — the orgs **derived** from that result. Derived, not fetched: `GET /user/orgs` answers a fine-grained PAT with `200` and an empty list, and fine-grained PATs are the only kind this app asks for. Ephemeral like the Services probe: nothing persists; a failure returns the worded finding as `reason` |
@@ -2957,7 +2959,7 @@ a portfolio fetch on a credential it has no use for.
 | Finish on Azure Cost's steps (the export location and the budget; Remove source too) | the Azure loop (`SourceWake::Azure` notifies `azure_wake`), so a new or corrected export is read now rather than at the next four-hour pass |
 | Finish on Actions billing's steps (the billing token and the organization; Remove source too) | the Actions billing loop *and* the metered providers (`SourceWake::ActionsBillingAndUsageProviders` notifies `actions_billing_wake` and forces the usage loop's provider half), so a newly saved token or organization is read now rather than at the next hourly pass. The same token and organization are GitHub Copilot's organization half's, which the metered loop reads, so removing them also drops that figure on the same frame (`SpendFigure::CopilotOrg`) |
 | Finish on GitHub Copilot's steps (the organization flag, the two personal parts' flags, the personal token and the username; Remove source too) | the usage loop, forcing its provider half (`SourceWake::UsageProviders`), because both Copilot halves ride the metered providers' pass (and the Personal part's seat reading, `copilot-plan`, rides the same pass as Billed to you's, on the same token). A personal part unticked is gone from the card on the same frame (its flag is read at render time), its reading and any answer for it still in flight are dropped at Finish (each personal reading has its own generation), and the woken pass no longer asks for it. Neither half has a loop of its own, and the organization part never wakes the Actions billing loop: it reads that token and writes nothing |
-| **Check** on a source's steps (`settings_check_source`) | the same loops that source's Finish wakes (`wake_source_loops`), forced past their cadence, and **not** the Services loop or the plan loop. It waits for the pass to finish (`ReadPass`) and answers each part that is on; with nothing on it wakes nothing |
+| **Check** on a source's steps (`settings_check_source`) | the same loops that source's Finish wakes (`wake_source_loops`), forced past their cadence, and **not** the Services loop or Claude/Codex's plan reads (checking Google Antigravity clears only Antigravity's wait and wakes the plan loop). It waits for the pass to finish (`ReadPass`) and answers each part that is on; with nothing on it wakes nothing |
 | Finish on a source's steps | the Services loop (`wake_services`): any part of a source can add or remove a watched vendor, so the pass does not wait for its cadence |
 | a plan opt-in changed at Finish | the plan loop, after forgetting that one provider's reading (and un-parking it). Only a provider that is on and due is read |
 | a panel's poll cadence — set or cleared | that one panel's loop, and no other (`wake_panel`, which dispatches on the pure `wake_target`, a test pinning each cadence's loop). The save also refreshes the staleness windows cached in panel state (GitHub, Claude rollups, Services) from the store (`sync_cadences`) before the re-render, so a shortened cadence does not leave the previous pass's window on screen; Containers (2.5 cycles, never under 30s, [#633](https://github.com/Sassy-Dog/solador/issues/633)), Azure Cost (cadence + 1h) and the plan limits (twice the cadence) read their cadence at render time and need no such step; Sentry Crons and the metered Usage providers read theirs at render time too, each its own, and their window is 1.5 cycles of it, so the save moves it in the same response ([#635](https://github.com/Sassy-Dog/solador/issues/635)). The loops re-read the store each pass, so the change would apply anyway — on the *old* cadence's schedule, which on the Azure row is four hours away. The usage wake is not forced onto its provider half: that loop recomputes whether a provider pass is due from the cadence it just re-read, so the new rhythm applies without spending three vendor requests |

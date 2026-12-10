@@ -4,7 +4,7 @@
 
 use crate::settings::{
     HostOverflowMode, CORE_ROW_SPAN_RANGE, DEFAULT_CORE_ROW_SPAN, DEFAULT_ROW_GAP_PX,
-    ROW_GAP_PX_RANGE,
+    DEFAULT_TILE_ROW_SPAN, ROW_GAP_PX_RANGE, TILE_ROW_SPAN_RANGE,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -17,6 +17,7 @@ use std::ops::RangeInclusive;
 /// refusal walks the list (#669).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TileRangeField {
+    RowSpan,
     CoreRowSpan,
     RowGapPx,
 }
@@ -36,6 +37,11 @@ impl TileRangeField {
     /// Exhaustive, so a new variant does not compile until it is defined.
     pub(crate) fn spec(self) -> RangeBoundedField {
         match self {
+            TileRangeField::RowSpan => RangeBoundedField {
+                key: "rowSpan",
+                range: TILE_ROW_SPAN_RANGE,
+                default: DEFAULT_TILE_ROW_SPAN,
+            },
             TileRangeField::CoreRowSpan => RangeBoundedField {
                 key: "coreRowSpan",
                 range: CORE_ROW_SPAN_RANGE,
@@ -57,8 +63,11 @@ impl TileRangeField {
 /// fails when a tile field that serialises as a number or `null` is missing
 /// here, and `every_listed_field_clamps_on_read_and_is_refused_over_ipc`
 /// fails when a listed field does not also clamp on read.
-pub(crate) const RANGE_BOUNDED_TILE_FIELDS: [TileRangeField; 2] =
-    [TileRangeField::CoreRowSpan, TileRangeField::RowGapPx];
+pub(crate) const RANGE_BOUNDED_TILE_FIELDS: [TileRangeField; 3] = [
+    TileRangeField::RowSpan,
+    TileRangeField::CoreRowSpan,
+    TileRangeField::RowGapPx,
+];
 
 /// Why a layout arriving over IPC was not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +122,14 @@ pub struct DashboardTile {
     pub scope: String,
     pub presentation: String,
     pub width: String,
+    /// How many overview grid rows this tile spans (`1` or `2`). Tall tiles
+    /// (AI Usage, Machines, Repos) can span two rows so two shorter tiles pack
+    /// cleanly beside them instead of stretching into dead vertical space.
+    #[serde(
+        default = "default_tile_row_span",
+        deserialize_with = "de_tile_row_span"
+    )]
+    pub row_span: u8,
     #[serde(default)]
     pub hidden: bool,
     #[serde(default = "automatic_rows")]
@@ -173,6 +190,9 @@ fn runner_list() -> String {
 fn disk_shown() -> bool {
     true
 }
+fn default_tile_row_span() -> u8 {
+    TileRangeField::RowSpan.spec().default
+}
 fn default_core_row_span() -> u8 {
     TileRangeField::CoreRowSpan.spec().default
 }
@@ -184,6 +204,9 @@ fn table_view() -> String {
 }
 fn cards_layout() -> String {
     "cards".into()
+}
+fn de_tile_row_span<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    read_ranged(d, TileRangeField::RowSpan)
 }
 fn de_core_row_span<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     read_ranged(d, TileRangeField::CoreRowSpan)
@@ -208,6 +231,7 @@ impl DashboardTile {
             scope: scope.into(),
             presentation: "summary".into(),
             width: "small".into(),
+            row_span: DEFAULT_TILE_ROW_SPAN,
             hidden: false,
             row_limit: automatic_rows(),
             selected_repos: Vec::new(),

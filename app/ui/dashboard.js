@@ -632,6 +632,7 @@
       if (grid.children[index] !== el)
         grid.insertBefore(el, grid.children[index] || null);
       el.dataset.width = t.width;
+      el.dataset.rowSpan = String(t.rowSpan || 1);
       el.dataset.source = t.source;
       el.dataset.presentation = t.presentation;
       el.dataset.options = JSON.stringify([t.rowLimit, t.runnerView, t.selectedRepos, t.showDisk]);
@@ -1891,6 +1892,7 @@
           body.append(
             selectField("presentation", L("presentation"), ["summary", "detailed"].map((v) => ({ value: v, label: L(v) })), t.presentation),
             selectField("width", L("width"), ["small", "medium", "wide"].map((v) => ({ value: v, label: L(v) })), t.width),
+            selectField("rowSpan", L("rowSpan"), [{ value: "1", label: L("rowSpan1") }, { value: "2", label: L("rowSpan2") }], String(t.rowSpan || 1)),
           );
           const placement = selectField("position", L("position"), [], "");
           placement.classList.add("db-position-field");
@@ -2075,6 +2077,7 @@
   function previewCard(t) {
     const card = node("article", "db-preview-tile");
     card.dataset.width = t.width;
+    card.dataset.rowSpan = String(t.rowSpan || 1);
     card.dataset.source = t.source;
     card.dataset.presentation = t.presentation;
     card.dataset.scope = t.scopeLabel;
@@ -2178,6 +2181,7 @@
     if (!original) return null;
     const fields = new FormData(form);
     return { ...original, title: String(fields.get("title")).trim(), scope: fields.get("scope"), presentation: fields.get("presentation"), width: fields.get("width"),
+      rowSpan: Number(fields.get("rowSpan") || original.rowSpan || 1),
       rowLimit: fields.get("rowLimit") || original.rowLimit || "auto",
       runnerView: fields.get("runnerView") || original.runnerView,
       showDisk: original.source === "hosts" ? fields.get("showDisk") !== "false" : true,
@@ -2236,8 +2240,10 @@
         const item = node("li", "db-placement-tile");
         item.dataset.placementTile = t.id;
         item.dataset.width = t.width;
+        item.dataset.rowSpan = String(t.rowSpan || 1);
         if (t.id === draft.id) item.setAttribute("aria-current", "true");
-        item.append(node("strong", "db-placement-title", t.title || source(t.source).title), node("span", "db-sub", L(t.width)));
+        const spanText = Number(t.rowSpan) === 2 ? `${L(t.width)} · ${L("rowSpan2")}` : L(t.width);
+        item.append(node("strong", "db-placement-title", t.title || source(t.source).title), node("span", "db-sub", spanText));
         return item;
       }));
     } catch (e) {
