@@ -3161,7 +3161,10 @@ fn the_payload_can_carry_no_credential_value_at_all() {
         SecretKey::OpenClawDeviceKey.account(),
         SecretKey::HostToken(hosts[0].id).account(),
     ] {
-        assert!(!raw.contains(&account), "payload names {account}");
+        assert!(
+            !raw.contains(&account),
+            "payload must not name any credential-store account"
+        );
     }
 
     // …and structurally: a step's credential is a label, a placeholder, a
@@ -4571,10 +4574,7 @@ fn a_tracked_checkbox_change_resolves_to_exactly_one_action() {
     );
     let err = tracked_change("acme/theirs", mine.id, true, &repos, &accounts)
         .expect_err("another account's repo is refused");
-    assert!(
-        err.contains("personal"),
-        "the refusal names the owner: {err}"
-    );
+    assert!(err.contains("personal"), "the refusal names the owner");
     assert!(
         tracked_change("not-a-slug", mine.id, true, &repos, &accounts).is_err(),
         "an invalid name is refused, not stored"
@@ -4663,7 +4663,7 @@ fn the_removal_prompt_names_the_orgs_that_stop_being_watched() {
     assert!(prompt.contains("acme"), "{prompt}");
 
     let status = account_removed_status("work", &[], &["acme".to_owned()]);
-    assert!(status.contains("acme"), "{status}");
+    assert!(status.contains("acme"), "status should name removed org");
     assert_eq!(
         account_removed_status("work", &[], &[]),
         "Removed work.",
@@ -4694,9 +4694,18 @@ fn the_removal_status_names_what_was_left_unattributed() {
     assert_eq!(line, "Removed work.");
 
     let line = account_removed_status("work", &["acme/widget".to_owned()], &[]);
-    assert!(line.starts_with("Removed work."), "{line}");
-    assert!(line.contains("acme/widget"), "{line}");
-    assert!(line.contains("unattributed"), "{line}");
+    assert!(
+        line.starts_with("Removed work."),
+        "line should start with Removed work."
+    );
+    assert!(
+        line.contains("acme/widget"),
+        "line should name orphaned repo"
+    );
+    assert!(
+        line.contains("unattributed"),
+        "line should explain repos are unattributed"
+    );
 }
 
 /// A credential store that would not answer is not "no token stored": the

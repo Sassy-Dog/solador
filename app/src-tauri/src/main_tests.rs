@@ -207,7 +207,7 @@ fn neon_and_vercel_save_their_key_and_id_at_finish_and_remove_forgets_both() {
             true,
         )
         .unwrap();
-        assert!(status.ends_with("saved."), "{kind}: {status}");
+        assert!(status.ends_with("saved."), "{kind}: unexpected save status");
         assert_eq!(
             app.credentials.secret(key).unwrap().as_deref(),
             Some(secret)
@@ -2786,8 +2786,14 @@ fn a_github_account_is_created_and_removed_through_the_save_table() {
         false,
     )
     .unwrap();
-    assert!(receipt.starts_with("Removed work."), "{receipt}");
-    assert!(receipt.contains("acme/widget"), "{receipt}");
+    assert!(
+        receipt.starts_with("Removed work."),
+        "receipt should start with Removed work."
+    );
+    assert!(
+        receipt.contains("acme/widget"),
+        "receipt should name orphaned repo"
+    );
     assert!(app.store.lock().unwrap().accounts().is_empty());
     assert!(app
         .credentials
