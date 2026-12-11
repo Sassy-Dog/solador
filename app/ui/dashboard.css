@@ -327,8 +327,11 @@
 #dashboardOverview .db-tile-title {
   font-size: 13px;
   font-weight: 500;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #dashboardOverview .db-tile-note {
   color: var(--db-muted);
