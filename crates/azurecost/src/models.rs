@@ -17,15 +17,24 @@ pub struct ResourceCost {
     pub cost: f64,
 }
 
-/// One or more export CSV partitions folded together: the total USD and the two
-/// breakdowns, each sorted by cost descending. Produced by
-/// [`crate::aggregate_cost_csv`] / [`crate::reader::read_export`] and folded
-/// into a [`CostSummary`].
+/// Total USD spend on one UTC calendar day (`YYYY-MM-DD`), parsed from the
+/// export CSV's `date` (or FOCUS `ChargePeriodStart`) column.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DailyCost {
+    pub date: String,
+    pub cost: f64,
+}
+
+/// One or more export CSV partitions folded together: the total USD, the two
+/// breakdowns (sorted by cost descending), and optional daily totals (sorted
+/// chronologically). Produced by [`crate::aggregate_cost_csv`] /
+/// [`crate::reader::read_export`] and folded into a [`CostSummary`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct CostAggregate {
     pub total: f64,
     pub by_resource: Vec<ResourceCost>,
     pub by_type: Vec<ResourceCost>,
+    pub by_day: Vec<DailyCost>,
 }
 
 /// Month-to-date Azure spend (USD), the prior calendar month's total for a
@@ -54,6 +63,14 @@ pub struct CostSummary {
     pub spend_projected: f64,
     pub by_resource: Vec<ResourceCost>,
     pub by_type: Vec<ResourceCost>,
+    /// Daily USD totals in ascending `YYYY-MM-DD` order when the export CSV
+    /// carried a parseable `date` column; empty when absent (never fabricated).
+    pub by_day: Vec<DailyCost>,
+    /// Fraction of the current calendar month elapsed at fetch time (`0.0..=1.0`),
+    /// frozen alongside [`Self::spend_projected`] so the budget meter's pace tick
+    /// stays accurate on a carried-forward snapshot. `None` on a completed-month
+    /// fallback (`as_of_month.is_some()`).
+    pub month_pace: Option<f64>,
     /// `None` in the normal case — the figures are the current month to date.
     ///
     /// Set to the first instant of the covered month when the read fell back to

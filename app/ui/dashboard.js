@@ -293,7 +293,7 @@
     chrome.append(back, attention, actions);
     const editbar = node("div", "db-editbar");
     editbar.append(
-      node("span", "", L("editHint")),
+      node("span", "db-editbar-hint", L("editHint")),
       button("", "hidden", null, "db-hidden-count"),
     );
     const inspector = node("section", "db-inspector");
@@ -311,6 +311,61 @@
     // is the count; Rust sent the order, the sentence and the list.
     new ResizeObserver(syncOverflow).observe(attention);
     initialized = true;
+  }
+  const TILE_WIDTHS = ["tiny", "small", "medium", "large", "xlarge", "wide"];
+  function normalizeWidth(raw) {
+    if (raw === "full") return "wide";
+    return TILE_WIDTHS.includes(raw) ? raw : "small";
+  }
+  function activeBreakpointInfo() {
+    const bp = model?.breakpoints;
+    const compactMaxPx = Number(bp?.compactMaxPx) || 800;
+    const wideMinPx = Number(bp?.wideMinPx) || 1360;
+    const width = root.clientWidth || fullView.clientWidth || innerWidth;
+    const id = width < compactMaxPx ? "compact" : width >= wideMinPx ? "wide" : "standard";
+    const tier = bp?.tiers?.find((t) => t.id === id);
+    const label = tier?.label || (id === "compact" ? "Compact" : id === "wide" ? "Wide" : "Standard");
+    const range =
+      tier?.range ||
+      (id === "compact"
+        ? `< ${compactMaxPx} px`
+        : id === "wide"
+          ? `≥ ${wideMinPx} px`
+          : `${compactMaxPx}–${wideMinPx - 1} px`);
+    return { id, label, range, compactMaxPx, wideMinPx };
+  }
+  function tileWidthFor(layoutTile, bpId) {
+    const explicit = layoutTile?.widths?.[bpId];
+    if (explicit && (TILE_WIDTHS.includes(explicit) || explicit === "full")) {
+      return normalizeWidth(explicit);
+    }
+    const base = normalizeWidth(layoutTile?.width);
+    if (bpId === "compact") {
+      return ["large", "xlarge", "wide"].includes(base) ? "wide" : "medium";
+    }
+    return base;
+  }
+  function setTileWidthFor(layoutTile, bpId, size) {
+    const normalized = normalizeWidth(size);
+    if (bpId === "standard") {
+      layoutTile.width = normalized;
+      if (layoutTile.widths && "standard" in layoutTile.widths) {
+        delete layoutTile.widths.standard;
+        if (!Object.keys(layoutTile.widths).length) delete layoutTile.widths;
+      }
+      return;
+    }
+    layoutTile.widths = { ...(layoutTile.widths || {}), [bpId]: normalized };
+  }
+  let lastBreakpointId = null;
+  function updateEditHint() {
+    const hint = q(".db-editbar-hint");
+    if (!hint || !model) return;
+    const bp = activeBreakpointInfo();
+    const suffix = L("editBreakpoint")
+      ? L("editBreakpoint").replace("{label}", bp.label).replace("{range}", bp.range)
+      : "";
+    text(hint, suffix ? `${L("editHint")} ${suffix}` : L("editHint"));
   }
   function warnings(values, wrap = node("div", "db-warnings")) {
     const signature = JSON.stringify(values || []);
@@ -347,7 +402,14 @@
     const context = `${t.scopeLabel} · ${L(t.presentation)}`;
     heading.title = context;
     const subtitle = node("div", "db-tile-subtitle");
-    subtitle.append(node("p", "db-tile-note", context), warnings(t.warnings));
+    const note = node("p", "db-tile-note", context);
+    // Default unscoped Summary tiles omit the repetitive "All resources · Summary"
+    // text; custom scopes or Detailed tiles keep a compact inline note beside the
+    // title, and warnings replace it on the same line so rows never shift.
+    if (t.scopeLabel === "All resources" && t.presentation === "summary") {
+      note.hidden = true;
+    }
+    subtitle.append(note, warnings(t.warnings));
     if (link) warningLink(t, subtitle);
     const title = node(tag, "db-tile-title", t.title);
     title.setAttribute("aria-description", context);
@@ -449,7 +511,7 @@
     const halves = halvesNode(row);
     if (halves) wrap.append(halves);
     const description = detail ? row.detail : row.compactDetail;
-    if (detail || row.grouped || t.source === "sentryCrons") {
+    if (detail || t.source === "sentryCrons") {
       const copy = node("p", "db-sub db-row-description", description || "");
       copy.title = description || "";
       wrap.append(copy);
@@ -512,6 +574,98 @@
     return interactive
       ? button(group.moreLabel, "details", t.id, "db-more db-owner-more db-plain")
       : node("p", "db-sub db-owner-more", group.moreLabel);
+  }
+  function costSparkline(trend) {
+    const pts = trend?.points;
+    if (!Array.isArray(pts) || pts.length < 2) return null;
+    const wrap = node("div", "db-cost-chart");
+    const ns = "http://www.w3.org/2000/svg";
+    const W = 240, H = 36, padY = 2;
+    const max = Math.max(Number(trend.max) || 0, ...pts, 0.01);
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "db-cost-svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", trend.caption || trend.label || "Daily spend");
+    const avg = Number(trend.avg);
+    if (Number.isFinite(avg) && avg > 0) {
+      const avgY = H - padY - (avg / max) * (H - padY * 2);
+      const line = document.createElementNS(ns, "line");
+      line.setAttribute("x1", "0");
+      line.setAttribute("x2", String(W));
+      line.setAttribute("y1", avgY.toFixed(1));
+      line.setAttribute("y2", avgY.toFixed(1));
+      line.setAttribute("class", "db-cost-avg");
+      svg.append(line);
+    }
+    const n = pts.length;
+    const gap = n > 24 ? 1.5 : 2.5;
+    const barW = Math.max(2, (W - gap * (n - 1)) / n);
+    const color = trend.color || "#3fc8d4";
+    const dates = trend.dates || [];
+    for (let i = 0; i < n; i++) {
+      const v = Math.max(0, Number(pts[i]) || 0);
+      const h = Math.max(2, (v / max) * (H - padY * 2));
+      const x = i * (barW + gap);
+      const y = H - padY - h;
+      const rect = document.createElementNS(ns, "rect");
+      rect.setAttribute("x", x.toFixed(1));
+      rect.setAttribute("y", y.toFixed(1));
+      rect.setAttribute("width", barW.toFixed(1));
+      rect.setAttribute("height", h.toFixed(1));
+      rect.setAttribute("rx", "1.5");
+      rect.setAttribute("fill", color);
+      rect.setAttribute("fill-opacity", v >= max * 0.99 ? "1" : i === n - 1 ? "0.9" : "0.62");
+      const title = document.createElementNS(ns, "title");
+      title.textContent = dates[i] ? `${dates[i]} · $${v.toFixed(2)}` : `$${v.toFixed(2)}`;
+      rect.append(title);
+      svg.append(rect);
+    }
+    wrap.append(svg);
+    if (trend.caption) wrap.append(node("p", "db-cost-caption", trend.caption));
+    return wrap;
+  }
+  function paintCostCard(box, t, interactive = true) {
+    const c = t.costCard;
+    if (!c) return;
+    const card = node("div", "db-host db-cost-card");
+    const head = interactive
+      ? button("", "row", "mtd", "db-item db-cost-head")
+      : node("div", "db-item db-cost-head");
+    head.dataset.source = t.source;
+    head.dataset.tileId = t.id;
+    const name = node("span", "db-row-label");
+    const dot = node("span", "db-dot");
+    dot.setAttribute("aria-hidden", "true");
+    dot.style.color = c.dotColor || c.valueColor;
+    name.append(dot, node("span", "db-item-name", c.label));
+    const val = colored("span", "db-cost-total", c.value, c.valueColor);
+    head.append(name, val);
+    card.append(head);
+    if (c.caption) {
+      card.append(colored("p", "db-cost-rollover", c.caption, c.captionColor));
+    }
+    if (c.meter) {
+      const meters = node("div", "db-host-stats db-cost-meter");
+      meters.append(window.soladorMeter.metricNode(c.meter, t.title).metric);
+      card.append(meters);
+    }
+    if (c.stats?.length) {
+      const stats = node("div", "db-cost-stats");
+      for (const s of c.stats) {
+        const item = node("div", "db-cost-stat");
+        item.append(
+          node("span", "db-cost-stat-label", s.label),
+          colored("strong", "db-cost-stat-value", s.value, s.color),
+        );
+        stats.append(item);
+      }
+      card.append(stats);
+    }
+    const chart = costSparkline(c.dailyTrend);
+    if (chart) card.append(chart);
+    box.append(card);
   }
   function paintOwners(box, t, interactive) {
     const detailed = t.presentation === "detailed";
@@ -591,7 +745,10 @@
   }
   function updateTiles(force = false) {
     const grid = q(".db-grid"),
-      ids = new Set(model.tiles.map((t) => t.id));
+      ids = new Set(model.tiles.map((t) => t.id)),
+      bp = activeBreakpointInfo();
+    lastBreakpointId = bp.id;
+    updateEditHint();
     for (const [id, el] of tiles)
       if (!ids.has(id)) {
         el.remove();
@@ -619,7 +776,9 @@
       }
       if (grid.children[index] !== el)
         grid.insertBefore(el, grid.children[index] || null);
-      el.dataset.width = t.width;
+      const stored = tile(t.id);
+      const effectiveWidth = stored ? tileWidthFor(stored, bp.id) : normalizeWidth(t.width);
+      el.dataset.width = effectiveWidth;
       el.dataset.rowSpan = String(t.rowSpan || 1);
       el.dataset.source = t.source;
       el.dataset.presentation = t.presentation;
@@ -643,16 +802,17 @@
           b.disabled = disabled || busy;
           tools.append(b);
         }
-        // The width toggle reads the STORED width (`t.width`), not how it looks:
-        // below the grid's 800px breakpoint Small and Medium share a span in
-        // CSS. Its words are Rust's.
+        // The width toggle reads and saves the active breakpoint's width
+        // (`Compact`, `Standard`, or `Wide`). Compact buttons show fractions
+        // (`1/4`..`Full`) with full labels in `title`.
         const sizes = node("span", "db-width");
         sizes.setAttribute("role", "group");
         sizes.setAttribute("aria-label", `${L("width")} ${t.title}`);
-        for (const size of ["small", "medium", "wide"]) {
-          const w = button(L(size), "width", t.id);
+        for (const size of TILE_WIDTHS) {
+          const w = button(L(`${size}Short`) || L(size), "width", t.id);
           w.dataset.width = size;
-          w.setAttribute("aria-pressed", String(t.width === size));
+          w.title = L(size);
+          w.setAttribute("aria-pressed", String(effectiveWidth === size));
           w.disabled = busy;
           sizes.append(w);
         }
@@ -692,6 +852,7 @@
           }
         }
         if (byOwner) paintOwners(rows, t, true);
+        else if (t.costCard) paintCostCard(rows, t, true);
         else for (const row of t.rows)
           rows.append(makeRow(row, t, t.presentation === "detailed"));
         if (t.moreCount) {
@@ -1881,9 +2042,10 @@
         body.hidden = !single && page.id !== pageId;
         if (single && page.id !== cfg.ownPage) body.append(node("p", "db-config-subhead", page.label));
         if (page.id === cfg.ownPage) {
+          const bp = activeBreakpointInfo();
           body.append(
             selectField("presentation", L("presentation"), ["summary", "detailed"].map((v) => ({ value: v, label: L(v) })), t.presentation),
-            selectField("width", L("width"), ["small", "medium", "wide"].map((v) => ({ value: v, label: L(v) })), t.width),
+            selectField("width", `${L("width")} (${bp.label})`, TILE_WIDTHS.map((v) => ({ value: v, label: L(v) })), tileWidthFor(t, bp.id)),
             selectField("rowSpan", L("rowSpan"), [{ value: "1", label: L("rowSpan1") }, { value: "2", label: L("rowSpan2") }], String(t.rowSpan || 1)),
           );
           const placement = selectField("position", L("position"), [], "");
@@ -2030,8 +2192,10 @@
   function fillHidden() {
     const hidden = model.hiddenTiles || [];
     const list = q(".db-hidden-list"), target = q(".db-hidden-preview");
+    const bp = activeBreakpointInfo();
+    const widthOf = (t) => tileWidthFor(tile(t.id) || t, bp.id);
     if (!hidden.some(t => t.id === active.id)) active.id = hidden[0]?.id;
-    const choices = hidden.map(t => [t.id, t.title, source(t.source).title, t.scopeLabel, t.width, t.presentation]);
+    const choices = hidden.map(t => [t.id, t.title, source(t.source).title, t.scopeLabel, widthOf(t), t.presentation]);
     const signature = JSON.stringify([choices, active.id]);
     if (active.listSignature !== signature) {
       active.listSignature = signature;
@@ -2039,7 +2203,7 @@
       for (const t of hidden) {
         const choose = button("", "hidden-preview", t.id);
         choose.setAttribute("aria-pressed", String(t.id === active.id));
-        choose.append(node("strong", "", t.title), node("span", "db-sub", `${source(t.source).title} · ${t.scopeLabel}`), node("span", "db-sub", `${L(t.width)} · ${L(t.presentation)}`));
+        choose.append(node("strong", "", t.title), node("span", "db-sub", `${source(t.source).title} · ${t.scopeLabel}`), node("span", "db-sub", `${L(widthOf(t))} · ${L(t.presentation)}`));
         list.append(choose);
       }
     }
@@ -2068,7 +2232,8 @@
   }
   function previewCard(t) {
     const card = node("article", "db-preview-tile");
-    card.dataset.width = t.width;
+    const bp = activeBreakpointInfo();
+    card.dataset.width = tileWidthFor(t, bp.id);
     card.dataset.rowSpan = String(t.rowSpan || 1);
     card.dataset.source = t.source;
     card.dataset.presentation = t.presentation;
@@ -2085,6 +2250,7 @@
     if (t.sortColumns?.length && t.rows.length && !byOwner) rows.append(repoHeader(t, false));
     if (!t.rows.length) rows.append(node("p", "db-sub", t.empty));
     if (byOwner) paintOwners(rows, t, false);
+    else if (t.costCard) paintCostCard(rows, t, false);
     else for (const row of t.rows) rows.append(makeRow(row, t, t.presentation === "detailed", false));
     if (t.moreCount) rows.append(node("p", "db-sub", t.moreLabel));
     content.append(rows);
@@ -2172,7 +2338,8 @@
     const original = active.draft || tile(active.id);
     if (!original) return null;
     const fields = new FormData(form);
-    return { ...original, title: String(fields.get("title")).trim(), scope: fields.get("scope"), presentation: fields.get("presentation"), width: fields.get("width"),
+    const bp = activeBreakpointInfo();
+    const updated = { ...original, title: String(fields.get("title")).trim(), scope: fields.get("scope"), presentation: fields.get("presentation"),
       rowSpan: Number(fields.get("rowSpan") || original.rowSpan || 1),
       rowLimit: fields.get("rowLimit") || original.rowLimit || "auto",
       runnerView: fields.get("runnerView") || original.runnerView,
@@ -2180,6 +2347,9 @@
       ...viewSettings(fields),
       selectedRepos: original.source === "ghWorkflows" ? fields.getAll("selectedRepos") : (original.selectedRepos || []),
     };
+    if (original.widths) updated.widths = { ...original.widths };
+    setTileWidthFor(updated, bp.id, fields.get("width"));
+    return updated;
   }
   function updatePlacementChoices(selected = q("#dashboard-position")?.value) {
     const select = q("#dashboard-position");
@@ -2228,13 +2398,15 @@
       const proposed = placedLayout(draft);
       select.setCustomValidity("");
       error.textContent = "";
+      const bp = activeBreakpointInfo();
       grid.replaceChildren(...proposed.tiles.filter(t => !t.hidden).map(t => {
         const item = node("li", "db-placement-tile");
+        const w = tileWidthFor(t, bp.id);
         item.dataset.placementTile = t.id;
-        item.dataset.width = t.width;
+        item.dataset.width = w;
         item.dataset.rowSpan = String(t.rowSpan || 1);
         if (t.id === draft.id) item.setAttribute("aria-current", "true");
-        const spanText = Number(t.rowSpan) === 2 ? `${L(t.width)} · ${L("rowSpan2")}` : L(t.width);
+        const spanText = Number(t.rowSpan) === 2 ? `${L(w)} · ${L("rowSpan2")}` : L(w);
         item.append(node("strong", "db-placement-title", t.title || source(t.source).title), node("span", "db-sub", spanText));
         return item;
       }));
@@ -3326,8 +3498,9 @@
     }
     if (action === "width") {
       const size = b.dataset.width;
-      if (!["small", "medium", "wide"].includes(size) || t.width === size) return;
-      t.width = size;
+      const bp = activeBreakpointInfo();
+      if (!TILE_WIDTHS.includes(size) || tileWidthFor(t, bp.id) === size) return;
+      setTileWidthFor(t, bp.id, size);
       if (await save(next)) {
         tiles.get(id)?.querySelector(`[data-action="width"][data-width="${size}"]`)?.focus({ preventScroll: true });
       }
@@ -3582,10 +3755,22 @@
   };
   registerPanelRefresh(() => refresh(true));
   refresh(true);
-  if (window.__TAURI__)
+  let resizeRefresh = null;
+  addEventListener("resize", () => {
+    if (mode !== "overview" || settingsOpen || !model) return;
+    const bp = activeBreakpointInfo();
+    if (bp.id !== lastBreakpointId) updateTiles(true);
+    if (!window.__TAURI__) return;
+    clearTimeout(resizeRefresh);
+    resizeRefresh = setTimeout(() => {
+      if (mode === "overview" && !settingsOpen) refresh();
+    }, 150);
+  });
+  if (window.__TAURI__) {
     setInterval(() => {
       // A tile's Full view keeps reading the overview too: its name, its
       // note, and whether the tile is still there.
       if ((mode === "overview" || fullTile) && !settingsOpen) refresh();
     }, 1000);
+  }
 })();

@@ -57,6 +57,107 @@ pub const ROW_GAP_PX_RANGE: std::ops::RangeInclusive<u8> = 0..=16;
 /// and why an operator who preferred #363's answer can type it back in.
 pub const DEFAULT_ROW_GAP_PX: u8 = 0;
 
+/// Inclusive bounds, in CSS px, for the two editable overview layout
+/// breakpoint thresholds (Compact ↔ Standard, Standard ↔ Wide).
+pub const BREAKPOINT_PX_RANGE: std::ops::RangeInclusive<u16> = 480..=2800;
+
+/// Minimum separation, in CSS px, between `compact_max_px` and `wide_min_px`,
+/// so the Standard tier always has a usable band.
+pub const MIN_BREAKPOINT_GAP_PX: u16 = 100;
+
+/// Default overview width (in CSS px) below which the **Compact** breakpoint
+/// applies. Matches the historical 800 px container collapse.
+pub const DEFAULT_COMPACT_BREAKPOINT_PX: u16 = 800;
+
+/// Default overview width (in CSS px) at and above which the **Wide**
+/// breakpoint applies. Below this and at/above `compact_max_px` is **Standard**
+/// (covering half-screen 16" MacBook Pro at 1028 px).
+pub const DEFAULT_WIDE_BREAKPOINT_PX: u16 = 1360;
+
+/// The two editable CSS-px cutoffs that divide the overview into three named
+/// layout breakpoints:
+/// - `compact`: `overview_width < compact_max_px`
+/// - `standard`: `compact_max_px <= overview_width < wide_min_px`
+/// - `wide`: `overview_width >= wide_min_px`
+///
+/// Each tile can save its own width (`tiny`, `small`, `medium`, `large`,
+/// `xlarge`, `wide`) per breakpoint. Stored in `Settings` (Settings →
+/// Preferences); hand-edited invalid values read back via [`Self::sanitized`],
+/// while IPC saves validate with [`Self::validate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayoutBreakpoints {
+    pub compact_max_px: u16,
+    pub wide_min_px: u16,
+}
+
+impl Default for LayoutBreakpoints {
+    fn default() -> Self {
+        Self {
+            compact_max_px: DEFAULT_COMPACT_BREAKPOINT_PX,
+            wide_min_px: DEFAULT_WIDE_BREAKPOINT_PX,
+        }
+    }
+}
+
+impl LayoutBreakpoints {
+    /// Validate values arriving over IPC; refuses out-of-range or overlapping
+    /// thresholds rather than silently rewriting them.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !BREAKPOINT_PX_RANGE.contains(&self.compact_max_px)
+            || !BREAKPOINT_PX_RANGE.contains(&self.wide_min_px)
+        {
+            return Err("Breakpoints must be between 480 and 2800 px.");
+        }
+        if self.wide_min_px < self.compact_max_px.saturating_add(MIN_BREAKPOINT_GAP_PX) {
+            return Err("Wide breakpoint must be at least 100 px above Compact.");
+        }
+        Ok(())
+    }
+
+    /// Tolerance for a hand-edited `store.json`: returns `self` when valid,
+    /// otherwise clamps into range or falls back to defaults.
+    #[must_use]
+    pub fn sanitized(self) -> Self {
+        if self.validate().is_ok() {
+            return self;
+        }
+        let compact = self
+            .compact_max_px
+            .clamp(*BREAKPOINT_PX_RANGE.start(), *BREAKPOINT_PX_RANGE.end());
+        let wide = self
+            .wide_min_px
+            .clamp(*BREAKPOINT_PX_RANGE.start(), *BREAKPOINT_PX_RANGE.end());
+        let candidate = Self {
+            compact_max_px: compact,
+            wide_min_px: wide,
+        };
+        if candidate.validate().is_ok() {
+            candidate
+        } else {
+            Self::default()
+        }
+    }
+
+    /// Active breakpoint id (`"compact"`, `"standard"`, `"wide"`) for a
+    /// measured overview container width in CSS px. Unmeasured/non-finite
+    /// widths fall back to `"standard"`.
+    #[must_use]
+    pub fn breakpoint_for_width(self, overview_width: Option<f64>) -> &'static str {
+        let bp = self.sanitized();
+        let Some(width) = overview_width.filter(|w| w.is_finite() && *w > 0.0) else {
+            return "standard";
+        };
+        if width < f64::from(bp.compact_max_px) {
+            "compact"
+        } else if width >= f64::from(bp.wide_min_px) {
+            "wide"
+        } else {
+            "standard"
+        }
+    }
+}
+
 /// What the cockpit does when host cards no longer fit side by side.
 ///
 /// Mirrors the original's `HostOverflowMode` (`stack`/`tabs`), including its
@@ -850,6 +951,9 @@ pub struct Settings {
     /// cockpit. No field-level serde default, so [`Settings::default`] is the
     /// one place the answer lives.
     pub show_window_size: bool,
+    /// Editable CSS-px cutoffs separating the three overview layout breakpoints
+    /// (`compact`, `standard`, `wide`). Settings → Preferences.
+    pub layout_breakpoints: LayoutBreakpoints,
     /// Read Claude Code's local logs for this machine's token rollups.
     ///
     /// This and the next two are the sources that once needed no adding. The
@@ -1042,6 +1146,7 @@ impl Default for Settings {
             codex_plan_usage_enabled: false,
             antigravity_plan_usage_enabled: false,
             show_window_size: false,
+            layout_breakpoints: LayoutBreakpoints::default(),
             claude_local_logs_enabled: false,
             local_monitoring_enabled: false,
             local_source_paused: false,
@@ -1303,6 +1408,10 @@ mod tests {
             codex_plan_usage_enabled: true,
             antigravity_plan_usage_enabled: true,
             show_window_size: true,
+            layout_breakpoints: LayoutBreakpoints {
+                compact_max_px: 760,
+                wide_min_px: 1440,
+            },
             claude_local_logs_enabled: true,
             local_monitoring_enabled: true,
             local_source_paused: true,

@@ -72,11 +72,13 @@ for (const width of [375, 1024, 1600]) {
     await changeDashboard(page, initial);
     await expect(page.locator('.db-attention-items button')).toHaveCount(0);
     const subtitle = page.locator('.db-grid .db-tile-note').first();
-    await expect(subtitle).toBeVisible();
+    // Default "All resources · Summary" tiles omit the redundant subtitle line;
+    // the tile heading stays one line tall with warnings painted inline beside it.
+    await expect(subtitle).toBeHidden();
     expect(await page.locator('.db-tile').first().evaluate(tile =>
       tile.querySelector('.db-tile-rows').getBoundingClientRect().top -
-      tile.querySelector('.db-tile-note').getBoundingClientRect().bottom,
-    )).toBeLessThanOrEqual(8);
+      tile.querySelector('.db-tile-title').getBoundingClientRect().bottom,
+    )).toBeLessThanOrEqual(10);
     await layoutSettled(page);
     const before = await bounds(page, '.db-grid, .db-tile, .db-tile-footer, .db-host-stats, .db-item');
     const failed = structuredClone(initial);
@@ -106,7 +108,7 @@ for (const width of [375, 1024, 1600]) {
     await expect(warnings).toBeFocused();
     await expect(warnings).toHaveAttribute('title', failed.tiles[0].warnings[0].text);
     await changeDashboard(page, initial);
-    await expect(subtitle).toBeVisible();
+    await expect(subtitle).toBeHidden();
     expect(await bounds(page, '.db-grid, .db-tile, .db-tile-footer, .db-host-stats, .db-item')).toEqual(before);
   });
 }

@@ -145,7 +145,11 @@ pub fn validate(layout: &DashboardLayout) -> Result<(), String> {
             return Err("Use a tile name between 1 and 64 characters.".into());
         }
         if !["summary", "detailed"].contains(&tile.presentation.as_str())
-            || !["small", "medium", "wide"].contains(&tile.width.as_str())
+            || DashboardTile::normalize_width(&tile.width).is_none()
+            || tile.widths.iter().any(|(bp, w)| {
+                !["compact", "standard", "wide"].contains(&bp.as_str())
+                    || DashboardTile::normalize_width(w).is_none()
+            })
         {
             return Err("Choose one of the supported tile sizes and presentations.".into());
         }
@@ -1301,6 +1305,9 @@ fn source_view(id: &str, title: &str, payload: &Value) -> Value {
         // each tile's Full view (#614), so they ride on the source, never on a tile.
         source["cadences"] = payload["cadences"].clone();
     }
+    if id == "azureCost" {
+        source["costCard"] = azure_cost_card(payload);
+    }
     if id == "containers" {
         // The rules decide what every Containers tile and its Full view show.
         source["ruleEditor"] = payload["ruleEditor"].clone();
@@ -1607,7 +1614,30 @@ fn ai_narrowed_source(tile: &DashboardTile, source: &Value) -> Option<Value> {
     Some(narrowed)
 }
 
+#[cfg(test)]
 fn tile_view(tile: &DashboardTile, source: &Value) -> Value {
+    tile_view_at_width_bp(tile, source, None, store::LayoutBreakpoints::default())
+}
+
+#[cfg(test)]
+fn tile_view_at_width(tile: &DashboardTile, source: &Value, overview_width: Option<f64>) -> Value {
+    tile_view_at_width_bp(
+        tile,
+        source,
+        overview_width,
+        store::LayoutBreakpoints::default(),
+    )
+}
+
+fn tile_view_at_width_bp(
+    tile: &DashboardTile,
+    source: &Value,
+    overview_width: Option<f64>,
+    breakpoints: store::LayoutBreakpoints,
+) -> Value {
+    let bp = breakpoints.breakpoint_for_width(overview_width);
+    let effective_width = tile.effective_width(bp);
+    let wide_min_px = f64::from(breakpoints.sanitized().wide_min_px);
     let mut matching = matching_rows(tile, source);
     if tile.source == "ghWorkflows" {
         viewmodel::dashboard::sort_repos(&mut matching, &tile.sort_by, tile.sort_descending);
@@ -1638,7 +1668,15 @@ fn tile_view(tile: &DashboardTile, source: &Value) -> Value {
     };
     // A Repos tile groups by owner, and its limit applies to each owner, so
     // every owner in scope keeps its header (`owner_groups`).
-    let by_owner = (tile.source == "ghWorkflows").then(|| owner_groups(tile, &matching, limit));
+    let by_owner = (tile.source == "ghWorkflows").then(|| {
+        owner_groups(
+            effective_width,
+            &matching,
+            limit,
+            overview_width,
+            wide_min_px,
+        )
+    });
     // Default ordering is stable. Explicit column sorts follow current values.
     let mut shown: Vec<_> = match &by_owner {
         Some(owners) => owners.shown.iter().map(|&i| matching[i].clone()).collect(),
@@ -1727,7 +1765,7 @@ fn tile_view(tile: &DashboardTile, source: &Value) -> Value {
         json!([])
     };
     let mut view = json!({"ownerGroups":owner_groups,"cardOrder":card_order,"cardColumns":card_columns,"cardCounts":card_counts,
-        "id":tile.id,"source":tile.source,"title":title_case(&tile.title),"width":tile.width,"presentation":tile.presentation,"scopeLabel":scope_label,"rows":shown,"empty":empty,"emptyAction":empty_action,"warnings":warnings,"moreLabel":more,"moreCount":hidden,"footer":footer,
+        "id":tile.id,"source":tile.source,"title":title_case(&tile.title),"width":effective_width,"presentation":tile.presentation,"scopeLabel":scope_label,"rows":shown,"empty":empty,"emptyAction":empty_action,"warnings":warnings,"moreLabel":more,"moreCount":hidden,"footer":footer,
         "rowLimit":tile.row_limit,"runnerView":tile.runner_view,"showDisk":tile.show_disk,"sortBy":tile.sort_by,"sortDescending":tile.sort_descending,"selectedRepos":tile.selected_repos,
         "coreRowSpan":tile.core_row_span,"hostOverflow":tile.host_overflow.as_str(),"rowGapPx":tile.row_gap_px,"detailView":tile.detail_view,"runnerFullView":tile.runner_full_view,"repoLayout":tile.repo_layout,
         "fullLoading":FULL_LOADING,"views":TILE_VIEWS.iter().chain(std::iter::once(&CONFIGURE_ACTION)).map(|(id, label)| json!({"id":id,"label":label})).collect::<Vec<_>>(),"fullNote":full_note,
@@ -1735,7 +1773,94 @@ fn tile_view(tile: &DashboardTile, source: &Value) -> Value {
     // Set apart: keeps the `json!` literal well under the macro recursion limit.
     view["rowSpan"] = json!(tile.row_span);
     view["warningAction"] = warning_action;
+    if tile.source == "azureCost"
+        && tile.scope == "all"
+        && tile.presentation == "summary"
+        && !shown.is_empty()
+        && !source["costCard"].is_null()
+    {
+        view["costCard"] = source["costCard"].clone();
+    }
     view
+}
+
+/// Overview card payload for an unscoped Azure Cost Summary tile: headline MTD,
+/// budget (or prior-month) meter with month-progress pace tick, compact
+/// Projected + Prior Month pair, and optional daily spend bar chart.
+fn azure_cost_card(p: &Value) -> Value {
+    let Some(value) = p["headline"]["value"].as_str() else {
+        return Value::Null;
+    };
+    let budget = &p["budget"];
+    let meter = if !budget.is_null() && !budget["mtdBar"].is_null() {
+        json!({
+            "label": budget["mtdLabel"].as_str().unwrap_or("Budget"),
+            "value": budget["mtdValue"].as_str().unwrap_or_default(),
+            "fraction": budget["mtdBar"]["fraction"],
+            "color": budget["mtdBar"]["color"],
+            "pace": budget["mtdBar"]["pace"],
+            "note": budget["mtdBar"]["note"],
+            "span": "full",
+        })
+    } else if !p["priorComparison"].is_null() {
+        let cmp = &p["priorComparison"];
+        json!({
+            "label": cmp["label"],
+            "value": cmp["value"],
+            "fraction": cmp["fraction"],
+            "color": cmp["color"],
+            "pace": cmp["pace"],
+            "note": cmp["note"],
+            "span": "full",
+        })
+    } else {
+        Value::Null
+    };
+    let budget_color = (!budget.is_null())
+        .then(|| tint(&budget["bar"]["color"]))
+        .filter(|c| red(c) || amber(c));
+    let headline_color = tint(&p["headline"]["valueColor"]);
+    let dot_color = budget_color
+        .clone()
+        .unwrap_or_else(|| headline_color.clone());
+    let mut stats = Vec::new();
+    for s in list(p, "stats") {
+        let label = string(s, "label");
+        let pretty = if label.eq_ignore_ascii_case("PROJECTED") {
+            "Projected"
+        } else if label.eq_ignore_ascii_case("PRIOR MONTH") {
+            "Prior month"
+        } else {
+            label
+        };
+        let color = if label.eq_ignore_ascii_case("PROJECTED") {
+            budget_color
+                .clone()
+                .unwrap_or_else(|| tint(&s["valueColor"]))
+        } else {
+            tint(&s["valueColor"])
+        };
+        stats.push(json!({
+            "label": pretty,
+            "value": string(s, "value"),
+            "color": color,
+        }));
+    }
+    // Put Projected before Prior month so the pace-critical number sits left.
+    stats.sort_by_key(|s| if s["label"] == "Projected" { 0 } else { 1 });
+    let caption = p["headline"]["caption"].as_str().unwrap_or_default();
+    let caption_shown = !caption.is_empty() && caption != "month-to-date";
+    json!({
+        "label": "Month to date",
+        "value": value,
+        "valueColor": headline_color,
+        "dotColor": dot_color,
+        "caption": if caption_shown { json!(caption) } else { Value::Null },
+        "captionColor": tint(&p["headline"]["captionColor"]),
+        "meter": meter,
+        "stats": stats,
+        "dailyTrend": p["dailyTrend"],
+    })
 }
 
 /// The counts a narrow Repos card keeps, by slot (`cardCounts`): the spec's
@@ -1767,18 +1892,24 @@ struct OwnerGroups {
 /// Groups a Repos tile's matching rows (already scoped and sorted) by owner.
 /// The limit applies per owner; totals and the dot cover every matching row,
 /// the hidden ones included, and nothing outside the scope.
-fn owner_groups(tile: &DashboardTile, matching: &[&Value], limit: usize) -> OwnerGroups {
+fn owner_groups(
+    effective_width: &str,
+    matching: &[&Value],
+    limit: usize,
+    overview_width: Option<f64>,
+    wide_min_px: f64,
+) -> OwnerGroups {
     use viewmodel::repo_owners::{
-        card_columns, card_is_narrow, card_order, group_by_owner, owner_card_columns, owner_row,
-        totals_text, CARD_SPAN_ROWS,
+        card_columns_at, card_is_narrow, card_order, group_by_owner, owner_card_columns_at,
+        owner_row, totals_text, CARD_SPAN_ROWS,
     };
     let rows: Vec<_> = matching
         .iter()
         .map(|r| owner_row(r, string(r, "id")))
         .collect();
-    // A spanning owner splits into every column the tile width allows; the
-    // row of small owners takes no more columns than it has owners.
-    let split_columns = owner_card_columns(&tile.width);
+    // A spanning owner splits into every column the tile width and overview
+    // width allow; the row of small owners takes no more columns than it has owners.
+    let split_columns = owner_card_columns_at(effective_width, overview_width, wide_min_px);
     let mut shown = Vec::new();
     let mut shown_counts = Vec::new();
     let number = |v: Option<u64>| v.map_or_else(|| "—".to_owned(), |n| n.to_string());
@@ -1830,7 +1961,7 @@ fn owner_groups(tile: &DashboardTile, matching: &[&Value], limit: usize) -> Owne
         .iter()
         .filter(|&&n| n <= CARD_SPAN_ROWS)
         .count();
-    let columns = card_columns(&tile.width, small_owners);
+    let columns = card_columns_at(effective_width, small_owners, overview_width, wide_min_px);
     // The narrowest card the tile paints: a spanning owner's split columns
     // when one spans, so its quarter-window columns drop READY like the rest.
     let any_spans = small_owners < shown_counts.len();
@@ -1843,12 +1974,22 @@ fn owner_groups(tile: &DashboardTile, matching: &[&Value], limit: usize) -> Owne
             .map(|(i, _)| i)
             .collect(),
         card_columns: columns,
-        narrow: card_is_narrow(&tile.width, narrowest),
+        narrow: card_is_narrow(effective_width, narrowest),
     }
 }
 
 /// Same scope and truncation rules as a saved tile, using cached readings only.
 pub fn preview(tile: &DashboardTile, snapshot: &Value) -> Result<Value, String> {
+    preview_at_width_bp(tile, snapshot, None, store::LayoutBreakpoints::default())
+}
+
+/// [`preview`] sized for the current overview width and breakpoints.
+pub fn preview_at_width_bp(
+    tile: &DashboardTile,
+    snapshot: &Value,
+    overview_width: Option<f64>,
+    breakpoints: store::LayoutBreakpoints,
+) -> Result<Value, String> {
     validate(&DashboardLayout {
         revision: 0,
         legacy_detail_views: Default::default(),
@@ -1858,7 +1999,12 @@ pub fn preview(tile: &DashboardTile, snapshot: &Value) -> Result<Value, String> 
         .iter()
         .find(|s| s["id"] == tile.source)
         .ok_or("That tile type is not available.")?;
-    Ok(tile_view(tile, source))
+    Ok(tile_view_at_width_bp(
+        tile,
+        source,
+        overview_width,
+        breakpoints,
+    ))
 }
 
 pub fn view(layout: &DashboardLayout, payloads: &[Value]) -> Value {
@@ -1878,6 +2024,25 @@ pub fn view_with_setup(
     payloads: &[Value],
     setup: Option<&[Value]>,
 ) -> Value {
+    view_for_width_bp(
+        layout,
+        payloads,
+        setup,
+        None,
+        store::LayoutBreakpoints::default(),
+    )
+}
+
+/// [`view_with_setup`] sized for the current overview width and breakpoints.
+pub fn view_for_width_bp(
+    layout: &DashboardLayout,
+    payloads: &[Value],
+    setup: Option<&[Value]>,
+    overview_width: Option<f64>,
+    breakpoints: store::LayoutBreakpoints,
+) -> Value {
+    let bp = breakpoints.sanitized();
+    let active_bp = bp.breakpoint_for_width(overview_width);
     let sources: Vec<_> = SOURCES
         .iter()
         .map(|(id, title)| {
@@ -1892,10 +2057,12 @@ pub fn view_with_setup(
         .tiles
         .iter()
         .filter_map(|tile| {
-            sources
-                .iter()
-                .find(|s| s["id"] == tile.source)
-                .map(|s| (tile.hidden, tile_view(tile, s)))
+            sources.iter().find(|s| s["id"] == tile.source).map(|s| {
+                (
+                    tile.hidden,
+                    tile_view_at_width_bp(tile, s, overview_width, bp),
+                )
+            })
         })
         .partition(|(hidden, _)| *hidden);
     let tiles: Vec<_> = tiles.into_iter().map(|(_, tile)| tile).collect();
@@ -1931,7 +2098,18 @@ pub fn view_with_setup(
         }
     });
     let attention_all = attention_all(&attention);
+    let breakpoints_json = json!({
+        "active": active_bp,
+        "compactMaxPx": bp.compact_max_px,
+        "wideMinPx": bp.wide_min_px,
+        "tiers": [
+            { "id": "compact", "label": "Compact", "range": format!("< {} px", bp.compact_max_px) },
+            { "id": "standard", "label": "Standard", "range": format!("{}–{} px", bp.compact_max_px, bp.wide_min_px.saturating_sub(1)) },
+            { "id": "wide", "label": "Wide", "range": format!("≥ {} px", bp.wide_min_px) },
+        ],
+    });
     json!({"layout":layout,"tiles":tiles,"hiddenTiles":hidden_tiles,"presets":presets(),"sources":sources,"attention":attention,"attentionAll":attention_all,"labels":labels(),"configure":configure(),
+        "breakpoints": breakpoints_json,
         // The gap between host cards, which a Machines tile's Full view needs
         // before any `cockpit` answer. (The gap between rows of a list is each
         // tile's own `rowGapPx`.)
@@ -2246,9 +2424,19 @@ pub(crate) fn labels() -> Value {
         ),
         ("summary", "Summary"),
         ("detailed", "Detailed"),
-        ("small", "Small"),
-        ("medium", "Medium"),
-        ("wide", "Wide"),
+        ("tiny", "Tiny (1/4)"),
+        ("tinyShort", "1/4"),
+        ("small", "Small (1/3)"),
+        ("smallShort", "1/3"),
+        ("medium", "Medium (1/2)"),
+        ("mediumShort", "1/2"),
+        ("large", "Large (2/3)"),
+        ("largeShort", "2/3"),
+        ("xlarge", "X-Large (3/4)"),
+        ("xlargeShort", "3/4"),
+        ("wide", "Full"),
+        ("wideShort", "Full"),
+        ("editBreakpoint", "Sizing for {label} ({range})."),
         ("catalog", "Add a tile"),
         ("presets", "Start with a preset"),
         ("presetsHint", "Customize its name, scope and placement before adding."),

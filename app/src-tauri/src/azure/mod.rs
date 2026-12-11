@@ -323,6 +323,8 @@ pub fn view(state: &AzureState, budget: f64, cadence_secs: u64, now: u64) -> Val
         "headline": Value::Null,
         "stats": Value::Array(vec![]),
         "budget": Value::Null,
+        "priorComparison": Value::Null,
+        "dailyTrend": Value::Null,
         "breakdowns": Value::Array(vec![]),
         "footer": Value::Null,
         // How old the headline is, beside — never inside — the footer above.
@@ -401,15 +403,83 @@ pub fn view(state: &AzureState, budget: f64, cadence_secs: u64, now: u64) -> Val
     // No budget set means no bar — not a bar against a defaulted zero, which
     // would divide by it and read permanently red.
     if budget > 0.0 {
+        let projected_bar = progress_bar(
+            summary.spend_projected / budget,
+            BUDGET_AMBER_AT,
+            BUDGET_RED_AT,
+        );
+        let mtd_fraction = (summary.spend_mtd / budget).clamp(0.0, 1.0);
+        let pace = summary.month_pace.map(|p| p.clamp(0.0, 1.0));
+        let pace_note = match pace {
+            Some(p) => format!(
+                "Projected {} against {} budget · {}% through month",
+                usd(summary.spend_projected),
+                usd(budget),
+                (p * 100.0).round() as u64,
+            ),
+            None => format!(
+                "Projected {} against {} budget",
+                usd(summary.spend_projected),
+                usd(budget),
+            ),
+        };
         payload["budget"] = json!({
             "label": "PROJECTED VS BUDGET",
             "value": format!("{} / {}", usd(summary.spend_projected), usd(budget)),
             "valueColor": color::hex(color::MUTED),
-            "bar": progress_bar(
-                summary.spend_projected / budget,
-                BUDGET_AMBER_AT,
-                BUDGET_RED_AT,
-            ),
+            "bar": projected_bar,
+            "mtdLabel": "Budget",
+            "mtdValue": format!("{} / {}", usd(summary.spend_mtd), usd(budget)),
+            "mtdBar": {
+                "fraction": mtd_fraction,
+                "color": projected_bar["color"],
+                "pace": pace,
+                "note": pace_note,
+            },
+        });
+    } else if let Some(prior) = summary.spend_prior_month.filter(|&p| p > 0.0) {
+        let mtd_fraction = (summary.spend_mtd / prior).clamp(0.0, 1.0);
+        let pace = summary.month_pace.map(|p| p.clamp(0.0, 1.0));
+        let bar_color = color::hex(if summary.spend_projected > prior * 1.15 {
+            color::AMBER
+        } else if freshness.is_live() {
+            color::GREEN
+        } else {
+            color::GREEN_DIM
+        });
+        payload["priorComparison"] = json!({
+            "label": "vs Prior month",
+            "value": format!("{} / {}", usd(summary.spend_mtd), usd(prior)),
+            "fraction": mtd_fraction,
+            "color": bar_color,
+            "pace": pace,
+            "note": format!("Projected {} vs {} prior month", usd(summary.spend_projected), usd(prior)),
+        });
+    }
+
+    if summary.by_day.len() >= 2 {
+        let points: Vec<f64> = summary.by_day.iter().map(|d| d.cost.max(0.0)).collect();
+        let dates: Vec<&str> = summary.by_day.iter().map(|d| d.date.as_str()).collect();
+        let days = points.len();
+        let sum: f64 = summary.by_day.iter().map(|d| d.cost).sum();
+        let avg = sum / days as f64;
+        let peak = points.iter().copied().fold(0.0_f64, f64::max);
+        let series_color = color::hex(if freshness.is_live() {
+            color::CPU
+        } else {
+            color::MUTED
+        });
+        payload["dailyTrend"] = json!({
+            "label": "DAILY SPEND",
+            "points": points,
+            "dates": dates,
+            "days": days,
+            "max": peak,
+            "avg": avg,
+            "avgLabel": format!("{}/d", usd(avg)),
+            "maxLabel": usd(peak),
+            "caption": format!("Daily · {}d · avg {}/d · peak {}", days, usd(avg), usd(peak)),
+            "color": series_color,
         });
     }
 
@@ -481,6 +551,35 @@ pub fn fixture_state(kind: Fixture, at: u64) -> AzureState {
             ("Bandwidth", 96.70),
             ("Container Apps", 62.00),
         ]),
+        by_day: [
+            ("2026-06-01", 61.20),
+            ("2026-06-02", 64.80),
+            ("2026-06-03", 58.10),
+            ("2026-06-04", 71.40),
+            ("2026-06-05", 66.30),
+            ("2026-06-06", 54.90),
+            ("2026-06-07", 52.40),
+            ("2026-06-08", 68.50),
+            ("2026-06-09", 74.20),
+            ("2026-06-10", 63.15),
+            ("2026-06-11", 65.40),
+            ("2026-06-12", 79.80),
+            ("2026-06-13", 59.10),
+            ("2026-06-14", 57.30),
+            ("2026-06-15", 69.90),
+            ("2026-06-16", 72.10),
+            ("2026-06-17", 64.00),
+            ("2026-06-18", 62.50),
+            ("2026-06-19", 60.40),
+            ("2026-06-20", 59.10),
+        ]
+        .into_iter()
+        .map(|(date, cost)| azurecost::DailyCost {
+            date: date.to_owned(),
+            cost,
+        })
+        .collect(),
+        month_pace: Some(20.0 / 30.0),
         as_of_month: None,
         error: None,
     };
@@ -499,6 +598,7 @@ pub fn fixture_state(kind: Fixture, at: u64) -> AzureState {
             state.succeeded(
                 azurecost::FetchResult {
                     summary: azurecost::CostSummary {
+                        month_pace: None,
                         as_of_month: Some(month),
                         ..summary
                     },

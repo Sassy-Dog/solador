@@ -54,8 +54,12 @@ mod test_support;
 pub use blob::{parse_blob_list_xml, BlobFetcher, BlobListPage, SasBlobFetcher};
 pub use csv::{aggregate_cost_csv, parse_csv};
 pub use error::{AzureCostError, COST_COLUMN};
-pub use models::{CostAggregate, CostSummary, ExportFingerprint, FetchResult, ResourceCost};
-pub use month::{days_in_month, month_range_folder, prior_month_date, project_monthly_spend};
+pub use models::{
+    CostAggregate, CostSummary, DailyCost, ExportFingerprint, FetchResult, ResourceCost,
+};
+pub use month::{
+    days_in_month, month_pace, month_range_folder, prior_month_date, project_monthly_spend,
+};
 pub use reader::{
     aggregate, fetch_summary, fetch_summary_with, read_export, select_latest_run, FetchOptions,
     MTD_PREFIX, PRIOR_PREFIX, TOP_N,
