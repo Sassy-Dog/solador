@@ -2153,7 +2153,6 @@ fn configure() -> Value {
 
 pub(crate) fn labels() -> Value {
     let entries = [
-        ("title", "Solador"),
         ("subtitle", "Overview"),
         ("settings", crate::settings::OPEN_LABEL),
         ("settingsUpdate", crate::update::WAITING_SETTINGS_LABEL),
@@ -2165,7 +2164,6 @@ pub(crate) fn labels() -> Value {
         ("add", "Add tile"),
         ("undo", "Undo"),
         ("attention", "Needs Attention"),
-        ("attentionNote", "All sources, even without a tile"),
         ("quiet", "No attention items in available readings."),
         (
             "editHint",

@@ -31,7 +31,6 @@
 .db-chrome [hidden] {
   display: none !important;
 }
-.db-chrome h1,
 #dashboardOverview h2,
 #dashboardOverview h3,
 #dashboardOverview p {
@@ -100,27 +99,10 @@
   -webkit-user-select: none;
   user-select: none;
   min-height: var(--titlebar-height, 40px);
-  margin: 0 calc(-1 * var(--cockpit-gap, 16px));
-  padding: 0 var(--cockpit-gap, 16px) 0 max(var(--cockpit-gap, 16px), var(--titlebar-inset, 0px));
+  margin: 0 calc(-1 * var(--page-gap, 12px));
+  padding: 0 var(--page-gap, 12px) 0 max(var(--page-gap, 12px), var(--titlebar-inset, 0px));
   /* The body's own black (app.css): the page scrolls under an opaque bar. */
   background: #000;
-}
-.db-chrome .db-brand {
-  display: flex;
-  gap: 11px;
-  align-items: center;
-}
-/* The app's name beside the logo, the same face and size as Settings' heading
-   (`#settingsTitle`), which sits in the same place in the same bar. One line:
-   the actions wrap before the name does. */
-.db-chrome h1 {
-  font:
-    500 18px/1.3 -apple-system,
-    BlinkMacSystemFont,
-    Segoe UI,
-    sans-serif;
-  letter-spacing: -0.3px;
-  white-space: nowrap;
 }
 #dashboardOverview .db-sub {
   font-size: 11px;
@@ -129,6 +111,7 @@
 }
 .db-chrome .db-actions {
   display: flex;
+  flex: 0 1 auto;
   gap: 7px;
   align-items: center;
   flex-wrap: wrap;
@@ -212,35 +195,26 @@
   color: var(--db-muted);
   margin-right: 5px;
 }
-#dashboardOverview .db-attention {
+.db-chrome .db-attention {
   display: flex;
-  gap: 8px 12px;
+  flex: 1 1 0;
+  min-width: 0;
+  gap: 7px;
   align-items: center;
-  padding: 12px;
-  margin: 12px 0;
-  background: var(--db-panel);
-  border: 1px solid var(--db-line);
-  border-radius: 9px;
 }
 #dashboardOverview h2 {
   font-size: 13px;
   font-weight: 500;
 }
-#dashboardOverview .db-attention > h2 { flex:none; white-space:nowrap; }
-#dashboardOverview .db-attention-note {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* One row, packed from the left, sized to its content; a chip is never
-   ellipsized. The height is fixed whether it holds nothing or every source, so
-   tiles below never move; overflow scrolls sideways (the row is focusable)
-   instead of wrapping, and a `+N more` button after the row says so. */
-#dashboardOverview .db-attention-items {
+/* One row inside the top bar, packed from the left, sized to its content; a
+   chip is never ellipsized. The height is fixed whether it holds nothing or
+   every source, so tiles below never move; overflow scrolls sideways (the row
+   is focusable) instead of wrapping, and a `+N more` button after the row says
+   so. Keeping the scroll box `flex: 0 1 auto` leaves empty space to its right
+   inside `.db-attention` as a plain macOS window drag region. */
+.db-chrome .db-attention-items {
   display: flex;
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   gap: 7px;
   align-items: center;
@@ -249,21 +223,14 @@
   overflow-y: hidden;
   scrollbar-width: none;
 }
-#dashboardOverview .db-attention-items::-webkit-scrollbar { display:none; }
-#dashboardOverview .db-attention-items > button { flex:none; height:100%; }
-#dashboardOverview .db-attention-more { flex:none; font-size:11px; min-height:26px; padding:4px 8px; white-space:nowrap; }
-#dashboardOverview .db-attention-more[hidden] { display:none; }
+.db-chrome .db-attention-items::-webkit-scrollbar { display:none; }
+:is(#dashboardOverview, .db-chrome) .db-attention-items > button { flex:none; height:100%; }
+:is(#dashboardOverview, .db-chrome) button.db-attention-more { flex:none; font-size:11px; min-height:26px; padding:4px 8px; white-space:nowrap; }
+.db-chrome .db-attention-more[hidden] { display:none; }
 #dashboardOverview .db-attention-all { display:flex; flex-direction:column; align-items:flex-start; gap:7px; }
-#dashboardOverview .db-attention-quiet { white-space:nowrap; font-size:11px; }
-#dashboardOverview .db-attention-label { white-space:nowrap; }
-@media (max-width:600px) {
-  #dashboardOverview .db-attention { flex-wrap:wrap; }
-  #dashboardOverview .db-attention-note { flex:1; text-align:right; }
-  #dashboardOverview .db-attention-items { order:3; flex-basis:100%; }
-  #dashboardOverview .db-attention:has(.db-attention-more:not([hidden])) .db-attention-items { flex-basis:calc(100% - 84px); }
-  #dashboardOverview .db-attention-more { order:3; }
-}
-#dashboardOverview .db-attention-items button,
+.db-chrome .db-attention-quiet { white-space:nowrap; font-size:11px; overflow:hidden; text-overflow:ellipsis; }
+.db-chrome .db-attention-label { white-space:nowrap; }
+:is(#dashboardOverview, .db-chrome) .db-attention-items button,
 #dashboardOverview .db-attention-all button {
   background: var(--db-panel);
   font-size: 11px;
@@ -272,7 +239,7 @@
   border-color: var(--db-line);
   justify-content: flex-start;
 }
-#dashboardOverview .db-dot {
+:is(#dashboardOverview, .db-chrome) .db-dot {
   display: inline-block;
   flex: none;
   width: 6px;
@@ -280,7 +247,7 @@
   border-radius: 50%;
   background: currentColor;
 }
-#dashboardOverview .db-muted {
+:is(#dashboardOverview, .db-chrome) .db-muted {
   color: var(--db-muted);
 }
 #dashboardOverview .db-grid,
@@ -839,7 +806,7 @@
   border: 1px solid var(--db-line);
   border-radius: 9px;
   padding: 16px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 /* Configure is a side sheet: fixed to the right edge (or the left, below), under the sticky toolbar,
    scrolling on its own. It overlays the grid and takes no room from it, so the
@@ -984,7 +951,7 @@
 #dashboardOverview .db-detail-extra { padding:2px 0 12px; }
 #dashboardOverview .db-detail-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
 #dashboardOverview .db-detail-disclosure { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-#dashboardOverview .db-attention-items [aria-expanded="true"] { border-color:var(--db-blue); background:var(--db-raised); }
+:is(#dashboardOverview, .db-chrome) .db-attention-items [aria-expanded="true"] { border-color:var(--db-blue); background:var(--db-raised); }
 #dashboardOverview .db-catalog {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
@@ -1052,19 +1019,23 @@
 #dashboardOverview .db-action-error, #fullView > .db-action-error {
   color:var(--db-red); font-size:11px; margin:10px 0 0; overflow-wrap:anywhere;
 }
-#fullView > .db-action-error { margin:-6px 0 16px; }
+#dashboardOverview > .db-chrome + .db-action-error,
+#fullView > .db-action-error { margin:0 0 8px; }
 #dashboardOverview .db-action-note, #fullView > .db-action-note {
   color:var(--db-green); font-size:11px; margin:10px 0 0; overflow-wrap:anywhere;
 }
 /* Under the sticky toolbar it sticks below it, so it stays on screen when a save
    scrolls the page to the saved tile. */
 .db-chrome + .db-action-note {
-  position:sticky; top:var(--note-top, 40px); z-index:7; margin:0;
+  position:sticky; top:var(--note-top, 40px); z-index:7; margin:-5px 0 5px;
   padding:6px 0; background:var(--db-bg);
 }
 #dashboardOverview .db-inspector > .db-action-note { padding:0 16px 16px; }
 #dashboardOverview .db-inspector > .db-action-error { padding:0 16px 16px; }
-#fullView > .db-chrome { margin-bottom:16px; }
+/* Match the 12px tile grid gap everywhere: 7px inside the 40px bar below the
+   chips/buttons plus 5px margin-bottom = 12px to the content below. */
+#dashboardOverview > .db-chrome,
+#fullView > .db-chrome { margin-bottom:5px; }
 #dashboardOverview .db-empty {
   padding: 35px 0;
   color: var(--db-muted);
@@ -1255,7 +1226,7 @@
 #aiUsagePanel .db-stat-label strong { overflow:hidden; text-overflow:ellipsis; }
 #dashboardOverview .db-tile-footer > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 @media (pointer: coarse) {
-  #dashboardOverview .db-attention-items { height:44px; }
+  .db-chrome .db-attention-items { height:44px; }
 }
 
 #dashboardOverview .db-tile[data-presentation="summary"] .db-row-description { height:16.5px; white-space:nowrap; }
@@ -1282,14 +1253,14 @@
    (`#settingsClose`). The framed panel is what sits under it. */
 #settings > .topbar { gap:11px; }
 #settings { gap:0; background:transparent; }
-#settings > .settings-shell { margin-top:12px; background:var(--panel); border:0; border-radius:12px; overflow:hidden; }
+#settings > .settings-shell { margin-top:5px; background:var(--panel); border:0; border-radius:12px; overflow:hidden; }
 #settingsTitle { font:500 18px/1.3 -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif; }
 #settingsClose, #fullView .btn { font-size:13px; font-weight:400; min-height:32px; padding:7px 10px; }
 /* Focus lands on the view itself when a tile's Full view opens; it is a place to
    be, not a control, so it takes no ring. */
 #fullView:focus { outline:none; }
 #fullView, #settings { --panel:var(--db-panel); --panelAlt:var(--db-raised); --line:var(--db-line); --ink:var(--db-text); --muted:var(--db-muted); color:var(--db-text); }
-#fullView .panel { background:var(--db-raised); border-color:var(--db-line); border-radius:9px; padding:16px; }
+#fullView .panel { margin-top:0; background:var(--db-raised); border-color:var(--db-line); border-radius:9px; padding:16px; }
 #fullView .panel-title { font-weight:500; }
 #fullView[data-full-source] .panel-title { font-size:14px; }
 /* A tile's Full view: Rust's note under the header row, muted like the

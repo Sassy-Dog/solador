@@ -1134,16 +1134,15 @@
   Machine Detail volumes sort by mount and align used/total/percentage, each
   with Hide, and hidden mounts listed beneath with Unhide; Full
   host cards retain their fullest-first order. Overview and Full view share one
-  compact wrapping toolbar without a background frame or divider: the logo, the
-  app's name beside it (a heading in Rust's `labels.title`; the logo itself is
-  decorative) and the actions in
-  a 40px band pinned to the top of the window. It is the window's top bar. On
+  compact wrapping toolbar without a background frame or divider: the attention
+  chips on the left in the overview (or the **Overview** button in a Full view)
+  and the actions at the top right (with the optional window-size readout next
+  to them when enabled) in a 40px band pinned to the top of the window. It is the window's top bar. On
   macOS it is the title bar itself: `titleBarStyle: "Overlay"` puts the traffic
   lights over its left end, the bar clears them by Rust's inset
   (`window_chrome`, `src/title_bar.rs`), and Tauri's
   `data-tauri-drag-region="deep"` makes it drag the window. On Windows the
-  native title bar stays above it (app/README.md, **The title bar**). A Full
-  view adds the **Overview** button first; Fit window to tiles, Edit dashboard
+  native title bar stays above it (app/README.md, **The title bar**). Fit window to tiles, Edit dashboard
   and Settings use the same icons in both views, with Add tile and Undo icons
   during editing. Fit window to tiles sends `document.body`'s
   measured height and the viewport's to the `window_fit_height` command
@@ -1157,11 +1156,11 @@
   announced and also painted as a non-live `.db-action-note` in the open
   inspector (else directly under the sticky toolbar) until
   the next action clears it; failures stay beside their controls, and reading failures
-  beside Needs Attention. About puts update controls above naturally flowing
+  under the top bar. About puts update controls above naturally flowing
   status/help/notes without nested scrolling. Notes format headings, lists,
   emphasis and code through DOM nodes; HTML stays text, and URLs stay selectable.
   Settings' heading row is the same pinned bar, with Done centred in its band
-  and the overview's 16px side gap.
+  and the overview's 12px side gap.
 
 ### Error vocabulary (`crates/fault`)
 
