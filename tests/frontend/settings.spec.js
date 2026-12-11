@@ -722,16 +722,19 @@ test("the window-size toggle saves on the spot, and the readout follows Rust's a
   ]);
 });
 
-test("a Preferences answer carrying the readout floats it over Settings", async ({ page, baseURL }) => {
+test("a Preferences answer carrying the readout places it in Settings' top bar", async ({ page, baseURL }) => {
   await openSettings(page, baseURL, undefined, undefined, undefined, (settings) => {
     settings.general.windowSize.value = true;
     settings.general.windowSize.readout = { label: "Window size" };
   });
   // Whichever tab is open: the answer carries it, not the Preferences tab.
-  const pill = page.locator(".window-size");
+  const pill = page.locator("#settings > .topbar .window-size");
   await expect(pill).toBeVisible();
   await expect(pill).toHaveAttribute("title", "Window size");
   await expect(pill).toHaveCSS("pointer-events", "none");
+  const pillBox = await pill.boundingBox();
+  const doneBox = await page.locator("#settingsClose").boundingBox();
+  expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(doneBox.x);
   await tab(page, "general").click();
   await expect(page.locator("#general-window-size")).toBeChecked();
   await expect(pill).toBeVisible();

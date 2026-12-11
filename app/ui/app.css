@@ -46,6 +46,9 @@
      would put them under a control that does not name them. Read this token
      only from a rule whose children are the rows of one list. */
   --row-gap:0px;
+  /* Outer window margin, matching the overview's 12px grid gap across
+     Overview, Full view, Settings, and macOS's traffic-light spacing. */
+  --page-gap:12px;
 }
 * { box-sizing: border-box; }
 /* A class selector out-specifies the UA stylesheet's `[hidden] {display:none}`,
@@ -62,7 +65,7 @@ html, body {
 /* No top padding: the toolbar (`.db-chrome`, and Settings' `.topbar`) is the
    window's top bar and starts at the very top. On macOS the traffic lights sit
    over it (`titleBarStyle: "Overlay"`, `title_bar.rs`). */
-body { padding:0 var(--cockpit-gap, 16px) var(--cockpit-gap, 16px); }
+body { padding:0 var(--page-gap, 12px) var(--page-gap, 12px); }
 /* The pinned bar covers the page's top band, so anything scrolled into view
    (a saved tile, a focused control) stops below it rather than under it, and
    below the dashboard's success note while that sits under the bar
@@ -491,28 +494,23 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
   flex:none; text-align:right; overflow:hidden; }
 /* The runner list's right-click menu — one "Forget" item over an absent row.
    Fixed at the pointer (coordinates via CSSOM, from github.js). The stack it
-   joins: this at 10, the window-size readout below at 9, the toolbar and
-   Settings' heading row (`.db-chrome`, `#settings > .topbar`, pinned to the top
-   as the window's title bar) at 8, a tile's View menu (`.db-view-menu`) at 5.
-   The toolbar tooltips (`.db-tooltip`, 10) sit inside the pinned bar, so
-   against the rest of the page they rise only to its 8: under the readout.
-   They do not meet it today, since they open below the bar's band. */
+   joins: this at 10, the toolbar and Settings' heading row (`.db-chrome`,
+   `#settings > .topbar`, pinned to the top as the window's title bar) at 8, a
+   tile's View menu (`.db-view-menu`) at 5. The toolbar tooltips (`.db-tooltip`,
+   10) sit inside the pinned bar, so against the rest of the page they rise only
+   to its 8. */
 .ctx-menu { position:fixed; z-index:10; background:var(--panelAlt);
   border:1px solid var(--line); border-radius:6px; padding:3px; }
 .ctx-item { display:block; font:inherit; font-size:11px; color:var(--ink);
   background:none; border:0; border-radius:4px; padding:4px 12px;
   cursor:pointer; white-space:nowrap; }
 .ctx-item:hover, .ctx-item:focus-visible { background:var(--line); }
-/* Preferences → Show the window size (app.js). Fixed and out of the flow, so it
-   cannot move or resize anything it measures, and click-through, so the toolbar
-   under it still answers, and on macOS still drags the window. Centred in the
-   toolbar's band. Under the context menu (10); over the toolbar (8) and the
-   tooltips inside it, the page and a tile's View menu (5). */
-.window-size { position:fixed; top:calc((var(--titlebar-height, 40px) - 22px) / 2);
-  left:50%; transform:translateX(-50%);
-  z-index:9; pointer-events:none; padding:2px 8px; border:1px solid var(--line);
-  border-radius:999px; background:var(--panelAlt); color:var(--ink);
-  font:11px/1.4 var(--mono); font-variant-numeric:tabular-nums;
+/* Preferences → Show the window size (app.js). Rendered next to the top-right
+   controls in the active top bar, and click-through so dragging the macOS title
+   bar over it still drags the window. */
+.window-size { flex:none; pointer-events:none; padding:2px 8px;
+  border:1px solid var(--line); border-radius:999px; background:var(--panelAlt);
+  color:var(--ink); font:11px/1.4 var(--mono); font-variant-numeric:tabular-nums;
   white-space:nowrap; opacity:.92; }
 
 /* ---- Services -----------------------------------------------------------

@@ -92,20 +92,20 @@
     const target = feedback && (inChrome ? appChrome : mode === "overview" && (feedback.anchor
       ? (feedback.scope && (anchor?.closest(feedback.scope) || q(feedback.scope)))
         || anchor?.closest(".db-warning-control, .db-volumes, .db-metric, .db-machine-block") || anchor
-      : active ? q(".db-inspector") : q(".db-attention")));
+      : active ? q(".db-inspector") : appChrome));
     if (!target) { feedbackNotice?.remove(); return; }
     // Only status() announces the outcome. Polls may replace the surrounding
     // readings, so this visual notice must not itself be a live alert.
     feedbackNotice ||= node("p", "db-action-error");
     if (feedbackNotice.textContent !== feedback.message) text(feedbackNotice, feedback.message);
-    if (target === appChrome || target.matches(".db-attention")) {
+    if (target === appChrome) {
       if (target.nextElementSibling !== feedbackNotice) target.after(feedbackNotice);
     } else if (feedbackNotice.parentElement !== target) target.append(feedbackNotice);
   }
   // A success sits in the open inspector (a fixed sheet), else directly under
-  // the toolbar, which is sticky: a note after Needs Attention scrolled away
-  // when Apply scrolled to the saved tile. It is not a live region: status()
-  // already announces it through .db-live-note.
+  // the toolbar, which is sticky, so it stays visible when Apply scrolls to
+  // the saved tile. It is not a live region: status() already announces it
+  // through .db-live-note.
   function paintNote() {
     const target = note && (mode === "overview" && active ? q(".db-inspector") : appChrome);
     const pad = document.documentElement.style;
@@ -114,7 +114,7 @@
     // The toolbar's own height, which grows when its actions wrap.
     if (target === appChrome) noteNotice.style.setProperty("--note-top", `${appChrome.offsetHeight}px`);
     if (noteNotice.textContent !== note.message) text(noteNotice, note.message);
-    if (target === appChrome || target.matches(".db-attention")) {
+    if (target === appChrome) {
       if (target.nextElementSibling !== noteNotice) target.after(noteNotice);
     } else if (noteNotice.parentElement !== target) target.append(noteNotice);
     // Under the toolbar the note covers the band below it, so scrolled-into-view
@@ -258,16 +258,8 @@
     return controls;
   }
   function makeChrome() {
-    const chrome = node("header", "db-chrome"),
-      brand = node("div", "db-brand");
+    const chrome = node("header", "db-chrome");
     appChrome = chrome;
-    // The logo and the app's name (Rust's `labels.title`). The native title is
-    // hidden on macOS (`hiddenTitle`), so this heading is what names the window
-    // there; the logo beside it is decorative, so the name is read once.
-    const mark = node("img", "brandmark");
-    mark.src = "mark.svg";
-    mark.alt = "";
-    brand.append(mark, node("h1", "", L("title")));
     markTitleBar(chrome);
     // The way back from a tile's Full view; shown only there.
     const back = button("", "overview", null, "db-back");
@@ -275,6 +267,19 @@
     arrow.setAttribute("aria-hidden", "true");
     back.append(arrow, node("span", "", L("back")));
     back.hidden = true;
+    // Attention chips live right in the top bar on the overview: one fixed-
+    // height row whose overflow scrolls sideways rather than growing the bar,
+    // so tiles below never shift when sources start or stop needing attention.
+    const attention = node("div", "db-attention");
+    attention.setAttribute("role", "region");
+    attention.setAttribute("aria-label", L("attention"));
+    const items = node("div", "db-attention-items");
+    items.tabIndex = 0;
+    items.setAttribute("aria-label", L("attention"));
+    const more = button("", "attentionAll", null, "db-attention-more");
+    more.hidden = true;
+    more.setAttribute("aria-controls", "dashboardInspector");
+    attention.append(items, more);
     const actions = node("div", "db-actions");
     if (!window.__TAURI__)
       actions.append(node("span", "db-sample", L("preview")));
@@ -285,25 +290,7 @@
       iconButton(L("edit"), "edit", "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M16 3a2.12 2.12 0 0 1 3 3l-9 9-4 1 1-4ZM14 5l3 3"),
       iconButton(L("settings"), "settings", "m9 3-.5 2-2 1L4.5 5.5l-2 3.5L4 10.5v3L2.5 15l2 3.5 2-.5 2 1 .5 2h4l.5-2 2-1 2 .5 2-3.5-1.5-1.5v-3L19.5 9l-2-3.5-2 .5-2-1-.5-2ZM14.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z"),
     );
-    chrome.append(back, brand, actions);
-    const attention = node("section", "db-attention");
-    attention.setAttribute("aria-label", L("attention"));
-    // One line: title, the chips, the note. The chip row is a fixed height
-    // whatever it holds — overflow scrolls sideways rather than adding a row
-    // — so nothing below it moves when sources start or stop needing
-    // attention.
-    const items = node("div", "db-attention-items");
-    items.tabIndex = 0;
-    items.setAttribute("aria-label", L("attention"));
-    const more = button("", "attentionAll", null, "db-attention-more");
-    more.hidden = true;
-    more.setAttribute("aria-controls", "dashboardInspector");
-    attention.append(
-      node("h2", "", L("attention")),
-      items,
-      more,
-      node("span", "db-sub db-attention-note", L("attentionNote")),
-    );
+    chrome.append(back, attention, actions);
     const editbar = node("div", "db-editbar");
     editbar.append(
       node("span", "", L("editHint")),
@@ -318,7 +305,8 @@
     const live = node("span", "db-live-note");
     live.setAttribute("role", "status");
     live.setAttribute("aria-live", "polite");
-    root.replaceChildren(chrome, attention, editbar, inspector, grid, live);
+    root.replaceChildren(chrome, editbar, inspector, grid, live);
+    mountWindowSize();
     // Which chips are clipped is DOM geometry, so the only thing decided here
     // is the count; Rust sent the order, the sentence and the list.
     new ResizeObserver(syncOverflow).observe(attention);
@@ -883,9 +871,13 @@
       attention.append(b);
     }
     syncAttention();
-    if (!model.attention.length)
-      attention.append(node("span", "db-muted db-attention-quiet",
-        model.sources.some(s => s.loading) ? L("loading") : L("quiet")));
+    if (!model.attention.length) {
+      const quietText = model.sources.some(s => s.loading) ? L("loading") : L("quiet");
+      const quiet = node("span", "db-muted db-attention-quiet", quietText);
+      quiet.title = quietText;
+      attention.append(quiet);
+    }
+    q(".db-attention").hidden = mode !== "overview";
     syncOverflow();
     if (active?.kind === "attentionAll") fillAttentionAll();
     const edit = q('[data-action="edit"]');
@@ -951,7 +943,7 @@
     if (!model || !q(".db-live-note")) return;
     const words = L("cockpitFailed");
     // Never over another message: the next pass repaints it once that is gone.
-    if (cockpitFailed) { if (!feedback) status(words, true, ".db-attention"); }
+    if (cockpitFailed) { if (!feedback) status(words, true, ".db-chrome"); }
     else if (feedback?.message === words) status("");
   }
   // The same event carries Rust's overview sentence arriving: a notice already
@@ -1006,7 +998,7 @@
       if (busy || version !== acknowledgementVersion) return;
       if (initialized) {
         loadFailed = true;
-        status(L("loadFailed"), true, ".db-attention");
+        status(L("loadFailed"), true, ".db-chrome");
       } else if (mode === "overview") {
         // A transport failure cannot receive its message from the failed IPC,
         // so the sentence is the one the `cockpit` payload carries (Rust's
@@ -2586,7 +2578,7 @@
     q(".db-inspector").replaceChildren();
   }
   function syncAttention() {
-    for (const chip of root.querySelectorAll('.db-attention-items [data-action="attention"]')) {
+    for (const chip of (appChrome || root).querySelectorAll('.db-attention-items [data-action="attention"]')) {
       // A chip that opens Settings has no inspector to control or to be open.
       if (model.attention.find((a) => a.source === chip.dataset.id)?.target?.settings) {
         chip.removeAttribute("aria-controls");
@@ -2603,7 +2595,7 @@
   // from the row, so the count is taken again once it is shown.
   function syncOverflow() {
     const row = q(".db-attention-items"), more = q(".db-attention-more");
-    if (!row || !more) return;
+    if (!row || !more || q(".db-attention")?.hidden) return;
     const clipped = () => {
       const edge = row.getBoundingClientRect().right;
       return [...row.querySelectorAll(":scope > button")]

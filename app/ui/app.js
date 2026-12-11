@@ -105,18 +105,19 @@ const refreshPanels = async () => {
   await Promise.allSettled(PANEL_REFRESHERS.map((fn) => fn()));
 };
 
-// Preferences → Show the window size: a pill fixed at the top of the page, out
-// of the flow, so it cannot change the size it reports. Rust decides whether it
-// shows and names it (`windowSize` on `dashboard_view` and on the Preferences
-// tab, `null` when off); the numbers are measured here, the one place that can.
-// Not a live region: a resize drag would read a number per frame aloud.
+// Preferences → Show the window size: a pill next to the top-right controls in
+// the active top bar (the icons in `.db-chrome .db-actions`, or Done in
+// Settings). Rust decides whether it shows and names it (`windowSize` on
+// `dashboard_view` and on the Preferences tab, `null` when off); the numbers
+// are measured here, the one place that can. Not a live region: a resize drag
+// would read a number per frame aloud.
 let windowSizeEl = null;
 let windowSizeLabel = "";
 
 /** The readout's text: the window the operator is resizing, in CSS px — the
  *  number the `@media` rules compare against. The overview's `dashboard`
  *  container queries and the `width` sent to Rust's layout are narrower by the
- *  body's padding on both sides (`--cockpit-gap`) and, where one shows, a
+ *  body's padding on both sides (`--page-gap`) and, where one shows, a
  *  classic scrollbar's width, so a breakpoint described in this number is
  *  converted, not re-measured. */
 function windowSizeText() {
@@ -130,6 +131,27 @@ function paintWindowSizeText() {
   windowSizeEl.setAttribute("aria-label", `${windowSizeLabel}: ${text}`);
 }
 
+/** Places the readout next to the top-right controls of whichever bar is up. */
+function mountWindowSize() {
+  if (!windowSizeEl) return;
+  if (settingsOpen) {
+    const close = $("settingsClose");
+    if (close && windowSizeEl.nextElementSibling !== close) close.before(windowSizeEl);
+    return;
+  }
+  const actions = document.querySelector(".db-chrome .db-actions");
+  if (actions) {
+    const firstBtn = actions.querySelector("button");
+    if (firstBtn) {
+      if (windowSizeEl.nextElementSibling !== firstBtn) firstBtn.before(windowSizeEl);
+    } else if (windowSizeEl.parentElement !== actions) {
+      actions.append(windowSizeEl);
+    }
+    return;
+  }
+  if (!windowSizeEl.isConnected) document.body.append(windowSizeEl);
+}
+
 /** `spec` is Rust's `{label}`, or null to take the readout away. */
 function paintWindowSize(spec) {
   if (!spec) {
@@ -140,14 +162,15 @@ function paintWindowSize(spec) {
     windowSizeEl = document.createElement("div");
     windowSizeEl.className = "window-size";
     windowSizeEl.setAttribute("role", "note");
-    document.body.append(windowSizeEl);
   }
+  mountWindowSize();
   windowSizeLabel = spec.label;
   windowSizeEl.title = spec.label;
   windowSizeEl.hidden = false;
   paintWindowSizeText();
 }
 addEventListener("resize", paintWindowSizeText);
+document.addEventListener("solador:settings", mountWindowSize);
 
 const CHARTS = new Map();
 
@@ -590,9 +613,11 @@ function applySpacing(spacing, rowGapPx) {
 
 /**
  * The window's title bar, from Rust's `window_chrome` (`title_bar.rs`):
- * `{height, inset}` where macOS draws its traffic lights over the toolbar, or
- * null where the native title bar stays. Asked once at boot, and only inside
- * Tauri: a plain browser has no window controls to clear.
+ * `{height, inset}` where macOS draws its traffic lights over the toolbar
+ * (with `inset: 0` in native full screen, where macOS hides the lights), or
+ * null where the native title bar stays. Asked at boot, and re-asked on resize
+ * while in overlay mode so entering or leaving macOS full screen drops or
+ * restores the traffic-light inset.
  *
  * Where there is one, the toolbar and Settings' heading row clear the lights
  * by `--titlebar-inset` and become the window's drag region. `"deep"` is
@@ -607,6 +632,18 @@ function applyTitleBar(bar) {
   root.style.setProperty("--titlebar-inset", bar.inset + "px");
   root.dataset.titlebar = "overlay";
   document.querySelectorAll(".db-chrome, #settings > .topbar").forEach(markTitleBar);
+  // In macOS full screen (`inset === 0`), `tao` only clears `is_fullscreen()`
+  // inside `windowDidExitFullScreen:` after the ~1s Space animation finishes —
+  // after DOM `resize` has already fired (and with no `resize` at all when
+  // exiting back to a full-size window). Poll `window_chrome` only while
+  // full screen is active so leaving full screen always restores the inset,
+  // with zero polling once windowed.
+  if (bar.inset === 0) {
+    if (!chromeFullscreenPoll) chromeFullscreenPoll = setInterval(refreshWindowChrome, 500);
+  } else if (chromeFullscreenPoll) {
+    clearInterval(chromeFullscreenPoll);
+    chromeFullscreenPoll = null;
+  }
 }
 
 function markTitleBar(el) {
@@ -614,13 +651,44 @@ function markTitleBar(el) {
     el.setAttribute("data-tauri-drag-region", "deep");
 }
 
-if (window.__TAURI__)
+let chromeInFlight = false;
+let chromeDirty = false;
+let chromeFullscreenPoll = null;
+let chromeSettleTimers = [];
+function refreshWindowChrome() {
+  if (!window.__TAURI__) return;
+  if (chromeInFlight) {
+    chromeDirty = true;
+    return;
+  }
+  chromeInFlight = true;
+  chromeDirty = false;
   window.__TAURI__.core.invoke("window_chrome").then(
     (chrome) => applyTitleBar(chrome?.titleBar),
     // Not expected: the command takes no lock and cannot fail. Should it, the
     // toolbar keeps the plain layout rather than guessing a platform.
     (error) => console.error("window_chrome", error),
-  );
+  ).finally(() => {
+    chromeInFlight = false;
+    if (chromeDirty) refreshWindowChrome();
+  });
+}
+
+if (window.__TAURI__) {
+  refreshWindowChrome();
+  const recheckChrome = () => {
+    if (document.documentElement.dataset.titlebar !== "overlay") return;
+    refreshWindowChrome();
+  };
+  addEventListener("resize", () => {
+    if (document.documentElement.dataset.titlebar !== "overlay") return;
+    refreshWindowChrome();
+    for (const id of chromeSettleTimers) clearTimeout(id);
+    chromeSettleTimers = [400, 1000].map((ms) => setTimeout(refreshWindowChrome, ms));
+  });
+  addEventListener("focus", recheckChrome);
+  document.addEventListener("visibilitychange", recheckChrome);
+}
 
 /**
  * The whole page, from one `cockpit` payload.

@@ -20,16 +20,18 @@
 //! no window permission at all.
 
 use serde_json::{json, Value};
+use tauri::WebviewWindow;
 
 /// The title bar the page draws under the system's window controls, or
 /// `titleBar: null` where the native title bar stays.
 #[tauri::command]
-pub fn window_chrome() -> Value {
-    chrome(cfg!(target_os = "macos"))
+pub fn window_chrome(window: WebviewWindow) -> Value {
+    let fullscreen = window.is_fullscreen().unwrap_or(false);
+    chrome(cfg!(target_os = "macos"), fullscreen)
 }
 
-fn chrome(macos: bool) -> Value {
-    let title_bar = viewmodel::cockpit::title_bar(macos)
+fn chrome(macos: bool, fullscreen: bool) -> Value {
+    let title_bar = viewmodel::cockpit::title_bar(macos, fullscreen)
         .map(|bar| json!({ "height": bar.height, "inset": bar.inset }));
     json!({ "titleBar": title_bar })
 }
@@ -55,10 +57,15 @@ mod tests {
     #[test]
     fn macos_answers_the_bar_and_the_inset_and_elsewhere_null() {
         assert_eq!(
-            chrome(true),
-            json!({ "titleBar": { "height": 40.0, "inset": 92.0 } })
+            chrome(true, false),
+            json!({ "titleBar": { "height": 40.0, "inset": 84.0 } })
         );
-        assert_eq!(chrome(false), json!({ "titleBar": null }));
+        assert_eq!(
+            chrome(true, true),
+            json!({ "titleBar": { "height": 40.0, "inset": 0.0 } })
+        );
+        assert_eq!(chrome(false, false), json!({ "titleBar": null }));
+        assert_eq!(chrome(false, true), json!({ "titleBar": null }));
     }
 
     #[test]

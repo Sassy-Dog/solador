@@ -26,8 +26,9 @@ pub const TITLE_BAR_HEIGHT: f64 = 40.0;
 /// How far from the window's left edge the title bar's own content starts on
 /// macOS: clear of the three traffic lights (`tauri.conf.json`'s
 /// `trafficLightPosition.x` plus the buttons' width, which a test in
-/// `app/src-tauri/src/title_bar.rs` holds below this) with a 16pt gap.
-pub const TRAFFIC_LIGHT_INSET: f64 = 92.0;
+/// `app/src-tauri/src/title_bar.rs` holds below this) with a 12pt gap matching
+/// the outer page and tile margins.
+pub const TRAFFIC_LIGHT_INSET: f64 = 84.0;
 
 /// The window's top bar when the app draws it under the system's window
 /// controls: its height and the left inset that keeps the toolbar clear of them.
@@ -39,13 +40,15 @@ pub struct TitleBar {
 
 /// The title bar the window has. macOS overlays its traffic lights on the
 /// app's own toolbar (`titleBarStyle: "Overlay"`), so the toolbar becomes the
-/// title bar. Elsewhere the native title bar stays, and there is nothing for
-/// the page to clear, so the answer is `None`.
+/// title bar; in native full screen macOS hides the traffic lights into the
+/// menu bar, so the left inset drops to `0.0` and the bar aligns with the tiles
+/// below. Elsewhere the native title bar stays, and there is nothing for the
+/// page to clear, so the answer is `None`.
 #[must_use]
-pub fn title_bar(macos: bool) -> Option<TitleBar> {
+pub fn title_bar(macos: bool, fullscreen: bool) -> Option<TitleBar> {
     macos.then_some(TitleBar {
         height: TITLE_BAR_HEIGHT,
-        inset: TRAFFIC_LIGHT_INSET,
+        inset: if fullscreen { 0.0 } else { TRAFFIC_LIGHT_INSET },
     })
 }
 
@@ -370,13 +373,21 @@ mod tests {
     #[test]
     fn only_macos_draws_its_title_bar_over_the_toolbar() {
         assert_eq!(
-            title_bar(true),
+            title_bar(true, false),
             Some(TitleBar {
                 height: 40.0,
-                inset: 92.0,
+                inset: 84.0,
             })
         );
-        assert_eq!(title_bar(false), None);
+        assert_eq!(
+            title_bar(true, true),
+            Some(TitleBar {
+                height: 40.0,
+                inset: 0.0,
+            })
+        );
+        assert_eq!(title_bar(false, false), None);
+        assert_eq!(title_bar(false, true), None);
     }
 
     /// The bug this math fixes: two cards at 1528pt would be ~752pt each.

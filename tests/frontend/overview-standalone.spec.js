@@ -131,7 +131,7 @@ test("on macOS an overview that cannot load keeps a bar clear of the window's bu
   const cockpit = await fixture(baseURL, "sample-cockpit.json");
   await stubTileIpc(page, baseURL, {
     source: "ghRunners", cockpit,
-    answers: { window_chrome: { titleBar: { height: 40, inset: 92 } } },
+    answers: { window_chrome: { titleBar: { height: 40, inset: 84 } } },
   });
   await page.addInitScript(() => {
     window.__LOADED__ = window.__ANSWERS__.dashboard_view;

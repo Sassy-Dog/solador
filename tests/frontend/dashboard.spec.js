@@ -522,11 +522,13 @@ test("dashboard toolbar icons keep accessible labels and keyboard tooltips throu
   await edit.press("Enter");
   await expect(edit).toHaveAccessibleName("Edit dashboard");
   await expect(edit).toHaveAttribute("aria-pressed", "false");
+  // The toolbar carries no app icon or app-name heading; issues sit in its left
+  // slot on the overview and hide in a tile's Full view.
+  await expect(toolbar.locator(".brandmark")).toHaveCount(0);
+  await expect(toolbar.locator("h1")).toHaveCount(0);
+  await expect(toolbar.locator(".db-attention")).toBeVisible();
   await openFull(page, "hosts");
-  // The toolbar names the app beside its logo, in Rust's words; the logo is
-  // decorative, so the name is read once.
-  await expect(toolbar.getByRole("heading", {name:"Solador", exact:true})).toBeVisible();
-  await expect(toolbar.locator(".brandmark")).toHaveAttribute("alt", "");
+  await expect(toolbar.locator(".db-attention")).toBeHidden();
   await expect(toolbar.getByRole("img")).toHaveCount(0);
   await expect(toolbar.getByRole("button", {name:"Settings", exact:true}).locator("svg")).toHaveCount(1);
   await toolbar.getByRole("button", {name:"Settings", exact:true}).click();
@@ -1093,14 +1095,14 @@ test('a Machines tile can drop its Disk strip, and only Machines tiles offer it'
   await expect(page.getByLabel('Disk strip',{exact:true})).toHaveValue('false');
 });
 
-test('the window-size readout floats over the top without moving the page, and leaves when turned off', async ({page,baseURL}) => {
+test('the window-size readout sits next to the top-right icons without shifting the page, and leaves when turned off', async ({page,baseURL}) => {
   await page.setViewportSize({ width: 1024, height: 740 });
   await openDashboard(page, baseURL);
   // A fresh store's overview carries the key, and it is off.
   const pill = page.locator('.window-size');
   await expect(pill).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.dashboardReadsDone)).toBeGreaterThan(1);
-  const page_ = ['.db-chrome', '.db-attention', '.db-grid'];
+  const page_ = ['.db-chrome', '.db-grid'];
   const before = await boxes(page, page_);
 
   await page.evaluate(() => window.__SET_DASHBOARD__({ windowSize: { label: 'Window size' } }));
@@ -1113,18 +1115,22 @@ test('the window-size readout floats over the top without moving the page, and l
   await expect(pill).toHaveText('640 × 500');
   await page.setViewportSize({ width: 1024, height: 740 });
   await expect(pill).toHaveText('1024 × 740');
-  // Out of the flow: nothing it sits over moved or changed size for it.
+  // Showing the readout in the top bar does not shift the bar or the tiles.
   expect(await boxes(page, page_)).toEqual(before);
-  // At the top, and click-through: the point under its centre belongs to the page.
+  // Next to the top-right icons, vertically aligned, and click-through.
   const box = await pill.boundingBox();
-  expect(box.y).toBeLessThan(before[0].y + before[0].height);
+  const firstIcon = await page.locator('.db-chrome .db-actions button:visible').first().boundingBox();
+  expect(box.x + box.width).toBeLessThanOrEqual(firstIcon.x);
+  expect(firstIcon.x - (box.x + box.width)).toBeLessThanOrEqual(16);
+  expect(Math.abs((box.y + box.height / 2) - (firstIcon.y + firstIcon.height / 2))).toBeLessThanOrEqual(2);
   await expect(pill).toHaveCSS('pointer-events', 'none');
-  const under = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.window-size'), { x: box.x + box.width / 2, y: box.y + box.height / 2 });
-  expect(under).toBeNull();
 
-  // It stays over a tile's Full view.
+  // It stays beside the top-right icons in a tile's Full view.
   await openFull(page, 'ghWorkflows');
   await expect(pill).toBeVisible();
+  const fullBox = await pill.boundingBox();
+  const fullIcon = await page.locator('.db-chrome .db-actions button:visible').first().boundingBox();
+  expect(fullBox.x + fullBox.width).toBeLessThanOrEqual(fullIcon.x);
   await page.keyboard.press('Escape');
 
   await page.evaluate(() => window.__SET_DASHBOARD__({ windowSize: null }));
@@ -1142,7 +1148,7 @@ test('Settings header keeps space around the logo and Done button', async ({page
       const bar=el.getBoundingClientRect(), logo=el.querySelector('img').getBoundingClientRect(), done=el.querySelector('#settingsClose').getBoundingClientRect();
       return {left:logo.left-bar.left,right:bar.right-done.right,above:done.top-bar.top,below:bar.bottom-done.bottom};
     });
-    expect(Math.min(settings.left,settings.right)).toBeGreaterThanOrEqual(16);
+    expect(Math.min(settings.left,settings.right)).toBeGreaterThanOrEqual(12);
     expect(Math.min(settings.above,settings.below)).toBeGreaterThanOrEqual(4);
     expect(Math.abs(settings.above-settings.below)).toBeLessThanOrEqual(1);
     await page.locator('#settingsClose').click();
@@ -1158,7 +1164,7 @@ test('Settings header keeps space around the logo and Done button', async ({page
  * and is the smoke checklist's, not this test's.
  */
 test('on macOS the toolbar is the window title bar: pinned, clear of the traffic lights, and a drag region', async ({page,baseURL}) => {
-  await page.addInitScript(() => { window.__WINDOW_CHROME__ = { titleBar: { height: 40, inset: 92 } }; });
+  await page.addInitScript(() => { window.__WINDOW_CHROME__ = { titleBar: { height: 40, inset: 84 } }; });
   await page.setViewportSize({width:1024,height:600});
   await openDashboard(page,baseURL);
   const overview = page.locator('#dashboardOverview > .db-chrome');
@@ -1168,35 +1174,49 @@ test('on macOS the toolbar is the window title bar: pinned, clear of the traffic
   }, first);
   await expect(overview).toHaveAttribute('data-tauri-drag-region', 'deep');
   await expect(overview).toHaveCSS('user-select', 'none');
-  expect(await at(overview, '.brandmark')).toEqual({ top: 0, height: 40, left: 0, first: 92 });
-  // The app's name follows the logo on one line, inside the 40px band: with the
-  // native title hidden, it is what names the window.
-  await expect(overview.getByRole('heading', { name: 'Solador', exact: true })).toBeVisible();
-  const name = await overview.evaluate((el) => {
-    const bar = el.getBoundingClientRect(), logo = el.querySelector('.brandmark').getBoundingClientRect();
-    const title = el.querySelector('h1').getBoundingClientRect();
-    return { gap: title.left - logo.right, above: title.top - bar.top, below: bar.bottom - title.bottom, oneLine: title.height < 30 };
-  });
-  expect(name.gap).toBeGreaterThan(0);
-  expect(Math.min(name.above, name.below)).toBeGreaterThan(0);
-  expect(name.oneLine).toBe(true);
+  // Attention chips sit directly in the top bar clear of the traffic lights,
+  // with no app logo, app-name heading, "Needs Attention" label, or subtitle.
+  await expect(overview.locator('.brandmark, h1, h2, .db-attention-note')).toHaveCount(0);
+  expect(await at(overview, '.db-attention')).toEqual({ top: 0, height: 40, left: 0, first: 84 });
   // Scrolled, it stays: a bar that scrolled away would leave the window
   // nothing to drag by and the page under the lights.
   await page.evaluate(() => window.scrollTo(0, 400));
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
-  expect(await at(overview, '.brandmark')).toEqual({ top: 0, height: 40, left: 0, first: 92 });
-  // A Full view's way back takes the logo's place clear of the lights.
+  expect(await at(overview, '.db-attention')).toEqual({ top: 0, height: 40, left: 0, first: 84 });
+  // A Full view's way back takes the left slot clear of the lights.
   await openFull(page, 'hosts');
   const full = page.locator('#fullView > .db-chrome');
   await expect(full).toHaveAttribute('data-tauri-drag-region', 'deep');
-  expect(await at(full, '.db-back')).toEqual({ top: 0, height: 40, left: 0, first: 92 });
+  expect(await at(full, '.db-back')).toEqual({ top: 0, height: 40, left: 0, first: 84 });
   await page.keyboard.press('Escape');
   // Settings' heading row is the same bar.
   await action(page, 'settings').click();
   const settings = page.locator('#settings > .topbar');
   await expect(settings).toHaveAttribute('data-tauri-drag-region', 'deep');
   await expect(settings).toHaveCSS('user-select', 'none');
-  expect(await at(settings, '.brandmark')).toEqual({ top: 0, height: 40, left: 0, first: 92 });
+  expect(await at(settings, '.brandmark')).toEqual({ top: 0, height: 40, left: 0, first: 84 });
+});
+
+test('in macOS full screen, the top bar drops the traffic-light inset and aligns flush with the tiles', async ({page,baseURL}) => {
+  await page.addInitScript(() => { window.__WINDOW_CHROME__ = { titleBar: { height: 40, inset: 84 } }; });
+  await page.setViewportSize({width:1024,height:600});
+  await openDashboard(page,baseURL);
+  const overview = page.locator('#dashboardOverview > .db-chrome');
+  const firstLeft = (bar, selector) => bar.evaluate((el, s) => el.querySelector(s).getBoundingClientRect().left, selector);
+  expect(await firstLeft(overview, '.db-attention')).toBe(84);
+
+  // Entering native full screen hides macOS's traffic lights, so Rust answers inset: 0.
+  await page.evaluate(() => { window.__WINDOW_CHROME__ = { titleBar: { height: 40, inset: 0 } }; });
+  await page.setViewportSize({width:1440,height:900});
+  await expect.poll(() => firstLeft(overview, '.db-attention')).toBe(12);
+  const tileLeft = await page.locator('.db-tile').first().evaluate((el) => el.getBoundingClientRect().left);
+  expect(await firstLeft(overview, '.db-attention')).toBe(tileLeft);
+  await expect(overview).toHaveAttribute('data-tauri-drag-region', 'deep');
+
+  // Leaving full screen restores the traffic-light inset even when `is_fullscreen()`
+  // only clears after macOS's exit animation (with no subsequent DOM resize).
+  await page.evaluate(() => { window.__WINDOW_CHROME__ = { titleBar: { height: 40, inset: 84 } }; });
+  await expect.poll(() => firstLeft(overview, '.db-attention')).toBe(84);
 });
 
 test('where the native title bar stays, the toolbar is the same bar with no inset and no drag region', async ({page,baseURL}) => {
@@ -1207,7 +1227,7 @@ test('where the native title bar stays, the toolbar is the same bar with no inse
   const overview = page.locator('#dashboardOverview > .db-chrome');
   await expect(overview).not.toHaveAttribute('data-tauri-drag-region');
   await expect(page.locator('#settings > .topbar')).not.toHaveAttribute('data-tauri-drag-region');
-  expect(await overview.evaluate((el) => ({ top: el.getBoundingClientRect().top, logo: el.querySelector('.brandmark').getBoundingClientRect().left }))).toEqual({ top: 0, logo: 16 });
+  expect(await overview.evaluate((el) => ({ top: el.getBoundingClientRect().top, first: el.querySelector('.db-attention').getBoundingClientRect().left }))).toEqual({ top: 0, first: 12 });
 });
 
 /**
@@ -1223,9 +1243,9 @@ test('a window_chrome answer that arrives after the toolbar is built still makes
   await openDashboard(page,baseURL);
   const overview = page.locator('#dashboardOverview > .db-chrome');
   await expect(overview).not.toHaveAttribute('data-tauri-drag-region');
-  await page.evaluate(() => window.__answerChrome({ titleBar: { height: 40, inset: 92 } }));
+  await page.evaluate(() => window.__answerChrome({ titleBar: { height: 40, inset: 84 } }));
   await expect(overview).toHaveAttribute('data-tauri-drag-region', 'deep');
-  expect(await overview.evaluate((el) => el.querySelector('.brandmark').getBoundingClientRect().left)).toBe(92);
+  expect(await overview.evaluate((el) => el.querySelector('.db-attention').getBoundingClientRect().left)).toBe(84);
 });
 
 test('a refused window_chrome leaves the plain bar and names the command in the console', async ({page,baseURL}) => {
@@ -1240,7 +1260,7 @@ test('a refused window_chrome leaves the plain bar and names the command in the 
   const overview = page.locator('#dashboardOverview > .db-chrome');
   await expect.poll(() => errors.some((text) => text.includes('window_chrome'))).toBe(true);
   await expect(overview).not.toHaveAttribute('data-tauri-drag-region');
-  expect(await overview.evaluate((el) => el.querySelector('.brandmark').getBoundingClientRect().left)).toBe(16);
+  expect(await overview.evaluate((el) => el.querySelector('.db-attention').getBoundingClientRect().left)).toBe(12);
 });
 
 test('Detail column positions stay fixed as readings and expanded content change', async ({page,baseURL}) => {
@@ -4392,7 +4412,7 @@ test("the View menu is keyboard operable: arrows wrap, Escape returns to View, T
 // On macOS Tauri's drag script swallows the mousedown on the title bar's empty
 // space, so no click follows it there. Pressing the bar closes the menu anyway.
 test("on macOS pressing the empty title bar closes an open View menu", async ({ page, baseURL }) => {
-  await page.addInitScript(() => { window.__WINDOW_CHROME__ = { titleBar: { height: 40, inset: 92 } }; });
+  await page.addInitScript(() => { window.__WINDOW_CHROME__ = { titleBar: { height: 40, inset: 84 } }; });
   await openDashboard(page, baseURL, false, healthyRepos);
   const bar = page.locator("#dashboardOverview > .db-chrome");
   await expect(bar).toHaveAttribute("data-tauri-drag-region", "deep");
@@ -5892,7 +5912,7 @@ test("a label's armed Remove survives WebKit's mousedown and removes once (#854)
  */
 for (const chrome of [false, true]) {
   test(`the Settings gear names and marks a waiting update${chrome ? ' in the macOS title bar' : ''}`, async ({page,baseURL}) => {
-    if (chrome) await page.addInitScript(() => { window.__WINDOW_CHROME__ = { titleBar: { height: 40, inset: 92 } }; });
+    if (chrome) await page.addInitScript(() => { window.__WINDOW_CHROME__ = { titleBar: { height: 40, inset: 84 } }; });
     await page.setViewportSize({width:1024,height:600});
     await openDashboard(page,baseURL);
     const labels = (await (await fetch(`${baseURL}/sample-dashboard.json`)).json()).labels;

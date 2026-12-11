@@ -112,10 +112,10 @@ for (const width of [375, 1024, 1600]) {
 }
 
 for (const width of [375, 1024, 1600]) {
-  test(`the attention strip is one fixed-height row at ${width}px`, async ({ page, baseURL }) => {
+  test(`the top bar with attention chips stays one fixed-height row at ${width}px`, async ({ page, baseURL }) => {
     await page.setViewportSize({ width, height:900 });
     const frames = await open(page, baseURL);
-    const strip = page.locator('.db-attention');
+    const bar = page.locator('#dashboardOverview > .db-chrome');
     const model = structuredClone(frames.dashboard_view);
     const heights = [];
     for (const attention of [[], model.attention.slice(-2, -1), model.attention]) {
@@ -123,35 +123,33 @@ for (const width of [375, 1024, 1600]) {
       model.tiles[0].rows[0].value = `step ${heights.length}`;
       await changeDashboard(page, model);
       await expect(page.locator('.db-attention-items button')).toHaveCount(attention.length);
-      heights.push(await strip.evaluate(el => el.getBoundingClientRect().height));
+      heights.push(await bar.evaluate(el => el.getBoundingClientRect().height));
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     }
     expect(new Set(heights).size).toBe(1);
     if (width === 375) {
-      // Every source at once overflows a phone-width row: the chips scroll
-      // inside it, on their own line under the title and note.
+      // Every source at once overflows a phone-width bar: the chips scroll
+      // inside the bar alongside the top-right actions, and `+N more` shares
+      // that line.
       const row = page.locator('.db-attention-items');
       expect(await row.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
-      const [frame, head, chips, note] = await page.locator('.db-attention, .db-attention > h2, .db-attention-items, .db-attention-note')
+      const [slot, chips] = await page.locator('.db-attention, .db-attention-items')
         .evaluateAll(els => els.map(el => el.getBoundingClientRect()));
-      expect(chips.y).toBeGreaterThanOrEqual(head.y + head.height);
-      expect(chips.y).toBeGreaterThanOrEqual(note.y + note.height);
-      // The `+N more` button shares that line, so the row gives it room.
       const more = await page.locator('.db-attention-more').evaluate(el => ({ hidden: el.hidden, ...el.getBoundingClientRect().toJSON() }));
       expect(more.hidden).toBe(false);
       expect(Math.abs(more.y - chips.y)).toBeLessThan(chips.height);
-      expect(chips.width + more.width).toBeLessThanOrEqual(frame.width - 24 - 2);
+      expect(chips.width + more.width).toBeLessThanOrEqual(slot.width + 1);
     }
-    // One item: packed at the start of the row and sized to its label — not
-    // parked in a reserved per-source slot.
+    // One item: packed at the start of the slot and sized to its label — not
+    // stretched across the top bar.
     const [one] = model.attention = frames.dashboard_view.attention.slice(-2, -1);
     model.tiles[0].rows[0].value = 'single';
     await changeDashboard(page, model);
-    const [row, chip] = await page.evaluate(() => [...document.querySelectorAll('.db-attention-items, .db-attention-items button')]
+    const [slot, row, chip] = await page.evaluate(() => [...document.querySelectorAll('.db-attention, .db-attention-items, .db-attention-items button')]
       .map(el => el.getBoundingClientRect().toJSON()));
     await expect(page.locator('.db-attention-items button')).toHaveText(one.label);
     expect(Math.round(row.x)).toBe(Math.round(chip.x));
-    expect(chip.width).toBeLessThan(row.width / 2);
+    expect(chip.width).toBeLessThan(width === 375 ? slot.width - 20 : slot.width / 2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
@@ -343,11 +341,11 @@ test('live hidden previews keep Restore and Remove anchored', async ({ page, bas
   expect(await bounds(page, '.db-inspector, .db-hidden-preview .db-form-actions')).toEqual(before);
 });
 
-test('refresh failures stay beside attention without a dashboard footer', async ({ page, baseURL }) => {
+test('refresh failures stay under the top bar without a dashboard footer', async ({ page, baseURL }) => {
   await page.setViewportSize({width:375,height:812});
   const frames = await open(page, baseURL);
   await page.evaluate(() => { window.failDashboard = true; });
-  await expect(page.locator('.db-attention + .db-action-error')).toHaveText(frames.dashboard_view.labels.loadFailed);
+  await expect(page.locator('#dashboardOverview > .db-chrome + .db-action-error')).toHaveText(frames.dashboard_view.labels.loadFailed);
   await expect(page.locator('.db-end')).toHaveCount(0);
   await page.evaluate(() => { window.failDashboard = false; });
   await expect(page.locator('.db-action-error')).toHaveCount(0);
@@ -368,12 +366,6 @@ for (const width of [375, 1024, 1600]) test(`tile content is fully visible witho
   });
   const clipped = () => page.locator('.db-tile-content, .card, .panel-body').evaluateAll(elements => elements.filter(el => el.getClientRects().length && el.scrollHeight > el.clientHeight + 1).map(el => el.className));
   await expect.poll(clipped).toEqual([]);
-  // Both nodes in one evaluate (#793); "" on a match, else both pairs.
-  await expect.poll(() => page.evaluate(() => {
-    const pads = el => [getComputedStyle(el).paddingLeft, getComputedStyle(el).paddingRight];
-    const attention = pads(document.querySelector('.db-attention')), tile = pads(document.querySelector('.db-tile'));
-    return JSON.stringify(attention) === JSON.stringify(tile) ? '' : JSON.stringify({attention, tile});
-  })).toBe('');
   // Every source's Full view, as an operator reaches it. The fixture's overview
   // carries some of the sources, so the Full views come from one `all`-scoped
   // tile per source: every panel with every row.
