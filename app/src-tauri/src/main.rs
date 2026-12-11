@@ -3169,7 +3169,13 @@ fn dashboard_view_in(width: f64, app: &App) -> Value {
     // From the cached credential snapshot: this refresh reads no credential
     // store (#871).
     let setup = setup_rows(app);
-    let mut view = dashboard::view_with_setup(&layout, &payloads, setup.as_deref());
+    let mut view = dashboard::view_for_width_bp(
+        &layout,
+        &payloads,
+        setup.as_deref(),
+        Some(width),
+        settings.layout_breakpoints,
+    );
     view["windowSize"] = crate::settings::window_size_readout(&settings);
     // The version an update is waiting for, or null: the gear marks itself
     // from this, in words Rust put in `labels.settingsUpdate`.
@@ -3224,7 +3230,18 @@ fn dashboard_preview(
     width: f64,
     state: tauri::State<'_, Arc<App>>,
 ) -> Result<Value, String> {
-    dashboard::preview(&tile, &dashboard_view(width, state))
+    let breakpoints = state
+        .store
+        .lock()
+        .expect("store poisoned")
+        .settings()
+        .layout_breakpoints;
+    dashboard::preview_at_width_bp(
+        &tile,
+        &dashboard_view(width, state),
+        Some(width),
+        breakpoints,
+    )
 }
 
 #[tauri::command]
@@ -5579,6 +5596,32 @@ fn settings_set_show_window_size(enabled: bool, state: tauri::State<'_, Arc<App>
                 "Window size hidden."
             },
         )
+    };
+    settings_response(&state, status)
+}
+
+/// Update the two overview layout breakpoint cutoffs (Compact ↔ Standard and
+/// Standard ↔ Wide). Refuses out-of-range or overlapping values.
+#[tauri::command]
+fn settings_set_layout_breakpoints(
+    compact_max_px: u16,
+    wide_min_px: u16,
+    state: tauri::State<'_, Arc<App>>,
+) -> Value {
+    let next = store::LayoutBreakpoints {
+        compact_max_px,
+        wide_min_px,
+    };
+    let status = match next.validate() {
+        Err(msg) => Some(format!("Failed: {msg}")),
+        Ok(()) => {
+            let mut store = state.store.lock().expect("store poisoned");
+            store.settings_mut().layout_breakpoints = next;
+            save_status(
+                &store,
+                format!("Layout breakpoints saved ({compact_max_px} px / {wide_min_px} px)."),
+            )
+        }
     };
     settings_response(&state, status)
 }
@@ -8999,6 +9042,7 @@ fn main() {
             panel_interval_clear,
             settings_set_crash_reporting,
             settings_set_show_window_size,
+            settings_set_layout_breakpoints,
             settings_save_source,
             settings_add_host,
             settings_probe_host_certificate,

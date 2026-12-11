@@ -161,22 +161,98 @@ pub fn card_order(shown: &[usize]) -> Vec<(usize, bool)> {
     order
 }
 
-/// How many owner cards share a row in an overview tile. Tiles span 4, 6 and
-/// 12 of the overview's 12 columns, so a medium tile is half the window and a
-/// wide one all of it.
+/// Minimum overview container width (in CSS px) for a Wide Repos tile (12 of 12
+/// grid columns) to split into 3 columns while keeping repo names readable
+/// alongside Issues, Ready, PRs, Dep and Status (~420px per column + gutters).
+/// Below this — including 1028px half-screen on a 16" MacBook Pro (~1004px
+/// overview) — a Wide Repos tile uses 2 columns instead of 3.
+pub const WIDE_THREE_COLUMN_MIN_WIDTH: f64 = 1340.0;
+
+/// Minimum overview container width for a Wide or Medium Repos tile to use 2
+/// columns before collapsing to 1 column.
+pub const WIDE_TWO_COLUMN_MIN_WIDTH: f64 = 860.0;
+
+/// How many owner cards share a row in an overview tile at an unconstrained
+/// desktop width. Tiles span 3, 4, 6, 8, 9 and 12 of the overview's 12 columns.
 pub fn owner_card_columns(tile_width: &str) -> usize {
     match tile_width {
-        "medium" => 2,
-        "wide" => 3,
+        "medium" | "large" | "xlarge" => 2,
+        "wide" | "full" => 3,
         _ => 1,
+    }
+}
+
+/// Width-aware [`owner_card_columns`]: narrows Full tiles from 3 columns to 2
+/// below [`WIDE_THREE_COLUMN_MIN_WIDTH`] (e.g. 1028px half-screen) and to 1
+/// below [`WIDE_TWO_COLUMN_MIN_WIDTH`] so repository names stay readable.
+pub fn owner_card_columns_for_width(tile_width: &str, overview_width: Option<f64>) -> usize {
+    owner_card_columns_at(tile_width, overview_width, WIDE_THREE_COLUMN_MIN_WIDTH)
+}
+
+/// Width-aware [`owner_card_columns`] using a custom `wide_min_width` cutoff
+/// (from the operator's Wide breakpoint setting) for the 2 → 3 column step.
+pub fn owner_card_columns_at(
+    tile_width: &str,
+    overview_width: Option<f64>,
+    wide_min_width: f64,
+) -> usize {
+    let max = owner_card_columns(tile_width);
+    let Some(width) = overview_width.filter(|w| w.is_finite() && *w > 0.0) else {
+        return max;
+    };
+    let three_col_min = if wide_min_width.is_finite() && wide_min_width > WIDE_TWO_COLUMN_MIN_WIDTH
+    {
+        wide_min_width
+    } else {
+        WIDE_THREE_COLUMN_MIN_WIDTH
+    };
+    match tile_width {
+        "wide" | "full" => {
+            if width >= three_col_min {
+                3
+            } else if width >= WIDE_TWO_COLUMN_MIN_WIDTH {
+                2
+            } else {
+                1
+            }
+        }
+        "xlarge" => {
+            // 9/12 of overview needs ~1160px overview (~870px tile) for 2 full
+            // columns without truncating repository names.
+            if width >= 1160.0 {
+                2
+            } else {
+                1
+            }
+        }
+        "large" => {
+            // 8/12 of overview needs ~1300px overview (~866px tile) for 2 full
+            // columns without truncating repository names.
+            if width >= 1300.0 {
+                2
+            } else {
+                1
+            }
+        }
+        "medium" => {
+            if width >= WIDE_TWO_COLUMN_MIN_WIDTH {
+                2
+            } else {
+                1
+            }
+        }
+        _ => max,
     }
 }
 
 /// Overview grid columns a tile spans, of 12 (`dashboard.css`).
 fn tile_span(tile_width: &str) -> usize {
     match tile_width {
+        "tiny" => 3,
         "medium" => 6,
-        "wide" => 12,
+        "large" => 8,
+        "xlarge" => 9,
+        "wide" | "full" => 12,
         _ => 4,
     }
 }
@@ -191,7 +267,31 @@ pub const FULL_STRIP_SPAN: usize = 4;
 /// span, so a sole small owner fills its tile rather than half of it. An
 /// owner that spans still splits into [`owner_card_columns`].
 pub fn card_columns(tile_width: &str, small_owners: usize) -> usize {
-    owner_card_columns(tile_width).min(small_owners.max(1))
+    card_columns_for_width(tile_width, small_owners, None)
+}
+
+/// Width-aware [`card_columns`].
+pub fn card_columns_for_width(
+    tile_width: &str,
+    small_owners: usize,
+    overview_width: Option<f64>,
+) -> usize {
+    card_columns_at(
+        tile_width,
+        small_owners,
+        overview_width,
+        WIDE_THREE_COLUMN_MIN_WIDTH,
+    )
+}
+
+/// Width-aware [`card_columns`] with an operator-configured Wide breakpoint.
+pub fn card_columns_at(
+    tile_width: &str,
+    small_owners: usize,
+    overview_width: Option<f64>,
+    wide_min_width: f64,
+) -> usize {
+    owner_card_columns_at(tile_width, overview_width, wide_min_width).min(small_owners.max(1))
 }
 
 /// Whether a card is narrower than [`FULL_STRIP_SPAN`] (a medium tile with two
@@ -332,10 +432,26 @@ mod tests {
 
     #[test]
     fn owner_card_columns_follow_the_tile_width() {
+        assert_eq!(owner_card_columns("tiny"), 1);
         assert_eq!(owner_card_columns("small"), 1);
         assert_eq!(owner_card_columns("medium"), 2);
         assert_eq!(owner_card_columns("wide"), 3);
         assert_eq!(owner_card_columns("bogus"), 1);
+    }
+
+    #[test]
+    fn wide_repos_uses_two_columns_at_1028_half_screen_and_three_when_wider() {
+        // 1028px window minus 24px page padding = 1004px overview width.
+        assert_eq!(owner_card_columns_for_width("wide", Some(1004.0)), 2);
+        assert_eq!(owner_card_columns_for_width("wide", Some(1339.0)), 2);
+        assert_eq!(owner_card_columns_for_width("wide", Some(1340.0)), 3);
+        assert_eq!(owner_card_columns_for_width("wide", Some(859.0)), 1);
+        assert_eq!(owner_card_columns_for_width("wide", Some(860.0)), 2);
+        assert_eq!(owner_card_columns_for_width("medium", Some(1004.0)), 2);
+        assert_eq!(owner_card_columns_for_width("medium", Some(859.0)), 1);
+        assert_eq!(owner_card_columns_for_width("small", Some(1600.0)), 1);
+        assert_eq!(owner_card_columns_for_width("tiny", Some(1600.0)), 1);
+        assert_eq!(owner_card_columns_for_width("wide", None), 3);
     }
 
     #[test]
@@ -346,10 +462,12 @@ mod tests {
         assert_eq!(card_columns("wide", 5), 3);
         assert_eq!(card_columns("wide", 0), 1);
         assert_eq!(card_columns("small", 4), 1);
+        assert_eq!(card_columns("tiny", 4), 1);
     }
 
     #[test]
     fn only_a_card_narrower_than_a_small_tile_is_narrow() {
+        assert!(card_is_narrow("tiny", 1));
         assert!(card_is_narrow("medium", 2));
         assert!(!card_is_narrow("medium", 1));
         assert!(!card_is_narrow("wide", 3));

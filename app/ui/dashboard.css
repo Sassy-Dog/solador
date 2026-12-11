@@ -271,14 +271,32 @@
   position: relative;
   grid-column: span 4;
 }
+#dashboardOverview .db-tile[data-width="tiny"],
+#dashboardOverview .db-preview-tile[data-width="tiny"],
+#dashboardOverview .db-placement-tile[data-width="tiny"] {
+  grid-column: span 3;
+}
 #dashboardOverview .db-tile[data-width="medium"],
 #dashboardOverview .db-preview-tile[data-width="medium"],
 #dashboardOverview .db-placement-tile[data-width="medium"] {
   grid-column: span 6;
 }
+#dashboardOverview .db-tile[data-width="large"],
+#dashboardOverview .db-preview-tile[data-width="large"],
+#dashboardOverview .db-placement-tile[data-width="large"] {
+  grid-column: span 8;
+}
+#dashboardOverview .db-tile[data-width="xlarge"],
+#dashboardOverview .db-preview-tile[data-width="xlarge"],
+#dashboardOverview .db-placement-tile[data-width="xlarge"] {
+  grid-column: span 9;
+}
 #dashboardOverview .db-tile[data-width="wide"],
+#dashboardOverview .db-tile[data-width="full"],
 #dashboardOverview .db-preview-tile[data-width="wide"],
-#dashboardOverview .db-placement-tile[data-width="wide"] {
+#dashboardOverview .db-preview-tile[data-width="full"],
+#dashboardOverview .db-placement-tile[data-width="wide"],
+#dashboardOverview .db-placement-tile[data-width="full"] {
   grid-column: span 12;
 }
 #dashboardOverview .db-tile[data-row-span="2"],
@@ -295,17 +313,25 @@
 #dashboardOverview .db-tile-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 #dashboardOverview .db-tile-heading {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 #dashboardOverview .db-tile-title {
   font-size: 13px;
   font-weight: 500;
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #dashboardOverview .db-tile-note {
   color: var(--db-muted);
@@ -314,13 +340,16 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Scope and warnings share one subtitle line, so poll failures do not move rows. */
+/* Warnings (and any non-default scope note) sit inline beside the tile title on
+   one fixed-height line, so poll failures never shift rows below. */
 #dashboardOverview .db-tile-subtitle {
+  flex: 1 1 0;
+  min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 6px;
-  margin-top: 2px;
+  height: 19.5px;
 }
 #dashboardOverview .db-tile-subtitle > * {
   grid-area: 1 / 1;
@@ -330,7 +359,7 @@
 #dashboardOverview .db-tile-subtitle > .db-warning-action {
   grid-area: 1 / 2;
   white-space: nowrap;
-  /* Fits the 16.5px subtitle line, coarse pointers included, so a tile that
+  /* Fits the single-line header, coarse pointers included, so a tile that
      gains a warning does not grow its header and move the rows. */
   min-height: 0;
   height: 16.5px;
@@ -340,9 +369,8 @@
 }
 /* The button's hit area is a pseudo-element, which takes no layout, for every
    pointer. Its inset counts from the button's padding edge, inside the 1px
-   border, so it renders 44px tall: 22.5px above the button and 5px below it. It
-   ends 5px under the line, 1px above the first row (further when a
-   coarse-pointer Configure makes the header taller), so it never covers a row. */
+   border, so it renders 44px tall and ends above the first row so it never
+   covers a row. */
 #dashboardOverview .db-tile-subtitle > .db-warning-action::after {
   content: "";
   position: absolute;
@@ -775,7 +803,11 @@
 }
 #dashboardOverview .db-tools .db-width {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 2px;
+}
+#dashboardOverview .db-tools .db-width button {
+  padding: 3px 4px;
 }
 #dashboardOverview .db-tools .db-width button[aria-pressed="true"] {
   border-color: var(--db-blue);
@@ -1043,16 +1075,6 @@
   text-align: center;
 }
 @container dashboard (max-width:800px) {
-  #dashboardOverview .db-tile,
-  #dashboardOverview .db-preview-tile,
-  #dashboardOverview .db-placement-tile {
-    grid-column: span 6;
-  }
-  #dashboardOverview .db-tile[data-width="wide"],
-  #dashboardOverview .db-preview-tile[data-width="wide"],
-  #dashboardOverview .db-placement-tile[data-width="wide"] {
-    grid-column: span 12;
-  }
   #dashboardOverview .db-fields {
     grid-template-columns: 1fr 1fr;
   }
@@ -1063,11 +1085,11 @@
   #dashboardOverview .db-hidden-library { grid-template-columns: minmax(0, 1fr); }
   #dashboardOverview .db-hidden-list { max-height: 240px; }
   #dashboardOverview .db-tile,
-  #dashboardOverview .db-tile[data-width="medium"],
+  #dashboardOverview .db-tile[data-width],
   #dashboardOverview .db-preview-tile,
-  #dashboardOverview .db-preview-tile[data-width="medium"],
+  #dashboardOverview .db-preview-tile[data-width],
   #dashboardOverview .db-placement-tile,
-  #dashboardOverview .db-placement-tile[data-width="medium"] {
+  #dashboardOverview .db-placement-tile[data-width] {
     grid-column: span 12;
   }
   #dashboardOverview .db-tile[data-row-span="2"],
@@ -1156,6 +1178,84 @@
 #dashboardOverview .db-host-stats {
   margin-top: 4px;
 }
+/* Azure Cost overview card: headline MTD, AI-Usage-style pace meter,
+   compact Projected / Prior pair, and optional daily spend bar chart. */
+#dashboardOverview .db-cost-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#dashboardOverview .db-cost-head {
+  align-items: baseline !important;
+  min-height: 20px !important;
+  padding: 0 !important;
+}
+#dashboardOverview .db-cost-total {
+  font-size: 15px !important;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+#dashboardOverview .db-cost-rollover {
+  margin: -4px 0 0;
+  font-size: 10px;
+}
+#dashboardOverview .db-cost-meter {
+  margin-top: 0;
+}
+#dashboardOverview .db-cost-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+  padding-top: 2px;
+}
+#dashboardOverview .db-cost-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+#dashboardOverview .db-cost-stat-label {
+  font-size: 10px;
+  color: var(--db-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#dashboardOverview .db-cost-stat-value {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#dashboardOverview .db-cost-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 2px;
+}
+#dashboardOverview .db-cost-svg {
+  display: block;
+  width: 100%;
+  height: 36px;
+}
+#dashboardOverview .db-cost-avg {
+  stroke: var(--db-muted);
+  stroke-width: 0.8;
+  stroke-dasharray: 2 2;
+  opacity: 0.45;
+}
+#dashboardOverview .db-cost-caption {
+  margin: 0;
+  font-size: 10px;
+  color: var(--db-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* The Copilot card's billing halves (Rust's `halves`): the term and its dollars
    on one line, the dollars never shrinking, then whose bill it is and what was
    used under it, wrapping rather than ellipsizing so a long organization
@@ -1212,6 +1312,10 @@
 /* A runner group's name is the whole answer (OS · arch · label), so it wraps
    rather than losing the label that tells two groups apart. */
 #dashboardOverview .db-runner-group .db-item-name { white-space:normal; overflow-wrap:anywhere; text-overflow:clip; }
+/* Grouped runner values are `0/2 busy`, `none online` or `1 missing` (max
+   11ch), so reserving 11ch instead of 18ch keeps `OS · ARCH · label` on one
+   line in Small and Tiny tiles. */
+#dashboardOverview .db-runner-group .db-item > .db-value { width:11ch; }
 #dashboardOverview .db-item > .db-value {
   width:18ch;
   max-width:48%;
@@ -1362,9 +1466,18 @@
 #dashboardOverview .db-owner-cols {
   display: grid;
   grid-template-columns: repeat(var(--split, 1), minmax(0, 1fr));
-  gap: 0 18px;
+  gap: 10px;
+  align-items: start;
 }
 #dashboardOverview .db-owner-col { min-width: 0; }
+/* Split repo lists sit in inset subcards (matching Machines' host cards) so
+   adjacent columns stay visually separated instead of bleeding together. */
+#dashboardOverview .db-owner-col:not(:only-child) {
+  padding: 6px 10px 4px;
+  border: 1px solid var(--db-line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--db-line) 22%, transparent);
+}
 /* A card row has no status word, so its count strip is the row's last child
    and would otherwise take `.db-item > span:last-child`'s 11px, showing the
    " · " separators the strip hides everywhere else. */

@@ -347,7 +347,9 @@ function renderTabs() {
 }
 
 function generalTab(g) {
-  return [cadenceIndexGroup(g.cadences), crashReportingGroup(g.crashReporting), windowSizeGroup(g.windowSize)];
+  const out = [cadenceIndexGroup(g.cadences), crashReportingGroup(g.crashReporting), windowSizeGroup(g.windowSize)];
+  if (g.layoutBreakpoints) out.push(layoutBreakpointsGroup(g.layoutBreakpoints));
+  return out;
 }
 
 /** Preferences -> the read-only index of every poll cadence (#858). Rust names
@@ -400,6 +402,38 @@ function windowSizeGroup(w) {
   );
   box.appendChild(field("general-window-size", w.label, toggle));
   box.appendChild(help(w.help));
+  return box;
+}
+
+/** Preferences → Layout Breakpoints: editable CSS-px cutoffs separating
+ *  Compact, Standard and Wide overview tiers. Rust validates range and gap. */
+function layoutBreakpointsGroup(bp) {
+  const box = group(bp.heading);
+  const compact = numberInput(bp.compactMaxPx, bp.minPx, bp.maxPx);
+  const wide = numberInput(bp.wideMinPx, bp.minPx, bp.maxPx);
+  box.appendChild(field("general-bp-compact", bp.compactLabel, compact));
+  box.appendChild(field("general-bp-wide", bp.wideLabel, wide));
+  const saveBtn = button(bp.saveLabel, "primary");
+  saveBtn.addEventListener("click", () => {
+    const compactMaxPx = Number(compact.value);
+    const wideMinPx = Number(wide.value);
+    if (!Number.isInteger(compactMaxPx) || !Number.isInteger(wideMinPx)) {
+      S.status = `Failed: Breakpoints must be whole numbers between ${bp.minPx} and ${bp.maxPx} px.`;
+      $s("settingsStatus").textContent = S.status;
+      return;
+    }
+    mutate("settings_set_layout_breakpoints", { compactMaxPx, wideMinPx }, [compact, wide]);
+  });
+  const resetBtn = button(bp.resetLabel);
+  resetBtn.addEventListener("click", () =>
+    mutate(
+      "settings_set_layout_breakpoints",
+      { compactMaxPx: bp.defaultCompactPx, wideMinPx: bp.defaultWidePx },
+      [compact, wide],
+    )
+  );
+  box.appendChild(actionRow(saveBtn, resetBtn));
+  box.appendChild(help(bp.help));
   return box;
 }
 

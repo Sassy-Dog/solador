@@ -87,6 +87,10 @@ async function openDashboard(page, baseURL, expanded = false, prepare = null) {
               empty: source.message,
               views: base.views ?? original.tiles[0].views,
               fullNote,
+              costCard:
+                t.source === "azureCost" && t.scope === "all" && t.presentation === "summary" && shown.length
+                  ? (source.costCard ?? null)
+                  : null,
             };
           };
         view.tiles = (previewTile ? [previewTile] : layout.tiles.filter(t => !t.hidden)).map(projectTile);
@@ -2284,7 +2288,11 @@ test("Rust expanded view renders sorted repos, grouped runners and live meters a
   await page.goto("/index.html");
   await expect(tile(page,"ghWorkflows").locator('.db-item-name')).toHaveText(["gadget","pipe-fitting","widget","flywheel","cogwheel","toolkit"]);
   await expect(tile(page,"ghRunners").locator('.db-item-name')).toHaveText(["LINUX · ARM64","MACOS · ARM64"]);
-  await expect(tile(page,"ghRunners").locator('.db-row-description')).toHaveText(["0 busy · 1 idle · 1 offline · 1 missing","1 busy · 1 idle · 0 offline · 1 recycling"]);
+  // Summary grouped runners omit the redundant breakdown line beneath each row;
+  // hover titles and Detailed presentation keep the full counts.
+  await expect(tile(page,"ghRunners").locator('.db-row-description')).toHaveCount(0);
+  await expect(tile(page,"ghRunners").locator('[data-action="runner-group"]').nth(0)).toHaveAttribute("title", /0 busy · 1 idle · 1 offline · 1 missing/);
+  await expect(tile(page,"ghRunners").locator('[data-action="runner-group"]').nth(1)).toHaveAttribute("title", /1 busy · 1 idle · 0 offline · 1 recycling/);
   // Measured meters only: mac-studio has no GPU (CPU, RAM, Disk) and ubu-01
   // serves a model (CPU, RAM, GPU, VRAM, Disk). An unmeasured slot is a track
   // with no `meter` role, never a 0% one.
@@ -2614,7 +2622,7 @@ test("hidden library previews the saved scope and restores the original slot", a
   await page.locator(".db-hidden-count").click();
   await expect(page.locator(".db-hidden-list button")).toHaveCount(2);
   await expect(page.locator(".db-hidden-list strong").first()).toHaveText(title);
-  await expect(page.locator(".db-hidden-list button").first()).toContainText("Wide · Summary");
+  await expect(page.locator(".db-hidden-list button").first()).toContainText("Full · Summary");
   await expect(page.locator(".db-hidden-preview .db-tile-title")).toHaveText(title);
   await expect(page.locator(".db-hidden-preview .db-item")).toHaveCount(3);
   await expect(page.locator(".db-hidden-library img")).toHaveCount(0);
@@ -5507,20 +5515,20 @@ test("the edit strip's width control saves one width change and Undo restores it
   const el = page.locator(`[data-tile="${target.id}"]`);
   await action(page, "edit").click();
   const group = el.getByRole("group", { name: /^Width/ });
-  const label = (w) => w[0].toUpperCase() + w.slice(1);
-  await expect(group.getByRole("button", { name: label(target.width), exact: true })).toHaveAttribute("aria-pressed", "true");
+  const shortLabel = { tiny: "1/4", small: "1/3", medium: "1/2", large: "2/3", xlarge: "3/4", wide: "Full" };
+  await expect(group.getByRole("button", { name: shortLabel[target.width], exact: true })).toHaveAttribute("aria-pressed", "true");
   const before = (await commandArgs(page, "dashboard_save")).length;
-  await group.getByRole("button", { name: "Wide", exact: true }).click();
+  await group.getByRole("button", { name: "Full", exact: true }).click();
   await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(before + 1);
   const saved = (await commandArgs(page, "dashboard_save")).at(-1);
   expect(saved.layout.tiles).toEqual(
     original.layout.tiles.map((t) => (t.id === target.id ? { ...t, width: "wide" } : t)),
   );
-  await expect(group.getByRole("button", { name: "Wide", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(group.getByRole("button", { name: label(target.width), exact: true })).toHaveAttribute("aria-pressed", "false");
+  await expect(group.getByRole("button", { name: "Full", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(group.getByRole("button", { name: shortLabel[target.width], exact: true })).toHaveAttribute("aria-pressed", "false");
   await action(page, "undo").click();
   await expect.poll(async () => (await savedLayout(page)).tiles.find((t) => t.id === target.id).width).toBe(target.width);
-  await expect(group.getByRole("button", { name: label(target.width), exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(group.getByRole("button", { name: shortLabel[target.width], exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
 // #852: one Apply per Configure, and an unapplied edit asks before it is lost.
@@ -6167,4 +6175,67 @@ test("wide AI Usage and Machines tiles pack inset cards into side-by-side column
   expect(hostCards.length).toBeGreaterThanOrEqual(2);
   expect(Math.abs(hostCards[0].top - hostCards[1].top)).toBeLessThan(2);
   expect(hostCards[1].left).toBeGreaterThan(hostCards[0].right - 2);
+});
+
+test("All 6 per-breakpoint tile widths (1/4 through Full), compact Runners, and Azure Cost pace + daily chart", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1028, height: 1165 });
+  await openDashboard(page, baseURL, true);
+  // Summary Runners keeps each group compact with no redundant second line.
+  await expect(tile(page, "ghRunners").locator(".db-row-description")).toHaveCount(0);
+  // Enter edit mode, add an Azure Cost tile, and verify its pace meter + 20-day chart.
+  await action(page, "edit").click();
+  await expect(page.locator(".db-editbar-hint")).toContainText("Standard");
+  await action(page, "catalog").click();
+  await page.locator('[data-action="add"][data-id="azureCost"]').click();
+  await action(page, "apply").click();
+  const cost = page.locator('.db-tile[data-source="azureCost"]');
+  await expect(cost.locator(".db-cost-card .db-meter-pace")).toHaveCount(1);
+  await expect(cost.locator(".db-cost-svg rect")).toHaveCount(20);
+  // Switching Runners to Detailed reveals the full breakdown under each group.
+  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
+  await page.locator("#dashboard-presentation").selectOption("detailed");
+  await action(page, "apply").click();
+  await expect(tile(page, "ghRunners").locator(".db-row-description")).toHaveCount(2);
+
+  // Set Service Health to Tiny (1/4) at Standard (1028px) and Azure Cost to Large (2/3) then X-Large (3/4).
+  await tile(page, "services").locator('[data-action="width"][data-width="tiny"]').click();
+  await expect(tile(page, "services")).toHaveAttribute("data-width", "tiny");
+  expect((await savedLayout(page)).tiles.find((t) => t.source === "services").width).toBe("tiny");
+
+  await cost.locator('[data-action="width"][data-width="large"]').click();
+  await expect(cost).toHaveAttribute("data-width", "large");
+  await cost.locator('[data-action="width"][data-width="xlarge"]').click();
+  await expect(cost).toHaveAttribute("data-width", "xlarge");
+
+  // Resize to Wide (>= 1360px) and give Service Health a Wide-only override without changing Standard.
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  await expect(page.locator(".db-editbar-hint")).toContainText("Wide");
+  await tile(page, "services").locator('[data-action="width"][data-width="medium"]').click();
+  await expect(tile(page, "services")).toHaveAttribute("data-width", "medium");
+  const savedAfterWide = (await savedLayout(page)).tiles.find((t) => t.source === "services");
+  expect(savedAfterWide.width).toBe("tiny");
+  expect(savedAfterWide.widths.wide).toBe("medium");
+
+  // Back at 1028px (Standard), Service Health snaps back to Tiny (1/4) and Azure Cost is X-Large (3/4).
+  await page.setViewportSize({ width: 1028, height: 1165 });
+  await expect(tile(page, "services")).toHaveAttribute("data-width", "tiny");
+  await action(page, "edit").click();
+  const [grid, tinyTile, xlargeTile] = await boxes(page, [
+    ".db-grid",
+    '.db-tile[data-source="services"]',
+    '.db-tile[data-source="azureCost"]',
+  ]);
+  // 3 of 12 columns = 1/4 width; 9 of 12 columns = 3/4 width.
+  const col = (grid.width - 11 * 12) / 12;
+  expect(Math.abs(tinyTile.width - (col * 3 + 2 * 12))).toBeLessThan(2);
+  expect(Math.abs(xlargeTile.width - (col * 9 + 8 * 12))).toBeLessThan(2);
+
+  // Below 800px (Compact, no explicit override): Tiny falls back to 6 cols (1/2); below 560px, full 12.
+  await page.setViewportSize({ width: 760, height: 900 });
+  await expect(tile(page, "services")).toHaveAttribute("data-width", "medium");
+  const [midGrid, midTiny] = await boxes(page, [".db-grid", '.db-tile[data-source="services"]']);
+  expect(Math.round(midTiny.width)).toBe(Math.round((midGrid.width - 12) / 2));
+  await page.setViewportSize({ width: 500, height: 900 });
+  const [narrowGrid, narrowTiny] = await boxes(page, [".db-grid", '.db-tile[data-source="services"]']);
+  expect(Math.round(narrowTiny.width)).toBe(Math.round(narrowGrid.width));
 });

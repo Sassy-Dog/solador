@@ -388,10 +388,11 @@ its name, status and that Detail joined by ` · `
 Runners default to **By OS, architecture and group labels** (the shipped overview tile and any
 GitHub Runners tile you add start there); **Individual runners** is one click away. A
 saved tile that says `list`, or carries no choice, stays a list.
-Each type shows busy / online (`2/3 busy`, or `none online`), then busy, idle
-and offline counts, plus recycling, missing or unknown counts when present. A
-type with a missing runner leads with that instead (`1 missing`, in red), and
-keeps its load in the line under it. Its
+Each type shows busy / online (`2/3 busy`, or `none online`) in Summary, with
+the full busy, idle, offline, recycling, missing and unknown breakdown on hover,
+in Detail and in **Detailed** presentation. A type with a missing runner leads
+with that instead (`1 missing`, in red), and keeps its load in its tooltip,
+Detail and Detailed breakdown. Its
 colour is its load, busy ÷ online: gray while nothing is busy, green, amber from
 half busy, and red once no runner is free — every online runner busy, or none
 online. Offline, recycling and missing runners are not capacity. A missing
@@ -462,14 +463,16 @@ A **GitHub Repos** tile groups its repos **by owner** (the part of
 Configure → **Layout** says: **Cards** (the default, and what a store written
 before the setting reads) gives each owner its own box, small owners sharing
 a row and one showing more than 8 rows spanning the tile with its rows split
-into columns; **Sections** is one table with a header row per owner. Each
+into columns (2 columns on a wide tile below 1340px overview width — including
+1028px half-screen — and 3 columns at 1340px and above, so repo names stay
+readable); **Sections** is one table with a header row per owner. Each
 owner's header carries its dot and its totals (issues, PRs, Dependabot, and
 how many are running) over every repo in the tile's scope, and the row limit
 applies per owner, each with its own "N more" line. A row carries its backlog
 on the row itself, in both presentations: numeric-only Issues, Ready, PRs and
 Dep columns at every tile width, without repeated labels or dot separators.
-When any card or split column is narrower than a small tile (a medium tile with
-two cards, or a spanning owner's two columns, across), every card in the tile
+When any card or split column is narrower than a small tile (a tiny tile, a
+medium tile with two cards, or a spanning owner's two columns, across), every card in the tile
 keeps Issues, PRs and Dep, and its dot alone carries the status. *Ready* is the repo's open issues
 whose project-board Status is `Ready`. Counts come verbatim from the detailed
 table's cells, so an unreadable count is the same `—` there. Hovering the PRs
@@ -570,17 +573,14 @@ Browser regressions measure both status stability and fully visible
 content at narrow, medium and wide window sizes.
 
 In edit mode each tile's strip has **Move** (drag), the **←** / **→** arrows, a
-**Small** / **Medium** / **Wide** toggle and **Hide**. Placement, width and
+**1/4** (Tiny) / **1/3** (Small) / **1/2** (Medium) / **2/3** (Large) / **3/4** (X-Large) / **Full** toggle (3, 4, 6, 8, 9 and 12 of the 12
+grid columns) and **Hide**. Placement, width and
 visibility edits save immediately, each as one Undo step. After an arrow press
 focus stays on the same arrow of the moved tile (the other arrow once the tile
 reaches the first or last place) and the tile is scrolled into view, so repeated
 Enter or Space presses keep moving that one tile; a failed save moves nothing. A mouse pointer cannot follow the
 tile, so after a mouse-initiated arrow move the strips ignore mouse clicks until the pointer has moved at least 2px
-(the browser's synthetic move after the repaint does not count); keyboard presses are never ignored (#888). The toggle's
-pressed state is the tile's **stored** width, which can look different from the tile's
-width: between the grid's 560px and 800px container breakpoints Small and
-Medium share a 6-column span, and below 560px every width fills the row (Rust passes the width through
-unchanged); Configure's **Width** is the same field.
+(the browser's synthetic move after the repaint does not count); keyboard presses are never ignored (#888). Width edits save for the active layout breakpoint (**Compact**, **Standard**, or **Wide** — cutoffs editable in Settings → **Preferences** → **Layout Breakpoints**, defaulting to `800 px` and `1360 px`), with Standard stored on `width` and Compact/Wide overrides in `widths`; below 560px every width fills the row. Configure's **Width** edits the same active breakpoint.
 Other configuration saves with **Add tile** or **Apply**. **Undo** reverses successful edits in the current session.
 Failed writes preserve the previous layout and the editable form. **Hidden tiles**
 opens a library with each saved tile's scope, size and current preview. **Restore**
@@ -2927,6 +2927,7 @@ capability](#the-one-granted-capability) for the single entry that does.
 | `settings_set_crash_reporting` | the crash-reporting opt-in, off by default. Saves on the spot rather than under Apply — consent is not a draft. **Off applies before the save and regardless of whether it succeeded**; on is recorded only if it persisted, and still needs a relaunch to do anything ([`crashreport`](../crates/crashreport)) |
 | `open_about_link` | one of the About tab's three links, by **index** (#870): `index` is a position in the `about.links` list `settings::about_tab` renders from `settings::ABOUT_LINKS`, and `settings::open_about_link` resolves it against that same list, so the webview never supplies a URL. An index outside the list opens nothing and answers with a Rust sentence; so does an opener that fails. The opener is called from Rust (`OpenerExt`), which the ACL does not see, so `capabilities/default.json` is unchanged |
 | `settings_set_show_window_size` | Preferences → **Show the window size**, off by default. Saves on the spot, like the crash toggle: it changes only what is painted. The readout rides two payloads, `settings_view` (`general.windowSize.readout`) and `dashboard_view` (`windowSize`), both from `settings::window_size_readout`: `{label}` when on, `null` when off. The page measures the numbers itself: the window's `innerWidth × innerHeight` in CSS px, what the `@media` rules compare against (the overview's container queries and the `width` sent to Rust's layout are that less the body's padding on both sides, `--page-gap`, and less a classic scrollbar's width where one shows). It paints them in a click-through pill next to the top-right controls in the active top bar, so it never shifts the bar or tiles |
+| `settings_set_layout_breakpoints` | Preferences → **Layout Breakpoints** (`compactMaxPx` / `wideMinPx`, defaulting to `800` and `1360` px). Validates both cutoffs (`480..=2800` px, at least `100` px apart) via `store::LayoutBreakpoints::validate`, refuses invalid edits cleanly, and persists to `settings.layout_breakpoints`. Drives the three per-breakpoint tile width tiers (`compact`, `standard`, `wide`) and GitHub Repos' 2→3 column transition |
 | `settings_set_account_org` | one org offered on the account's card (discovered from the repos its token can read) and watched with a click, or a watched org dropped with its **Unwatch** (`selected: false`). Saved on the spot, like the crash toggle; the account's steps (`row` + the `orgs` input, at Finish) still edit the whole list. An org the token cannot list is never offered back, so an unwatched one is re-added only in the steps. An org another account already watches is **refused at this gate** (`settings::validated_org`), visibly, rather than tie-broken at poll time; the last deselect leaves the deliberate "watch nothing", never a fall back to never-configured. Wakes the GitHub loop on a save (check or uncheck); a refusal changes nothing and wakes nothing — the selection is what the runners half of the pass polls |
 | `settings_add_host` / `settings_remove_host` / `settings_set_host_enabled` | hosts CRUD; add is **async** and files the token, then probes the saved host with the Test button's `/v1/health` read and ends its status with that line (#856: `Added {name}. ✓ …` / `✗ …`; the row is kept whatever the probe finds, and nothing is probed when no token is stored); remove deletes it — and is called only from the host editor's **Remove** confirm (#819), never on the first click. Add takes an optional `tlsFingerprint` — the one the operator **trusted** — validated through `crates/certpin` and stored as `Host.tls_fingerprint` (absent ⇒ plain HTTP) |
 | `settings_set_local_enabled` | **Monitor this source** on an added This machine's editor (#873): `enabled`. Sets `local_monitoring_enabled` and keeps `local_source_paused` its opposite (`Settings::set_local_monitoring`), saves at once with `Saved.`, and wakes the containers loop so `docker ps` stops or starts now; the 1s local sampler re-reads the flag every tick. On a store where This machine is not added it answers `Skipped — This machine isn't added.`, writes nothing and wakes nothing |

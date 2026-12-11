@@ -83,6 +83,61 @@ function breakdownNode(column) {
   return el;
 }
 
+/** Daily spend bar chart in Full view: SVG rects from Rust's dailyTrend payload. */
+function dailyTrendNode(trend) {
+  const pts = trend?.points;
+  if (!Array.isArray(pts) || pts.length < 2) return null;
+  const el = node("div", "pv-section az-trend");
+  el.dataset.section = "dailyTrend";
+  el.appendChild(node("div", "lbl", trend.label || "DAILY SPEND"));
+  const ns = "http://www.w3.org/2000/svg";
+  const W = 280, H = 48, padY = 2;
+  const max = Math.max(Number(trend.max) || 0, ...pts, 0.01);
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "az-daily-svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", trend.caption || trend.label || "Daily spend");
+  const avg = Number(trend.avg);
+  if (Number.isFinite(avg) && avg > 0) {
+    const avgY = H - padY - (avg / max) * (H - padY * 2);
+    const line = document.createElementNS(ns, "line");
+    line.setAttribute("x1", "0");
+    line.setAttribute("x2", String(W));
+    line.setAttribute("y1", avgY.toFixed(1));
+    line.setAttribute("y2", avgY.toFixed(1));
+    line.setAttribute("class", "az-daily-avg");
+    svg.appendChild(line);
+  }
+  const n = pts.length;
+  const gap = n > 24 ? 1.5 : 2.5;
+  const barW = Math.max(2, (W - gap * (n - 1)) / n);
+  const color = trend.color || "#3fc8d4";
+  const dates = trend.dates || [];
+  for (let i = 0; i < n; i++) {
+    const v = Math.max(0, Number(pts[i]) || 0);
+    const h = Math.max(2, (v / max) * (H - padY * 2));
+    const x = i * (barW + gap);
+    const y = H - padY - h;
+    const rect = document.createElementNS(ns, "rect");
+    rect.setAttribute("x", x.toFixed(1));
+    rect.setAttribute("y", y.toFixed(1));
+    rect.setAttribute("width", barW.toFixed(1));
+    rect.setAttribute("height", h.toFixed(1));
+    rect.setAttribute("rx", "1.5");
+    rect.setAttribute("fill", color);
+    rect.setAttribute("fill-opacity", v >= max * 0.99 ? "1" : i === n - 1 ? "0.9" : "0.62");
+    const title = document.createElementNS(ns, "title");
+    title.textContent = dates[i] ? `${dates[i]} · $${v.toFixed(2)}` : `$${v.toFixed(2)}`;
+    rect.appendChild(title);
+    svg.appendChild(rect);
+  }
+  el.appendChild(svg);
+  if (trend.caption) el.appendChild(node("p", "pv-note", trend.caption));
+  return el;
+}
+
 function renderAzure(payload) {
   $a("azureTitle").textContent = window.soladorDashboard?.tileHeading?.("azureCost") || payload.title;
   $a("azureTrailing").textContent = payload.trailing || "";
@@ -130,6 +185,9 @@ function renderAzure(payload) {
     if (bar) budget.appendChild(bar);
     main.appendChild(budget);
   }
+
+  const daily = dailyTrendNode(payload.dailyTrend);
+  if (daily) main.appendChild(daily);
 
   if (main.childElementCount) children.push(main);
 

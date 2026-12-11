@@ -11,8 +11,10 @@
 
 use std::collections::BTreeMap;
 
+use chrono::NaiveDate;
+
 use crate::error::{AzureCostError, COST_COLUMN};
-use crate::models::{CostAggregate, ResourceCost};
+use crate::models::{CostAggregate, DailyCost, ResourceCost};
 
 const RESOURCE_GROUP_COLUMN: &str = "resourceGroupName";
 const METER_CATEGORY_COLUMN: &str = "meterCategory";
@@ -126,10 +128,14 @@ pub fn aggregate_cost_csv(csv: &str) -> Result<CostAggregate, AzureCostError> {
     let type_idx = header
         .iter()
         .position(|column| column == METER_CATEGORY_COLUMN);
+    let date_idx = header.iter().position(|column| {
+        column.eq_ignore_ascii_case("date") || column.eq_ignore_ascii_case("chargeperiodstart")
+    });
 
     let mut total = 0.0;
     let mut by_resource_group: BTreeMap<String, f64> = BTreeMap::new();
     let mut by_meter_category: BTreeMap<String, f64> = BTreeMap::new();
+    let mut by_day: BTreeMap<String, f64> = BTreeMap::new();
     for row in rows.iter().skip(1) {
         // Skip blank/short trailing lines rather than reading them as $0 rows.
         let Some(cost_field) = row.get(cost_idx) else {
@@ -153,13 +159,36 @@ pub fn aggregate_cost_csv(csv: &str) -> Result<CostAggregate, AzureCostError> {
             category
         };
         *by_meter_category.entry(category.to_owned()).or_default() += cost;
+
+        if let Some(day) = parse_export_date(cell(row, date_idx)) {
+            *by_day.entry(day).or_default() += cost;
+        }
     }
 
     Ok(CostAggregate {
         total,
         by_resource: sorted_costs(by_resource_group),
         by_type: sorted_costs(by_meter_category),
+        by_day: by_day
+            .into_iter()
+            .map(|(date, cost)| DailyCost { date, cost })
+            .collect(),
     })
+}
+
+/// Parse an Azure Cost Management export date cell (`YYYY-MM-DD`, `MM/DD/YYYY`,
+/// or ISO timestamp `YYYY-MM-DDT...`) into canonical `YYYY-MM-DD`. Returns
+/// `None` for blank or unrecognised values so unknown dates are never fabricated.
+fn parse_export_date(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let date_part = trimmed.split(['T', ' ']).next().unwrap_or(trimmed);
+    let parsed = NaiveDate::parse_from_str(date_part, "%Y-%m-%d")
+        .or_else(|_| NaiveDate::parse_from_str(date_part, "%m/%d/%Y"))
+        .ok()?;
+    Some(parsed.format("%Y-%m-%d").to_string())
 }
 
 /// A trimmed cell, or `""` when the column is absent from the header or the row
@@ -258,6 +287,25 @@ mod tests {
             .expect("cost column present");
         assert!((agg.total - 15.0).abs() < 1e-6);
         assert_resources(&agg.by_resource, &[("rg-a", 10.0), ("rg-b", 5.0)]);
+        assert!(agg.by_day.is_empty());
+    }
+
+    #[test]
+    fn aggregate_groups_daily_spend_for_iso_and_us_dates() {
+        let csv = concat!(
+            "date,resourceGroupName,meterCategory,costInUsd\n",
+            "06/02/2026,rg-a,Compute,12.50\n",
+            "06/01/2026,rg-a,Compute,4.00\n",
+            "2026-06-01T00:00:00Z,rg-b,Storage,6.25\n",
+            "not-a-date,rg-b,Storage,1.00\n",
+        );
+        let agg = aggregate_cost_csv(csv).expect("cost column present");
+        assert!((agg.total - 23.75).abs() < 1e-6);
+        assert_eq!(agg.by_day.len(), 2);
+        assert_eq!(agg.by_day[0].date, "2026-06-01");
+        assert!((agg.by_day[0].cost - 10.25).abs() < 1e-6);
+        assert_eq!(agg.by_day[1].date, "2026-06-02");
+        assert!((agg.by_day[1].cost - 12.50).abs() < 1e-6);
     }
 
     #[test]

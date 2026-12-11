@@ -15,8 +15,8 @@ use chrono::{DateTime, Utc};
 use crate::blob::BlobFetcher;
 use crate::csv::{aggregate_cost_csv, sorted_costs};
 use crate::error::AzureCostError;
-use crate::models::{CostAggregate, CostSummary, ExportFingerprint, FetchResult};
-use crate::month::{month_range_folder, prior_month_date, project_monthly_spend};
+use crate::models::{CostAggregate, CostSummary, DailyCost, ExportFingerprint, FetchResult};
+use crate::month::{month_pace, month_range_folder, prior_month_date, project_monthly_spend};
 
 /// Container-relative root prefix of the current-month (daily) export.
 pub const MTD_PREFIX: &str = "daily/mc-platform-daily-actualcost";
@@ -127,6 +127,7 @@ where
     let mut total = 0.0;
     let mut by_resource_group: BTreeMap<String, f64> = BTreeMap::new();
     let mut by_meter_category: BTreeMap<String, f64> = BTreeMap::new();
+    let mut by_day: BTreeMap<String, f64> = BTreeMap::new();
     for blob in csv_blobs {
         let part = aggregate_cost_csv(&fetcher.get_blob_text(blob).await?)?;
         total += part.total;
@@ -136,11 +137,18 @@ where
         for category in part.by_type {
             *by_meter_category.entry(category.name).or_default() += category.cost;
         }
+        for day in part.by_day {
+            *by_day.entry(day.date).or_default() += day.cost;
+        }
     }
     Ok(CostAggregate {
         total,
         by_resource: sorted_costs(by_resource_group),
         by_type: sorted_costs(by_meter_category),
+        by_day: by_day
+            .into_iter()
+            .map(|(date, cost)| DailyCost { date, cost })
+            .collect(),
     })
 }
 
@@ -272,6 +280,8 @@ where
         },
         by_resource: mtd.by_resource.into_iter().take(options.top_n).collect(),
         by_type: mtd.by_type.into_iter().take(options.top_n).collect(),
+        by_day: mtd.by_day,
+        month_pace: (!is_fallback).then(|| month_pace(now)),
         as_of_month: is_fallback.then_some(covered_month),
         error: None,
     };

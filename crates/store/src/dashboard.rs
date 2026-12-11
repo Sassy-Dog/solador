@@ -122,6 +122,12 @@ pub struct DashboardTile {
     pub scope: String,
     pub presentation: String,
     pub width: String,
+    /// Optional per-breakpoint width overrides keyed by breakpoint id
+    /// (`"compact"`, `"standard"`, `"wide"`). Absent keys fall back to
+    /// [`DashboardTile::width`] (with Compact collapsing non-wide tiles to
+    /// `"medium"` and large/xlarge/wide to `"wide"` when not explicitly set).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub widths: std::collections::BTreeMap<String, String>,
     /// How many overview grid rows this tile spans (`1` or `2`). Tall tiles
     /// (AI Usage, Machines, Repos) can span two rows so two shorter tiles pack
     /// cleanly beside them instead of stretching into dead vertical space.
@@ -231,6 +237,7 @@ impl DashboardTile {
             scope: scope.into(),
             presentation: "summary".into(),
             width: "small".into(),
+            widths: std::collections::BTreeMap::new(),
             row_span: DEFAULT_TILE_ROW_SPAN,
             hidden: false,
             row_limit: automatic_rows(),
@@ -252,6 +259,45 @@ impl DashboardTile {
             runner_full_view: table_view(),
             repo_layout: cards_layout(),
             source,
+        }
+    }
+
+    /// Normalize a width token, accepting `"full"` as an alias for `"wide"`.
+    #[must_use]
+    pub fn normalize_width(raw: &str) -> Option<&'static str> {
+        match raw {
+            "tiny" => Some("tiny"),
+            "small" => Some("small"),
+            "medium" => Some("medium"),
+            "large" => Some("large"),
+            "xlarge" => Some("xlarge"),
+            "wide" | "full" => Some("wide"),
+            _ => None,
+        }
+    }
+
+    /// Effective tile width (`"tiny"`, `"small"`, `"medium"`, `"large"`,
+    /// `"xlarge"`, `"wide"`) for the given breakpoint (`"compact"`,
+    /// `"standard"`, `"wide"`). Explicit per-breakpoint overrides win;
+    /// otherwise Compact collapses `large`/`xlarge`/`wide` to `"wide"` and
+    /// narrower tiles to `"medium"`, while Standard and Wide use `self.width`.
+    #[must_use]
+    pub fn effective_width(&self, breakpoint: &str) -> &'static str {
+        if let Some(explicit) = self
+            .widths
+            .get(breakpoint)
+            .and_then(|w| Self::normalize_width(w))
+        {
+            return explicit;
+        }
+        let base = Self::normalize_width(&self.width).unwrap_or("small");
+        if breakpoint == "compact" {
+            match base {
+                "large" | "xlarge" | "wide" => "wide",
+                _ => "medium",
+            }
+        } else {
+            base
         }
     }
 }

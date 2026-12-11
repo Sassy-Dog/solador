@@ -71,6 +71,16 @@ pub fn project_monthly_spend(spend_mtd: f64, now: DateTime<Utc>) -> f64 {
     spend_mtd / f64::from(elapsed_days) * f64::from(days_in_month)
 }
 
+/// Fraction of the calendar month elapsed at `now` (`0.0..=1.0`), using the
+/// same 1-based elapsed-day convention as [`project_monthly_spend`] so the
+/// budget meter's pace tick and linear projection agree exactly.
+#[must_use]
+pub fn month_pace(now: DateTime<Utc>) -> f64 {
+    let elapsed_days = now.day().max(1);
+    let total = days_in_month(now.year(), now.month()).unwrap_or(30).max(1);
+    (f64::from(elapsed_days) / f64::from(total)).clamp(0.0, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

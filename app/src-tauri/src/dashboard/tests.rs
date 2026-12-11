@@ -250,6 +250,12 @@ fn a_big_owner_spans_and_splits_into_the_cards_columns() {
     let view = tile_view(&wide, &owners_source());
     assert_eq!(view["cardColumns"], 2);
     assert_eq!(group(&view, "globex")["splitColumns"], 3);
+    // At 1028px half-screen (1004px overview width), a wide Repos tile splits
+    // spanning owners into 2 columns rather than 3 so repo names stay readable.
+    let half_screen = tile_view_at_width(&wide, &owners_source(), Some(1004.0));
+    assert_eq!(group(&half_screen, "globex")["splitColumns"], 2);
+    let desktop = tile_view_at_width(&wide, &owners_source(), Some(1416.0));
+    assert_eq!(group(&desktop, "globex")["splitColumns"], 3);
     let five = configured_tile("ghWorkflows", json!({"rowLimit":"5","width":"medium"}));
     let view = tile_view(&five, &owners_source());
     assert_eq!(group(&view, "globex")["spans"], false);
@@ -288,8 +294,76 @@ fn only_a_narrow_repo_card_drops_ready_and_the_status_word() {
         tile_view(&small, &owners_source())["cardCounts"],
         Value::Null
     );
+    // A tiny tile (3 of 12 columns = 1/4 width) is narrower than a small tile,
+    // so it narrows to ISSUES, PRS and DEP just like a quarter-window card.
+    let tiny = configured_tile("ghWorkflows", json!({"rowLimit":"5","width":"tiny"}));
+    assert_eq!(
+        tile_view(&tiny, &owners_source())["cardCounts"],
+        json!(["ISSUES", "PRS", "DEP"])
+    );
+    assert!(validate(&DashboardLayout {
+        revision: 0,
+        legacy_detail_views: Default::default(),
+        tiles: vec![tiny],
+    })
+    .is_ok());
+    assert_eq!(labels()["tiny"], "Tiny (1/4)");
+    assert_eq!(labels()["large"], "Large (2/3)");
+    assert_eq!(labels()["xlarge"], "X-Large (3/4)");
+    assert_eq!(labels()["wide"], "Full");
+    for size in ["tiny", "small", "medium", "large", "xlarge", "wide"] {
+        let sized = configured_tile("services", json!({"width": size}));
+        assert!(
+            validate(&DashboardLayout {
+                revision: 0,
+                legacy_detail_views: Default::default(),
+                tiles: vec![sized],
+            })
+            .is_ok(),
+            "width {size} should be valid"
+        );
+    }
     let runners = tile_view(&configured_tile("ghRunners", json!({})), &owners_source());
     assert_eq!(runners["cardCounts"], Value::Null);
+}
+
+#[test]
+fn per_breakpoint_widths_and_azure_cost_card_render_from_rust() {
+    let mut tile = configured_tile("services", json!({"width":"small"}));
+    tile.widths.insert("wide".into(), "tiny".into());
+    tile.widths.insert("compact".into(), "wide".into());
+    let bp = store::LayoutBreakpoints {
+        compact_max_px: 800,
+        wide_min_px: 1360,
+    };
+    let src = source_view("services", "Service Health", &json!({"rows":[]}));
+    assert_eq!(
+        tile_view_at_width_bp(&tile, &src, Some(700.0), bp)["width"],
+        "wide"
+    );
+    assert_eq!(
+        tile_view_at_width_bp(&tile, &src, Some(1004.0), bp)["width"],
+        "small"
+    );
+    assert_eq!(
+        tile_view_at_width_bp(&tile, &src, Some(1500.0), bp)["width"],
+        "tiny"
+    );
+
+    let azure_state = crate::azure::fixture_state(crate::azure::Fixture::Measured, 1_700_000_000);
+    let azure_payload = crate::azure::view(&azure_state, 2_000.0, 4 * 3_600, 1_700_000_000);
+    let azure_source = source_view("azureCost", "Azure Cost", &azure_payload);
+    let azure_tile = DashboardTile::new("azure-1", "azureCost", "Azure Cost", "all");
+    let view = tile_view(&azure_tile, &azure_source);
+    let card = &view["costCard"];
+    assert_eq!(card["label"], "Month to date");
+    assert_eq!(card["value"], "$1,284.55");
+    assert!(card["meter"]["pace"].as_f64().is_some());
+    assert!(card["dailyTrend"]["points"].as_array().unwrap().len() >= 2);
+    // Detailed presentation falls back to individual rows rather than the summary card.
+    let mut detailed = DashboardTile::new("azure-2", "azureCost", "Azure Cost", "all");
+    detailed.presentation = "detailed".into();
+    assert!(tile_view(&detailed, &azure_source)["costCard"].is_null());
 }
 
 #[test]

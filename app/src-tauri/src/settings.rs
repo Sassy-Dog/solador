@@ -2337,6 +2337,28 @@ fn general_tab(settings: &Settings, tiles: &[OverviewTile], crash: CrashFacts) -
         "cadences": crate::cadence::index(settings, tiles),
         "crashReporting": crash_reporting_section(settings, crash),
         "windowSize": window_size_section(settings),
+        "layoutBreakpoints": layout_breakpoints_section(settings),
+    })
+}
+
+/// Editable CSS-px cutoffs separating Compact, Standard and Wide overview
+/// layouts. Each tile remembers its own width per breakpoint.
+fn layout_breakpoints_section(settings: &Settings) -> Value {
+    let bp = settings.layout_breakpoints.sanitized();
+    json!({
+        "heading": "Layout Breakpoints",
+        "help": "Overview widths (CSS px) that switch between Compact, Standard and Wide layouts. Each tile remembers its own size at each breakpoint.",
+        "compactLabel": "Compact below (px)",
+        "wideLabel": "Wide from (px)",
+        "compactMaxPx": bp.compact_max_px,
+        "wideMinPx": bp.wide_min_px,
+        "minPx": *store::BREAKPOINT_PX_RANGE.start(),
+        "maxPx": *store::BREAKPOINT_PX_RANGE.end(),
+        "minGapPx": store::MIN_BREAKPOINT_GAP_PX,
+        "defaultCompactPx": store::DEFAULT_COMPACT_BREAKPOINT_PX,
+        "defaultWidePx": store::DEFAULT_WIDE_BREAKPOINT_PX,
+        "saveLabel": "Save breakpoints",
+        "resetLabel": "Reset defaults",
     })
 }
 

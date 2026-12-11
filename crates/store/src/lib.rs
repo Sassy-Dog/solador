@@ -58,7 +58,10 @@ pub use hosts::{Host, DEFAULT_AGENT_PORT};
 pub use repos::{seeded_repos, TrackedRepo};
 pub use runners::RunnerRosterRecord;
 pub use secrets::{CredentialStore, KeyringStore, MemoryCredentialStore, SecretError, SecretKey};
-pub use settings::{HostOverflowMode, Settings};
+pub use settings::{
+    HostOverflowMode, LayoutBreakpoints, Settings, BREAKPOINT_PX_RANGE,
+    DEFAULT_COMPACT_BREAKPOINT_PX, DEFAULT_WIDE_BREAKPOINT_PX, MIN_BREAKPOINT_GAP_PX,
+};
 pub use statusvendors::StatusVendor;
 
 /// Schema version stamped into every file this crate writes.
@@ -1680,6 +1683,10 @@ mod tests {
             antigravity_plan_usage_enabled: true,
             // On, off its default, so the round trip proves it persists.
             show_window_size: true,
+            layout_breakpoints: LayoutBreakpoints {
+                compact_max_px: 760,
+                wide_min_px: 1440,
+            },
             claude_local_logs_enabled: true,
             local_monitoring_enabled: true,
             local_source_paused: true,
