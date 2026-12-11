@@ -951,8 +951,8 @@ test("a long Repos warning ellipsises itself, never the panel's name", async ({ 
   // The panel is ~876pt wide, where the warning fits in part. In Solador's Full
   // view that was the half-width Repos card at an 1800pt window; a tile's Full
   // view gives the panel the whole window, so the window is the panel's width
-  // plus the page padding.
-  await page.setViewportSize({ width: 908, height: 1200 });
+  // plus the page padding (2 * 12px).
+  await page.setViewportSize({ width: 900, height: 1200 });
   await gotoWithFixtures(page, baseURL, { repos: refused }, "repos");
   await expect(page.locator("#reposPanel")).toBeVisible();
   expect(Math.round((await page.locator("#reposPanel").boundingBox()).width)).toBe(876);
