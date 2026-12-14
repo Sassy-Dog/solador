@@ -1543,3 +1543,16 @@
     min-height: 44px;
   }
 }
+
+/* A `—` row's reason, on the row's own line after the dash (#925): the value
+   shrinks to its dash and the reason takes the rest, muted, ellipsised. */
+#dashboardOverview .db-item.db-item-reasoned > .db-value { width:auto; flex:none; }
+#dashboardOverview .db-item > .db-value-reason {
+  flex:1 1 0;
+  min-width:0;
+  text-align:left;
+  color:var(--db-muted);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}

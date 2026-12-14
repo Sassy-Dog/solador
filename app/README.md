@@ -4287,9 +4287,10 @@ and that immediacy is itself the check on the corresponding wake:
    has not, expect `no ~/.claude/projects` in the footer with `no usage data`
    above it — also a pass, and the two are different Rust sentences. On the
    overview, the AI Usage tile keeps a `Claude Code` row either way. With no
-   `~/.claude/projects` it reads `—`, and hovering it shows `no usage data`;
-   with logs that hold no Claude Code use in the last 7 days it also reads `—`,
-   and hovering shows `no Claude usage in the last 7 days`. **Fail:** no
+   `~/.claude/projects` it reads `—` followed by `no usage data` in muted text on the same line (the
+   row's hover title carries it too); with logs that hold no Claude Code use in
+   the last 7 days it also reads `—`, followed by `no Claude usage in the last 7
+   days`. **Fail:** no
    `Claude Code` row while **Local usage** is ticked, or a `0 today` in either
    state.
 

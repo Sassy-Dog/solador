@@ -965,6 +965,17 @@ test('the AI Usage tile keeps a Claude Code row, reading —, while the logs are
   await expect(row.locator('.db-value')).toHaveText('\u2014');
   await expect(row).toHaveAttribute('title', `Claude Code \u00b7 \u2014 \u00b7 ${claude.detail}`);
   await expect(tile(page, 'aiUsage').locator('.db-warnings')).toContainText('Claude Code');
+  // #925: the reason is visible text on the row's own line, ellipsised, not
+  // only the title; the row stays one line.
+  const reason = row.locator('.db-value-reason');
+  await expect(reason).toHaveText(claude.detail);
+  await expect(reason).toBeVisible();
+  const style = await reason.evaluate(el => { const c = getComputedStyle(el); return [c.whiteSpace, c.textOverflow, c.overflow]; });
+  expect(style).toEqual(['nowrap', 'ellipsis', 'hidden']);
+  const [rowBox, reasonBox] = [await row.boundingBox(), await reason.boundingBox()];
+  expect(reasonBox.height, 'the reason shares the row line').toBeLessThanOrEqual(rowBox.height);
+  expect(reasonBox.y).toBeGreaterThanOrEqual(rowBox.y);
+  expect(reasonBox.y + reasonBox.height).toBeLessThanOrEqual(rowBox.y + rowBox.height + 1);
 });
 
 // While Anthropic refuses the plan read, the Claude card shows Claude Code's
