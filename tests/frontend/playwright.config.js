@@ -54,7 +54,7 @@ export default {
   use: { baseURL: `http://127.0.0.1:${PORT}`, trace: "retain-on-failure" },
   // Two projects, one harness. `chromium` is the whole suite and what
   // `npm test` runs (`--project=chromium`); `webkit` runs only the specs tagged
-  // `@webkit`, the focus- and scroll-sensitive ones, because the shipped macOS
+  // `@webkit`, the focus-, scroll- and layout-sensitive ones, because the shipped macOS
   // app renders in WKWebView and the two engines differ on exactly those
   // (#854: WebKit clears focus on a press; #858: WebKit has no scroll
   // anchoring; both passed the Chromium suite). Tag a spec with

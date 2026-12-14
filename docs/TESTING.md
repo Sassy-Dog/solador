@@ -314,7 +314,7 @@ read it with `npx playwright show-trace <trace.zip>`. CI keeps no artifact
 (`ci.yml` has no upload step), so a CI occurrence leaves only `swapReport`'s
 text.
 
-**The WebKit project runs the focus- and scroll-sensitive specs (#912).**
+**The WebKit project runs the focus-, scroll- and layout-sensitive specs (#912, #925).**
 The shipped macOS app renders in WKWebView, and WebKit differs from Chromium
 where this app depends on it: it clears a button's focus on the press (#854:
 an armed Delete never fired) and has no scroll anchoring (#858: the cadence
@@ -326,7 +326,7 @@ input ended below the sheet). Both passed the Chromium suite.
 `test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. The selection
 rule for the focus half: a refresh-focus spec focuses an element, waits for a
 `dashboard_view` read from the 1 s interval, then asserts focus. Tagged today
-(26 specs; the width loop in `status-layout.spec.js` counts as two):
+(27 specs; the width loop in `status-layout.spec.js` counts as two):
 
 - the #854 armed Delete / Remove specs (the real-press ones and the two that
   replay WebKit's event order by hand);
@@ -348,6 +348,12 @@ rule for the focus half: a refresh-focus spec focuses an element, waits for a
   view choice" and "runner group Full view preserves the filter, tracks
   membership, and clears it". Both are tagged and green on repeats;
 - the Settings gear spec that repaints in a Full view on the 1 s read (#866);
+- one layout spec (#925): "a long reason is truncated on one line without
+  growing the row or the card" asserts that a `—` row carrying a long reason
+  stays within 1px of a plain sibling's height, that the reason's `scrollWidth`
+  exceeds its `clientWidth`, and that the card has no sideways overflow. The
+  reason's visibility and ellipsis styling are asserted only in the untagged,
+  Chromium-only spec for the Claude Code row;
 - the two #888 edit-strip guard specs (a stationary second mouse click after an
   arrow move is ignored while a keyboard press is not, and a failed move arms nothing; real
   mouse coordinates, so they depend on pointer and hover behaviour per engine).
