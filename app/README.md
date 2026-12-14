@@ -71,8 +71,11 @@ height. Detail's **Full view** button opens that tile's Full view (below).
 **A `—` row's reason is its own key.** A summary-card row paints `reason` (muted,
 ellipsised, on the row's line; the full text stays in its `title`) and nothing
 else: `detail` is not always a reason (a Usage row's is its provider id). Rust
-sets `reason` only where a `—` has one, today Claude Code's rollups message and
-a cron whose incident start is unreadable (#925); the frontend never compares a
+sets `reason` only where a `—` has one, and today that is four producers:
+Claude Code's rollups message (`dashboard.rs`), a cron whose incident start is
+unreadable (`crons.rs`), the Actions billing `SPIKE CHECK` and `MACOS CHECK` rows
+(`actions_billing.rs`, `unknown_row`) and a plan with no limit reported
+(`PlanRow.reason` in `crates/viewmodel`) (#925); the frontend never compares a
 value to `—`.
 
 **A source's Needs Attention chip never opens a source-wide panel.** Rust decides where
@@ -4331,8 +4334,8 @@ and that immediacy is itself the check on the corresponding wake:
    expect one full-width `Budget` meter (`$312 / $500 · 62%`), no tick, and
    `no reset date reported`. The AI Usage tile on the overview shows the same
    meters as a card, the plan's verdict in its value slot, and the token
-   counts folded into one `Claude Code` row (`N today`, or `—` with its reason on
-   hover while the logs are loading, missing or empty) once **Local usage** is
+   counts folded into one `Claude Code` row (`N today`, or `—` followed by its
+   reason in muted text on the same line, with the hover title carrying it too, while the logs are loading, missing or empty) once **Local usage** is
    picked too. **Plan limits** under **OpenAI** adds the Codex plan to the same
    tile, after Claude's, and adding OpenAI after Anthropic must not add a second
    tile. **GitHub Copilot** is a third source on the same tile, with its own

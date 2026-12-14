@@ -1771,6 +1771,7 @@ fn local_usage_on_always_paints_the_claude_code_row() {
         assert_eq!(r["label"], crate::usage::CLAUDE_CODE_LABEL, "{name}");
         assert_eq!(r["value"], "\u{2014}", "{name}: no fabricated figure");
         assert_eq!(r["detail"], reason, "{name}: Rust's reason");
+        assert_eq!(r["reason"], reason, "{name}: the painted reason");
         assert_eq!(r["attention"], false, "{name}");
         assert_eq!(r["scopes"], json!(["claude", "anthropic"]), "{name}");
         // The warning names the block a reader can now see.
@@ -1804,6 +1805,41 @@ fn local_usage_on_always_paints_the_claude_code_row() {
         .unwrap();
     assert_eq!(r["value"], "1.2M today");
     assert_eq!(r["detail"], "");
+    assert!(r.get("reason").is_none(), "a figure has no reason");
+}
+
+/// #925: a `—` row's `reason` is copied from Rust's producers into the
+/// dashboard row, and a row without one gets none.
+#[test]
+fn a_reason_is_copied_onto_the_overview_row() {
+    let payload = json!({
+        "plans": [
+            {"id": "a", "label": "A", "value": "\u{2014}", "detail": "No limit was reported.", "reason": "No limit was reported.", "metrics": []},
+            {"id": "b", "label": "B", "value": "ok", "detail": "fine", "metrics": []}
+        ],
+    });
+    let source = source_view("aiUsage", "AI Usage", &payload);
+    let rows = list(&source, "rows");
+    assert_eq!(rows[0]["reason"], "No limit was reported.");
+    assert!(rows[1].get("reason").is_none());
+    // Claude Code's `—` with no rollups text has no reason to paint.
+    let silent = json!({"plans": [], "claudeLogsOn": true, "claudeToday": "", "rollupsMessage": {"text": ""}});
+    let source = source_view("aiUsage", "AI Usage", &silent);
+    let claude = list(&source, "rows")
+        .iter()
+        .find(|r| string(r, "id") == CLAUDE_TODAY_ID)
+        .unwrap()
+        .clone();
+    assert!(claude.get("reason").is_none());
+    let billing = json!({"alerts": [
+        {"id": "spike-unknown", "label": "SPIKE CHECK", "value": "\u{2014}", "detail": "d", "reason": "d", "color": "#888888"},
+        {"id": "spike:r:d", "label": "SPIKE", "value": "9x", "detail": "d", "color": "#e05a4f"}
+    ]});
+    let source = source_view("actionsBilling", "Actions billing", &billing);
+    let rows = list(&source, "rows");
+    let by = |id: &str| rows.iter().find(|r| string(r, "id") == id).unwrap();
+    assert_eq!(by("spike-unknown")["reason"], "d");
+    assert!(by("spike:r:d").get("reason").is_none());
 }
 
 /// Both vendors' spend is a row each, an offered item, so a tile can be

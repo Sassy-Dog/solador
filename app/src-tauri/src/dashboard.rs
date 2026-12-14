@@ -768,6 +768,9 @@ fn plan_rows(p: &Value) -> Vec<Value> {
             );
             r["valueColor"] = tint(&plan["valueColor"]);
             r["detail"] = json!(string(plan, "detail"));
+            if let Some(reason) = plan["reason"].as_str() {
+                r["reason"] = json!(reason);
+            }
             r["metrics"] = plan["metrics"].clone();
             // The Copilot card's billing halves; absent on a plan with none.
             if !plan["halves"].is_null() {
@@ -1155,6 +1158,9 @@ fn source_rows(id: &str, p: &Value) -> Vec<Value> {
                     red(&v["color"]),
                 );
                 r["detail"] = v["detail"].clone();
+                if let Some(reason) = v["reason"].as_str() {
+                    r["reason"] = json!(reason);
+                }
                 rows.push(r);
             }
             rows

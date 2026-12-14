@@ -708,6 +708,27 @@ fn an_unreadable_baseline_is_a_muted_unknown_row_never_a_spike_and_never_nothing
         detail.contains("baseline unknown") && detail.contains("11-03"),
         "{detail}"
     );
+    assert_eq!(
+        row["reason"], row["detail"],
+        "the whole detail is the reason"
+    );
+}
+
+#[test]
+fn a_judged_rule_names_no_reason_and_the_macos_check_does() {
+    let row = unknown_row("macos-unknown", "MACOS CHECK", "why".to_owned());
+    assert_eq!(
+        (row["value"].as_str(), row["reason"].as_str()),
+        (Some("\u{2014}"), Some("why"))
+    );
+    let judged = alert_row(
+        "x".to_owned(),
+        "l".to_owned(),
+        "9x".to_owned(),
+        "d".to_owned(),
+        color::RED,
+    );
+    assert!(judged.get("reason").is_none());
 }
 
 #[test]
