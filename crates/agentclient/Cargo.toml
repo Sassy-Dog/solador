@@ -19,7 +19,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # above already resolves `ring` as the workspace's one crypto backend, and the
 # alternative is a C/cmake build the macOS and Windows cockpit builds should
 # not gain. The same feature set `agent/` names, so one rustls resolves. The
-# provider is passed to the config builder explicitly (`pin::provider`) rather
+# provider is passed to the config builder explicitly (`pin::crypto_provider`) rather
 # than installed as a process default, so this crate never depends on -- or
 # changes -- what any other crate in the process chose.
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }

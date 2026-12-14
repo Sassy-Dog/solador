@@ -32,7 +32,7 @@ export TAURI_PACKAGE="solador-app"
 # enforced (#485): `scripts/tauri-cli-pin-guard.sh` fails `./dev lint` and CI
 # unless the two share major.minor (a patch difference passes, per the above).
 # It reads the line below as text, so keep it a plain `export TAURI_CLI_VERSION="X.Y.Z"`.
-export TAURI_CLI_VERSION="2.12.1"
+export TAURI_CLI_VERSION="2.13.1"
 
 # The ShellCheck both `./dev lint` and CI's ShellCheck step run (#548). Before
 # the pin CI used whatever the ubuntu-latest image carried (0.9.0) and a Mac

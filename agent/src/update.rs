@@ -4389,7 +4389,7 @@ mod tests {
     /// produces (`localhost`), connected to the bind through `resolve_to_addrs`.
     #[tokio::test]
     async fn health_client_trusts_only_the_pinned_certificate() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::tls::install_crypto_provider();
         let served_dir = tempfile::tempdir().unwrap();
         let served = crate::tls::load_or_generate(served_dir.path(), &[]).unwrap();
 
@@ -4449,7 +4449,7 @@ mod tests {
     /// root, so a valid-looking CA-signed chain proves nothing.
     #[tokio::test]
     async fn health_client_refuses_a_localhost_certificate_from_another_ca() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::tls::install_crypto_provider();
 
         let ca_key = rcgen::KeyPair::generate().unwrap();
         let mut ca_params = rcgen::CertificateParams::new(vec![]).unwrap();
@@ -4816,7 +4816,7 @@ mod tests {
     /// not a relaxed check, is what makes the probe work.
     #[tokio::test]
     async fn health_client_reaches_a_non_loopback_bind_absent_from_the_san_list() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::tls::install_crypto_provider();
 
         // This host's own non-loopback address, found without sending a
         // packet (a UDP connect only selects a route).
@@ -4884,7 +4884,7 @@ mod tests {
     /// the connection goes to the bracketed literal's address.
     #[tokio::test]
     async fn health_client_reaches_an_ipv6_bind() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::tls::install_crypto_provider();
         let Ok(listener) = std::net::TcpListener::bind("[::1]:0") else {
             eprintln!("SKIP: IPv6 loopback is unavailable on this host");
             return;
@@ -4921,7 +4921,7 @@ mod tests {
     /// one, so the pin here is redundant.
     #[tokio::test]
     async fn loopback_control_verifies_the_hostname_not_the_pin() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::tls::install_crypto_provider();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let (cert_der, key_der) = mint_self_signed(&["localhost"]);
@@ -4952,7 +4952,7 @@ mod tests {
     /// refused, which is what shows `resolve_to_addrs` is what makes it work.
     #[tokio::test]
     async fn health_client_reaches_a_dns_name_bind_absent_from_the_san_list() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::tls::install_crypto_provider();
         // 127.0.0.2 is loopback on Linux but not where `localhost` points, so
         // the pin is what reaches it there. macOS refuses to bind it and falls
         // back to 127.0.0.1, where the pin is redundant: the `resolve_to_addrs`

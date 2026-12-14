@@ -658,7 +658,7 @@ async fn serve_health_tls(
     bind: &str,
     material: &tls::Material,
 ) -> Option<u16> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    tls::install_crypto_provider();
     let listener = std::net::TcpListener::bind(format!("{bind}:0")).ok()?;
     // axum-server 0.8 no longer does this itself, and tokio requires it.
     listener.set_nonblocking(true).ok()?;

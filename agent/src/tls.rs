@@ -107,6 +107,22 @@ pub fn flag_enabled(raw: Option<&str>) -> bool {
     raw.map(str::trim) == Some("1")
 }
 
+/// Install `ring` as rustls' process-wide default crypto provider — the one
+/// place in this crate that names a backend. Already-installed is not an
+/// error: some other path (a `reqwest::Client` built first) may have got
+/// there first, and it installed the same `ring`.
+///
+/// `ring`, never `aws-lc-rs`: `reqwest`'s `rustls-tls` already resolves
+/// `ring` for the whole workspace, and `aws-lc-rs` is a C/cmake build the musl
+/// cross-compile does not need (`scripts/agent-deps-guard.sh` refuses it).
+/// rustls 0.23.48 deprecated `ring::default_provider` for having no
+/// post-quantum key exchange; that is accepted here, behind this one `allow`,
+/// rather than taking the second backend (#939 tracks the way off it).
+#[allow(deprecated)]
+pub fn install_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 /// The certificate's SHA-256 fingerprint, colon-hex, uppercase — the form
 /// `solador-agent tls-fingerprint` prints and the form the cockpit shows next
 /// to its **Trust** button, so an operator can compare the two by eye.
@@ -445,7 +461,7 @@ mod tests {
     /// `tls-fingerprint` would print for this material.
     #[test]
     fn tls_fingerprint_matches_the_certificate_the_handshake_presents() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        install_crypto_provider();
 
         let dir = tempfile::tempdir().unwrap();
         let material = load_or_generate(dir.path(), &[]).unwrap();
@@ -517,7 +533,7 @@ mod tests {
     fn extra_sans_are_verifiable_hostnames_on_the_certificate() {
         use rustls::client::danger::ServerCertVerifier as _;
 
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        install_crypto_provider();
 
         let dir = tempfile::tempdir().unwrap();
         let material = load_or_generate(dir.path(), &["100.64.1.2".to_string()]).unwrap();
@@ -585,7 +601,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_real_curl_cacert_accepts_the_written_certificate() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        install_crypto_provider();
         if std::process::Command::new("curl")
             .arg("--version")
             .output()
