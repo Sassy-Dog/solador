@@ -296,12 +296,88 @@ class ReleaseGateWorkflowTests(unittest.TestCase):
 
     ROOT = SCRIPT.resolve().parents[1]
 
-    @staticmethod
-    def job(text, name):
+    # A top-level job (or workflow key) at two-space indent: bare, single- or
+    # double-quoted, with an optional trailing comment. Groups 1-3 are the name.
+    KEY = re.compile(r"""^  (?:"([^"\n]+)"|'([^'\n]+)'|([A-Za-z0-9_-]+)):[ \t]*(?:#.*)?$""", re.M)
+
+    @classmethod
+    def job_names(cls, section):
+        return [next(g for g in m.groups() if g) for m in cls.KEY.finditer(section)]
+
+    @classmethod
+    def job(cls, text, name):
         """The text of one top-level job, from its key to the next job (or EOF)."""
-        match = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", text, re.M | re.S)
-        assert match, f"job {name} not found"
-        return match.group(0)
+        keys = list(cls.KEY.finditer(text))
+        for i, match in enumerate(keys):
+            if next(g for g in match.groups() if g) == name:
+                end = keys[i + 1].start() if i + 1 < len(keys) else len(text)
+                return text[match.start():end]
+        raise AssertionError(f"job {name} not found")
+
+    @staticmethod
+    def job_field(body, key):
+        """A job-level (four-space) key's whole value, block-scalar and list
+        continuation lines included, comments dropped; None when absent."""
+        lines = body.split("\n")
+        for i, line in enumerate(lines):
+            match = re.match(rf"^    {re.escape(key)}:[ \t]*(.*)$", line)
+            if not match:
+                continue
+            first = match.group(1)
+            if not first.lstrip().startswith(("|", ">")):
+                first = re.sub(r"\s#.*$", "", first)
+            parts = [first]
+            for rest in lines[i + 1:]:
+                if rest.strip() and not rest.startswith("     "):
+                    # A line at four spaces or fewer ends the value, except a
+                    # `- item` of a block list, which is indented by exactly four.
+                    if not re.match(r"^    - ", rest):
+                        break
+                if rest.strip().startswith("#"):
+                    continue
+                parts.append(rest.strip())
+            return " ".join(p for p in parts if p)
+        return None
+
+    @staticmethod
+    def declared_outputs(ci):
+        changes = ReleaseGateWorkflowTests.job(ci, "changes")
+        block = re.search(r"(?m)^    outputs:\n((?:      .*\n?)+)", changes)
+        assert block, "the `changes` job declares no outputs"
+        return set(re.findall(r"(?m)^      ([A-Za-z0-9_]+):", block.group(1)))
+
+    @staticmethod
+    def needed_jobs(value):
+        names = re.sub(r"[\[\],'\"]|(?:^|\s)-(?=\s)", " ", value).split()
+        return set(names)
+
+    @classmethod
+    def gate_violations(cls, ci, gate_jobs):
+        """Every way a gate job of `ci` could be skipped or excused unnoticed."""
+        found = []
+        outputs = cls.declared_outputs(ci)
+        allowed_needs = {"changes"} | set(gate_jobs)
+        for name in sorted(gate_jobs):
+            body = cls.job(ci, name)
+            if cls.job_field(body, "continue-on-error") is not None:
+                found.append(f"{name}: continue-on-error lets the job fail without failing the run")
+            for need in sorted(cls.needed_jobs(cls.job_field(body, "needs") or "") - allowed_needs):
+                found.append(f"{name}: needs {need}, which is not `changes` or a gate job")
+            condition = cls.job_field(body, "if")
+            if condition is None:
+                continue
+            rest = re.sub(r"'[^']*'", "", condition)
+            for ref in re.findall(r"needs\.changes\.outputs\.([A-Za-z0-9_]+)", rest):
+                if ref not in outputs:
+                    found.append(f"{name}: condition reads an output `changes` does not declare: {ref}")
+            rest = re.sub(r"needs\.changes\.outputs\.[A-Za-z0-9_]+|\balways\(\)", "", rest)
+            leftover = sorted(set(re.findall(r"[A-Za-z_][A-Za-z0-9_.]*(?:\(\))?", rest)))
+            if leftover:
+                found.append(
+                    f"{name}: condition may read only always() and declared "
+                    f"needs.changes.outputs.*, not {', '.join(leftover)}"
+                )
+        return found
 
     def release(self):
         return (self.ROOT / ".github/workflows/release.yml").read_text()
@@ -343,7 +419,7 @@ class ReleaseGateWorkflowTests(unittest.TestCase):
     def test_the_gate_is_exactly_the_jobs_ci_declares(self):
         ci = self.ci()
         jobs_section = ci.split("\njobs:\n", 1)[1]
-        declared = set(re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\n", jobs_section))
+        declared = set(self.job_names(jobs_section))
         self.assertEqual(
             declared, self.GATE_JOBS | self.OPT_OUT_JOBS,
             "ci.yml's jobs changed: decide whether each added job gates releases "
@@ -351,23 +427,68 @@ class ReleaseGateWorkflowTests(unittest.TestCase):
             "`!inputs.full` in its `if:` and add it to OPT_OUT_JOBS; remove deleted jobs.",
         )
 
-    def test_gate_jobs_cannot_be_dropped_by_event_or_input(self):
-        ci = self.ci()
-        for name in sorted(self.GATE_JOBS):
-            with self.subTest(job=name):
-                condition = re.search(r"(?m)^    if:.*$", self.job(ci, name))
-                if condition:
-                    self.assertNotRegex(
-                        condition.group(0), r"github\.|inputs\.",
-                        "a gate job's `if:` must not read the event, the ref or the call's inputs",
-                    )
+    def test_gate_jobs_cannot_be_skipped_or_excused(self):
+        self.assertEqual(self.gate_violations(self.ci(), self.GATE_JOBS), [])
 
     def test_opt_out_jobs_opt_out_explicitly(self):
         ci = self.ci()
         for name in sorted(self.OPT_OUT_JOBS):
             with self.subTest(job=name):
-                condition = re.search(r"(?m)^    if:.*$", self.job(ci, name))
-                self.assertTrue(condition and "!inputs.full" in condition.group(0))
+                condition = self.job_field(self.job(ci, name), "if")
+                self.assertTrue(condition and "!inputs.full" in condition)
+
+    # Negative controls: each mutates a copy of ci.yml's text, never the file,
+    # and the assertion above must reject it.
+    def mutated(self, old, new, count=1):
+        ci = self.ci()
+        self.assertIn(old, ci, "the mutation's anchor is gone from ci.yml; update the control")
+        return ci.replace(old, new, count)
+
+    def assert_rejected(self, ci, fragment):
+        found = self.gate_violations(ci, self.GATE_JOBS)
+        self.assertTrue(any(fragment in f for f in found), f"expected {fragment!r} in {found}")
+
+    def test_control_multi_line_condition_that_opts_out(self):
+        ci = self.mutated(
+            "  rust-workspace:\n    needs: changes\n    if: ${{",
+            "  rust-workspace:\n    needs: changes\n    if: >-\n      ${{ !inputs.full }}\n    # was: ${{",
+        )
+        self.assert_rejected(ci, "rust-workspace: condition may read only")
+
+    def test_control_continue_on_error(self):
+        ci = self.mutated("  windows-tests:\n    needs: changes\n",
+                          "  windows-tests:\n    needs: changes\n    continue-on-error: true\n")
+        self.assert_rejected(ci, "windows-tests: continue-on-error")
+
+    def test_control_conditions_that_are_false_without_reading_the_event(self):
+        for replacement in ("false", "${{ needs.changes.outputs.agnet_rust == 'true' }}",
+                            "${{ inputs.full != true }}", "${{ !cancelled() }}"):
+            with self.subTest(condition=replacement):
+                ci = self.mutated("    if: ${{ always() }}\n    name: Secrets guard",
+                                  f"    if: {replacement}\n    name: Secrets guard")
+                self.assertTrue(self.gate_violations(ci, self.GATE_JOBS))
+        ci = self.mutated("needs.changes.outputs.agent_rust == 'true'", "needs.changes.outputs.agnet_rust == 'true'")
+        self.assert_rejected(ci, "agnet_rust")
+
+    def test_control_needs_naming_an_opt_out_job(self):
+        for replacement in ("[changes, macos-bundle]", "frontend-webkit", "\n      - changes\n      - macos-bundle"):
+            with self.subTest(needs=replacement):
+                ci = self.mutated("  agent-tests:\n    needs: changes\n",
+                                  f"  agent-tests:\n    needs: {replacement}\n")
+                self.assertTrue(any("not `changes` or a gate job" in f
+                                    for f in self.gate_violations(ci, self.GATE_JOBS)))
+
+    def test_control_quoted_or_commented_job_keys_are_still_counted(self):
+        for key in ('  "new-job":', "  'new-job':", "  new-job:  # why"):
+            with self.subTest(key=key):
+                ci = self.mutated("  secrets-guard:\n", f"{key}\n    marker-928: x\n  secrets-guard:\n")
+                self.assertIn("new-job", self.job_names(ci.split("\njobs:\n", 1)[1]))
+                self.assertNotIn("marker-928: x", self.job(ci, "agent-tests"))
+                self.assertIn("marker-928: x", self.job(ci, "new-job"))
+                self.assertNotIn("marker-928: x", self.job(ci, "secrets-guard"))
+        # The job before a new key must not read on into it.
+        ci = self.mutated("  secrets-guard:\n", '  "new-job":\n    if: false\n  secrets-guard:\n')
+        self.assertNotIn("if: false", self.job(ci, "windows-tests"))
 
     def test_ci_forces_selection_from_its_input_and_stays_secret_free(self):
         ci = self.ci()

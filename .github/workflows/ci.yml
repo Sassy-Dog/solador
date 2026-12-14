@@ -39,9 +39,15 @@ concurrency:
 # Every job here is also release.yml's pre-signing gate (#926), unless its `if:`
 # opts out with `!inputs.full`. scripts/ci_changes_test.py pins the set: adding or
 # removing a job, or moving one across that line, fails it until a person decides
-# which side it is on. It reads only the first line of a job's `if:` and never
-# `continue-on-error`, so it does not catch every way of quietly dropping a gate
-# job: review any change to a gate job's condition as a change to the release gate.
+# which side it is on. It also reads each gate job's whole `if:` (block scalars
+# included) and fails one that reads anything but `always()` or a
+# `needs.changes.outputs.<name>` that `changes` declares, a job-level
+# `continue-on-error`, or a `needs:` naming anything but `changes` or another
+# gate job; it recognises job keys bare or quoted, with or without a trailing
+# comment. It does not evaluate a condition against full selection, and it
+# does not read step-level `if:` or `continue-on-error` (steps legitimately
+# carry conditions), so review any change to a gate job's condition, or to a
+# step that excuses part of its suite, as a change to the release gate.
 jobs:
   changes:
     name: Select CI work
