@@ -366,7 +366,11 @@ class ReleaseGateWorkflowTests(unittest.TestCase):
             condition = cls.job_field(body, "if")
             if condition is None:
                 continue
-            rest = re.sub(r"'[^']*'", "", condition)
+            wrapped = re.fullmatch(r"\$\{\{(.*)\}\}", re.sub(r"^[>|][-+]?\s*", "", condition.strip()))
+            if not wrapped or "${{" in wrapped.group(1) or "}}" in wrapped.group(1):
+                found.append(f"{name}: condition must be exactly one ${{{{ ... }}}} expression, not {condition!r}")
+                continue
+            rest = re.sub(r"'[^']*'", "", wrapped.group(1))
             for ref in re.findall(r"needs\.changes\.outputs\.([A-Za-z0-9_]+)", rest):
                 if ref not in outputs:
                     found.append(f"{name}: condition reads an output `changes` does not declare: {ref}")
@@ -461,6 +465,11 @@ class ReleaseGateWorkflowTests(unittest.TestCase):
         self.assert_rejected(ci, "windows-tests: continue-on-error")
 
     def test_control_conditions_that_are_false_without_reading_the_event(self):
+        for replacement in ("'!inputs.full'", "'false'", '"false"'):
+            with self.subTest(quoted=replacement):
+                ci = self.mutated("    if: ${{ always() }}\n    name: Secrets guard",
+                                  f"    if: {replacement}\n    name: Secrets guard")
+                self.assert_rejected(ci, "secrets-guard: condition must be exactly one")
         for replacement in ("false", "${{ needs.changes.outputs.agnet_rust == 'true' }}",
                             "${{ inputs.full != true }}", "${{ !cancelled() }}"):
             with self.subTest(condition=replacement):
