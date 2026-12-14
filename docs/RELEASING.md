@@ -47,8 +47,10 @@ in the tree, or re-run the failed jobs if it was a flake.
 and selects every job whatever the tag push changed (a new tag's `before` is
 all zeros, which on its own would select the full suite only by accident of the
 selector's fallback; `scripts/ci_changes_test.py` pins the forced path and the
-shape of both workflows, including that no `ci.yml` gate job can be skipped or excused by
-its `if:`, `needs:` or a job-level `continue-on-error`; step-level conditions are left to review).
+shape of both workflows, including that a `ci.yml` gate job's `if:` is exactly one `${{ … }}` expression reading
+nothing but `always()` and declared `needs.changes.outputs.*`, that it sets no job-level
+`continue-on-error`, and that its `needs:` names only `changes` or gate jobs; the test never
+evaluates a condition, and step-level conditions are left to review).
 The job declares no `environment` and passes no
 secrets, so the suite runs as it does on a fork's pull request, and `ci.yml`
 still references zero secrets. In a called workflow `github.workflow` is the

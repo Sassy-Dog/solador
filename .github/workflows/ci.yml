@@ -40,7 +40,8 @@ concurrency:
 # opts out with `!inputs.full`. scripts/ci_changes_test.py pins the set: adding or
 # removing a job, or moving one across that line, fails it until a person decides
 # which side it is on. It also reads each gate job's whole `if:` (block scalars
-# included) and fails one that reads anything but `always()` or a
+# included) and fails one that is not exactly one `${{ ... }}` expression (never a
+# bare or quoted scalar, so a bare `if: always()` fails) or that reads anything but `always()` or a
 # `needs.changes.outputs.<name>` that `changes` declares, a job-level
 # `continue-on-error`, or a `needs:` naming anything but `changes` or another
 # gate job; it recognises job keys bare or quoted, with or without a trailing
