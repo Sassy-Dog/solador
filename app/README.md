@@ -68,6 +68,13 @@ immediately, with secondary fields on expansion. Expansion, table scroll positio
 and keyboard focus survive live reading updates, and collapsing a row releases the extra
 height. Detail's **Full view** button opens that tile's Full view (below).
 
+**A `—` row's reason is its own key.** A summary-card row paints `reason` (muted,
+ellipsised, on the row's line; the full text stays in its `title`) and nothing
+else: `detail` is not always a reason (a Usage row's is its provider id). Rust
+sets `reason` only where a `—` has one, today Claude Code's rollups message and
+a cron whose incident start is unreadable (#925); the frontend never compares a
+value to `—`.
+
 **A source's Needs Attention chip never opens a source-wide panel.** Rust decides where
 each chip leads (`target` on the chip in `dashboard_view`; `chip_target` in
 `dashboard.rs`). When exactly one visible tile of the source keeps every row
@@ -2511,6 +2518,7 @@ await window.__TAURI__.core.invoke("crons");
       "color": "#e05a4f",                 // muted when suppressed
       "suppressed": false,
       "title": "cron-relay-drift-check (platform/prd) — error for 7d 22h"
+      // + "reason": "incident start unreadable", present only when "age" is "—"
     }
   ],
   "footer": null,                         // staleAfter 1.5 cycles of the providers' cadence (90m at the default)

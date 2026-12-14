@@ -968,7 +968,8 @@ test('the AI Usage tile keeps a Claude Code row, reading —, while the logs are
   // #925: the reason is visible text on the row's own line, ellipsised, not
   // only the title; the row stays one line.
   const reason = row.locator('.db-value-reason');
-  await expect(reason).toHaveText(claude.detail);
+  expect(claude.reason, "Rust's own key").toBe(claude.detail);
+  await expect(reason).toHaveText(claude.reason);
   await expect(reason).toBeVisible();
   const style = await reason.evaluate(el => { const c = getComputedStyle(el); return [c.whiteSpace, c.textOverflow, c.overflow]; });
   expect(style).toEqual(['nowrap', 'ellipsis', 'hidden']);
@@ -976,6 +977,23 @@ test('the AI Usage tile keeps a Claude Code row, reading —, while the logs are
   expect(reasonBox.height, 'the reason shares the row line').toBeLessThanOrEqual(rowBox.height);
   expect(reasonBox.y).toBeGreaterThanOrEqual(rowBox.y);
   expect(reasonBox.y + reasonBox.height).toBeLessThanOrEqual(rowBox.y + rowBox.height + 1);
+});
+
+// #925: `detail` is not always a reason. A Usage row's is its provider id, so a
+// Usage `—` carries no `reason` from Rust and paints no reason text.
+test('a Usage row reading — paints no reason, because Rust names none', async ({page,baseURL}) => {
+  let unmeasured = null;
+  const view = await openDashboard(page, baseURL, false, (v) => {
+    const services = v.layout.tiles.find(t => t.source === 'services');
+    Object.assign(services, {id:'overview-usage', source:'usage', title:'Usage'});
+    unmeasured = v.sources.find(s => s.id === 'usage').rows[0];
+    unmeasured.value = '\u2014';
+  });
+  const usage = view.sources.find(s => s.id === 'usage');
+  expect(usage.rows.every(r => !('reason' in r)), 'no Usage row names a reason').toBe(true);
+  const row = tile(page, 'usage').locator('.db-item', { has: page.locator('.db-item-name', { hasText: unmeasured.label }) }).first();
+  await expect(row.locator('.db-value')).toHaveText('\u2014');
+  await expect(tile(page, 'usage').locator('.db-value-reason')).toHaveCount(0);
 });
 
 // While Anthropic refuses the plan read, the Claude card shows Claude Code's

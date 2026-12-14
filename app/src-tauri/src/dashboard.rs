@@ -971,6 +971,9 @@ fn source_rows(id: &str, p: &Value) -> Vec<Value> {
                 r["valueColor"] = v["ageColor"].clone();
                 r["detail"] = v["detail"].clone();
                 r["explanation"] = v["title"].clone();
+                if let Some(reason) = v["reason"].as_str() {
+                    r["reason"] = json!(reason);
+                }
                 r["compactDetail"] =
                     json!(string(v, "detail").split(" · ").next().unwrap_or_default());
                 if active {
@@ -1027,7 +1030,12 @@ fn source_rows(id: &str, p: &Value) -> Vec<Value> {
                     false,
                 );
                 if today.is_empty() {
-                    r["detail"] = json!(string(&p["rollupsMessage"], "text"));
+                    let why = string(&p["rollupsMessage"], "text");
+                    r["detail"] = json!(why);
+                    // Why the figure is `—`: painted on the summary card (#925).
+                    if !why.is_empty() {
+                        r["reason"] = json!(why);
+                    }
                 }
                 add_scope(&mut r, "claude");
                 add_vendor_scope(&mut r);
