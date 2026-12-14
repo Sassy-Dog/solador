@@ -535,6 +535,20 @@ fn alert_row(id: String, label: String, value: String, detail: String, tint: u32
     })
 }
 
+/// A rule that could not be judged: a muted `—` row whose whole detail is the
+/// reason, so it is also the row's `reason` (#925).
+fn unknown_row(id: &str, label: &str, detail: String) -> Value {
+    let mut row = alert_row(
+        id.to_owned(),
+        label.to_owned(),
+        UNKNOWN.to_owned(),
+        detail.clone(),
+        color::MUTED,
+    );
+    row["reason"] = json!(detail);
+    row
+}
+
 /// The rows the two rules produce for a usage report through `through`.
 ///
 /// Evaluated here, at view time, from the retained fold and the settings handed
@@ -579,15 +593,13 @@ fn alert_rows(
         ));
     }
     if !spikes.unknown_days.is_empty() {
-        rows.push(alert_row(
-            "spike-unknown".to_owned(),
-            "SPIKE CHECK".to_owned(),
-            UNKNOWN.to_owned(),
+        rows.push(unknown_row(
+            "spike-unknown",
+            "SPIKE CHECK",
             format!(
                 "7-day baseline unknown for {}: the previous month's usage could not be read. {reason}",
                 unknown_days(&spikes.unknown_days)
             ),
-            color::MUTED,
         ));
     }
 
@@ -602,15 +614,13 @@ fn alert_rows(
         ));
     }
     if !macos.unknown_days.is_empty() {
-        rows.push(alert_row(
-            "macos-unknown".to_owned(),
-            "MACOS CHECK".to_owned(),
-            UNKNOWN.to_owned(),
+        rows.push(unknown_row(
+            "macos-unknown",
+            "MACOS CHECK",
             format!(
                 "macOS minutes unknown for {}: the previous month's usage could not be read. {reason}",
                 unknown_days(&macos.unknown_days)
             ),
-            color::MUTED,
         ));
     }
     rows

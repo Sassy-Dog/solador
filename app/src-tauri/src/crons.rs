@@ -241,6 +241,9 @@ fn age_label(age: CronAge) -> (String, u32) {
     }
 }
 
+/// Why an unreadable age reads `—`; also a row's `reason` (#925).
+const INCIDENT_UNREADABLE: &str = "incident start unreadable";
+
 /// The second line of a row: where the monitor lives, what state it is in, and
 /// any qualification the first line's number needs.
 fn detail(alert: &CronAlert) -> String {
@@ -254,7 +257,7 @@ fn detail(alert: &CronAlert) -> String {
         CronAge::SinceLastCheckIn { .. } => {
             parts.push("no incident · since last check-in".to_owned())
         }
-        CronAge::Unreadable => parts.push("incident start unreadable".to_owned()),
+        CronAge::Unreadable => parts.push(INCIDENT_UNREADABLE.to_owned()),
         CronAge::Incident { .. } | CronAge::NeverCheckedIn => {}
     }
     parts.join(" · ")
@@ -270,7 +273,7 @@ fn row(alert: &CronAlert) -> Value {
     } else {
         color::RED
     };
-    json!({
+    let mut row = json!({
         "id": alert.id,
         "label": alert.monitor,
         "detail": detail(alert),
@@ -281,7 +284,12 @@ fn row(alert: &CronAlert) -> Value {
         // The whole row as one sentence, for the hover — the same wording the
         // Slack digest uses, so the two surfaces read alike.
         "title": title(alert),
-    })
+    });
+    // The reason the age reads `—`, named only where one exists (#925).
+    if matches!(alert.age, CronAge::Unreadable) {
+        row["reason"] = json!(INCIDENT_UNREADABLE);
+    }
+    row
 }
 
 /// `cron-relay-drift-check (platform/prd) — error for 7d 22h`, the Slack half's
@@ -662,6 +670,28 @@ mod tests {
     }
 
     /// An unreadable age is the em dash, not a substituted figure.
+    #[test]
+    fn a_row_names_a_reason_only_when_the_age_is_unreadable() {
+        let alert = |age| CronAlert {
+            id: "platform/job/prd".to_owned(),
+            monitor: "job".to_owned(),
+            project: Some("platform".to_owned()),
+            environment: "prd".to_owned(),
+            status: "error".to_owned(),
+            age,
+            suppression: None,
+        };
+        let unreadable = row(&alert(CronAge::Unreadable));
+        assert_eq!(unreadable["reason"], INCIDENT_UNREADABLE);
+        for age in [
+            CronAge::Incident { secs: 60 },
+            CronAge::SinceLastCheckIn { secs: 60 },
+            CronAge::NeverCheckedIn,
+        ] {
+            assert!(row(&alert(age)).get("reason").is_none());
+        }
+    }
+
     #[test]
     fn an_unreadable_age_is_an_em_dash() {
         assert_eq!(age_label(CronAge::Unreadable).0, "—");

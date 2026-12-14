@@ -156,6 +156,9 @@ pub struct PlanRow {
     pub color: u32,
     /// The verdict as a sentence, for the tile's detailed view.
     pub detail: String,
+    /// Why the value reads `—`, set only on a row that does (#925): the tile
+    /// paints it beside the dash. `None` on every row with a figure or a word.
+    pub reason: Option<String>,
     pub metrics: Vec<Metric>,
 }
 
@@ -493,6 +496,9 @@ fn worse(a: u32, b: u32) -> u32 {
     }
 }
 
+/// The detail of a plan row that has no limit to show; also its `reason`.
+const NO_LIMIT_REPORTED: &str = "No limit was reported.";
+
 /// A plan's row at render time `now`. `read_at` is when the reading was taken
 /// and `fresh` is whether it is still inside its stale edge.
 ///
@@ -637,16 +643,18 @@ pub fn plan_row(provider: &str, plan: &Plan, now: i64, read_at: i64, fresh: bool
         (
             NO_READING_VALUE.to_owned(),
             color::MUTED,
-            "No limit was reported.".to_owned(),
+            NO_LIMIT_REPORTED.to_owned(),
         )
     };
     metrics.extend(spend);
+    let reason = (value == NO_READING_VALUE).then(|| detail.clone());
     PlanRow {
         label,
         value,
         value_color,
         color: dot,
         detail,
+        reason,
         metrics,
     }
 }
@@ -678,6 +686,7 @@ pub fn placeholder_row(label: &str, loading: bool) -> PlanRow {
         value_color: color::MUTED,
         color: color::MUTED,
         detail: String::new(),
+        reason: None,
         metrics: Vec::new(),
     }
 }
@@ -692,6 +701,7 @@ pub fn waiting_row(label: &str, wait_secs: u64) -> PlanRow {
         value_color: color::MUTED,
         color: color::MUTED,
         detail: String::new(),
+        reason: None,
         metrics: Vec::new(),
     }
 }
@@ -1241,6 +1251,12 @@ mod tests {
             (nothing.value.as_str(), nothing.detail.as_str()),
             (NO_READING_VALUE, "No limit was reported.")
         );
+        assert_eq!(
+            nothing.reason.as_deref(),
+            Some("No limit was reported."),
+            "a `—` row names why"
+        );
+        assert_eq!(row.reason, None, "a word is not a dash");
     }
 
     #[test]

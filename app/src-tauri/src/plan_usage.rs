@@ -1015,6 +1015,7 @@ pub fn copilot_card(seat: Option<Value>, halves: Vec<Value>) -> Option<Value> {
                 value_color: color::MUTED,
                 color: color::MUTED,
                 detail: String::new(),
+                reason: None,
                 metrics: Vec::new(),
             },
         )
@@ -1047,7 +1048,7 @@ fn mirror_money(money: &Money) -> vm::Money {
 /// A plan section as the panel and the tile both read it: the row the tile
 /// lists, and the meters under it.
 fn row_json(id: &str, row: &vm::PlanRow) -> Value {
-    json!({
+    let mut out = json!({
         "id": id,
         "label": row.label,
         "value": row.value,
@@ -1055,7 +1056,12 @@ fn row_json(id: &str, row: &vm::PlanRow) -> Value {
         "color": color::hex(row.color),
         "detail": row.detail,
         "metrics": row.metrics.iter().map(metric_json).collect::<Vec<_>>(),
-    })
+    });
+    // Only when the value is `—` with a reason (#925); absent otherwise.
+    if let Some(reason) = &row.reason {
+        out["reason"] = json!(reason);
+    }
+    out
 }
 
 /// One meter, in the Machines tile's metric shape plus a pace tick and a note.

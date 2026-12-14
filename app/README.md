@@ -68,6 +68,16 @@ immediately, with secondary fields on expansion. Expansion, table scroll positio
 and keyboard focus survive live reading updates, and collapsing a row releases the extra
 height. Detail's **Full view** button opens that tile's Full view (below).
 
+**A `—` row's reason is its own key.** A summary-card row paints `reason` (muted,
+ellipsised, on the row's line; the full text stays in its `title`) and nothing
+else: `detail` is not always a reason (a Usage row's is its provider id). Rust
+sets `reason` only where a `—` has one, and today that is four producers:
+Claude Code's rollups message (`dashboard.rs`), a cron whose incident start is
+unreadable (`crons.rs`), the Actions billing `SPIKE CHECK` and `MACOS CHECK` rows
+(`actions_billing.rs`, `unknown_row`) and a plan with no limit reported
+(`PlanRow.reason` in `crates/viewmodel`) (#925); the frontend never compares a
+value to `—`.
+
 **A source's Needs Attention chip never opens a source-wide panel.** Rust decides where
 each chip leads (`target` on the chip in `dashboard_view`; `chip_target` in
 `dashboard.rs`). When exactly one visible tile of the source keeps every row
@@ -2511,6 +2521,7 @@ await window.__TAURI__.core.invoke("crons");
       "color": "#e05a4f",                 // muted when suppressed
       "suppressed": false,
       "title": "cron-relay-drift-check (platform/prd) — error for 7d 22h"
+      // + "reason": "incident start unreadable", present only when "age" is "—"
     }
   ],
   "footer": null,                         // staleAfter 1.5 cycles of the providers' cadence (90m at the default)
@@ -4287,9 +4298,10 @@ and that immediacy is itself the check on the corresponding wake:
    has not, expect `no ~/.claude/projects` in the footer with `no usage data`
    above it — also a pass, and the two are different Rust sentences. On the
    overview, the AI Usage tile keeps a `Claude Code` row either way. With no
-   `~/.claude/projects` it reads `—`, and hovering it shows `no usage data`;
-   with logs that hold no Claude Code use in the last 7 days it also reads `—`,
-   and hovering shows `no Claude usage in the last 7 days`. **Fail:** no
+   `~/.claude/projects` it reads `—` followed by `no usage data` in muted text on the same line (the
+   row's hover title carries it too); with logs that hold no Claude Code use in
+   the last 7 days it also reads `—`, followed by `no Claude usage in the last 7
+   days`. **Fail:** no
    `Claude Code` row while **Local usage** is ticked, or a `0 today` in either
    state.
 
@@ -4322,8 +4334,8 @@ and that immediacy is itself the check on the corresponding wake:
    expect one full-width `Budget` meter (`$312 / $500 · 62%`), no tick, and
    `no reset date reported`. The AI Usage tile on the overview shows the same
    meters as a card, the plan's verdict in its value slot, and the token
-   counts folded into one `Claude Code` row (`N today`, or `—` with its reason on
-   hover while the logs are loading, missing or empty) once **Local usage** is
+   counts folded into one `Claude Code` row (`N today`, or `—` followed by its
+   reason in muted text on the same line, with the hover title carrying it too, while the logs are loading, missing or empty) once **Local usage** is
    picked too. **Plan limits** under **OpenAI** adds the Codex plan to the same
    tile, after Claude's, and adding OpenAI after Anthropic must not add a second
    tile. **GitHub Copilot** is a third source on the same tile, with its own

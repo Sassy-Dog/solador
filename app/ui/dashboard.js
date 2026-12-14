@@ -481,6 +481,13 @@
       b.append(counts);
     }
     if (!cardCounts) b.append(colored("span", "db-value", row.value, row.valueColor));
+    // A `—` row's reason is Rust's own `reason` key, set only where a `—`
+    // has one (#925): muted, ellipsised text on the summary card's one line.
+    // The detailed presentation already paints `detail` as its description.
+    if (!cardCounts && !detail && row.reason) {
+      b.classList.add("db-item-reasoned");
+      b.append(node("span", "db-value-reason", row.reason));
+    }
     b.title = [row.label, row.value, row.detail].filter(Boolean).join(" · ");
     if (shownCounts?.length) b.setAttribute("aria-label", [row.label, ...shownCounts.map(c => c.title || `${c.value} ${c.label}`), row.value].join(" · "));
     wrap.append(b);
