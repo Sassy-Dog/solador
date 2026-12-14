@@ -953,7 +953,12 @@ test(`the tile's ${view} Detail says why a meter is muted by its reset`, async (
 // `sample-dashboard-missing-logs.json` is Rust's own view of that state
 // (`--dump-dashboard … --missing-logs`).
 test('the AI Usage tile keeps a Claude Code row, reading —, while the logs are missing, and its warning names it', async ({page,baseURL}) => {
-  const view = await openDashboard(page, baseURL, 'missing-logs', withAiUsageTile);
+  const view = await openDashboard(page, baseURL, 'missing-logs', (v) => {
+    withAiUsageTile(v);
+    const rows = v.sources.find(s => s.id === 'aiUsage').rows;
+    // A sibling on the same card with a figure and no reason, to measure against.
+    rows.push({ ...rows.find(x => x.id === 'claude-today'), id: 'plain-sibling', label: 'Plain sibling', value: '1.2M today', detail: '', reason: undefined });
+  });
   const source = view.sources.find(s => s.id === 'aiUsage');
   const claude = source.rows.find(r => r.id === 'claude-today');
   expect(claude.label).toBe('Claude Code');
@@ -973,10 +978,32 @@ test('the AI Usage tile keeps a Claude Code row, reading —, while the logs are
   await expect(reason).toBeVisible();
   const style = await reason.evaluate(el => { const c = getComputedStyle(el); return [c.whiteSpace, c.textOverflow, c.overflow]; });
   expect(style).toEqual(['nowrap', 'ellipsis', 'hidden']);
-  const [rowBox, reasonBox] = [await row.boundingBox(), await reason.boundingBox()];
-  expect(reasonBox.height, 'the reason shares the row line').toBeLessThanOrEqual(rowBox.height);
-  expect(reasonBox.y).toBeGreaterThanOrEqual(rowBox.y);
-  expect(reasonBox.y + reasonBox.height).toBeLessThanOrEqual(rowBox.y + rowBox.height + 1);
+  expect(await reason.evaluate(el => getComputedStyle(el).textAlign), 'after the dash, not at the right edge').toBe('left');
+  const sizeOf = (loc) => loc.evaluate(el => getComputedStyle(el).fontSize);
+  const plain = tile(page, 'aiUsage').locator('.db-item:not(.db-item-reasoned) > .db-value').first();
+  expect(await sizeOf(row.locator('.db-value')), 'the dash is sized like any value').toBe(await sizeOf(plain));
+});
+
+// #925: a long reason is cut by an ellipsis on the row's one line; the row is as
+// tall as a row with no reason and the card does not overflow sideways.
+test('a long reason is truncated on one line without growing the row or the card', { tag: '@webkit' }, async ({page,baseURL}) => {
+  const long = 'no Claude usage was found in any log under the projects folder in the last seven days of use';
+  await openDashboard(page, baseURL, 'missing-logs', (v) => {
+    withAiUsageTile(v);
+    const rows = v.sources.find(s => s.id === 'aiUsage').rows;
+    // A sibling on the same card with a figure and no reason, to measure against.
+    rows.push({ ...rows.find(x => x.id === 'claude-today'), id: 'plain-sibling', label: 'Plain sibling', value: '1.2M today', detail: '', reason: undefined });
+    rows.find(x => x.id === 'claude-today').reason = long;
+  });
+  const card = tile(page, 'aiUsage');
+  const reasoned = card.locator('.db-item-reasoned');
+  await expect(reasoned).toHaveCount(1);
+  const plain = card.locator('.db-item:not(.db-item-reasoned)').first();
+  const height = (loc) => loc.evaluate(el => el.getBoundingClientRect().height);
+  expect(Math.abs(await height(reasoned) - await height(plain)), 'same height as a row with no reason').toBeLessThanOrEqual(1);
+  const reason = reasoned.locator('.db-value-reason');
+  expect(await reason.evaluate(el => el.scrollWidth > el.clientWidth), 'the ellipsis runs').toBe(true);
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth), 'no sideways overflow').toBe(true);
 });
 
 // #925: `detail` is not always a reason. A Usage row's is its provider id, so a

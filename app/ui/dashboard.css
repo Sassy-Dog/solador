@@ -1546,9 +1546,12 @@
 
 /* A `—` row's reason, on the row's own line after the dash (#925): the value
    shrinks to its dash and the reason takes the rest, muted, ellipsised. */
-#dashboardOverview .db-item.db-item-reasoned > .db-value { width:auto; flex:none; }
-#dashboardOverview .db-item > .db-value-reason {
+#dashboardOverview .db-item.db-item-reasoned > .db-value { width:auto; flex:none; font-size:11px; }
+/* One class more than `.db-item > span:last-child`, which would right-align
+   the reason (it is always the last child) at that rule's own size. */
+#dashboardOverview .db-item.db-item-reasoned > .db-value-reason {
   flex:1 1 0;
+  font-size:11px;
   min-width:0;
   text-align:left;
   color:var(--db-muted);
