@@ -62,7 +62,7 @@ impl ResolvesServerCert for Presents {
 }
 
 fn server_config(chain: &[&[u8]], key_der: &[u8]) -> Arc<ServerConfig> {
-    let provider = rustls::crypto::ring::default_provider();
+    let provider = crate::crypto_provider();
     let key = provider
         .key_provider
         .load_private_key(PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
@@ -77,7 +77,7 @@ fn server_config(chain: &[&[u8]], key_der: &[u8]) -> Arc<ServerConfig> {
         key,
     );
     Arc::new(
-        ServerConfig::builder_with_provider(Arc::new(provider))
+        ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(rustls::DEFAULT_VERSIONS)
             .expect("versions")
             .with_no_client_auth()

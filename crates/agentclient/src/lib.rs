@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use fault::Fault;
 
-pub use pin::fingerprint;
+pub use pin::{crypto_provider, fingerprint};
 pub use plain::{all_plain_http_permitted, plain_http_permitted, Refused};
 
 /// The operator-facing name of what failed, and the only thing

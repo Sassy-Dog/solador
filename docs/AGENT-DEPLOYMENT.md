@@ -225,8 +225,9 @@
   `axum-server`'s `tls-rustls-no-provider` feature rather than its
   `tls-rustls` one, specifically to avoid pulling in `aws-lc-rs` (a second
   crypto backend, and a `cmake`/C build the musl cross-compile does not
-  need): the agent installs `rustls::crypto::ring::default_provider()`
-  itself, the same `ring` the workspace already resolves for `reqwest`.
+  need): the agent installs `ring` as rustls' provider itself
+  (`tls::install_crypto_provider`), the same `ring` the workspace already
+  resolves for `reqwest`.
   `install.sh` writes `SOLADOR_AGENT_TLS=1` on a fresh install only, and
   only when the STAGED, verified release actually supports it — decided
   after staging, not before: `tls-fingerprint` exiting 2 (an unrecognized

@@ -190,7 +190,7 @@ fn cli_fingerprint(real: &Path, home_decoy: &Path, config_dir: &Path) -> String 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn solador_agent_tls_serves_and_survives_a_restart() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    tls::install_crypto_provider();
 
     let real = PathBuf::from(env!("CARGO_BIN_EXE_solador-agent"));
     let home_decoy = tempfile::tempdir().unwrap();

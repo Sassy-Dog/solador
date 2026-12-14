@@ -131,10 +131,10 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # `aws-lc-sys`, a C/cmake build the musl cross-compile (`cargo-zigbuild`, no
 # Docker on the runner) does not need and should not gain.
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
-# Only for `rustls::crypto::ring::default_provider().install_default()`
-# (main.rs's TLS startup path): rustls needs a process-wide default crypto
-# provider installed once, and axum-server's "tls-rustls-no-provider" feature
-# (below) deliberately picks none, so this is the one place that chooses —
+# Only for `tls::install_crypto_provider` (main.rs's TLS startup path):
+# rustls needs a process-wide default crypto provider installed once, and
+# axum-server's "tls-rustls-no-provider" feature (below) deliberately picks
+# none, so this is the one place that chooses —
 # the same "ring" reqwest already resolves, never a second backend. The
 # floor is 0.23.45, not "0.23" (a bare "0.23" would let cargo resolve down
 # to 0.23.0) — a MINIMUM, via cargo's ordinary caret requirement (a later

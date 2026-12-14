@@ -33,7 +33,7 @@
 //!
 //! # The provider
 //!
-//! `ring`, named explicitly ([`provider`]) rather than through rustls' process
+//! `ring`, named explicitly ([`crypto_provider`]) rather than through rustls' process
 //! default: the workspace resolves exactly one crypto backend (the one
 //! `reqwest`'s `rustls-tls` already brings), and a second one — `aws-lc-rs` —
 //! is a C/cmake build the Windows and macOS builds should not gain.
@@ -61,13 +61,22 @@ fn digest(cert_der: &[u8]) -> [u8; certpin::DIGEST_LEN] {
     Sha256::digest(cert_der).into()
 }
 
-/// The one crypto provider this crate handshakes with. See the module note.
-fn provider() -> Arc<CryptoProvider> {
+/// The one crypto provider this crate handshakes with — and the one place it
+/// names a backend. See the module note. Public so the cockpit's own tests
+/// stand up their loopback TLS agents on the same provider the pin uses.
+///
+/// rustls 0.23.48 deprecated `ring::default_provider` for having no
+/// post-quantum key exchange; that is accepted here, behind this one `allow`,
+/// rather than taking `aws-lc-rs` as a second backend (#939 tracks
+/// the way off it).
+#[allow(deprecated)]
+#[must_use]
+pub fn crypto_provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
 fn config(verifier: Arc<dyn ServerCertVerifier>) -> ClientConfig {
-    ClientConfig::builder_with_provider(provider())
+    ClientConfig::builder_with_provider(crypto_provider())
         .with_protocol_versions(rustls::DEFAULT_VERSIONS)
         // The ring provider supports the default protocol versions; this is a
         // build-time fact, not an operator-reachable failure.
@@ -119,7 +128,7 @@ impl PinnedVerifier {
     pub(crate) fn config(pin: &str) -> ClientConfig {
         config(Arc::new(PinnedVerifier {
             expected: certpin::parse(pin),
-            provider: provider(),
+            provider: crypto_provider(),
         }))
     }
 }
@@ -200,7 +209,7 @@ impl Recorder {
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Recorder {
             proven: Mutex::new(None),
-            provider: provider(),
+            provider: crypto_provider(),
         })
     }
 

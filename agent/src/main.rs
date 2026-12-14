@@ -377,12 +377,12 @@ async fn serve_tls(app: axum::Router, addr: &str, bind_host: &str, hostname: &st
 
     // rustls needs a process-wide default crypto provider installed once.
     // axum-server's "tls-rustls-no-provider" feature deliberately picks
-    // none, so this is the one place that chooses — `ring`, the same
+    // none, so this is where the binary chooses — `ring`, the same
     // backend `reqwest`'s `rustls-tls` feature already resolves for the
     // whole workspace (see agent/Cargo.toml), so the binary never links a
-    // second crypto implementation. Already-installed is not an error: some
-    // other path (a `reqwest::Client` built first) may have gotten there first.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // second crypto implementation. `tls::install_crypto_provider` holds the
+    // choice and why.
+    tls::install_crypto_provider();
 
     let rustls_config = match axum_server::tls_rustls::RustlsConfig::from_der(
         vec![material.cert_der.clone()],
