@@ -55,12 +55,12 @@ const PAYLOADS = {
  * narrow shot once showed overlapping host cards: a layout computed for 2732px
  * painted into a 900px window. So each viewport below has its own dump, and a
  * width with none is refused, never approximated. The widths are what those
- * viewports measure (1024, 908, 900, 462 and 452 wide, less the page padding; a tile's Full view asks
+ * viewports measure (the hero's 1440, and 908, 900, 462 and 452 wide, less the page padding; a tile's Full view asks
  * at the window's own width too, which is why 900 has a dump); a CSS change that
  * moves them fails here loudly, and the fix is to re-measure and re-pin them in package.json's `fixtures:showcase`.
  */
 const COCKPITS = {
-  992: "sample-showcase-cockpit-992.json",
+  1416: "sample-showcase-cockpit-1416.json",
   876: "sample-showcase-cockpit-876.json",
   868: "sample-showcase-cockpit-868.json",
   900: "sample-showcase-cockpit-900.json",
@@ -248,12 +248,29 @@ test.beforeAll(async () => {
 test.describe("at 2x: the shots people look at", () => {
   test.use({ deviceScaleFactor: 2 });
 
-  test("the compact overview at laptop size", async ({ page, baseURL }) => {
-    await page.setViewportSize({ width: 1024, height: 768 });
+  test("the showcase overview", async ({ page, baseURL }) => {
+    await page.setViewportSize({ width: 1440, height: 800 });
     await stubShowcase(page, baseURL);
     await page.goto("/index.html");
     await expect(page.locator("#dashboardOverview")).toBeVisible();
-    await expect(page.locator(".db-tile")).toHaveCount(5);
+    // `SHOWCASE_TILES` in main.rs: a layout beyond the shipped default.
+    await expect(page.locator(".db-tile")).toHaveCount(6);
+    // The hero's two claims beyond the defaults: AI Usage's four provider
+    // cards stacked one above the next (the tile is narrow on purpose: stacked
+    // cards read as one list of plans, a row of them as a wall), and the Azure
+    // Cost card's daily spend chart.
+    const plans = page.locator('.db-tile[data-source="aiUsage"] .db-host');
+    await expect(plans).toHaveCount(4);
+    const boxes = [];
+    for (const card of await plans.all()) {
+      await expect(card).toBeVisible();
+      boxes.push(await card.boundingBox());
+    }
+    for (const [i, box] of boxes.entries()) {
+      expect(Math.abs(box.x - boxes[0].x), "AI Usage's cards share one column").toBeLessThanOrEqual(0.5);
+      if (i) expect(box.y, "each AI Usage card sits below the last").toBeGreaterThanOrEqual(boxes[i - 1].y + boxes[i - 1].height);
+    }
+    await expect(page.locator('.db-tile[data-source="azureCost"] .db-cost-chart')).toBeVisible();
     // The picture has to say what the copy beside it says: one thing is not
     // right, and it is the failing repo.
     const chips = page.locator(".db-attention-items [data-action=\"attention\"]");

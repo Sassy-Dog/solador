@@ -7555,35 +7555,31 @@ const SHOWCASE_AZURE_BUDGET: f64 = 3_000.0;
 
 /// The overview the showcase lays out: not the shipped default a fresh install
 /// opens on, but one an operator could build, so the hero shows what is
-/// possible beyond it. AI Usage spans the row so its provider cards sit side by
-/// side; Azure Cost shows its card. `(source, width)`, in grid order.
-const SHOWCASE_TILES: [(&str, &str); 7] = [
-    ("aiUsage", "wide"),
-    ("azureCost", "small"),
-    ("hosts", "small"),
-    ("ghWorkflows", "small"),
-    ("ghRunners", "small"),
-    ("services", "small"),
-    ("sentryCrons", "small"),
+/// possible beyond it. GitHub Repos spans the row; AI Usage is narrow, so its
+/// provider cards stack, and two rows tall, so the shorter tiles pack beside
+/// it; Azure Cost shows its card. Sentry Crons is left out: its one line would
+/// sit alone on a fourth row. `(source, width, row span)`, in grid order.
+const SHOWCASE_TILES: [(&str, &str, u8); 6] = [
+    ("ghWorkflows", "wide", 1),
+    ("aiUsage", "small", 2),
+    ("azureCost", "small", 1),
+    ("hosts", "small", 1),
+    ("ghRunners", "small", 1),
+    ("services", "small", 1),
 ];
 
 fn showcase_layout() -> store::DashboardLayout {
     let tiles = SHOWCASE_TILES
         .iter()
-        .map(|(source, width)| {
+        .map(|(source, width, row_span)| {
             let title = dashboard::SOURCES
                 .iter()
                 .find(|(id, _)| id == source)
                 .map_or(*source, |(_, title)| *title);
-            // Crons' tile reads its active issues, as the shipped one does.
-            let scope = if *source == "sentryCrons" {
-                "active"
-            } else {
-                "all"
-            };
             let mut tile =
-                store::DashboardTile::new(format!("showcase-{source}"), *source, title, scope);
+                store::DashboardTile::new(format!("showcase-{source}"), *source, title, "all");
             tile.width = (*width).into();
+            tile.row_span = *row_span;
             tile
         })
         .collect();

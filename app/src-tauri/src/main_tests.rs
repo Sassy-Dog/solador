@@ -7479,9 +7479,9 @@ fn the_showcase_dumps_have_each_plan_and_three_providers() {
 }
 
 /// The showcase overview is the hero on solador.app and in the README, and it
-/// shows what an operator can build beyond the defaults: AI Usage wide enough
-/// for its provider cards to sit side by side, and the Azure Cost card. The
-/// shipped default a fresh install opens on is not bent to suit the picture.
+/// shows what an operator can build beyond the defaults: GitHub Repos across
+/// the row, AI Usage's provider cards, and the Azure Cost card. The shipped
+/// default a fresh install opens on is not bent to suit the picture.
 #[test]
 fn the_showcase_layout_goes_beyond_the_defaults() {
     let vm = dump_showcase_dashboard();
@@ -7492,7 +7492,8 @@ fn the_showcase_layout_goes_beyond_the_defaults() {
             .find(|t| t["source"] == source)
             .unwrap_or_else(|| panic!("a {source} tile in the showcase"))
     };
-    assert_eq!(tile("aiUsage")["width"], "wide");
+    assert_eq!(tile("ghWorkflows")["width"], "wide");
+    tile("aiUsage");
     tile("azureCost");
 
     let shipped: Vec<String> = dashboard::default_layout()
