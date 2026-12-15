@@ -167,6 +167,14 @@ export async function swapReport(page, what, wait) {
   }
 }
 
+// app/ui/layout-stability.js records a panel's height floor on the animation
+// frame after its content changes, so content replaced before that frame has
+// run is measured without the floor the previous content would have set.
+// Awaiting two frames (the second covers the pass the first one's min-height
+// writes trigger) is the condition the app guarantees: the floors are in place.
+export const layoutSettled = page => page.evaluate(() => new Promise(done =>
+  requestAnimationFrame(() => requestAnimationFrame(done))));
+
 /**
  * Every box in `selectors`, read in ONE synchronous `evaluate`, so all of them
  * come from one DOM and one layout. The cockpit and the overview re-render on a

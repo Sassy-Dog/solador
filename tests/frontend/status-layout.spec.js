@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { dashboardWithTiles, openTileFull, PANEL_SOURCE_READS, swapReport } from './tile-full.js';
+import { dashboardWithTiles, layoutSettled, openTileFull, PANEL_SOURCE_READS, swapReport } from './tile-full.js';
 
 test.beforeEach(async ({ page }) => {
   page.statusErrors = [];
@@ -48,13 +48,6 @@ const bounds = (page, selector) => page.evaluate(selector => [...document.queryS
   const r = el.getBoundingClientRect();
   return { x:r.x, y:r.y + scrollY, width:r.width, height:r.height };
 }), selector);
-// app/ui/layout-stability.js records a panel's height floor on the animation
-// frame after its content changes, so content replaced before that frame has
-// run is measured without the floor the previous content would have set.
-// Awaiting two frames (the second covers the pass the first one's min-height
-// writes trigger) is the condition the app guarantees: the floors are in place.
-const layoutSettled = page => page.evaluate(() => new Promise(done =>
-  requestAnimationFrame(() => requestAnimationFrame(done))));
 async function changeDashboard(page, model) {
   await swapReport(page, 'a frame swap', async () => {
     await page.evaluate(model => { window.framesForTest.dashboard_view = model; }, model);
