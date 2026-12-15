@@ -60,8 +60,9 @@ GitHub Repos across the row, AI Usage narrow and two rows tall so its Claude,
 Codex, Copilot and Antigravity cards stack, then Azure Cost's card, Machines,
 Runners and Service Health. Sentry Crons is left out, where it would sit alone
 on a fourth row; `the_showcase_layout_goes_beyond_the_defaults` holds the
-shipped default unchanged, and the generator asserts the stack and Azure
-Cost's daily chart. The ten `panel-*.png` are a tile's **Full
+shipped default unchanged and the showcase layout to the check an editor's
+save must pass (`dashboard::validate`), and the generator asserts the stack
+and Azure Cost's budget meter and daily chart. The ten `panel-*.png` are a tile's **Full
 view** (View, then Full view) of the showcase readings. **Actions billing is the
 eleventh tile and has a card on the home page but no screenshot yet**: it has no
 showcase fixture, and generating its image rewrites every committed PNG, so it

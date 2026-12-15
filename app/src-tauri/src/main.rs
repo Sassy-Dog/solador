@@ -7572,12 +7572,12 @@ fn showcase_layout() -> store::DashboardLayout {
     let tiles = SHOWCASE_TILES
         .iter()
         .map(|(source, width, row_span)| {
-            let title = dashboard::SOURCES
+            let (_, title) = dashboard::SOURCES
                 .iter()
                 .find(|(id, _)| id == source)
-                .map_or(*source, |(_, title)| *title);
+                .expect("every showcase tile's source is in dashboard::SOURCES");
             let mut tile =
-                store::DashboardTile::new(format!("showcase-{source}"), *source, title, "all");
+                store::DashboardTile::new(format!("showcase-{source}"), *source, *title, "all");
             tile.width = (*width).into();
             tile.row_span = *row_span;
             tile
