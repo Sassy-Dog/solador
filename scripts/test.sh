@@ -199,8 +199,8 @@ if command_exists npm && command_exists cargo; then
         exit 1
     fi
 
-    # The focus- and scroll-sensitive specs tagged @webkit, under WebKit
-    # (#912). Reuses the fixtures `npm test`'s pretest just wrote, so it runs
+    # The focus-, scroll- and layout-sensitive specs tagged @webkit, under WebKit
+    # (#912, #925). Reuses the fixtures `npm test`'s pretest just wrote, so it runs
     # the Playwright project directly rather than `npm run test:webkit`.
     if [[ "$RUN_WEBKIT" == "1" ]]; then
         log_info "Running frontend WebKit project (tests/frontend, @webkit specs)…"

@@ -442,8 +442,8 @@ jobs:
         working-directory: tests/frontend
         run: npm test
 
-  # The focus- and scroll-sensitive specs under WebKit, the engine of the shipped
-  # macOS app's WKWebView (#912). NOT a required check and not in
+  # The focus-, scroll- and layout-sensitive specs under WebKit, the engine of the shipped
+  # macOS app's WKWebView (#912, #925). NOT a required check and not in
   # .github/required-checks.yml: it soaks first, and a failure here shows as its
   # own red check without blocking merge. Nothing needs it, and it needs nothing
   # of the required jobs. Not run for merge_group: it cannot block a merge, so
