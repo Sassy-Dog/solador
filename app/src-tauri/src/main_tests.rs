@@ -7478,6 +7478,44 @@ fn the_showcase_dumps_have_each_plan_and_three_providers() {
     assert_eq!(usage["providers"].as_array().expect("providers").len(), 3);
 }
 
+/// The showcase overview is the hero on solador.app and in the README, and it
+/// shows what an operator can build beyond the defaults: GitHub Repos across
+/// the row, AI Usage's provider cards, and the Azure Cost card. The shipped
+/// default a fresh install opens on is not bent to suit the picture.
+#[test]
+fn the_showcase_layout_goes_beyond_the_defaults() {
+    let vm = dump_showcase_dashboard();
+    let tiles = vm["tiles"].as_array().expect("tiles");
+    let tile = |source: &str| {
+        tiles
+            .iter()
+            .find(|t| t["source"] == source)
+            .unwrap_or_else(|| panic!("a {source} tile in the showcase"))
+    };
+    assert_eq!(tile("ghWorkflows")["width"], "wide");
+    tile("aiUsage");
+    tile("azureCost");
+
+    // Literal, not `SHIPPED_TILES`: `default_layout()` is built from that list,
+    // so comparing the two could never fail.
+    let shipped: Vec<String> = dashboard::default_layout()
+        .tiles
+        .iter()
+        .map(|t| t.source.clone())
+        .collect();
+    assert_eq!(
+        shipped,
+        [
+            "hosts",
+            "ghWorkflows",
+            "ghRunners",
+            "services",
+            "sentryCrons"
+        ],
+        "the shipped default a fresh install opens on is not bent to suit the hero"
+    );
+}
+
 /// The showcase is what solador.app and the README show, and its claim is
 /// the product's: a grid where exactly one thing is not right. Held here
 /// rather than eyeballed in a PNG, so a fixture edit that adds a second
