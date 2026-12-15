@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoTileFull, lastArgs, tileIdFor } from "./tile-full.js";
+import { boxes, gotoTileFull, lastArgs, layoutSettled, tileIdFor } from "./tile-full.js";
 
 // The AI Usage panel, painted by `app/ui/ai-sources.js`. Same CSP guard as the
 // other suites: the page is served under the app's real policy (csp_server.py),
@@ -418,7 +418,10 @@ test("a stale plan is dated in the header, and costs the card no height", async 
   await expect(page.locator("#aiUsageFreshness")).toBeHidden();
   await expect(page.locator("#aiUsageStale")).toBeHidden();
   await expect(page.locator("#aiUsagePanel")).toBeVisible();
-  const before = await page.locator("#aiUsagePanel").boundingBox();
+  // layout-stability.js writes a panel's min-height floor a frame after content
+  // changes: settle, then read the box in one evaluate (docs/TESTING.md).
+  await layoutSettled(page);
+  const [before] = await boxes(page, [":scope"], "#aiUsagePanel");
 
   const stale = await fixture(baseURL, "sample-ai-usage-stale.json");
   const titleOf = (id) => stale.plans.find((plan) => plan.id === id).label;
@@ -433,7 +436,8 @@ test("a stale plan is dated in the header, and costs the card no height", async 
   await expect(clock).toHaveCSS("color", rgb(stale.freshness.color));
   await expect(page.locator("#aiUsageBody .panel-asof")).toHaveCount(0);
 
-  const after = await page.locator("#aiUsagePanel").boundingBox();
+  await layoutSettled(page);
+  const [after] = await boxes(page, [":scope"], "#aiUsagePanel");
   expect(after.height).toBeCloseTo(before.height, 1);
 });
 

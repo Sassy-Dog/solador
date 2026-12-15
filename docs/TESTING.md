@@ -460,10 +460,14 @@ only fails later. A fourth class is a baseline read before
 that opens or repaints a panel and measures at once records a height nothing
 holds yet, and the next 1 s read can paint an emptier frame below it (main's CI
 run 46453715073: the hidden preview's inspector, 587 → 489px). Every `before`
-in `status-layout.spec.js` is read after `layoutSettled` (two frames) or an
-`expect.poll` on the floor itself. Delaying `requestAnimationFrame` by 1.5 s in
+in `status-layout.spec.js` is read after `layoutSettled` (two frames, exported
+from `tile-full.js`) or an `expect.poll` on the floor itself. Delaying `requestAnimationFrame` by 1.5 s in
 an init script reproduces it every time; 250 ms did not in six runs, because the
-next read can be up to a second away. That file's `bounds()`, and its reads of
+next read can be up to a second away. The AI Usage
+stale-plan height spec (`ai-sources.spec.js`, #943) failed the same way in the
+merge queue (737.8 → 723.3px; the 1.5 s delay reproduced those exact numbers
+10 of 10) and now reads both of its boxes after `layoutSettled`, each in one
+`boxes()` call. `status-layout.spec.js`'s `bounds()`, and its reads of
 the attention chips, the row count strips and a row's name, query and measure in
 ONE `evaluate` too: `locator.evaluate` and `locator.evaluateAll` query in one
 round trip and measure in another, and `render()` rebuilds the attention chips
@@ -480,8 +484,9 @@ last painted (the payload's, until an answer differs), so a test that hands
 the stub its own `updates` gets one repaint at a moment it does not choose,
 and another after it swaps `window.__UPDATES__`; the two About tests that
 compare geometry across one read through `boxes()`. The
-per-panel specs (`azure`, `github`, `usage`, `openclaw`, `ai-sources`,
-`actions-billing`) still `boundingBox()` a panel after awaiting it; a panel
+per-panel specs (`azure`, `github`, `usage`, `openclaw`, `actions-billing`, and
+every `ai-sources` read other than the stale-plan height one) still
+`boundingBox()` a panel after awaiting it; a panel
 re-renders every 10 s (OpenClaw 2 s, any panel 1 s while loading, and Repos'
 `#reposBody` whenever the payload's `panelColumns` or `repoCards` for it
 change, `app.js` into `github.js`), so the window is narrower but real, and
