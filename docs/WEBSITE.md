@@ -53,7 +53,15 @@ to how `remote::plan` refuses is a change to the prompt.
 `--showcase` dumps — a working morning with exactly one tile out of true, held by
 `the_showcase_dashboard_has_exactly_one_tile_out_of_true` — into
 `site/assets/screenshots/`, which the README shares, plus `site/assets/og.png`
-from `tests/frontend/og-card.html`. The ten `panel-*.png` are a tile's **Full
+from `tests/frontend/og-card.html`. The hero, `overview.png`, is a 1440pt window
+over the showcase's own layout (`SHOWCASE_TILES` in `app/src-tauri/src/main.rs`),
+not the shipped default, so it shows what an operator can build beyond it:
+GitHub Repos across the row, AI Usage narrow and two rows tall so its Claude,
+Codex, Copilot and Antigravity cards stack, then Azure Cost's card, Machines,
+Runners and Service Health. Sentry Crons is left out, where it would sit alone
+on a fourth row; `the_showcase_layout_goes_beyond_the_defaults` holds the
+shipped default unchanged, and the generator asserts the stack and Azure
+Cost's daily chart. The ten `panel-*.png` are a tile's **Full
 view** (View, then Full view) of the showcase readings. **Actions billing is the
 eleventh tile and has a card on the home page but no screenshot yet**: it has no
 showcase fixture, and generating its image rewrites every committed PNG, so it
@@ -65,7 +73,7 @@ crops each image into a box that keeps the 3-up aspect, 311:195, at every width
 on the image, #699) with `object-fit: cover`, so the image's shape decides what the
 card shows, and every card shows the same crop at all three layouts. 908pt for
 Repos and Runners, 462pt for the panels that stack (Containers, AI Usage,
-Azure Cost, Crons, Services, OpenClaw), 452pt for Usage, which is sized to the
+Azure Cost, Crons, Services, OpenClaw), 440pt for Usage, which is sized to the
 box's shape so that `cover` keeps its right-aligned values, and 900pt for Hosts. Every
 card is anchored top left. The limits are claimed on `/setup/` and in
 the README. The showcase AI Usage and Usage payloads are `usage::Fixture::Showcase`:
@@ -78,7 +86,7 @@ while Cards would put the second owner past the crop's right edge; the generator
 asserts every owner's name is inside the crop, and the overview keeps the
 default Cards, so the site shows both layouts. The generator asserts that Usage's
 Neon, Sentry and Vercel sections sit inside the crop with the panel's full
-width (a two-column Usage at 908pt fails it) and that the AI Usage crop keeps Claude's and Codex's plan sections (three plans lead the panel, but at 462pt the 311x195 `cover` crop cuts Copilot's, which is still in the full PNG), and `site.spec.js` asserts every
+width (a two-column Usage at 908pt fails it), that the AI Usage crop keeps Claude's and Codex's plan sections (four plans lead the panel in one column at any width, and Copilot's breakdowns put Antigravity's past any crop, so the card stays at 462pt and legible; the 311x195 `cover` crop cuts Copilot's and Antigravity's, which the full PNG and the hero still show), and that the Azure Cost crop keeps its projected-vs-budget bar and daily spend chart, and `site.spec.js` asserts every
 image is anchored top left, which ties the CSS to that assumption. The Hosts alt names only the CPU section ("overall and
 per-core CPU sparklines"), because the CPU section is the one part of the card
 that the crop is certain to show. The generator asserts that the whole CPU
@@ -94,4 +102,5 @@ went with Solador's Full view (#647).
 Its cockpit stub refuses any grid width it has no dump for, rather than paint a
 layout computed for another one; each viewport has its own `--width` dump in
 `fixtures:showcase` (a tile's Full view asks at the window's own width as well as the
-overview's, so Hosts' 900pt needs a 900 dump beside the 868 one).
+overview's, so each close-up's window has two dumps: Hosts' 900pt a 900 beside
+an 876, and so on, 24pt of page margin apart).

@@ -61,8 +61,8 @@
         </div>
 
         <figure class="screen">
-          <img src="/assets/screenshots/overview.png" width="2048" height="1568"
-               alt="The Solador overview. Two machines connected, five GitHub repositories with one failed build flagged under Needs Attention, three idle runners, every vendor operational, and no scheduled job in trouble.">
+          <img src="/assets/screenshots/overview.png" width="2880" height="1844"
+               alt="The Solador overview, laid out beyond the defaults. Five GitHub repositories across the top, with one failed build flagged in the top bar; AI Usage with the Claude, Codex, Copilot and Antigravity plans stacked, every meter under its limit; Azure Cost's month to date against its budget, with a daily spend chart; two machines connected; three idle runners; and every vendor operational.">
           <figcaption>One build failed. It is the only red on the screen.</figcaption>
         </figure>
       </div>
@@ -102,52 +102,52 @@
 
         <ul class="tiles">
           <li class="tile">
-            <div class="tile-shot"><img src="/assets/screenshots/panel-hosts.png" alt="A host card: overall and per-core CPU sparklines." loading="lazy" width="1736" height="1922"></div>
+            <div class="tile-shot"><img src="/assets/screenshots/panel-hosts.png" alt="A host card: overall and per-core CPU sparklines." loading="lazy" width="1752" height="1922"></div>
             <div class="tile-body">
               <h3>Hosts</h3>
               <p>CPU, memory, disk, network, GPU and battery for this machine, plus any host you can reach that runs the agent.</p>
             </div>
           </li>
           <li class="tile">
-            <div class="tile-shot"><img src="/assets/screenshots/panel-containers.png" alt="Containers and VMs on this machine and on a remote host." loading="lazy" width="860" height="366"></div>
+            <div class="tile-shot"><img src="/assets/screenshots/panel-containers.png" alt="Containers and VMs on this machine and on a remote host." loading="lazy" width="876" height="366"></div>
             <div class="tile-body">
               <h3>Containers / VMs</h3>
               <p>docker, podman and tart, locally and on every host.</p>
             </div>
           </li>
           <li class="tile tile-odd">
-            <div class="tile-shot"><img src="/assets/screenshots/panel-repos.png" alt="GitHub repositories in a section per owner, acme and globex, with workflow health and counts; one repo's build failed." loading="lazy" width="1752" height="450"></div>
+            <div class="tile-shot"><img src="/assets/screenshots/panel-repos.png" alt="GitHub repositories in a section per owner, acme and globex, with workflow health and counts; one repo's build failed." loading="lazy" width="1768" height="450"></div>
             <div class="tile-body">
               <h3>GitHub Repos</h3>
               <p>Workflow health for every repo you watch, grouped by the organization or account that owns it, with its open issues, ready work and pull requests (Dependabot's counted apart) beside it, and branches and worktrees in the full table.</p>
             </div>
           </li>
           <li class="tile">
-            <div class="tile-shot"><img src="/assets/screenshots/panel-runners.png" alt="Self-hosted runners grouped by OS, all idle." loading="lazy" width="1752" height="458"></div>
+            <div class="tile-shot"><img src="/assets/screenshots/panel-runners.png" alt="Self-hosted runners grouped by OS, all idle." loading="lazy" width="1768" height="458"></div>
             <div class="tile-body">
               <h3>GitHub Runners</h3>
               <p>Your self-hosted runners, with an absence roster for the ones that should be there and aren't.</p>
             </div>
           </li>
           <li class="tile">
-            <div class="tile-shot"><img src="/assets/screenshots/panel-ai-usage.png" alt="Claude, Codex and Copilot plans, each a card with a meter for every limit; the Copilot card's budget meter is followed by an Additional usage line for the organization and one for you, each with its product breakdown and top models beneath it; then the month's Anthropic and OpenAI API spend, and this machine's Claude Code token counts." loading="lazy" width="860" height="1640"></div>
+            <div class="tile-shot"><img src="/assets/screenshots/panel-ai-usage.png" alt="Claude, Codex, Copilot and Antigravity plans, each with a meter for every limit; Copilot's budget meter is followed by an Additional usage line for the organization and one for you, each with its product breakdown and top models beneath it; Antigravity's limits are split between Gemini models and Claude and GPT models; then the month's Anthropic and OpenAI API spend, and this machine's Claude Code token counts." loading="lazy" width="876" height="1890"></div>
             <div class="tile-body">
               <h3>AI Usage</h3>
               <p>Every AI vendor in one tile, whichever you set up: your Claude, Codex and Antigravity plans' limits, with whether this pace runs out before the reset; your Anthropic and OpenAI organizations' API spend; one Copilot card with your own plan or employer seat's limit and when it resets, and the additional usage GitHub billed this month, for an organization you administer, broken down by product with the models using the most beneath theirs, and for you personally; this machine's Claude Code tokens, from the logs on your disk.</p>
             </div>
           </li>
           <li class="tile">
-            <div class="tile-shot"><img src="/assets/screenshots/panel-usage.png" alt="Neon compute, storage and charges, Sentry's error count against its quota, and Vercel's month-to-date spend by service." loading="lazy" width="840" height="530"></div>
+            <div class="tile-shot"><img src="/assets/screenshots/panel-usage.png" alt="Neon compute, storage and charges, Sentry's error count against its quota, and Vercel's month-to-date spend by service." loading="lazy" width="832" height="530"></div>
             <div class="tile-body">
               <h3>Usage</h3>
               <p>Neon, Sentry and Vercel consumption, each from its own optional credential: compute, storage and charges, errors against your monthly quota, and month-to-date spend by service.</p>
             </div>
           </li>
           <li class="tile">
-            <div class="tile-shot"><img src="/assets/screenshots/panel-azure-cost.png" alt="Azure month-to-date cost against a budget." loading="lazy" width="860" height="596"></div>
+            <div class="tile-shot"><img src="/assets/screenshots/panel-azure-cost.png" alt="Azure's month-to-date cost with the prior month and the projection, the projection against a budget, a day-by-day spend chart, and the top resource groups and resource types." loading="lazy" width="876" height="772"></div>
             <div class="tile-body">
               <h3>Azure Cost</h3>
-              <p>The daily cost export, month to date, read with the <code>az</code> CLI you are already signed in to.</p>
+              <p>The daily cost export, month to date, read with the <code>az</code> CLI you are already signed in to: a meter of the month's spend against your budget (or last month's total without one), with a tick for how far through the month you are, and a day-by-day spend chart.</p>
             </div>
           </li>
           <li class="tile">
@@ -157,21 +157,21 @@
             </div>
           </li>
           <li class="tile">
-            <div class="tile-shot"><img src="/assets/screenshots/panel-crons.png" alt="Sentry cron monitors, all healthy." loading="lazy" width="860" height="198"></div>
+            <div class="tile-shot"><img src="/assets/screenshots/panel-crons.png" alt="Sentry cron monitors, all healthy." loading="lazy" width="876" height="198"></div>
             <div class="tile-body">
               <h3>Sentry Crons</h3>
               <p>Every cron monitor that is not ok, and how long it has been broken.</p>
             </div>
           </li>
           <li class="tile">
-            <div class="tile-shot"><img src="/assets/screenshots/panel-services.png" alt="Vendor status: GitHub, Anthropic, Vercel, Neon and Azure, all operational." loading="lazy" width="860" height="288"></div>
+            <div class="tile-shot"><img src="/assets/screenshots/panel-services.png" alt="Vendor status: GitHub, Anthropic, Vercel, Neon and Azure, all operational." loading="lazy" width="876" height="288"></div>
             <div class="tile-body">
               <h3>Service Health</h3>
               <p>Status pages for the vendors you already use, with a desktop notification when one changes.</p>
             </div>
           </li>
           <li class="tile">
-            <div class="tile-shot"><img src="/assets/screenshots/panel-openclaw.png" alt="An OpenClaw agent farm: agents, cron and channels." loading="lazy" width="860" height="506"></div>
+            <div class="tile-shot"><img src="/assets/screenshots/panel-openclaw.png" alt="An OpenClaw agent farm: agents, cron and channels." loading="lazy" width="876" height="506"></div>
             <div class="tile-body">
               <h3>OpenClaw</h3>
               <p>An OpenClaw agent farm over a live WebSocket, the one panel that is event-driven rather than polled.</p>
