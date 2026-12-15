@@ -86,7 +86,7 @@ while Cards would put the second owner past the crop's right edge; the generator
 asserts every owner's name is inside the crop, and the overview keeps the
 default Cards, so the site shows both layouts. The generator asserts that Usage's
 Neon, Sentry and Vercel sections sit inside the crop with the panel's full
-width (a two-column Usage at 908pt fails it), that the AI Usage crop keeps Claude's and Codex's plan sections (four plans lead the panel in one column at any width, and Copilot's breakdowns put Antigravity's past any crop, so the card stays at 462pt and legible; the 311x195 `cover` crop cuts Copilot's and Antigravity's, which the full PNG and the hero still show), and that the Azure Cost crop keeps its projected-vs-budget bar and daily spend chart, and `site.spec.js` asserts every
+width (a two-column Usage at 908pt fails it), that the AI Usage crop keeps Claude's and Codex's plan sections (four plans lead the panel in one column at any width, and Copilot's breakdowns put Antigravity's past the crop at any width where the card stays legible, so it stays at 462pt; the 311x195 `cover` crop cuts Copilot's and Antigravity's, which the full PNG and the hero still show), and that the Azure Cost crop keeps its projected-vs-budget bar and daily spend chart, and `site.spec.js` asserts every
 image is anchored top left, which ties the CSS to that assumption. The Hosts alt names only the CPU section ("overall and
 per-core CPU sparklines"), because the CPU section is the one part of the card
 that the crop is certain to show. The generator asserts that the whole CPU

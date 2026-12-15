@@ -87,7 +87,7 @@ const fixture = async (baseURL, name) => (await fetch(`${baseURL}/${name}`)).jso
 
 /**
  * `tileSource` swaps the showcase overview for one `all`-scoped tile of that
- * source (the showcase overview has no Containers, Usage, Azure Cost or
+ * source (the showcase overview has no Containers, Usage, Sentry Crons or
  * OpenClaw tile), so the panel shot is that tile's Full view of the showcase
  * readings. Without it the overview is the showcase's own.
  */
@@ -295,7 +295,8 @@ test.describe("at 2x: the shots people look at", () => {
   // shorter than the box's shape, so at 462 `cover` scaled it by its height and
   // cut its right-aligned values (expectWholeInCrop). AI Usage is 462: four
   // plans lead it in one column at any width, and Copilot's breakdowns put
-  // Antigravity's past any crop, so the card is kept legible rather than wide:
+  // Antigravity's past the crop at any width where the card stays legible, so
+  // it is kept legible rather than wide:
   // the crop keeps Claude's and Codex's meters (asserted below) and cuts
   // Copilot's and Antigravity's, which the full PNG (the README's close-up)
   // and the hero still show.

@@ -7496,12 +7496,24 @@ fn the_showcase_layout_goes_beyond_the_defaults() {
     tile("aiUsage");
     tile("azureCost");
 
+    // Literal, not `SHIPPED_TILES`: `default_layout()` is built from that list,
+    // so comparing the two could never fail.
     let shipped: Vec<String> = dashboard::default_layout()
         .tiles
         .iter()
         .map(|t| t.source.clone())
         .collect();
-    assert_eq!(shipped, store::SHIPPED_TILES.map(|(s, _)| s.to_string()));
+    assert_eq!(
+        shipped,
+        [
+            "hosts",
+            "ghWorkflows",
+            "ghRunners",
+            "services",
+            "sentryCrons"
+        ],
+        "the shipped default a fresh install opens on is not bent to suit the hero"
+    );
 }
 
 /// The showcase is what solador.app and the README show, and its claim is
