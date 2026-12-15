@@ -261,7 +261,7 @@ test.describe("at 2x: the shots people look at", () => {
     // The hero's two claims beyond the defaults: AI Usage's four provider
     // cards stacked one above the next (the tile is narrow on purpose: stacked
     // cards read as one list of plans, a row of them as a wall), and the Azure
-    // Cost card's daily spend chart.
+    // Cost card's budget meter and daily spend chart.
     const plans = page.locator('.db-tile[data-source="aiUsage"] .db-host');
     await expect(plans).toHaveCount(4);
     const boxes = [];
@@ -273,7 +273,10 @@ test.describe("at 2x: the shots people look at", () => {
       expect(Math.abs(box.x - boxes[0].x), "AI Usage's cards share one column").toBeLessThanOrEqual(0.5);
       if (i) expect(box.y, "each AI Usage card sits below the last").toBeGreaterThanOrEqual(boxes[i - 1].y + boxes[i - 1].height);
     }
-    await expect(page.locator('.db-tile[data-source="azureCost"] .db-cost-chart')).toBeVisible();
+    // The alt says "against its budget": the card's meter, beside its chart.
+    for (const part of [".db-cost-meter", ".db-cost-chart"]) {
+      await expect(page.locator(`.db-tile[data-source="azureCost"] ${part}`)).toBeVisible();
+    }
     // The picture has to say what the copy beside it says: one thing is not
     // right, and it is the failing repo.
     const chips = page.locator(".db-attention-items [data-action=\"attention\"]");

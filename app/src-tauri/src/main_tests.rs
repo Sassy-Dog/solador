@@ -7495,6 +7495,10 @@ fn the_showcase_layout_goes_beyond_the_defaults() {
     assert_eq!(tile("ghWorkflows")["width"], "wide");
     tile("aiUsage");
     tile("azureCost");
+    // "One an operator could build": the layout passes the same check an edit
+    // from the overview's editor must, so a mistyped width or source fails here.
+    dashboard::validate(&showcase_layout())
+        .expect("the showcase layout is one an operator could save");
 
     // Literal, not `SHIPPED_TILES`: `default_layout()` is built from that list,
     // so comparing the two could never fail.
