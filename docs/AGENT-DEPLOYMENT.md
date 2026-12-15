@@ -238,12 +238,14 @@
   (`cargo-zigbuild`, no Docker) does not need and must not gain, and
   `scripts/agent-deps-guard.sh` deliberately bars it from `agent/` (whether
   `aws-lc-sys` builds under that cross-compile at all is untested); and a
-  post-quantum provider built on `ring` or pure Rust, because none was found (the BoringSSL- and OpenSSL-backed alternatives are C builds
-  too). Accepted cost: recorded traffic (host metrics, container lists, and the
-  bearer token inside the pinned session) is exposed to harvest-now-decrypt-later.
-  The token is long-lived until an operator rotates it by hand (`agent/README.md`,
-  "To rotate the token"; nothing rotates it automatically), so rotating it is the
-  mitigation if that exposure matters. Revisit when: (1) rustls removes the
+  post-quantum provider built on `ring` or pure Rust, because none was found
+  (the BoringSSL- and OpenSSL-backed alternatives are C builds too). Accepted
+  cost: recorded traffic (host metrics, container lists, and the bearer token
+  inside the pinned session) is exposed to harvest-now-decrypt-later. Nothing
+  mitigates the recorded metrics and container lists. The token is long-lived
+  until an operator rotates it by hand (`agent/README.md`, **Install**; nothing
+  rotates it automatically), so rotating it limits only how long a harvested
+  token stays usable. Revisit when: (1) rustls removes the
   `ring` provider or its deprecation becomes a hard error; (2) `ring`, or a
   pure-Rust rustls provider, ships X25519MLKEM768; or (3) a spike shows
   `aws-lc-sys` builds for the agent's musl targets under `cargo-zigbuild`.
