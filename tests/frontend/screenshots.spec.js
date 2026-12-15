@@ -55,17 +55,20 @@ const PAYLOADS = {
  * narrow shot once showed overlapping host cards: a layout computed for 2732px
  * painted into a 900px window. So each viewport below has its own dump, and a
  * width with none is refused, never approximated. The widths are what those
- * viewports measure (the hero's 1440, and 908, 900, 462 and 452 wide, less the page padding; a tile's Full view asks
- * at the window's own width too, which is why 900 has a dump); a CSS change that
+ * viewports measure (the hero's 1440, and 908, 900, 462 and 440 wide, less the page padding; a tile's Full view asks
+ * at the window's own width too, which is why each close-up's width has a dump as well); a CSS change that
  * moves them fails here loudly, and the fix is to re-measure and re-pin them in package.json's `fixtures:showcase`.
  */
 const COCKPITS = {
   1416: "sample-showcase-cockpit-1416.json",
-  876: "sample-showcase-cockpit-876.json",
-  868: "sample-showcase-cockpit-868.json",
+  908: "sample-showcase-cockpit-908.json",
   900: "sample-showcase-cockpit-900.json",
-  430: "sample-showcase-cockpit-430.json",
-  420: "sample-showcase-cockpit-420.json",
+  884: "sample-showcase-cockpit-884.json",
+  876: "sample-showcase-cockpit-876.json",
+  462: "sample-showcase-cockpit-462.json",
+  440: "sample-showcase-cockpit-440.json",
+  438: "sample-showcase-cockpit-438.json",
+  416: "sample-showcase-cockpit-416.json",
 };
 
 /** The box `.tile-shot img` crops each panel image into on solador.app (site.css, 311x195 at the 3-up layout). */
@@ -287,24 +290,27 @@ test.describe("at 2x: the shots people look at", () => {
   // image's shape decides what the card shows (#672). 908 for the panels whose
   // two-column rows read as a card (repos, runners), 462 for the rest, where a
   // panel stacks as it did in its old card: Containers keeps the remote host
-  // under this machine's, Azure Cost keeps the prior month, projection and
-  // resource groups. Usage is 452, ten narrower: it is the one panel shorter
-  // than the box's shape, so at 462 `cover` scaled it by its height and cut its
-  // right-aligned values (expectWholeInCrop). AI Usage is 462: three plans lead
-  // it, and at 462 the 311x195 `cover` crop keeps Claude's and Codex's meters
-  // (asserted below) and cuts Copilot's, which the full PNG still holds; what lies below (the API
-  // spend, the rollups) is cut.
+  // under this machine's, Azure Cost keeps its projected-vs-budget bar and daily
+  // spend chart (asserted below). Usage is 440, narrower: it is the one panel
+  // shorter than the box's shape, so at 462 `cover` scaled it by its height and
+  // cut its right-aligned values (expectWholeInCrop). AI Usage is 462: four
+  // plans lead it in one column at any width, and Copilot's breakdowns put
+  // Antigravity's past any crop, so the card is kept legible rather than wide:
+  // the crop keeps Claude's and Codex's meters (asserted below) and cuts
+  // Copilot's and Antigravity's, which the full PNG (the README's close-up)
+  // and the hero still show.
   // Hosts is one card — this machine's — at 900: the whole host
   // grid at 1800 wide and 2x is a 3500px image for a tile that shows a few
   // hundred. Hosts asks Rust for the cockpit at the window's own width (900) as
-  // well as the overview's (868), so both have a dump.
+  // well as the overview's (876), so both have a dump; every other window
+  // asks at its own width and its overview's too.
   for (const [selector, name, width, source] of [
     ["#cockpit > .card >> nth=0", "hosts", 900, "hosts"],
     ["#reposPanel", "repos", 908, "ghWorkflows"],
     ["#runnersPanel", "runners", 908, "ghRunners"],
     ["#containersPanel", "containers", 462, "containers"],
     ["#aiUsagePanel", "ai-usage", 462, "aiUsage"],
-    ["#usagePanel", "usage", 452, "usage"],
+    ["#usagePanel", "usage", 440, "usage"],
     ["#cronsPanel", "crons", 462, "sentryCrons"],
     ["#servicesPanel", "services", 462, "services"],
     ["#azurePanel", "azure-cost", 462, "azureCost"],
@@ -322,6 +328,9 @@ test.describe("at 2x: the shots people look at", () => {
       }
       if (name === "ai-usage") {
         await expectWholeInCrop(panel, ['.pv-section[data-plan="claude-plan"]', '.pv-section[data-plan="codex-plan"]']);
+      }
+      if (name === "azure-cost") {
+        await expectWholeInCrop(panel, ["budget", "dailyTrend"].map((id) => `.pv-section[data-section="${id}"]`));
       }
       if (name === "hosts") await expectCpuSectionInCrop(panel);
       await panel.screenshot({ path: path.join(OUT, `panel-${name}.png`) });
