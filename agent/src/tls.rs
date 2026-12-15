@@ -117,7 +117,9 @@ pub fn flag_enabled(raw: Option<&str>) -> bool {
 /// cross-compile does not need (`scripts/agent-deps-guard.sh` refuses it).
 /// rustls 0.23.48 deprecated `ring::default_provider` for having no
 /// post-quantum key exchange; that is accepted here, behind this one `allow`,
-/// rather than taking the second backend (#939 tracks the way off it).
+/// rather than taking the second backend. That is a recorded decision, with
+/// its cost and revisit triggers, in `docs/AGENT-DEPLOYMENT.md` (the TLS
+/// provider paragraph, next to `tls-rustls-no-provider`); #939 is its record.
 #[allow(deprecated)]
 pub fn install_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();

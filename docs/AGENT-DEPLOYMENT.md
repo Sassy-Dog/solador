@@ -228,6 +228,24 @@
   need): the agent installs `ring` as rustls' provider itself
   (`tls::install_crypto_provider`), the same `ring` the workspace already
   resolves for `reqwest`.
+  **The agent stays on `ring` deliberately, so the cockpit ↔ agent TLS 1.3
+  handshake offers no post-quantum hybrid key exchange (#939, decision
+  2026-12-14).** rustls 0.23.48 deprecates `ring::default_provider` for exactly
+  that, and the two `#[allow(deprecated)]` sites (`tls::install_crypto_provider`
+  and `agentclient`'s `pin::crypto_provider`) are the accepted cost. Declined:
+  `aws_lc_rs`, the only rustls provider with X25519MLKEM768, because it is a
+  C/cmake build the agent's musl cross-compile (`cargo-zigbuild`, no Docker)
+  does not support and `scripts/agent-deps-guard.sh` deliberately bars it from
+  `agent/`; and a post-quantum provider built on `ring` or pure Rust, because
+  none was found (the BoringSSL- and OpenSSL-backed alternatives are C builds
+  too). Accepted cost: recorded traffic (host metrics, container lists, and the
+  bearer token inside the pinned session) is exposed to harvest-now-decrypt-later.
+  The token is long-lived until an operator rotates it by hand (`agent/README.md`,
+  "To rotate the token"; nothing rotates it automatically), so rotating it is the
+  mitigation if that exposure matters. Revisit when: (1) rustls removes the
+  `ring` provider or its deprecation becomes a hard error; (2) `ring`, or a
+  pure-Rust rustls provider, ships X25519MLKEM768; or (3) the agent's release
+  build can compile `aws-lc-sys` for its musl targets.
   `install.sh` writes `SOLADOR_AGENT_TLS=1` on a fresh install only, and
   only when the STAGED, verified release actually supports it — decided
   after staging, not before: `tls-fingerprint` exiting 2 (an unrecognized

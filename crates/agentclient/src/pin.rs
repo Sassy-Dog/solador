@@ -67,8 +67,10 @@ fn digest(cert_der: &[u8]) -> [u8; certpin::DIGEST_LEN] {
 ///
 /// rustls 0.23.48 deprecated `ring::default_provider` for having no
 /// post-quantum key exchange; that is accepted here, behind this one `allow`,
-/// rather than taking `aws-lc-rs` as a second backend (#939 tracks
-/// the way off it).
+/// rather than taking `aws-lc-rs` as a second backend. That is a recorded
+/// decision, with its cost and revisit triggers, in `docs/AGENT-DEPLOYMENT.md`
+/// (the TLS provider paragraph, next to `tls-rustls-no-provider`); #939 is its
+/// record.
 #[allow(deprecated)]
 #[must_use]
 pub fn crypto_provider() -> Arc<CryptoProvider> {
