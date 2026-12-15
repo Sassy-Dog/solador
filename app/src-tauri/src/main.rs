@@ -7553,12 +7553,52 @@ const SHOWCASE_USAGE_QUOTA: u64 = 25_000;
 /// projected month, where the e2e fixture's `2_000.0` lands it at 97%.
 const SHOWCASE_AZURE_BUDGET: f64 = 3_000.0;
 
+/// The overview the showcase lays out: not the shipped default a fresh install
+/// opens on, but one an operator could build, so the hero shows what is
+/// possible beyond it. AI Usage spans the row so its provider cards sit side by
+/// side; Azure Cost shows its card. `(source, width)`, in grid order.
+const SHOWCASE_TILES: [(&str, &str); 7] = [
+    ("aiUsage", "wide"),
+    ("azureCost", "small"),
+    ("hosts", "small"),
+    ("ghWorkflows", "small"),
+    ("ghRunners", "small"),
+    ("services", "small"),
+    ("sentryCrons", "small"),
+];
+
+fn showcase_layout() -> store::DashboardLayout {
+    let tiles = SHOWCASE_TILES
+        .iter()
+        .map(|(source, width)| {
+            let title = dashboard::SOURCES
+                .iter()
+                .find(|(id, _)| id == source)
+                .map_or(*source, |(_, title)| *title);
+            // Crons' tile reads its active issues, as the shipped one does.
+            let scope = if *source == "sentryCrons" {
+                "active"
+            } else {
+                "all"
+            };
+            let mut tile =
+                store::DashboardTile::new(format!("showcase-{source}"), *source, title, scope);
+            tile.width = (*width).into();
+            tile
+        })
+        .collect();
+    store::DashboardLayout {
+        tiles,
+        ..dashboard::default_layout()
+    }
+}
+
 /// The overview, composed from the showcase views.
 fn dump_showcase_dashboard() -> Value {
     let mut hosts = dump_showcase_cockpit(1200.0);
     hosts["id"] = json!("hosts");
     dashboard::view(
-        &dashboard::default_layout(),
+        &showcase_layout(),
         &[
             hosts,
             dump_github_showcase(false),
