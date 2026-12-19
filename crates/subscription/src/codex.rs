@@ -14,7 +14,8 @@
 //! (`codex-backend-auth.ts:62-64,73`). Fields read:
 //! `{ tokens: { access_token, account_id } }` (`codex-backend-auth.ts:14-19`),
 //! and, for [`read_fingerprint`] alone, the user ID in `tokens.id_token`'s
-//! payload, hashed with the account ID and dropped.
+//! payload, hashed with the account ID and dropped. Each reader parses its own
+//! struct, so [`read_login`] never holds the id_token.
 //! Codex configured to keep its login in the OS keyring
 //! (`cli_auth_credentials_store = "keyring"`) has no file, so it reads as not
 //! signed in.
@@ -76,37 +77,49 @@ pub fn auth_file(codex_home: Option<&Path>, home: Option<&Path>) -> Option<PathB
         .map(|dir| dir.join("auth.json"))
 }
 
-/// The three fields read from `auth.json`, and no more: the refresh token and
-/// everything else are skipped by serde without being held. Each field is its
-/// own `Option`, so one wrongly typed value loses only itself. No `Debug`: it
-/// holds the access token and the id_token.
+/// The `tokens` object of `auth.json`, as one reader names it. Each reader
+/// parses its own struct, so a field one does not name is skipped unread by
+/// that reader: `read_login` never holds the id_token (which carries the email),
+/// and `read_fingerprint` never holds the access token.
 #[derive(serde::Deserialize)]
-struct RawAuth {
+#[serde(bound = "T: serde::Deserialize<'de>")]
+struct RawAuth<T> {
     #[serde(default, deserialize_with = "lenient::object")]
-    tokens: Option<RawTokens>,
+    tokens: Option<T>,
 }
 
+/// What [`read_login`] names. No `Debug`: it holds the access token.
 #[derive(serde::Deserialize)]
-struct RawTokens {
+struct LoginTokens {
     #[serde(default, deserialize_with = "lenient::string")]
     access_token: Option<String>,
+    #[serde(default, deserialize_with = "lenient::string")]
+    account_id: Option<String>,
+}
+
+/// What [`read_fingerprint`] names. No `Debug`: it holds the id_token.
+#[derive(serde::Deserialize)]
+struct FingerprintTokens {
     #[serde(default, deserialize_with = "lenient::string")]
     account_id: Option<String>,
     #[serde(default, deserialize_with = "lenient::string")]
     id_token: Option<String>,
 }
 
-/// The file's document, or why it is not one. The parse error is dropped
-/// unformatted: serde's messages can quote the value they choked on.
-fn read_auth(path: Option<&Path>) -> Result<RawAuth, PlanErrorKind> {
+/// The file's `tokens`, as `T` names them, or why the file is not a document.
+/// The parse error is dropped unformatted: serde's messages can quote the value
+/// they choked on.
+fn read_tokens<T: serde::de::DeserializeOwned>(
+    path: Option<&Path>,
+) -> Result<Option<T>, PlanErrorKind> {
     let path = path.ok_or(PlanErrorKind::NotSignedIn)?;
     let raw = std::fs::read_to_string(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => PlanErrorKind::NotSignedIn,
         _ => PlanErrorKind::CredentialUnreadable,
     })?;
-    let Document(auth): Document<RawAuth> =
+    let Document(auth): Document<RawAuth<T>> =
         serde_json::from_str(&raw).map_err(|_| PlanErrorKind::CredentialUnreadable)?;
-    Ok(auth)
+    Ok(auth.tokens)
 }
 
 /// Reads the login from `auth.json`. Reads only.
@@ -117,7 +130,7 @@ fn read_auth(path: Option<&Path>) -> Result<RawAuth, PlanErrorKind> {
 /// and [`PlanErrorKind::NoSubscription`] when it holds no ChatGPT access token
 /// (an API-key login).
 pub fn read_login(path: Option<&Path>) -> Result<Login, PlanErrorKind> {
-    let tokens = read_auth(path)?.tokens;
+    let tokens = read_tokens::<LoginTokens>(path)?;
     let token = tokens
         .as_ref()
         .and_then(|t| t.access_token.as_deref())
@@ -168,7 +181,7 @@ fn user_id(id_token: &str) -> Option<String> {
 /// dropped; the id_token (which carries the email) never leaves this function.
 #[must_use]
 pub fn read_fingerprint(path: Option<&Path>) -> Option<Fingerprint> {
-    let tokens = read_auth(path).ok()?.tokens?;
+    let tokens = read_tokens::<FingerprintTokens>(path).ok()??;
     let user = user_id(tokens.id_token.as_deref()?)?;
     fingerprint(Provider::Codex, [tokens.account_id.as_deref()?, &user])
 }
@@ -545,6 +558,20 @@ mod tests {
             read_fingerprint(Some(&dir.path().join("absent.json"))),
             None
         );
+    }
+
+    /// `read_login` names two fields, so whatever the `id_token` holds (a
+    /// duplicate key included) cannot change its outcome.
+    #[test]
+    fn the_login_reads_whatever_the_id_token_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            dir.path(),
+            r#"{"tokens":{"id_token":"a","id_token":"b","access_token":"at-1","account_id":"acct-1"}}"#,
+        );
+        let login = read_login(Some(&path)).expect("login");
+        assert_eq!(login.token.expose(), "at-1");
+        assert_eq!(login.account_id.as_deref(), Some("acct-1"));
     }
 
     /// The typed parse keeps `read_login`'s outcome for every shape the untyped

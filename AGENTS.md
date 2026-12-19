@@ -264,8 +264,9 @@ the security design.
   so it is a typed parse that keeps `oauthAccount.planDisplayName`, plus
   `accountUuid` and `organizationUuid`, which are hashed into a one-way
   fingerprint (`identity`) and dropped, and nothing else
-  (`claude::read_profile`). Codex's `auth.json` is a typed parse of three
-  fields, and the user ID inside its id_token is hashed the same way
+  (`claude::read_profile`). Codex's `auth.json` is read by two typed parses, one
+  naming the access token and account ID, the other the account ID and id_token;
+  the user ID inside its id_token is hashed the same way
   (`codex::read_fingerprint`). The fingerprint is not sent anywhere. The crate is app-only, and
   `scripts/agent-deps-guard.sh` asserts `agent/` never resolves it. A change
   that would write, refresh or rotate either sign-in needs the operator's
