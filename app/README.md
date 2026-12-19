@@ -1012,9 +1012,9 @@ step** details (`walkLabels.moreLabel`) after the fields. A part that asks for
 nothing and needs nothing (This machine, Service health, Anthropic Local usage,
 Azure's Monthly budget) has no `need` key and shows its whole help as before.
 The two plan opt-ins put what the operator consents to in `need` (the saved
-sign-in is read on each poll, one read-only request is sent, it is never
-stored, refreshed or changed, and about once a minute the account that is
-signed in is checked and only a one-way hash of it kept), so the consent is never behind the details; the
+sign-in is read for one read-only request to the named vendor on each poll, it
+is never stored, refreshed or changed, and the account is checked each minute,
+keeping only a one-way hash), so the consent is never behind the details; the
 Settings plan toggle keeps its own help. A refusal from Finish (`saved: false`) is also drawn in the walk, wrapping
 and amber, directly above the action row, as well as in the top bar's status
 line; walking Back or Next clears it. **Advanced options** opens whenever an

@@ -2438,21 +2438,31 @@ fn plan_limit_help_names_the_source_and_what_is_never_done_with_it() {
         // The consent leads the step, so it is in `need`, never behind the details.
         let need = part["need"].as_str().unwrap();
         for needle in [
-            "on each poll",
-            "one read-only request",
-            "never stores, refreshes or changes",
-            "about once a minute checks the account",
-            "keeping a one-way hash",
+            "each poll",
+            "one read-only request to",
+            "never storing, refreshing or changing",
+            "checks the account each minute",
+            "keeping only a one-way hash",
         ] {
             assert!(need.contains(needle), "{kind}: {needle}: {need}");
         }
+        // The consent names who receives the request.
+        let recipient = if kind == "anthropic" {
+            "Anthropic"
+        } else {
+            "ChatGPT"
+        };
+        assert!(
+            need.contains(&format!("request to {recipient}")),
+            "{kind}: {need}"
+        );
         format!("{need} {}", part["help"].as_str().unwrap())
     };
     let claude = help("anthropic");
     for needle in [
         "Claude Code-credentials",
         ".credentials.json",
-        "never stores",
+        "never storing",
         "account and organization IDs",
         "only the one-way hash is kept",
         "about once a minute",
@@ -2464,7 +2474,7 @@ fn plan_limit_help_names_the_source_and_what_is_never_done_with_it() {
     for needle in [
         "auth.json",
         "CODEX_HOME",
-        "never stores",
+        "never storing",
         "keyring",
         "account ID in that file",
         "user ID",

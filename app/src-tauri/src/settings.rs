@@ -3121,7 +3121,7 @@ fn anthropic_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]
                     &plan_usage_section(s)["claude"],
                     s.claude_plan_usage_enabled,
                     "Your plan\u{2019}s limits",
-                    "Reads Claude Code\u{2019}s sign-in on each poll, sends one read-only request, never stores, refreshes or changes it, and about once a minute checks the account, keeping a one-way hash.",
+                    "Reads Claude Code\u{2019}s sign-in for one read-only request to Anthropic each poll, never storing, refreshing or changing it, and checks the account each minute, keeping only a one-way hash.",
                     "Off by default. The sign-in is read from the keychain item \u{201c}Claude Code-credentials\u{201d} on a Mac, otherwise (or if the keychain has none) from ~/.claude/.credentials.json, and the token is dropped after the request. The plan\u{2019}s name comes from Claude Code\u{2019}s ~/.claude.json, and so do the account and organization IDs, which are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. Nothing else is kept from the file. On a Mac, macOS may ask once whether to allow the read; if it is refused, the AI Usage panel says so and nothing is asked again until you turn this off and on, or restart Solador. The endpoint is undocumented and may change.",
                 ),
                 walk_part(
@@ -3154,7 +3154,7 @@ fn openai_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
                     &plan_usage_section(s)["codex"],
                     s.codex_plan_usage_enabled,
                     "Your Codex plan\u{2019}s limits",
-                    "Reads Codex\u{2019}s sign-in on each poll, sends one read-only request, never stores, refreshes or changes it, and about once a minute checks the account, keeping a one-way hash.",
+                    "Reads Codex\u{2019}s ChatGPT sign-in for one read-only request to ChatGPT each poll, never storing, refreshing or changing it, and checks the account each minute, keeping only a one-way hash.",
                     "Off by default. The sign-in is read from $CODEX_HOME/auth.json, else ~/.codex/auth.json, and the token is dropped after the request. The account ID in that file (which goes with that request) and the user ID are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. Solador never starts Codex. A Codex set to keep its sign-in in the OS keyring has no file, and reads as not signed in. The endpoint is undocumented and may change.",
                 ),
             ],
