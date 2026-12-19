@@ -26,7 +26,8 @@
 //!   [`AccessToken`] for one request. It is never copied into Solador's
 //!   credential store, never logged, and never in a `Debug` or an error.
 //! - **Nothing here decides *whether* to read.** The opt-in lives in the shell
-//!   (`app/src-tauri/src/plan_usage.rs`). This crate only says how.
+//!   (`app/src-tauri/src/plan_usage.rs`). This crate only says how, and when
+//!   one read may follow another ([`poller`]).
 //!
 //! The plan's **name** comes from a different file, Claude Code's cached
 //! profile `~/.claude.json`, which is not a credential but sits beside one: it
@@ -66,6 +67,7 @@ pub mod claude;
 pub mod codex;
 mod http;
 pub mod keychain;
+pub mod poller;
 mod retry;
 pub mod schedule;
 mod secret;
@@ -365,6 +367,34 @@ pub enum PlanErrorKind {
     /// A CLI-backed reader (`agy`) ran and failed.
     #[error("cli failed: {0}")]
     CliFailed(String),
+}
+
+/// [`PlanErrorKind::code`] of a 429.
+pub(crate) const RATE_LIMITED_CODE: &str = "rate-limited";
+
+impl PlanErrorKind {
+    /// A name for this failure that is safe to write to the log: a fixed word
+    /// per variant, never the `Unreachable` / `Undecodable` detail (which can
+    /// carry transport text) and never a header, a URL or a token. `Http`
+    /// carries its status code (a `u16` from a fixed field, not server text),
+    /// so a 401 turning into a 503 is a different kind.
+    #[must_use]
+    pub fn code(&self) -> String {
+        let word = match self {
+            PlanErrorKind::NotSignedIn => "not-signed-in",
+            PlanErrorKind::NoSubscription => "no-subscription",
+            PlanErrorKind::KeychainRefused => "keychain-refused",
+            PlanErrorKind::CredentialUnreadable => "credential-unreadable",
+            PlanErrorKind::SignInExpired => "sign-in-expired",
+            PlanErrorKind::MissingScope => "missing-scope",
+            PlanErrorKind::RateLimited { .. } => RATE_LIMITED_CODE,
+            PlanErrorKind::Http { status } => return format!("http-status {status}"),
+            PlanErrorKind::Unreachable(_) => "unreachable",
+            PlanErrorKind::Undecodable(_) => "undecodable",
+            PlanErrorKind::CliFailed(_) => "cli-failed",
+        };
+        word.to_owned()
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! Each provider's read schedule, kept across a relaunch.
 //!
-//! The shell backs a provider off after a 429 (`plan_usage::record_outcome`),
+//! The shell backs a provider off after a 429 (`poller::Poller::settle`),
 //! and a relaunch, an app update included, must not be a way round that wait: a
 //! launch inside it waits. So the facts the wait is made of are written to one
 //! small file beside `store.json`, [`FILE_NAME`]:

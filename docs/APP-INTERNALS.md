@@ -358,7 +358,7 @@
   off**: after the n-th in a row the next read waits `cadence × 2^n`, capped at
   `8 × cadence` (30 min, 1 h, 2 h, then 2 h at the default), and a longer
   `Retry-After` (itself capped at a day by `subscription`) still wins; a success
-  resets n, any other failure leaves it (`plan_usage::record_outcome`,
+  resets n, any other failure leaves it (`subscription::poller::Poller::settle`,
   `backoff_secs`). **The schedule survives a relaunch.** Each provider's last
   attempt, consecutive-429 count and not-before instant, and whether its latest
   outcome was a 429, are three numbers and a flag in `plan-schedule.json`, beside

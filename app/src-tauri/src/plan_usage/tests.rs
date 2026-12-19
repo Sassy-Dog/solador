@@ -94,253 +94,11 @@ async fn pass(
     .await
 }
 
-// ---- the log lines ---------------------------------------------------
-
 fn failure(kind: PlanErrorKind) -> PlanUsageError {
     PlanUsageError::new(Provider::Claude, kind)
 }
 
-#[test]
-fn a_failure_logs_on_each_change_of_kind_and_on_recovery_never_per_poll() {
-    let mut source = PlanSource::default();
-    let p = Provider::Claude;
-    let expired = failure(PlanErrorKind::SignInExpired);
-    let first = record_outcome(&mut source, p, Some(&expired), NOW, CADENCE);
-    assert_eq!(
-        first,
-        ["plan usage: claude-plan read failed (sign-in-expired)"]
-    );
-    assert!(
-        record_outcome(&mut source, p, Some(&expired), NOW + 1, CADENCE).is_empty(),
-        "the same kind again is not news"
-    );
-    let other = failure(PlanErrorKind::Http { status: 503 });
-    assert_eq!(
-        record_outcome(&mut source, p, Some(&other), NOW + 2, CADENCE),
-        ["plan usage: claude-plan failure changed (sign-in-expired -> http-status 503)"]
-    );
-    assert_eq!(
-        record_outcome(&mut source, p, None, NOW + 3, CADENCE),
-        ["plan usage: claude-plan read ok again (was http-status 503)"]
-    );
-    assert!(record_outcome(&mut source, p, None, NOW + 4, CADENCE).is_empty());
-}
-
-/// Negative control: label `Http` as a bare `http-status` and the
-/// 401-to-503 change below logs nothing, and the first line loses its code.
-#[test]
-fn an_http_failure_carries_its_status_and_a_changed_status_is_a_changed_kind() {
-    let mut source = PlanSource::default();
-    let p = Provider::Codex;
-    let unauthorized = failure(PlanErrorKind::Http { status: 401 });
-    let unavailable = failure(PlanErrorKind::Http { status: 503 });
-    assert_eq!(
-        record_outcome(&mut source, p, Some(&unauthorized), NOW, CADENCE),
-        ["plan usage: codex-plan read failed (http-status 401)"]
-    );
-    assert!(record_outcome(&mut source, p, Some(&unauthorized), NOW + 1, CADENCE).is_empty());
-    assert_eq!(
-        record_outcome(&mut source, p, Some(&unavailable), NOW + 2, CADENCE),
-        ["plan usage: codex-plan failure changed (http-status 401 -> http-status 503)"]
-    );
-}
-
-#[test]
-fn a_park_logs_once_and_parks() {
-    let mut source = PlanSource::default();
-    let refused = failure(PlanErrorKind::KeychainRefused);
-    let lines = record_outcome(&mut source, Provider::Codex, Some(&refused), NOW, CADENCE);
-    assert_eq!(
-        lines.iter().filter(|l| l.contains("parked")).count(),
-        1,
-        "{lines:?}"
-    );
-    assert!(source.parked);
-}
-
-/// Negative control for "once": delete the `label != last_failure` guard
-/// and the second call returns a `read failed` line again.
-#[test]
-fn a_failure_repeated_logs_its_read_failed_line_once_and_carries_no_detail() {
-    let p = Provider::Codex;
-    let mut source = PlanSource::default();
-    let down = failure(PlanErrorKind::Http { status: 503 });
-    let first = record_outcome(&mut source, p, Some(&down), NOW, CADENCE);
-    assert!(first.iter().any(|l| l.contains("read failed")), "{first:?}");
-    let second = record_outcome(&mut source, p, Some(&down), NOW + 1, CADENCE);
-    assert!(
-        second.is_empty(),
-        "the same failure twice logged twice: {second:?}"
-    );
-
-    let leaky = failure(PlanErrorKind::Unreachable(
-        "https://example.test/?token=SECRET".into(),
-    ));
-    let lines = record_outcome(&mut PlanSource::default(), p, Some(&leaky), NOW, CADENCE);
-    assert_eq!(lines, ["plan usage: codex-plan read failed (unreachable)"]);
-}
-
-fn throttled(retry_after_secs: Option<u64>) -> PlanUsageError {
-    failure(PlanErrorKind::RateLimited { retry_after_secs })
-}
-
-/// Records `n` 429s in a row at `NOW` and returns the source.
-fn after_throttles(n: u32, retry_after_secs: Option<u64>) -> PlanSource {
-    let mut source = PlanSource::default();
-    for _ in 0..n {
-        record_outcome(
-            &mut source,
-            Provider::Claude,
-            Some(&throttled(retry_after_secs)),
-            NOW,
-            CADENCE,
-        );
-    }
-    source
-}
-
-/// Negative control: cap at `4 *` and the fourth rung reads 1h; drop the
-/// cap and the sixth reads 8h.
-#[test]
-fn consecutive_429s_back_off_cadence_times_two_to_the_n_capped_at_eight_cadences() {
-    let ladder: Vec<u64> = (1..=6).map(|n| backoff_secs(n, CADENCE)).collect();
-    assert_eq!(
-        ladder,
-        [30 * 60, 60 * 60, 120 * 60, 120 * 60, 120 * 60, 120 * 60],
-        "30m, 1h, 2h, then 2h at the default 15 minutes"
-    );
-    assert_eq!(backoff_secs(1, 5 * 60), 10 * 60, "it follows the cadence");
-    assert_eq!(
-        backoff_secs(u32::MAX, CADENCE),
-        8 * CADENCE,
-        "never overflows"
-    );
-
-    // The source walks the same ladder, and the gate enforces it.
-    let mut source = PlanSource::default();
-    for (n, wait) in [(1, 30 * 60), (2, 60 * 60), (3, 120 * 60), (4, 120 * 60)] {
-        record_outcome(
-            &mut source,
-            Provider::Claude,
-            Some(&throttled(None)),
-            NOW,
-            CADENCE,
-        );
-        assert_eq!(source.rate_limited, n);
-        assert_eq!(source.not_before, Some(NOW + wait), "after {n}");
-        source.last_attempt = Some(NOW);
-        assert_eq!(gate(true, &source, NOW + wait - 1, CADENCE), Gate::Wait(1));
-        assert_eq!(gate(true, &source, NOW + wait, CADENCE), Gate::Due);
-    }
-}
-
-/// A 429 with no `Retry-After` used to leave the next read at the cadence,
-/// which is what kept spending requests.
-#[test]
-fn the_first_429_without_a_retry_after_already_waits_past_the_cadence() {
-    let source = after_throttles(1, None);
-    assert_eq!(source.not_before, Some(NOW + 2 * CADENCE));
-}
-
-/// Negative control: use `retry_after` instead of the larger of the two and
-/// the 60s case waits 60s; use `backoff` alone and the 3-cadence case waits 2.
-#[test]
-fn a_longer_retry_after_wins_and_a_shorter_one_shortens_nothing() {
-    assert_eq!(
-        after_throttles(1, Some(3 * CADENCE)).not_before,
-        Some(NOW + 3 * CADENCE)
-    );
-    assert_eq!(
-        after_throttles(1, Some(60)).not_before,
-        Some(NOW + 2 * CADENCE),
-        "the backoff is a floor"
-    );
-    assert_eq!(
-        after_throttles(3, Some(60)).not_before,
-        Some(NOW + 8 * CADENCE)
-    );
-    assert_eq!(
-        after_throttles(3, Some(9 * CADENCE)).not_before,
-        Some(NOW + 9 * CADENCE),
-        "the service may ask for more than the cap"
-    );
-}
-
-/// The log says which of the two set the wait. Negative control: log the
-/// `retry-after` line whenever one is sent and the 60s half fails.
-#[test]
-fn a_429_logs_its_wait_and_says_retry_after_only_when_that_is_what_set_it() {
-    let p = Provider::Codex;
-    let mut source = PlanSource::default();
-    let lines = record_outcome(&mut source, p, Some(&throttled(Some(60))), NOW, CADENCE);
-    assert_eq!(
-        lines,
-        [
-            "plan usage: codex-plan read failed (rate-limited)",
-            "plan usage: codex-plan backing off 1800s after 1 rate limit(s) in a row"
-        ]
-    );
-    let lines = record_outcome(
-        &mut source,
-        p,
-        Some(&throttled(Some(5 * CADENCE))),
-        NOW,
-        CADENCE,
-    );
-    assert_eq!(
-        lines,
-        [format!(
-            "plan usage: codex-plan retry-after {}s",
-            5 * CADENCE
-        )],
-        "an unchanged failure kind adds no `read failed` line"
-    );
-}
-
-/// Negative control: leave `rate_limited` alone on success and the next 429
-/// waits 2h, not 30m.
-#[test]
-fn a_success_resets_the_count_and_the_wait() {
-    let mut source = after_throttles(2, None);
-    assert_eq!(source.rate_limited, 2);
-    record_outcome(&mut source, Provider::Claude, None, NOW + 1, CADENCE);
-    assert_eq!(source.rate_limited, 0);
-    assert_eq!(source.not_before, None);
-    record_outcome(
-        &mut source,
-        Provider::Claude,
-        Some(&throttled(None)),
-        NOW + 2,
-        CADENCE,
-    );
-    assert_eq!(source.not_before, Some(NOW + 2 + 2 * CADENCE), "30m again");
-}
-
-/// Negative control: zero the count in the other-failure arm and the final
-/// 429 waits 1h, not 2h.
-#[test]
-fn other_failures_leave_the_count_and_wait_only_the_cadence() {
-    let mut source = after_throttles(2, None);
-    let unavailable = failure(PlanErrorKind::Http { status: 503 });
-    record_outcome(
-        &mut source,
-        Provider::Claude,
-        Some(&unavailable),
-        NOW + 10,
-        CADENCE,
-    );
-    assert_eq!(source.rate_limited, 2, "a 503 is not a success");
-    assert_eq!(source.not_before, None, "and not a 429's backoff either");
-    record_outcome(
-        &mut source,
-        Provider::Claude,
-        Some(&throttled(None)),
-        NOW + 20,
-        CADENCE,
-    );
-    assert_eq!(source.rate_limited, 3);
-    assert_eq!(source.not_before, Some(NOW + 20 + 8 * CADENCE));
-}
+// ---- the schedule, across relaunches and passes ----------------------
 
 /// A relaunch inside the wait waits. Negative controls: skip `restore` and
 /// the second launch reads at once; drop `not_before` from `Schedule` and it
@@ -393,7 +151,7 @@ async fn a_relaunch_inside_a_429s_backoff_waits_it_out() {
         let state = relaunched.lock().unwrap();
         let claude = state.plan(Provider::Claude);
         assert!(claude.is_rate_limited(), "the 429 is remembered");
-        assert_eq!(claude.rate_limited, 1);
+        assert_eq!(claude.schedule().rate_limited, 1);
         assert!(
             claude.state.last_error.is_some(),
             "and the header says so before any read"
@@ -481,18 +239,6 @@ async fn a_restored_schedule_for_a_provider_that_is_off_is_dropped() {
     );
 }
 
-#[test]
-fn a_reset_forgets_the_last_failure_so_the_next_one_logs_again() {
-    let mut source = PlanSource::default();
-    let expired = failure(PlanErrorKind::SignInExpired);
-    record_outcome(&mut source, Provider::Claude, Some(&expired), NOW, CADENCE);
-    source.reset();
-    assert_eq!(
-        record_outcome(&mut source, Provider::Claude, Some(&expired), NOW, CADENCE).len(),
-        1
-    );
-}
-
 /// Runs `poll_logged` for Claude with a read that succeeds and a fetch of
 /// `fetched`; returns the lines the sink saw and whether the usage mutex
 /// was free while each was written.
@@ -570,10 +316,14 @@ async fn a_failure_that_lands_after_a_reset_logs_nothing_and_leaves_last_failure
     )
     .await;
     assert!(lines.is_empty(), "{lines:?}");
-    assert_eq!(
-        usage.lock().unwrap().plan(Provider::Claude).last_failure,
-        None
-    );
+    // The memory the next log line is decided against is `Poller`'s own, and
+    // `a_stale_failure_changes_no_memory_and_no_wait` (in `subscription`) reads
+    // it directly; here the stale failure must not have become a 429's memory.
+    assert!(!usage
+        .lock()
+        .unwrap()
+        .plan(Provider::Claude)
+        .is_rate_limited());
 }
 
 /// Negative control: restore both times unchecked and the gate waits a
@@ -601,7 +351,7 @@ async fn a_restored_wait_dated_impossibly_far_ahead_is_dropped_and_reads_at_once
         let state = usage.lock().unwrap();
         let claude = state.plan(Provider::Claude);
         assert_eq!(gate(true, claude, NOW, CADENCE), Gate::Due);
-        assert_eq!(claude.rate_limited, 3, "the count is not a time");
+        assert_eq!(claude.schedule().rate_limited, 3, "the count is not a time");
     }
     let calls = Calls::new();
     let gate = pass(
@@ -616,40 +366,6 @@ async fn a_restored_wait_dated_impossibly_far_ahead_is_dropped_and_reads_at_once
     .await;
     assert_eq!(gate, Gate::Due);
     assert_eq!(calls.fetches.load(Ordering::SeqCst), 1);
-}
-
-/// Each field alone, and the edges: a wait up to the longest honest one is
-/// kept, one second past it is not.
-#[test]
-fn a_restored_time_is_kept_up_to_the_longest_honest_wait() {
-    let longest = longest_wait_secs(CADENCE);
-    assert_eq!(longest, 24 * 3_600, "a day beats 8 cadences at 15 minutes");
-    assert_eq!(
-        longest_wait_secs(4 * 3_600),
-        32 * 3_600,
-        "8 cadences beat a day at 4 hours"
-    );
-    let restored = |last_attempt, not_before| {
-        let mut source = PlanSource::default();
-        let dropped = source.restore(
-            Provider::Claude,
-            Schedule {
-                last_attempt,
-                not_before,
-                ..Schedule::default()
-            },
-            NOW,
-            CADENCE,
-        );
-        (source.last_attempt, source.not_before, dropped)
-    };
-    assert_eq!(
-        restored(Some(NOW), Some(NOW + longest)),
-        (None, Some(NOW + longest), false)
-    );
-    assert_eq!(restored(Some(NOW + 1), None), (None, None, false));
-    assert_eq!(restored(None, Some(NOW + longest + 1)), (None, None, true));
-    assert_eq!(restored(None, None), (None, None, false));
 }
 
 #[test]
@@ -1017,30 +733,6 @@ fn the_file_is_read_only_while_on_and_throttled_and_dropped_otherwise() {
 
 // ---- the gate --------------------------------------------------------
 
-#[test]
-fn the_gate_reads_nothing_while_off_or_parked_and_keeps_the_cadence() {
-    let mut source = PlanSource::default();
-    assert_eq!(gate(false, &source, NOW, CADENCE), Gate::Off);
-    assert_eq!(gate(true, &source, NOW, CADENCE), Gate::Due);
-
-    source.last_attempt = Some(NOW - 60);
-    assert_eq!(gate(true, &source, NOW, CADENCE), Gate::Wait(CADENCE - 60));
-    assert_eq!(gate(true, &source, NOW - 60 + CADENCE, CADENCE), Gate::Due);
-    // Off outranks everything: a due provider that is off is still off.
-    assert_eq!(gate(false, &source, NOW + CADENCE, CADENCE), Gate::Off);
-
-    // A Retry-After past the cadence wins.
-    source.not_before = Some(NOW + 3_600);
-    assert_eq!(
-        gate(true, &source, NOW + CADENCE, CADENCE),
-        Gate::Wait(3_600 - CADENCE)
-    );
-
-    source.parked = true;
-    assert_eq!(gate(true, &source, NOW + 7_200, CADENCE), Gate::Parked);
-    assert_eq!(gate(false, &source, NOW + 7_200, CADENCE), Gate::Off);
-}
-
 /// **The opt-in gate.** A provider the operator has not turned on never
 /// has its credential read, and loses any reading it held. This is the
 /// test whose negative control is recorded on the change: remove the
@@ -1363,8 +1055,8 @@ async fn a_provider_turned_off_during_the_other_ones_read_is_not_read() {
 fn the_loop_sleeps_until_the_soonest_due_provider() {
     let mut claude = PlanSource::default();
     let mut codex = PlanSource::default();
-    claude.last_attempt = Some(NOW - 100);
-    codex.last_attempt = Some(NOW - 800);
+    claude.poller.begin(NOW - 100);
+    codex.poller.begin(NOW - 800);
     fn secs(sources: &[(bool, &PlanSource)]) -> u64 {
         next_wake(sources, NOW, CADENCE).as_secs()
     }
@@ -1372,7 +1064,7 @@ fn the_loop_sleeps_until_the_soonest_due_provider() {
     // An off or parked provider does not set the alarm.
     assert_eq!(secs(&[(true, &claude), (false, &codex)]), CADENCE - 100);
     assert_eq!(secs(&[(false, &claude), (false, &codex)]), CADENCE);
-    codex.last_attempt = Some(NOW - 5 * CADENCE);
+    codex.poller.begin(NOW - 5 * CADENCE);
     assert_eq!(
         secs(&[(true, &claude), (true, &codex)]),
         1,
@@ -1753,7 +1445,7 @@ fn a_restored_wait_says_next_read_in_instead_of_reading() {
     assert!(due.loading);
     assert_eq!(due.sections[0]["value"], vm::LOADING_VALUE);
 
-    usage.plan_mut(Provider::Codex).in_flight = true;
+    usage.plan_mut(Provider::Codex).poller.begin(NOW);
     let in_flight = view(
         Provider::Codex,
         usage.plan(Provider::Codex),

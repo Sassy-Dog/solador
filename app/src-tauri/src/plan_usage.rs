@@ -51,6 +51,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
+pub use subscription::poller::Gate;
+use subscription::poller::Poller;
 use subscription::schedule::{Found, Schedule, Schedules};
 use subscription::statusline::{Kind as StatusLineKind, StatusLine};
 use subscription::{
@@ -70,27 +72,6 @@ pub const CLAUDE_ID: &str = "claude-plan";
 pub const CODEX_ID: &str = "codex-plan";
 /// The Antigravity plan section's id.
 pub const ANTIGRAVITY_ID: &str = "antigravity-plan";
-
-/// The longest a run of 429s backs a provider off, as a multiple of the cadence.
-pub const BACKOFF_CAP_FACTOR: u64 = 8;
-
-/// How long the next read waits after the `consecutive`-th 429 in a row:
-/// `cadence × 2^n`, capped at [`BACKOFF_CAP_FACTOR`] × the cadence. At the
-/// default 15 minutes that is 30m, 1h, 2h, then 2h.
-#[must_use]
-pub fn backoff_secs(consecutive: u32, cadence_secs: u64) -> u64 {
-    let factor = 1_u64 << consecutive.min(BACKOFF_CAP_FACTOR.trailing_zeros());
-    cadence_secs.saturating_mul(factor.min(BACKOFF_CAP_FACTOR))
-}
-
-/// The longest a wait can honestly be: the backoff's cap, or the longest
-/// `Retry-After` the crate passes on, whichever is more.
-#[must_use]
-pub fn longest_wait_secs(cadence_secs: u64) -> u64 {
-    cadence_secs
-        .saturating_mul(BACKOFF_CAP_FACTOR)
-        .max(subscription::MAX_RETRY_AFTER_SECS)
-}
 
 /// This source's own recommendation, mirrored by `PanelInterval::PlanUsage`'s
 /// default (orca's 15 minutes). `cfg(test)` for the reason
@@ -167,29 +148,12 @@ pub(crate) const fn plain_name(provider: Provider) -> &'static str {
 pub struct PlanSource {
     /// The reading and the failure sentence. `Absent` when the provider is off.
     pub state: ProviderState<PlanUsage>,
-    /// The keychain refused. No read is attempted until [`reset`](Self::reset).
-    parked: bool,
-    /// When the last read was started, for the cadence.
-    last_attempt: Option<u64>,
-    /// No read before this instant: the backoff after a 429, or the service's
-    /// longer `Retry-After`.
-    not_before: Option<u64>,
-    /// Consecutive 429s since the last success. Other failures leave it alone.
-    rate_limited: u32,
+    /// When it may next be read, its backoff and its park.
+    pub(crate) poller: Poller,
     /// Claude Code's status-line figures, held only while the latest read was a
     /// 429 ([`refresh_status_line`]). A success, a reset or any other outcome
     /// drops them.
     pub(crate) status_line: Option<StatusLine>,
-    /// The kind of the last read's failure, or `None` after a success (or a
-    /// reset). The memory the failure-transition log line is decided against.
-    last_failure: Option<String>,
-    /// Bumped by every reset, so a read that was in flight when the operator
-    /// turned the provider off cannot land its result afterwards.
-    generation: u64,
-    /// A poll pass is currently awaiting `read()` / `fetch()`. Kept apart from
-    /// `last_attempt` so a restored cadence wait does not masquerade as an
-    /// active read, and an active read does not flip to "next read in …".
-    in_flight: bool,
 }
 
 impl PlanSource {
@@ -197,48 +161,38 @@ impl PlanSource {
     /// either direction does, so turning a provider back on starts clean and
     /// a parked one is asked again.
     pub fn reset(&mut self) {
-        let generation = self.generation.wrapping_add(1);
-        *self = PlanSource {
-            generation,
-            ..PlanSource::default()
-        };
+        self.poller.reset();
+        self.state = ProviderState::default();
+        self.status_line = None;
         self.state.unconfigure();
     }
 
     /// Clears this provider's cadence and backoff waits without dropping its
     /// retained reading, so an explicit operator Check runs on the next wake.
     pub fn force_due(&mut self) {
-        self.last_attempt = None;
-        self.not_before = None;
-        self.parked = false;
+        self.poller.force_due();
     }
 
     /// Parks the provider, as a refused keychain does. For tests elsewhere in
     /// the crate that need a parked provider without a keychain.
     #[cfg(test)]
     pub fn park_for_test(&mut self) {
-        self.parked = true;
+        let refused = PlanUsageError::new(Provider::Claude, PlanErrorKind::KeychainRefused);
+        let generation = self.poller.begin(0);
+        self.poller
+            .settle(generation, CLAUDE_ID, Some(&refused), 0, 900);
     }
 
     /// The part of this schedule that outlives a relaunch.
     #[must_use]
     pub fn schedule(&self) -> Schedule {
-        Schedule {
-            last_attempt: self.last_attempt,
-            rate_limited: self.rate_limited,
-            not_before: self.not_before,
-            last_was_rate_limited: self.is_rate_limited(),
-        }
+        self.poller.schedule()
     }
 
     /// Puts a persisted schedule back, at launch. A latest outcome of 429 comes
     /// back as the failure it was, so the card says so before the first read.
-    ///
-    /// A time the file cannot honestly hold is dropped, because [`gate`] would
-    /// otherwise wait on it forever (a clock set ahead and corrected, a VM
-    /// resume, a hand edit): a `last_attempt` after `now`, and a `not_before`
-    /// further ahead than any wait can be ([`longest_wait_secs`]). Returns
-    /// whether either was dropped.
+    /// Returns whether a time the file cannot honestly hold was dropped
+    /// ([`Poller::restore`]).
     pub fn restore(
         &mut self,
         provider: Provider,
@@ -246,17 +200,7 @@ impl PlanSource {
         now: u64,
         cadence_secs: u64,
     ) -> bool {
-        // On relaunch, only a rate-limit backoff (`not_before`) defers the
-        // first read. Readings are not persisted across restarts, so restoring
-        // a normal `last_attempt` would leave a healthy provider blank until
-        // the next 15-minute slot.
-        let not_before = schedule
-            .not_before
-            .filter(|at| *at <= now.saturating_add(longest_wait_secs(cadence_secs)));
-        let dropped = not_before != schedule.not_before;
-        self.last_attempt = None;
-        self.rate_limited = schedule.rate_limited;
-        self.not_before = not_before;
+        let dropped = self.poller.restore(schedule, now, cadence_secs);
         if schedule.last_was_rate_limited {
             let throttled = PlanUsageError::new(
                 provider,
@@ -264,7 +208,6 @@ impl PlanSource {
                     retry_after_secs: None,
                 },
             );
-            self.last_failure = Some(kind_label(&throttled.kind));
             self.state.failed(throttled.user_message());
         }
         dropped
@@ -273,7 +216,7 @@ impl PlanSource {
     /// Whether the latest read's outcome was a 429.
     #[must_use]
     pub fn is_rate_limited(&self) -> bool {
-        self.last_failure.as_deref() == Some(RATE_LIMITED_LABEL)
+        self.poller.is_rate_limited()
     }
 
     /// Whether this provider is on and still waiting on its first answer.
@@ -287,49 +230,39 @@ impl PlanSource {
     /// the gate closed.
     #[must_use]
     pub fn waiting_secs(&self, enabled: bool, now: u64, cadence_secs: u64) -> Option<u64> {
-        if !self.is_loading(enabled) || self.in_flight {
+        if !self.is_loading(enabled) || self.poller.in_flight() {
             return None;
         }
-        match gate(enabled, self, now, cadence_secs) {
+        match self.poller.gate(enabled, now, cadence_secs) {
             Gate::Wait(secs) => Some(secs),
             _ => None,
         }
     }
 }
 
-/// [`kind_label`] of a 429.
-const RATE_LIMITED_LABEL: &str = "rate-limited";
-
-/// A name for a failure kind that is safe to write to the log: a fixed word per
-/// variant, never the `Unreachable` / `Undecodable` detail (which can carry
-/// transport text) and never a header, a URL or a token. `Http` carries its
-/// status code (a `u16` from a fixed field, not server text), so a 401 turning
-/// into a 503 is a different kind.
-fn kind_label(kind: &PlanErrorKind) -> String {
-    let word = match kind {
-        PlanErrorKind::NotSignedIn => "not-signed-in",
-        PlanErrorKind::NoSubscription => "no-subscription",
-        PlanErrorKind::KeychainRefused => "keychain-refused",
-        PlanErrorKind::CredentialUnreadable => "credential-unreadable",
-        PlanErrorKind::SignInExpired => "sign-in-expired",
-        PlanErrorKind::MissingScope => "missing-scope",
-        PlanErrorKind::RateLimited { .. } => RATE_LIMITED_LABEL,
-        PlanErrorKind::Http { status } => return format!("http-status {status}"),
-        PlanErrorKind::Unreachable(_) => "unreachable",
-        PlanErrorKind::Undecodable(_) => "undecodable",
-        PlanErrorKind::CliFailed(_) => "cli-failed",
-    };
-    word.to_owned()
+/// Records one read's outcome on `source` ([`Poller::settle`]) and returns the
+/// log lines it earns, or `None` when the read's `generation` is stale. Also
+/// drops the status-line figures unless the latest read was a 429.
+fn settle_outcome(
+    source: &mut PlanSource,
+    provider: Provider,
+    generation: u64,
+    failure: Option<&PlanUsageError>,
+    now: u64,
+    cadence_secs: u64,
+) -> Option<Vec<String>> {
+    let lines =
+        source
+            .poller
+            .settle(generation, section_id(provider), failure, now, cadence_secs)?;
+    if !source.is_rate_limited() {
+        source.status_line = None;
+    }
+    Some(lines)
 }
 
-/// Records one read's outcome on `source` and returns the log lines it earns:
-/// one when the failure kind changes (ok to failed, failed to a different
-/// kind, failed to ok), one when this outcome parks the provider, and one when
-/// it backs the provider off after a 429: one line per 429, naming the wait and
-/// whether it is the service's `Retry-After` (when that is longer than the
-/// backoff) or the backoff. Polls the gate skips never get here, so a parked or
-/// waiting provider logs nothing more. The lines name the provider and fixed
-/// words only.
+/// A read begun and settled in one step: what a pass does when nothing awaits
+/// in between.
 pub(crate) fn record_outcome(
     source: &mut PlanSource,
     provider: Provider,
@@ -337,89 +270,16 @@ pub(crate) fn record_outcome(
     now: u64,
     cadence_secs: u64,
 ) -> Vec<String> {
-    let id = section_id(provider);
-    let mut lines = Vec::new();
-    let label = failure.map(|error| kind_label(&error.kind));
-    if label != source.last_failure {
-        match (source.last_failure.as_deref(), label.as_deref()) {
-            (None, Some(new)) => lines.push(format!("plan usage: {id} read failed ({new})")),
-            (Some(old), Some(new)) => {
-                lines.push(format!("plan usage: {id} failure changed ({old} -> {new})"));
-            }
-            (Some(old), None) => {
-                lines.push(format!("plan usage: {id} read ok again (was {old})"));
-            }
-            (None, None) => {}
-        }
-        source.last_failure = label;
-    }
-    if let Some(error) = failure {
-        if error.kind == PlanErrorKind::KeychainRefused {
-            source.parked = true;
-            lines.push(format!(
-                "plan usage: {id} parked until Plan limits is removed and added back"
-            ));
-        }
-        if matches!(error.kind, PlanErrorKind::RateLimited { .. }) {
-            source.rate_limited = source.rate_limited.saturating_add(1);
-            let backoff = backoff_secs(source.rate_limited, cadence_secs);
-            let retry_after = error.retry_after_secs();
-            // The service's own word wins when it asks for longer.
-            let wait = backoff.max(retry_after.unwrap_or(0));
-            source.not_before = Some(now.saturating_add(wait));
-            lines.push(match retry_after.filter(|secs| *secs > backoff) {
-                Some(secs) => format!("plan usage: {id} retry-after {secs}s"),
-                None => format!(
-                    "plan usage: {id} backing off {wait}s after {} rate limit(s) in a row",
-                    source.rate_limited
-                ),
-            });
-        } else {
-            // Another failure waits only the cadence, and leaves the count.
-            source.not_before = None;
-        }
-    } else {
-        source.not_before = None;
-        source.rate_limited = 0;
-    }
-    if !source.is_rate_limited() {
-        source.status_line = None;
-    }
-    lines
-}
-
-/// What a pass does for one provider.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Gate {
-    /// The operator has not turned it on. Nothing is read.
-    Off,
-    /// The keychain refused; nothing is read until the toggle is flipped.
-    Parked,
-    /// Not due for this many seconds.
-    Wait(u64),
-    /// Read now.
-    Due,
+    let generation = source.poller.begin(now);
+    settle_outcome(source, provider, generation, failure, now, cadence_secs)
+        .expect("a generation begun a moment ago is current")
 }
 
 /// Whether `source` may be read at `now`. Pure: the whole opt-in and schedule
 /// decision, with no I/O.
 #[must_use]
 pub fn gate(enabled: bool, source: &PlanSource, now: u64, cadence_secs: u64) -> Gate {
-    if !enabled {
-        return Gate::Off;
-    }
-    if source.parked {
-        return Gate::Parked;
-    }
-    let due_at = source
-        .last_attempt
-        .map_or(now, |at| at.saturating_add(cadence_secs))
-        .max(source.not_before.unwrap_or(0));
-    if due_at <= now {
-        Gate::Due
-    } else {
-        Gate::Wait(due_at - now)
-    }
+    source.poller.gate(enabled, now, cadence_secs)
 }
 
 /// One pass for one provider.
@@ -506,9 +366,7 @@ where
                 // section says it is reading rather than waiting on the round
                 // trip to learn it exists.
                 source.state.begin();
-                source.last_attempt = Some(now);
-                source.in_flight = true;
-                source.generation
+                source.poller.begin(now)
             }
             other => return other,
         }
@@ -521,20 +379,28 @@ where
 
     let mut state = usage.lock().expect("usage state poisoned");
     let source = state.plan_mut(provider);
-    if source.generation != generation {
-        // Turned off (or off and on) while this read was in flight.
-        return Gate::Due;
-    }
-    source.in_flight = false;
     let lines = match outcome {
         Ok(reading) => {
-            let lines = record_outcome(source, provider, None, now, cadence_secs);
+            let Some(lines) = settle_outcome(source, provider, generation, None, now, cadence_secs)
+            else {
+                // Turned off (or off and on) while this read was in flight.
+                return Gate::Due;
+            };
             let note = reading.is_empty().then(|| NO_WINDOWS_MESSAGE.to_owned());
             source.state.succeeded(reading, now, note);
             lines
         }
         Err(error) => {
-            let lines = record_outcome(source, provider, Some(&error), now, cadence_secs);
+            let Some(lines) = settle_outcome(
+                source,
+                provider,
+                generation,
+                Some(&error),
+                now,
+                cadence_secs,
+            ) else {
+                return Gate::Due;
+            };
             source.state.failed(error.user_message());
             lines
         }
