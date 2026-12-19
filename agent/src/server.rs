@@ -11,6 +11,7 @@ use axum::{
     Json, Router,
 };
 use serde_json::json;
+use solador_agent::plans::{self, PlansState};
 
 use crate::containers::list_containers;
 use crate::metrics::MetricsState;
@@ -19,6 +20,8 @@ use crate::metrics::MetricsState;
 #[derive(Clone)]
 pub struct AppState {
     pub metrics: MetricsState,
+    /// The Claude and Codex plan limits last read. Empty unless the host opted in.
+    pub plans: PlansState,
     /// Required bearer token. Requests must present `Authorization: Bearer <token>`.
     pub token: Arc<String>,
     pub hostname: String,
@@ -37,6 +40,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/snapshot", get(snapshot_handler))
         .route("/v1/containers", get(containers_handler))
         .route("/v1/health", get(health_handler))
+        .route("/v1/plans", get(plans_handler))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
@@ -94,6 +98,13 @@ async fn containers_handler() -> impl IntoResponse {
     Json(containers)
 }
 
+/// Answers from memory: a request never causes a read (`solador_agent::plans`).
+/// With nothing turned on the list is empty, which tells a cockpit this agent
+/// reports none, where a 404 says it is too old to be asked.
+async fn plans_handler(State(state): State<AppState>) -> impl IntoResponse {
+    Json(state.plans.report(plans::unix_now()))
+}
+
 async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
     // Report the sampler's liveness, not a static "ok". A dead sampler serves
     // frozen numbers; surfacing `degraded` + the sample age lets the dashboard
@@ -129,6 +140,7 @@ mod tests {
     fn test_router() -> Router {
         let state = AppState {
             metrics: MetricsState::fresh_for_test(crate::metrics::empty_snapshot()),
+            plans: PlansState::default(),
             token: Arc::new(TOKEN.to_string()),
             hostname: "test-host".to_string(),
             version: Some("0.0.0-test"),
@@ -170,6 +182,56 @@ mod tests {
         assert_eq!(got, StatusCode::OK);
     }
 
+    /// GET /v1/plans from an agent with these providers on, with an optional
+    /// Authorization header.
+    async fn plans_reply(
+        enabled: &[subscription::Provider],
+        auth: Option<&str>,
+    ) -> (StatusCode, serde_json::Value) {
+        let state = AppState {
+            metrics: MetricsState::fresh_for_test(crate::metrics::empty_snapshot()),
+            plans: PlansState::new(enabled),
+            token: Arc::new(TOKEN.to_string()),
+            hostname: "test-host".to_string(),
+            version: None,
+        };
+        let mut builder = Request::builder().uri("/v1/plans");
+        if let Some(value) = auth {
+            builder = builder.header(header::AUTHORIZATION, value);
+        }
+        let request = builder.body(Body::empty()).unwrap();
+        let response = build_router(state).oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn plans_needs_the_bearer_token() {
+        let on = [subscription::Provider::Claude];
+        for auth in [None, Some("Bearer not-the-token"), Some(TOKEN)] {
+            let (status, body) = plans_reply(&on, auth).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+            assert_eq!(body, json!({ "error": "unauthorized" }));
+        }
+        let (status, body) = plans_reply(&on, Some(&format!("Bearer {TOKEN}"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body,
+            json!({ "plans": [{ "provider": "claude", "intervalSeconds": 900 }] })
+        );
+    }
+
+    /// Not a 404: that is how an agent too old to be asked answers.
+    #[tokio::test]
+    async fn plans_is_an_empty_list_when_nothing_is_turned_on() {
+        let (status, body) = plans_reply(&[], Some(&format!("Bearer {TOKEN}"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "plans": [] }));
+    }
+
     #[tokio::test]
     async fn health_reports_ok_for_fresh_sampler() {
         let request = Request::builder()
@@ -199,6 +261,7 @@ mod tests {
     async fn health_omits_the_version_key_when_the_build_carries_none() {
         let state = AppState {
             metrics: MetricsState::fresh_for_test(crate::metrics::empty_snapshot()),
+            plans: PlansState::default(),
             token: Arc::new(TOKEN.to_string()),
             hostname: "test-host".to_string(),
             version: None,
@@ -229,6 +292,7 @@ mod tests {
     async fn health_reports_degraded_when_sampler_is_stale() {
         let state = AppState {
             metrics: MetricsState::fresh_for_test(crate::metrics::empty_snapshot()),
+            plans: PlansState::default(),
             token: Arc::new(TOKEN.to_string()),
             hostname: "test-host".to_string(),
             version: Some("0.0.0-test"),

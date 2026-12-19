@@ -25,8 +25,9 @@
 //! - **Read when needed, used once, dropped.** A token lives in an
 //!   [`AccessToken`] for one request. It is never copied into Solador's
 //!   credential store, never logged, and never in a `Debug` or an error.
-//! - **Nothing here decides *whether* to read.** The opt-in lives in the shell
-//!   (`app/src-tauri/src/plan_usage.rs`). This crate only says how, when
+//! - **Nothing here decides *whether* to read.** The opt-in is the caller's: the
+//!   app's (`app/src-tauri/src/plan_usage.rs`) or a host's agent's
+//!   (`agent/src/plans.rs`), each off by default. This crate only says how, when
 //!   one read may follow another ([`poller`]) and whose the figures are
 //!   ([`account`]).
 //!
@@ -41,9 +42,9 @@
 //! token, account ID and the user ID in its id_token ([`codex::read_fingerprint`]).
 //! The fingerprint is kept, with when it was first seen, in [`schedule`]'s file,
 //! and is not sent anywhere by this crate: [`report`] only shapes it, with the
-//! rest of a reading, into the JSON contract a host will report in (nothing yet
-//! serves or reads that). [`machine::read`] is the one read that
-//! gives a plan together with it.
+//! rest of a reading, into the JSON contract, which the agent serves at
+//! `GET /v1/plans`. [`machine::read`] is the one read that gives a plan together
+//! with it.
 //!
 //! The method is the one `stablyai/orca` uses for the same job. Each module
 //! cites the orca file and line it follows, and says where it parts from

@@ -12,7 +12,7 @@ mod server;
 use std::sync::Arc;
 
 use server::{build_router, AppState};
-use solador_agent::{tls, update};
+use solador_agent::{plans, tls, update};
 
 /// The version this build ships as: the AGENT's own version, derived once by
 /// `scripts/get-version-info.sh --agent-version` and compiled in by `build.rs`
@@ -133,6 +133,11 @@ environment (systemd EnvironmentFile on Linux, launchd on macOS):
   SOLADOR_AGENT_PORT   listen port (default: 7878)
   SOLADOR_AGENT_TLS    1 serves HTTPS with a self-signed certificate kept for
                        the host's lifetime, instead of plain HTTP (default: unset)
+  SOLADOR_AGENT_PLAN_USAGE
+                       claude, codex or both, comma-separated: read those plans'
+                       limits with the sign-in this user's Claude Code or Codex
+                       has saved, and serve them at /v1/plans (default: unset,
+                       which reads no sign-in)
 
 Commands (run from a shell, never as the service itself):
   update           replace the installed agent with the latest published release:
@@ -213,6 +218,7 @@ async fn main() {
 
     let state = AppState {
         metrics,
+        plans: start_plans(),
         token: Arc::new(token),
         hostname: hostname.clone(),
         version: VERSION,
@@ -280,6 +286,28 @@ async fn main() {
         eprintln!("FATAL: server error: {e}");
         std::process::exit(1);
     }
+}
+
+/// Starts the plan-limits reader for the providers `SOLADOR_AGENT_PLAN_USAGE`
+/// names. With none, it starts and opens nothing (`plans::spawn`).
+fn start_plans() -> plans::PlansState {
+    // Lossy, so a value that is not UTF-8 is an unknown word the log can name
+    // rather than a key that looks unset.
+    let raw = std::env::var_os(plans::ENV_KEY);
+    let raw = raw.as_deref().map(std::ffi::OsStr::to_string_lossy);
+    let enabled = plans::enabled_from(raw.as_deref());
+    plans::spawn(
+        enabled,
+        plans::Dirs {
+            // Beside the env file, like the certificate. No such directory is not
+            // fatal here as it is for TLS: an empty path cannot be saved to, and
+            // the first pass logs that.
+            schedule: tls_config_dir()
+                .map(|dir| dir.join(plans::SCHEDULE_FILE))
+                .unwrap_or_default(),
+            status_line: subscription::statusline::default_dir(),
+        },
+    )
 }
 
 /// Where `tls::KEY_FILE` / `tls::CERT_FILE` live: beside
@@ -885,6 +913,7 @@ mod tests {
         assert!(text.contains("rollback"), "{text}");
         assert!(text.contains("tls-fingerprint"), "{text}");
         assert!(text.contains("SOLADOR_AGENT_TLS"), "{text}");
+        assert!(text.contains(plans::ENV_KEY), "{text}");
         assert!(text.contains("75"), "{text}");
         match VERSION {
             Some(v) => assert!(text.contains(v), "{text}"),

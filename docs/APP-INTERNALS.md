@@ -232,7 +232,8 @@
   from the LAN too** is the operator procedure. A real agent bound to `0.0.0.0`
   may be bound there on purpose: report it, never "fix" it.
 - Agent endpoints: `GET /v1/snapshot` (CPU/mem/disk/net/gpu/battery),
-  `GET /v1/containers`, `GET /v1/health`. All require `Authorization: Bearer <token>`.
+  `GET /v1/containers`, `GET /v1/health`, and `GET /v1/plans` (Claude and Codex
+  plan limits, empty unless the host opted in; `agent/README.md`). All require `Authorization: Bearer <token>`.
 - **`/v1/health`'s `version` is the agent's own version, and it is optional
   (#390, #490).** The agent is a published artifact with a release train of its
   own, so a release's binary carries that release's `YYYY.M.N` (`agent-v…`), and

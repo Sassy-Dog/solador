@@ -14,6 +14,11 @@ name = "solador-agent"
 # `crates/wire`'s tolerance notes cite. Nothing reads it at runtime any more —
 # `crate_version()` left `agent/deploy/lib.sh` with it — so keep bumping it for
 # the contract, never for a release.
+# 0.8.0: `GET /v1/plans` — the Claude and Codex plan limits of the user the agent
+# runs as, read only where `SOLADOR_AGENT_PLAN_USAGE` names the provider. A
+# minor: a route this agent has never served before. With nothing turned on it
+# answers an empty list; an agent predating this answers 404, and that
+# difference is the whole version check.
 # 0.7.0: `gpu.unifiedMemory` — whether the GPU's memory figures describe a
 # pool shared with the CPU (Apple Silicon: `true`, read by `crates/accelerator`
 # only when both figures came from system RAM) or the board's own (`false`:
@@ -49,7 +54,7 @@ name = "solador-agent"
 # keys are omitted instead. `/v1/health`'s `version` is how you tell a
 # redeployed agent from one still sending the old zeros (or, now, the old
 # fabricated thread rows).
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "Per-host metrics agent polled by Solador"
 license = "MIT"
@@ -79,6 +84,14 @@ solador-mempressure = { path = "../crates/mempressure" }
 # pinning client so `tls-fingerprint` and Settings' Trust dialog cannot drift.
 # Dependency-free, so this edge costs the musl cross-build nothing.
 solador-certpin = { path = "../crates/certpin" }
+# The Claude and Codex plan limits behind `GET /v1/plans`, the same readers and
+# rules the cockpit uses. It reads another program's saved sign-in, so
+# `src/plans.rs` calls it only for a provider the host opted in to. Its reqwest
+# is on `rustls-tls` (ring), as the one below is.
+solador-subscription = { path = "../crates/subscription" }
+# The instant `crates/subscription` takes as `now`. Its feature set exactly: no
+# `clock`, so one chrono configuration resolves for the two.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 serde_json = "1"
 # Same explicit feature set as crates/localhost, not sysinfo's defaults.
 # Both are workspace members now, and cargo unifies features across a workspace
@@ -179,8 +192,12 @@ tower = { version = "0.5", features = ["util"] }
 # minisign specifies.
 ed25519-dalek = "3"
 blake2 = "0.11"
-# Loopback "release server" and temp install trees for the transaction tests.
+# Loopback "release server" and temp install trees for the transaction tests, and
+# the temp homes of the plan-limits tests, so none opens a real sign-in.
 tempfile = "3"
+# The vendors' usage endpoints, on loopback, for `tests/plans.rs`. The pin
+# crates/subscription uses.
+wiremock = "0.6"
 # Test-only: `CertificateDer`/`PrivateKeyDer`/`ServerName` for the TLS tests
 # (agent/src/tls.rs, agent/src/update.rs, agent/tests/update_flow.rs) that
 # drive a real rustls handshake or client verifier directly. The shipped

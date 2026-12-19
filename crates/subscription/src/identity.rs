@@ -7,8 +7,8 @@
 //! one, logs one or puts one in a `Debug`. The hash is what is kept, in
 //! [`crate::schedule`]'s file. The fingerprint is a hash of
 //! `solador-plan-v1`, the provider and both IDs, so it is not the ID and it
-//! differs between providers. The fingerprint is not sent anywhere by this
-//! crate.
+//! differs between providers. This crate sends it nowhere; a host's
+//! agent serves it ([`crate::report`]).
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};

@@ -2,7 +2,8 @@
 
 > Moved verbatim from `AGENTS.md` (#638), which is held under the org's 32 KiB guidance budget. Edit it here; `AGENTS.md` points at this file.
 
-- Rust source in `agent/src/` (`server.rs`, `metrics.rs`, `containers.rs`).
+- Rust source in `agent/src/` (`server.rs`, `metrics.rs`, `containers.rs`,
+  `plans.rs`).
 - Deploy via `agent/deploy`; see `agent/README.md` for endpoints and rollout.
 - **`install.sh` downloads and verifies; `redeploy.sh` builds (#392).**
   `agent/deploy/install.sh` needs no Rust: it maps `uname` onto one of the
@@ -71,6 +72,19 @@
   service user" is the procedure; `lib_test.sh` records `launchctl` and `sudo`
   argv so "bootstraps nothing" is asserted, each refusal with a negative
   control.
+- **`SOLADOR_AGENT_PLAN_USAGE` in the env file lets the agent read Claude Code's
+  and Codex's saved sign-ins** (`agent/src/plans.rs`, `GET /v1/plans`). It takes
+  `claude` and `codex`, comma-separated. Unset or empty, the default, must keep
+  meaning that no sign-in, `~/.claude.json` or `auth.json` is opened, no HTTP
+  client is built and no task is started; `agent/tests/plans.rs` holds that, and
+  that no token, account ID or email reaches a response, a log or the disk. Those
+  tests replaced a ban in `scripts/agent-deps-guard.sh`, so do not weaken them.
+  A request never causes a read. The account, 429 and keychain rules are
+  `subscription::account::Account`'s, shared with the app: change them there and
+  never in `agent/`. The read schedule is `solador-agent.plan-schedule.json`
+  beside the env file, found through `SOLADOR_AGENT_CONFIG_DIR` as the
+  certificate is. It needs the per-user install: a `--system-daemon` service user
+  has no such sign-in. `agent/README.md`'s "Plan limits" is the operator's page.
 - **`agent/deploy/bootstrap.sh` is the checkout-free path onto `install.sh`
   (#434).** No `git clone` needed: it downloads the repository archive at a
   `main` commit (or a `--ref` confirmed, via GitHub's compare API, reachable

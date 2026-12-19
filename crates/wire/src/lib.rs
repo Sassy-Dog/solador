@@ -6,8 +6,8 @@
 //! Field names mirror the agent sources exactly — `agent/src/metrics.rs` for
 //! [`Snapshot`], `agent/src/containers.rs` for [`Container`], and the `json!`
 //! literal in `agent/src/server.rs::health_handler` for [`Health`].
-//! [`Plans`] is the one payload with no endpoint behind it yet: the shape a
-//! host will report Claude and Codex plan limits in.
+//! [`Plans`] is `GET /v1/plans`: the Claude and Codex plan limits a host reports
+//! when it opted in (`agent/src/plans.rs`).
 //!
 //! # Unknown is representable
 //!

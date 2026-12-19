@@ -66,8 +66,8 @@ counts as unreadable. It reads two IDs per tool:
 
 Each pair is hashed on this machine and dropped. Only the one-way hash is kept,
 in `plan-schedule.json` beside `store.json`, with when it was first seen, and
-turning the provider off removes both. The hash is not sent anywhere. Neither are
-the IDs, except that Codex's account ID goes to ChatGPT with the request, as
+turning the provider off removes both. The app sends neither the hash nor the IDs
+anywhere, except that Codex's account ID goes to ChatGPT with the request, as
 Codex sends it itself. The IDs, and the email in the `id_token`, are never stored
 or logged.
 
@@ -75,6 +75,16 @@ or logged.
 |---|---|---|
 | Claude Code | macOS keychain item `Claude Code-credentials`, else `~/.claude/.credentials.json` | `api.anthropic.com/api/oauth/usage` |
 | Codex | `$CODEX_HOME/auth.json`, else `~/.codex/auth.json` | `chatgpt.com/backend-api/wham/usage` |
+
+**A host's agent can read the same two sign-ins**, its own user's, and only where
+its env file says so: `SOLADOR_AGENT_PLAN_USAGE=claude,codex`, unset by default,
+is that host's opt-in and has nothing to do with the app's. It uses the same code
+(`crates/subscription`), files, endpoints and rules, every 15 minutes. What
+differs is what leaves: the figures, the plan's name and the one-way hash are
+served at `GET /v1/plans` to whoever holds that agent's bearer token. The token,
+the IDs and the email are not. The hash and the read schedule are kept in
+`solador-agent.plan-schedule.json` beside the env file. Details:
+`agent/README.md`, "Plan limits".
 
 There is a test asserting the settings file holds no secret material, and the
 Azure blob client strips URLs out of transport errors on purpose — a SAS is a
