@@ -267,7 +267,8 @@ the security design.
   (`claude::read_profile`). Codex's `auth.json` is read by two typed parses, one
   naming the access token and account ID, the other the account ID and id_token;
   the user ID inside its id_token is hashed the same way
-  (`codex::read_fingerprint`). The fingerprint is not sent anywhere. The crate is app-only, and
+  (`codex::read_fingerprint`). Only the fingerprint is kept (`plan-schedule.json`),
+  and it is not sent anywhere. The crate is app-only, and
   `scripts/agent-deps-guard.sh` asserts `agent/` never resolves it. A change
   that would write, refresh or rotate either sign-in needs the operator's
   explicit approval first: refreshing a shared OAuth token rotates it for the

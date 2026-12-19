@@ -9,9 +9,10 @@
 //! 1. **The opt-in gate.** Nothing reads another program's sign-in until the
 //!    operator turns that provider on in Settings (`store.json`'s
 //!    `claude_plan_usage_enabled` / `codex_plan_usage_enabled`, both off by
-//!    default). [`poll`] asks [`gate`] before it calls the credential reader,
-//!    and a provider that is off has its retained reading dropped. On a Mac,
-//!    Claude Code's sign-in is a keychain item, and reading it from another
+//!    default). [`poll`] asks [`gate`] before it calls the reader, and a
+//!    provider that is off has its retained reading dropped, with whose it was.
+//!    The account is asked for behind the same opt-in ([`note_identity`]). On a
+//!    Mac, Claude Code's sign-in is a keychain item, and reading it from another
 //!    binary can raise a keychain prompt. A prompt nobody asked for, on launch,
 //!    is the failure this gate exists to make impossible.
 //! 2. **The schedule.** One cadence for both providers
@@ -32,10 +33,20 @@
 //!
 //! # Never the token
 //!
-//! [`poll`] hands the credential straight from the reader to the request and
-//! keeps nothing: no field here holds a token, the state records only the
-//! reading and the sentence for a failure, and the token is dropped when the
-//! request returns. It is never copied into Solador's own credential store.
+//! The sign-in goes from its file or keychain item into the one request inside
+//! `subscription::machine::read` and never reaches this module: no field here
+//! holds a token, and the state records only the reading, the sentence for a
+//! failure and the account's one-way fingerprint. It is never copied into
+//! Solador's own credential store.
+//!
+//! # Whose reading it is
+//!
+//! A sign-in can be switched to another account at any time, and figures on the
+//! card are one account's. So the loop looks at least every minute
+//! ([`loop_sleep`]), and a different fingerprint drops the old account's
+//! figures and its wait and reads at once ([`PlanSource`]'s `switch_account`).
+//! A reading that turns out to be another account's is dropped
+//! ([`PlanErrorKind::AccountChanged`]).
 //!
 //! # A subscription is not the machine
 //!
@@ -48,9 +59,13 @@
 
 use std::future::Future;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
+use subscription::identity::{Fingerprint, Identity};
+use subscription::machine::{self, Clients, Identified, Machine};
 pub use subscription::poller::Gate;
 use subscription::poller::Poller;
 use subscription::schedule::{Found, Schedule, Schedules};
@@ -150,6 +165,9 @@ pub struct PlanSource {
     pub state: ProviderState<PlanUsage>,
     /// When it may next be read, its backoff and its park.
     pub(crate) poller: Poller,
+    /// The account the card belongs to, and since when. Unknown while the
+    /// provider is off, and always for Antigravity.
+    pub identity: Identity,
     /// Claude Code's status-line figures, held only while the latest read was a
     /// 429 ([`refresh_status_line`]). A success, a reset or any other outcome
     /// drops them.
@@ -157,14 +175,33 @@ pub struct PlanSource {
 }
 
 impl PlanSource {
-    /// Back to "off": no reading, no schedule, not parked. What a toggle in
-    /// either direction does, so turning a provider back on starts clean and
-    /// a parked one is asked again.
+    /// Back to "off": no reading, no schedule, no identity, not parked. What a
+    /// toggle in either direction does, so turning a provider back on starts
+    /// clean and a parked one is asked again.
     pub fn reset(&mut self) {
         self.poller.reset();
+        self.identity = Identity::default();
         self.state = ProviderState::default();
         self.status_line = None;
         self.state.unconfigure();
+    }
+
+    /// The sign-in is another account's now: the figures were the old one's, and
+    /// so was the wait, so both go and the provider is due. It stays set up,
+    /// which [`reset`](Self::reset) would deny.
+    ///
+    /// A provider parked by a refused keychain stays parked and keeps saying so:
+    /// only the operator asks that prompt again.
+    fn switch_account(&mut self) {
+        self.status_line = None;
+        if self.poller.is_parked() {
+            let refused = self.state.last_error.take();
+            self.state.clear_figures();
+            self.state.last_error = refused;
+        } else {
+            self.state.clear_figures();
+            self.poller.reset();
+        }
     }
 
     /// Clears this provider's cadence and backoff waits without dropping its
@@ -183,16 +220,20 @@ impl PlanSource {
             .settle(generation, CLAUDE_ID, Some(&refused), 0, 900);
     }
 
-    /// The part of this schedule that outlives a relaunch.
+    /// The part of this that outlives a relaunch: the schedule, and whose it is.
     #[must_use]
     pub fn schedule(&self) -> Schedule {
-        self.poller.schedule()
+        Schedule {
+            identity: self.identity.fingerprint,
+            identity_since: self.identity.since,
+            ..self.poller.schedule()
+        }
     }
 
-    /// Puts a persisted schedule back, at launch. A latest outcome of 429 comes
-    /// back as the failure it was, so the card says so before the first read.
-    /// Returns whether a time the file cannot honestly hold was dropped
-    /// ([`Poller::restore`]).
+    /// Puts a persisted schedule back, at launch, and whose it was whatever
+    /// became of its wait. A latest outcome of 429 comes back as the failure it
+    /// was, so the card says so before the first read. Returns whether a time the
+    /// file cannot honestly hold was dropped ([`Poller::restore`]).
     pub fn restore(
         &mut self,
         provider: Provider,
@@ -201,6 +242,19 @@ impl PlanSource {
         cadence_secs: u64,
     ) -> bool {
         let dropped = self.poller.restore(schedule, now, cadence_secs);
+        // Antigravity's reader names no account, so one in a hand-edited file
+        // would refuse every reading it gives.
+        if meta(provider).borrows_sign_in {
+            self.identity = Identity {
+                fingerprint: schedule.identity,
+                // An account is never without a time, which is what keeps an
+                // older status line off its card, and never one in the future,
+                // which would keep every status line off it.
+                since: schedule
+                    .identity
+                    .map(|_| schedule.identity_since.map_or(now, |since| since.min(now))),
+            };
+        }
         if schedule.last_was_rate_limited {
             let throttled = PlanUsageError::new(
                 provider,
@@ -282,12 +336,70 @@ pub fn gate(enabled: bool, source: &PlanSource, now: u64, cadence_secs: u64) -> 
     source.poller.gate(enabled, now, cadence_secs)
 }
 
+/// One pass for a provider whose sign-in is borrowed (Claude, Codex): whose the
+/// sign-in is now, then [`poll`] with [`machine::read`].
+///
+/// `enabled` is asked again by [`poll`] after the account is read, so a provider
+/// turned off during that has no sign-in read.
+pub async fn poll_signed_in<M: Machine, E: Fn() -> bool>(
+    usage: &Mutex<UsageState>,
+    machine: &Arc<M>,
+    clients: &Clients,
+    provider: Provider,
+    enabled: E,
+    now: DateTime<Utc>,
+    cadence_secs: u64,
+) -> Gate {
+    let at = u64::try_from(now.timestamp()).unwrap_or(0);
+    note_identity(usage, machine, provider, &enabled, at).await;
+    poll(usage, provider, &enabled, at, cadence_secs, || {
+        machine::read(Arc::clone(machine), clients, provider, now)
+    })
+    .await
+}
+
+/// Notices that `provider` is signed in to another account than its card's, and
+/// clears the old one's figures and wait ([`PlanSource`]'s `switch_account`).
+///
+/// Nothing is opened while the provider is off. The files are read on the
+/// blocking pool with no lock held, and an answer that lands after the provider
+/// was reset (turned off, or off and on) is dropped. No answer, a reader that
+/// panicked included, changes nothing.
+async fn note_identity<M: Machine>(
+    usage: &Mutex<UsageState>,
+    machine: &Arc<M>,
+    provider: Provider,
+    enabled: impl Fn() -> bool,
+    now: u64,
+) {
+    // Before the usage lock, for the reason [`poll_logged`] gives.
+    if !enabled() {
+        return;
+    }
+    let generation = usage
+        .lock()
+        .expect("usage state poisoned")
+        .plan(provider)
+        .poller
+        .generation();
+    let asked = Arc::clone(machine);
+    let seen: Option<Fingerprint> =
+        tokio::task::spawn_blocking(move || machine::identity_of(&*asked, provider))
+            .await
+            .unwrap_or(None);
+    let mut state = usage.lock().expect("usage state poisoned");
+    let source = state.plan_mut(provider);
+    if source.poller.generation() == generation && source.identity.note(seen, now) {
+        source.switch_account();
+    }
+}
+
 /// One pass for one provider.
 ///
-/// `read` borrows the credential and `fetch` sends the one request; the
-/// credential goes from one to the other and is dropped. Neither is called
-/// unless [`gate`] says [`Gate::Due`], which it never does for a provider the
-/// operator has not turned on.
+/// `read` makes the whole read: the sign-in, the one request, and whose it is.
+/// It is not called unless [`gate`] says [`Gate::Due`], which it never does for
+/// a provider the operator has not turned on. A reading for another account
+/// than the card's is [`PlanErrorKind::AccountChanged`] and is dropped.
 ///
 /// `enabled` is asked **here, at this provider's turn**, not taken as a value
 /// the caller read earlier. The loop polls Claude before Codex, and Claude's
@@ -296,56 +408,42 @@ pub fn gate(enabled: bool, source: &PlanSource, now: u64, cadence_secs: u64) -> 
 /// during that wait, which is the one thing the opt-in promises cannot happen.
 ///
 /// Returns the gate this pass acted on. The log lines go to stderr.
-pub async fn poll<T, E, R, RF, F, FF>(
+pub async fn poll<E, R, RF>(
     usage: &Mutex<UsageState>,
     provider: Provider,
     enabled: E,
     now: u64,
     cadence_secs: u64,
     read: R,
-    fetch: F,
 ) -> Gate
 where
     E: FnOnce() -> bool,
     R: FnOnce() -> RF,
-    RF: Future<Output = Result<T, PlanErrorKind>>,
-    F: FnOnce(T) -> FF,
-    FF: Future<Output = Result<PlanUsage, PlanUsageError>>,
+    RF: Future<Output = Result<Identified, PlanUsageError>>,
 {
-    poll_logged(
-        usage,
-        provider,
-        enabled,
-        now,
-        cadence_secs,
-        read,
-        fetch,
-        |line| eprintln!("{line}"),
-    )
+    poll_logged(usage, provider, enabled, now, cadence_secs, read, |line| {
+        eprintln!("{line}");
+    })
     .await
 }
 
 /// [`poll`] with the log sink as a parameter, so a test can read the lines.
 /// `log` is called after the usage lock is released: `eprintln!` panics on a
 /// broken stderr pipe, and a panic under the lock would poison `UsageState`.
-#[allow(clippy::too_many_arguments)]
-pub async fn poll_logged<T, E, R, RF, F, FF, L>(
+pub async fn poll_logged<E, R, RF, L>(
     usage: &Mutex<UsageState>,
     provider: Provider,
     enabled: E,
     now: u64,
     cadence_secs: u64,
     read: R,
-    fetch: F,
     mut log: L,
 ) -> Gate
 where
     L: FnMut(&str),
     E: FnOnce() -> bool,
     R: FnOnce() -> RF,
-    RF: Future<Output = Result<T, PlanErrorKind>>,
-    F: FnOnce(T) -> FF,
-    FF: Future<Output = Result<PlanUsage, PlanUsageError>>,
+    RF: Future<Output = Result<Identified, PlanUsageError>>,
 {
     // Before the usage lock, not under it: the caller's answer reads the store,
     // and holding one lock while taking the other is how an ordering deadlock
@@ -372,20 +470,30 @@ where
         }
     };
 
-    let outcome = match read().await {
-        Ok(credential) => fetch(credential).await,
-        Err(kind) => Err(PlanUsageError::new(provider, kind)),
-    };
+    let outcome = read().await;
 
     let mut state = usage.lock().expect("usage state poisoned");
     let source = state.plan_mut(provider);
+    let outcome = outcome.and_then(|read| {
+        if source.identity.accepts(read.fingerprint) {
+            Ok(read)
+        } else {
+            Err(PlanUsageError::new(provider, PlanErrorKind::AccountChanged))
+        }
+    });
     let lines = match outcome {
-        Ok(reading) => {
+        Ok(Identified {
+            usage: reading,
+            fingerprint,
+        }) => {
             let Some(lines) = settle_outcome(source, provider, generation, None, now, cadence_secs)
             else {
                 // Turned off (or off and on) while this read was in flight.
                 return Gate::Due;
             };
+            // Accepted, so this is the account already known or the first one
+            // seen: the next switch is judged against it either way.
+            source.identity.note(fingerprint, now);
             let note = reading.is_empty().then(|| NO_WINDOWS_MESSAGE.to_owned());
             source.state.succeeded(reading, now, note);
             lines
@@ -415,11 +523,7 @@ where
 /// How long the loop may sleep before some provider is due, at most
 /// `cadence_secs` and at least one second.
 #[must_use]
-pub fn next_wake(
-    sources: &[(bool, &PlanSource)],
-    now: u64,
-    cadence_secs: u64,
-) -> std::time::Duration {
+pub fn next_wake(sources: &[(bool, &PlanSource)], now: u64, cadence_secs: u64) -> Duration {
     let soonest = sources
         .iter()
         .filter_map(
@@ -431,17 +535,30 @@ pub fn next_wake(
         )
         .min()
         .unwrap_or(cadence_secs);
-    std::time::Duration::from_secs(soonest.clamp(1, cadence_secs.max(1)))
+    Duration::from_secs(soonest.clamp(1, cadence_secs.max(1)))
 }
 
-/// How long the loop should sleep across every [`Provider::ALL`] entry.
+/// The longest an account switch goes unnoticed.
+const SWITCH_CHECK: Duration = Duration::from_secs(60);
+
+/// How long the loop sleeps: until some [`Provider::ALL`] entry is due, and at
+/// most [`SWITCH_CHECK`] while a borrowed sign-in is on. An early wake only looks
+/// at whose the sign-in is; [`gate`] still decides whether anything is read.
 #[must_use]
-pub fn next_wake_all(inputs: PlanInputs, usage: &UsageState, now: u64) -> std::time::Duration {
+pub fn loop_sleep(inputs: PlanInputs, usage: &UsageState, now: u64) -> Duration {
     let entries: Vec<(bool, &PlanSource)> = Provider::ALL
         .into_iter()
         .map(|p| (inputs.enabled(p), usage.plan(p)))
         .collect();
-    next_wake(&entries, now, inputs.cadence_secs)
+    let wake = next_wake(&entries, now, inputs.cadence_secs);
+    let can_switch = Provider::ALL
+        .into_iter()
+        .any(|p| inputs.enabled(p) && meta(p).borrows_sign_in);
+    if can_switch {
+        wake.min(SWITCH_CHECK)
+    } else {
+        wake
+    }
 }
 
 /// Every provider's schedule, as the poll loop persists them.
@@ -556,6 +673,12 @@ impl SchedulePersistence {
 /// otherwise. The file is read outside the usage lock. Called by whatever builds
 /// the panel, so the figures are as new as the status line's last write and not
 /// as old as the last poll.
+///
+/// The file does not say whose figures it holds, so one written before the
+/// card's account was first seen is not used: it may be the previous account's.
+/// The two are compared under the lock that stores the result, so a switch
+/// noticed while the file was being read counts. With no account known, any file
+/// is taken.
 pub fn refresh_status_line(usage: &Mutex<UsageState>, enabled: bool, dir: Option<&Path>, now: u64) {
     let wanted = enabled
         && usage
@@ -566,11 +689,10 @@ pub fn refresh_status_line(usage: &Mutex<UsageState>, enabled: bool, dir: Option
     let line = dir
         .filter(|_| wanted)
         .and_then(|dir| subscription::statusline::read(dir, now));
-    usage
-        .lock()
-        .expect("usage state poisoned")
-        .plan_mut(Provider::Claude)
-        .status_line = line;
+    let mut state = usage.lock().expect("usage state poisoned");
+    let source = state.plan_mut(Provider::Claude);
+    let since = source.identity.since;
+    source.status_line = line.filter(|line| since.is_none_or(|since| line.written_at >= since));
 }
 
 /// What the AI Usage panel reads at render time.

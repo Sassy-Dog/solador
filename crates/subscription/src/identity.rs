@@ -4,7 +4,8 @@
 //!
 //! The two IDs a fingerprint is made of are read from a file Claude Code or
 //! Codex already keeps, hashed on this machine, and dropped: nothing here stores
-//! one, logs one or puts one in a `Debug`. The fingerprint is a hash of
+//! one, logs one or puts one in a `Debug`. The hash is what is kept, in
+//! [`crate::schedule`]'s file. The fingerprint is a hash of
 //! `solador-plan-v1`, the provider and both IDs, so it is not the ID and it
 //! differs between providers. The fingerprint is not sent anywhere by this
 //! crate.
@@ -69,13 +70,12 @@ impl<'de> Deserialize<'de> for Fingerprint {
 }
 
 /// The fingerprint of `provider`'s subscription from its two IDs, or `None`
-/// when either is blank or holds a NUL (the separator).
+/// when either is blank or holds a NUL (the separator). Space around an ID is not
+/// part of it, so a padded copy on another machine is the same subscription.
 #[must_use]
 pub fn fingerprint(provider: Provider, ids: [&str; 2]) -> Option<Fingerprint> {
-    if ids
-        .iter()
-        .any(|id| id.trim().is_empty() || id.contains('\0'))
-    {
+    let ids = ids.map(str::trim);
+    if ids.iter().any(|id| id.is_empty() || id.contains('\0')) {
         return None;
     }
     let mut hash = Sha256::new();
@@ -274,6 +274,15 @@ mod tests {
             codex.to_hex(),
             "b9f6a6a5b7571a0ffec3b9cf84c4290c6d8b0affda57c42c07cb846b2301e643"
         );
+    }
+
+    /// Negative control: hash the IDs as given and every padded copy differs.
+    #[test]
+    fn a_padded_id_gives_the_same_fingerprint() {
+        let plain = fingerprint(Provider::Claude, ["acct-1", "org-1"]);
+        for padded in [[" acct-1", "org-1"], ["acct-1", "org-1\n"]] {
+            assert_eq!(fingerprint(Provider::Claude, padded), plain, "{padded:?}");
+        }
     }
 
     #[test]

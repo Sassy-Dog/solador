@@ -190,6 +190,20 @@ impl Poller {
         self.parked = false;
     }
 
+    /// Which run of this schedule it is: [`reset`](Self::reset) starts another.
+    /// For a caller that awaits something beside a read and must drop it if the
+    /// provider was reset meanwhile.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Whether a refused keychain has parked the provider.
+    #[must_use]
+    pub fn is_parked(&self) -> bool {
+        self.parked
+    }
+
     /// Whether a read has begun and not yet settled.
     #[must_use]
     pub fn in_flight(&self) -> bool {

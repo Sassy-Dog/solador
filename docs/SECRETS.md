@@ -50,12 +50,20 @@ reads that tool's *own* saved sign-in, sends one read-only request, and drops
 the token. Nothing is copied into Solador's credential store, and the sign-in
 is never written, refreshed or rotated.
 
-Beside the sign-in, two IDs are read and kept only as a hash: Claude Code's
-`~/.claude.json` (`accountUuid`, `organizationUuid`, with the plan's name) and
-the user ID inside the `id_token` of Codex's `auth.json`. Each pair is hashed on
-this machine into a one-way fingerprint and dropped; the IDs, the token and the
-email in it are never stored or logged, and the fingerprint is not sent anywhere
-by this change.
+Solador also reads which account each sign-in belongs to, so one account's
+figures are never shown as another's. It reads two IDs per tool:
+
+- **Claude Code:** the account ID and organization ID (`accountUuid` and
+  `organizationUuid` in `~/.claude.json`, where the plan's name is too).
+- **Codex:** the account ID (`tokens.account_id` in `auth.json`) and the user ID
+  inside that file's `id_token`.
+
+Each pair is hashed on this machine and dropped. Only the one-way hash is kept,
+in `plan-schedule.json` beside `store.json`, with when it was first seen, and
+turning the provider off removes both. The hash is not sent anywhere. Neither are
+the IDs, except that Codex's account ID goes to ChatGPT with the request, as
+Codex sends it itself. The IDs, and the email in the `id_token`, are never stored
+or logged.
 
 | Sign-in read | Where | Sent to |
 |---|---|---|

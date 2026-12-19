@@ -186,19 +186,6 @@ pub fn read_fingerprint(path: Option<&Path>) -> Option<Fingerprint> {
     fingerprint(Provider::Codex, [tokens.account_id.as_deref()?, &user])
 }
 
-/// This machine's `auth.json`. The one production entry point; **no test
-/// calls it**. The shell calls it only behind the opt-in.
-///
-/// # Errors
-/// See [`read_login`].
-pub fn read_this_machine() -> Result<Login, PlanErrorKind> {
-    let codex_home = std::env::var_os("CODEX_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
-    let home = dirs::home_dir();
-    read_login(auth_file(codex_home.as_deref(), home.as_deref()).as_deref())
-}
-
 /// The windows in one `/backend-api/wham/usage` body.
 ///
 /// # Errors

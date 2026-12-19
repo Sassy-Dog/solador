@@ -353,19 +353,22 @@
   (`plan_usage_loop` in `app/src-tauri/src/main.rs`) on its own cadence
   (`panel_intervals.plan_usage`, 15 min by default, floor 5 min). Each provider
   keeps its own schedule and a generation counter, so a reading that lands after
-  its toggle flipped is dropped rather than painted under the new setting. A
-  provider that is off is never read and never woken. **A 429 backs the provider
+  its toggle flipped is dropped rather than painted under the new setting. No
+  read starts for a provider that is off, and it never wakes the loop; a read
+  already out when it is turned off finishes, its second look at the account
+  included, and is dropped. **A 429 backs the provider
   off**: after the n-th in a row the next read waits `cadence × 2^n`, capped at
   `8 × cadence` (30 min, 1 h, 2 h, then 2 h at the default), and a longer
   `Retry-After` (itself capped at a day by `subscription`) still wins; a success
   resets n, any other failure leaves it (`subscription::poller::Poller::settle`,
   `backoff_secs`). **The schedule survives a relaunch.** Each provider's last
   attempt, consecutive-429 count and not-before instant, and whether its latest
-  outcome was a 429, are three numbers and a flag in `plan-schedule.json`, beside
+  outcome was a 429, are three numbers and a flag in `plan-schedule.json`, with
+  the account's one-way fingerprint and when it was first seen (below), beside
   `store.json` (`subscription::schedule`; its own file because it is rewritten
   after every read, and `store.json` is the operator's settings). It holds no
-  token and nothing from a response, is loaded once when the loop starts and
-  rewritten after a pass only when it changed, and an absent or unreadable file
+  token, no account ID and nothing from a response, is loaded once when the loop
+  starts and rewritten after a pass only when it changed, and an absent or unreadable file
   is "no wait owed". A provider that is off at launch drops what it held, and a
   restored time no wait could honestly have is dropped with one log line (a
   `not_before` further ahead than the longer of `8 × cadence` and a
@@ -381,6 +384,18 @@
   and the wait, so the provider reads at once; a relaunch keeps both. A save
   that fails is logged once and tried again on the next pass, and once more when
   it recovers (`plan_usage::SchedulePersistence`).
+  **A card belongs to one account.** While Claude or Codex is on, the loop wakes at
+  least every minute (`plan_usage::loop_sleep`) and reads whose the sign-in is
+  (`subscription::machine::identity_of`: files only, never the keychain, and
+  nothing is sent). A different account than last time drops the old one's
+  figures and its wait, and the provider reads at once
+  (`PlanSource::switch_account`); a provider parked by a refused keychain drops
+  its figures and stays parked. An early wake never makes an early request: the
+  gate still decides. `subscription::machine::read` also takes the account before
+  and after the request, and a reading whose two differ, or that is not the
+  card's account, is dropped as `PlanErrorKind::AccountChanged`. A profile that
+  cannot be read changes nothing when it is asked whose it is. Turning the
+  provider off forgets the account. Antigravity names none.
   **While Claude's latest read was a 429, its card shows Claude Code's
   status-line figures** (below).
 - **AI Usage is one tile over four sources.** The Anthropic, OpenAI, GitHub
@@ -641,15 +656,16 @@
   **The plan's name** comes from the same gate. The usage reply carries none,
   so after a successful Claude read Solador reads Claude Code's cached profile,
   `~/.claude.json` (`%USERPROFILE%\.claude.json` on Windows), and keeps exactly
-  one field of it, `oauthAccount.planDisplayName` (`"Ultra"`; the two IDs
-  below are hashed and dropped, never kept), trimmed, and
+  one field of it, `oauthAccount.planDisplayName` (`"Ultra"`; of the two IDs
+  below only a one-way hash is kept), trimmed, and
   dropped (no name shown) if it is longer than 40 characters or carries a
   control character. That file can also hold an API key, the account's
   identity and every project's history, so it is parsed into a typed struct
   that names that field plus `accountUuid` and `organizationUuid` and skips the
   rest unread (the two IDs are hashed on this machine into a one-way fingerprint,
-  `identity::fingerprint`, and dropped; the fingerprint is not sent anywhere,
-  and a wrongly typed field loses only itself), its size is checked
+  `identity::fingerprint`, and dropped; the fingerprint is kept in
+  `plan-schedule.json` and not sent anywhere, and a wrongly typed field loses
+  only itself), its size is checked
   before it is opened (32 MiB), and a parse failure is `None` with no serde
   error formatted (one can quote a value). Codex's name is the reply's own
   `plan_type`. Neither is ever derived from a tier code: Anthropic renamed
@@ -742,7 +758,11 @@
   (`statusline::MAX_AGE_SECS`, inclusive) is not used**, nor one dated more than a
   minute ahead of the clock; the card is then the dash with its header, as before.
   The status line is set aside when the last successful plan read is newer than
-  the file (the retained reading is then the fresher figure). The card says so in
+  the file (the retained reading is then the fresher figure). **A file
+  written before the card's account was first seen is not used either**: it does
+  not say whose figures it holds, so after a switch the card waits for the status
+  line's next write rather than show the old account's. With no account known,
+  any file is taken. When the status line is what is shown, the card says so in
   Rust's words (`viewmodel::plan_usage::status_line_note`: where the figures are
   from and how old the file is), shows only `5h` and `Week`, keeps the plan's name
   from the last reading that had one, judges pace at the file's write time inside

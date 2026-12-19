@@ -189,8 +189,9 @@ pub fn read_token(
 /// This machine's sources: the real keychain on macOS, and the file under the
 /// real home directory everywhere.
 ///
-/// The one production entry point. **No test calls it**, because it reads the
-/// operator's real credential. The shell calls it only behind the opt-in.
+/// What [`crate::machine::ThisMachine`] asks. **No test calls it**, because it
+/// reads the operator's real credential, and it is only ever asked behind the
+/// opt-in.
 ///
 /// # Errors
 /// See [`read_token`].
@@ -264,27 +265,45 @@ struct OauthAccount {
     organization_uuid: Option<String>,
 }
 
+/// Why a profile gave nothing. Carries no detail: see [`read_profile`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProfileError {
+    /// No file, one past [`PROFILE_MAX_BYTES`], or one that cannot be opened.
+    Unavailable,
+    /// The file is there and is not a whole document, which is what one read
+    /// in the middle of a rewrite looks like.
+    Unparsed,
+}
+
 /// The plan's name and subscription fingerprint from a profile file, or `None`
 /// for no file, an oversized one, or one that does not parse.
 ///
 /// A wrongly typed or blank field loses only itself: a profile with a numeric
 /// account ID still gives the name, and one with a numeric name still gives the
 /// fingerprint. A half-written file (Claude Code rewrites it often) is `None`
-/// for one read. The parse error is dropped unformatted, because serde's
-/// messages can quote the value they choked on.
+/// for one read; [`crate::machine`] reads it again. The parse error is dropped
+/// unformatted, because serde's messages can quote the value they choked on.
 #[must_use]
 pub fn read_profile(path: &Path) -> Option<Profile> {
-    let meta = std::fs::metadata(path).ok()?;
+    try_read_profile(path).ok()
+}
+
+/// [`read_profile`], saying which kind of nothing it found.
+pub(crate) fn try_read_profile(path: &Path) -> Result<Profile, ProfileError> {
+    let meta = std::fs::metadata(path).map_err(|_| ProfileError::Unavailable)?;
     if !meta.is_file() || meta.len() > PROFILE_MAX_BYTES {
-        return None;
+        return Err(ProfileError::Unavailable);
     }
     // `take`: a file that grew past the cap since `metadata` is cut short and
     // fails to parse, rather than being read whole.
-    let file = std::fs::File::open(path).ok()?.take(PROFILE_MAX_BYTES);
+    let file = std::fs::File::open(path)
+        .map_err(|_| ProfileError::Unavailable)?
+        .take(PROFILE_MAX_BYTES);
     let Document(raw): Document<RawProfile> =
-        serde_json::from_reader(std::io::BufReader::new(file)).ok()?;
+        serde_json::from_reader(std::io::BufReader::new(file))
+            .map_err(|_| ProfileError::Unparsed)?;
     let Some(account) = raw.oauth_account else {
-        return Some(Profile {
+        return Ok(Profile {
             plan_name: None,
             fingerprint: None,
         });
@@ -293,19 +312,10 @@ pub fn read_profile(path: &Path) -> Option<Profile> {
         (Some(a), Some(o)) => fingerprint(Provider::Claude, [a, o]),
         _ => None,
     };
-    Some(Profile {
+    Ok(Profile {
         plan_name: account.plan_display_name.as_deref().and_then(plan_name),
         fingerprint,
     })
-}
-
-/// This machine's plan name, from the profile under the real home directory.
-///
-/// Like [`read_this_machine`], **no test calls it**, and the shell calls it
-/// only behind the opt-in.
-#[must_use]
-pub fn plan_name_this_machine() -> Option<String> {
-    read_profile(&profile_file(&dirs::home_dir()?))?.plan_name
 }
 
 /// `resets_at` as orca reads it (`claude-usage-window.ts:10-30`): a number, or
@@ -433,7 +443,7 @@ fn spend(doc: &Value) -> Option<PlanSpend> {
 }
 
 /// The windows and the spend in one `/api/oauth/usage` body. The plan's name
-/// is not in it; the shell adds that from [`plan_name_this_machine`].
+/// is not in it; [`crate::machine::read`] adds that from [`read_profile`].
 ///
 /// # Errors
 /// [`PlanErrorKind::Undecodable`] for a body that is not a JSON object.

@@ -15,13 +15,14 @@
 //!
 //! # Nothing from the service, no token
 //!
-//! A [`Schedule`] is three numbers and a flag (and, once one is known, a
-//! one-way subscription fingerprint with the instant it was first seen). It holds no token, no header and
-//! nothing from a response, and a file that names more is read for those fields
-//! alone. It is its own file rather than a section of `store.json` because it is
-//! rewritten after every read, and `store.json` is the operator's settings:
-//! Cancel in Settings discards unsaved edits to those, and nothing here should
-//! ride a save of them or race one.
+//! A [`Schedule`] is three numbers and a flag and, once one is known, a one-way
+//! subscription fingerprint ([`crate::identity`]) with the instant it was first
+//! seen. It holds no token, no account ID, no header and nothing from a
+//! response, and a file that names more is read for those fields alone. It is
+//! its own file rather than a section of `store.json` because it is rewritten
+//! after every read, and `store.json` is the operator's settings: Cancel in
+//! Settings discards unsaved edits to those, and nothing here should ride a save
+//! of them or race one.
 //!
 //! # Unknown is not a wait
 //!
@@ -65,8 +66,13 @@ pub struct Schedule {
         deserialize_with = "lenient_fingerprint"
     )]
     pub identity: Option<Fingerprint>,
-    /// Since when (unix seconds) that identity has been the one seen.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Since when (unix seconds) that identity has been the one seen. A wrongly
+    /// typed value is read as absent, for the same reason, and it never
+    /// outlives its identity ([`load_checked`]).
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_seconds"
+    )]
     pub identity_since: Option<u64>,
 }
 
@@ -74,6 +80,12 @@ fn lenient_fingerprint<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Option<Fingerprint>, D::Error> {
     Ok(crate::identity::lenient::string(d)?.and_then(|text| Fingerprint::parse(&text)))
+}
+
+/// This file is Solador's own and holds no secret, so the odd value is simply
+/// read and dropped.
+fn lenient_seconds<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_u64())
 }
 
 /// Every provider's schedule, as the file holds them.
@@ -133,10 +145,17 @@ pub fn load_checked(dir: &Path) -> (Schedules, Found) {
         }
         Err(_) => return (Schedules::default(), Found::Unusable),
     };
-    match serde_json::from_str(&text) {
-        Ok(schedules) => (schedules, Found::Usable),
-        Err(_) => (Schedules::default(), Found::Unusable),
+    let Ok(mut schedules) = serde_json::from_str::<Schedules>(&text) else {
+        return (Schedules::default(), Found::Unusable);
+    };
+    for provider in Provider::ALL {
+        let mut schedule = schedules.get(provider);
+        if schedule.identity.is_none() {
+            schedule.identity_since = None;
+            schedules.set(provider, schedule);
+        }
     }
+    (schedules, Found::Usable)
 }
 
 /// Monotonic per-write suffix, so two writes in one process cannot pick the same
@@ -230,7 +249,28 @@ mod tests {
             assert_eq!(found, Found::Usable, "{bad}");
             let got = loaded.get(Provider::Claude);
             assert_eq!(got.identity, None, "{bad}");
+            assert_eq!(got.identity_since, None, "since when is nobody's: {bad}");
             assert_eq!(got.not_before, Some(5_000), "the 429 wait survives {bad}");
+        }
+    }
+
+    #[test]
+    fn a_bad_first_seen_time_loses_only_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let fp = crate::identity::fingerprint(Provider::Claude, ["a", "b"]).unwrap();
+        for bad in ["\"soon\"", "-5", "1.5", "true", "null", "{\"a\":1}", "[1]"] {
+            let raw = format!(
+                r#"{{"claude":{{"last_attempt":1000,"rate_limited":2,"not_before":5000,"last_was_rate_limited":true,"identity":"{}","identity_since":{bad}}}}}"#,
+                fp.to_hex()
+            );
+            std::fs::write(dir.path().join(FILE_NAME), raw).unwrap();
+            let (loaded, found) = load_checked(dir.path());
+            assert_eq!(found, Found::Usable, "{bad}");
+            let expected = Schedule {
+                identity: Some(fp),
+                ..waiting()
+            };
+            assert_eq!(loaded.get(Provider::Claude), expected, "{bad}");
         }
     }
 

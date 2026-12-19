@@ -4161,6 +4161,7 @@ dependencies = [
  "tokio-rustls",
  "uuid",
  "viewmodel",
+ "wiremock",
 ]
 
 [[package]]

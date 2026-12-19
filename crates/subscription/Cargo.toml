@@ -19,7 +19,7 @@ name = "subscription"
 solador-fault = { path = "../fault" }
 serde_json = { workspace = true }
 # A typed parse of Claude Code's `~/.claude.json` that names the plan's name and
-# two IDs (hashed and dropped) and skips the rest unread
+# two IDs (hashed, the IDs dropped) and skips the rest unread
 # (`claude::read_profile`): the file can hold an API key and the account's
 # identity, and a `Value` parse would hold all of it.
 serde = { workspace = true }
@@ -40,6 +40,10 @@ thiserror = "2"
 sha2 = "0.11"
 hex = "0.4"
 base64 = "0.23"
+
+# `spawn_blocking`, and nothing else: the file and keychain reads block, and a
+# read is async because its request is (`machine`).
+tokio = { version = "1", features = ["rt"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

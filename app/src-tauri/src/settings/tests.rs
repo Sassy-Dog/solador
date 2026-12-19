@@ -2451,6 +2451,8 @@ fn plan_limit_help_names_the_source_and_what_is_never_done_with_it() {
         "Claude Code-credentials",
         ".credentials.json",
         "never stores",
+        "account and organization IDs",
+        "only the one-way hash is kept",
         "undocumented",
     ] {
         assert!(claude.contains(needle), "{needle}: {claude}");
@@ -2461,6 +2463,9 @@ fn plan_limit_help_names_the_source_and_what_is_never_done_with_it() {
         "CODEX_HOME",
         "never stores",
         "keyring",
+        "account ID in that file",
+        "user ID",
+        "only the one-way hash is kept",
         "undocumented",
     ] {
         assert!(codex.contains(needle), "{needle}: {codex}");

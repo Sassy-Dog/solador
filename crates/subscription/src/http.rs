@@ -14,10 +14,15 @@ pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A client that never follows a redirect: a `302` would carry the bearer
 /// token to wherever it points. A redirect is reported as [`PlanErrorKind::Http`].
+///
+/// It keeps no idle connection either. Reads are minutes apart, so one is never
+/// reused in time, and a client held across a laptop's sleep would send the
+/// next read down a connection that died with it.
 pub(crate) fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
+        .pool_max_idle_per_host(0)
         .user_agent(USER_AGENT)
         .build()
         .expect("reqwest client")
