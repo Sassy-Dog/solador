@@ -1012,8 +1012,9 @@ step** details (`walkLabels.moreLabel`) after the fields. A part that asks for
 nothing and needs nothing (This machine, Service health, Anthropic Local usage,
 Azure's Monthly budget) has no `need` key and shows its whole help as before.
 The two plan opt-ins put what the operator consents to in `need` (the saved
-sign-in is read on each poll, one read-only request is sent, and it is never
-stored, refreshed or changed), so the consent is never behind the details; the
+sign-in is read on each poll, one read-only request is sent, it is never
+stored, refreshed or changed, and about once a minute the account that is
+signed in is checked and only a one-way hash of it kept), so the consent is never behind the details; the
 Settings plan toggle keeps its own help. A refusal from Finish (`saved: false`) is also drawn in the walk, wrapping
 and amber, directly above the action row, as well as in the top bar's status
 line; walking Back or Next clears it. **Advanced options** opens whenever an
@@ -2442,9 +2443,11 @@ line writes to `claude-statusline.json`, labelled as such with the file's age
 (`docs/APP-INTERNALS.md` has the snippet). A file written before the signed-in
 account was first seen is not used, because it may hold the previous account's.
 
-**One account's figures, never another's.** The account is read before and after
+**One account's figures, kept apart as far as the files can tell.** Claude
+Code's profile and its keychain item are separate files, so the account is the
+one the profile names. It is read before and after
 each request, and a reading that straddles a switch is dropped (`Claude Code's
-account changed during the read — trying again`) and tried again on the next pass;
+account could not be confirmed — will read it again`) and tried again on the next pass;
 a second in a row waits the cadence. Between reads the loop looks
 every minute, without making a request: a different account drops the old one's
 figures and wait and is read at once. When nothing names the account at either

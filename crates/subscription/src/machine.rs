@@ -89,20 +89,46 @@ impl Files {
     }
 
     fn codex_fingerprint(&self) -> Option<Fingerprint> {
-        codex::read_fingerprint(self.codex_auth.as_deref())
+        settled_fingerprint(self.codex_auth.as_deref(), std::thread::sleep)
     }
 }
 
 /// The profile at `path`, read again after a `pause` while it is there and does
 /// not parse. A file that is absent or past the size cap is not waited on.
-fn settled_profile(path: &Path, mut pause: impl FnMut(Duration)) -> Option<claude::Profile> {
+fn settled_profile(path: &Path, pause: impl FnMut(Duration)) -> Option<claude::Profile> {
+    settled(
+        || claude::try_read_profile(path),
+        |e| *e == claude::ProfileError::Unparsed,
+        pause,
+    )
+}
+
+/// Codex's account, read again after a `pause` while `auth.json` is there and
+/// does not parse. A file that is absent, unreadable, or whole and naming no
+/// account is not waited on.
+fn settled_fingerprint(path: Option<&Path>, pause: impl FnMut(Duration)) -> Option<Fingerprint> {
+    settled(
+        || codex::try_read_fingerprint(path),
+        |e| *e == codex::TokensError::Unparsed,
+        pause,
+    )
+    .flatten()
+}
+
+/// `read` up to [`PROFILE_TRIES`] times, with a `pause` before each repeat, and
+/// only while it fails in a way `retry` calls half-written.
+fn settled<T, E>(
+    mut read: impl FnMut() -> Result<T, E>,
+    retry: impl Fn(&E) -> bool,
+    mut pause: impl FnMut(Duration),
+) -> Option<T> {
     for _ in 1..PROFILE_TRIES {
-        match claude::try_read_profile(path) {
-            Err(claude::ProfileError::Unparsed) => pause(PROFILE_PAUSE),
+        match read() {
+            Err(e) if retry(&e) => pause(PROFILE_PAUSE),
             settled => return settled.ok(),
         }
     }
-    claude::read_profile(path)
+    read().ok()
 }
 
 /// The machine this process runs on: the real home directory and, on a Mac,
@@ -355,17 +381,21 @@ mod tests {
         )
     }
 
-    fn write_codex(home: &Path, account: &str, user: &str) {
+    fn auth_text(account: &str, user: &str) -> String {
         use base64::Engine as _;
         let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(format!(
             r#"{{"https://api.openai.com/auth":{{"chatgpt_user_id":"{user}"}}}}"#
         ));
+        format!(
+            r#"{{"tokens":{{"access_token":"tok-1","account_id":"{account}","id_token":"h.{claims}.s"}}}}"#
+        )
+    }
+
+    fn write_codex(home: &Path, account: &str, user: &str) {
         std::fs::create_dir_all(home.join(".codex")).unwrap();
         std::fs::write(
             home.join(".codex").join("auth.json"),
-            format!(
-                r#"{{"tokens":{{"access_token":"tok-1","account_id":"{account}","id_token":"h.{claims}.s"}}}}"#
-            ),
+            auth_text(account, user),
         )
         .unwrap();
     }
@@ -541,6 +571,41 @@ mod tests {
             Some(print(Provider::Claude, "acct-1"))
         );
         assert_eq!(waited, Duration::from_millis(100), "the third try");
+    }
+
+    /// Codex rewrites `auth.json` in place too: a read in the middle is not an
+    /// account change.
+    #[test]
+    fn a_half_written_auth_file_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("auth.json");
+        let whole = auth_text("acct-1", "user-1");
+        std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+        let mut waited = Duration::ZERO;
+        let found = settled_fingerprint(Some(&path), |pause| {
+            waited += pause;
+            if waited >= Duration::from_millis(60) {
+                std::fs::write(&path, &whole).unwrap();
+            }
+        });
+        assert!(found.is_some());
+        assert_eq!(waited, Duration::from_millis(100), "the third try");
+    }
+
+    #[test]
+    fn only_an_auth_file_that_does_not_parse_is_waited_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("auth.json");
+        let pauses = AtomicUsize::new(0);
+        let pause = |_| {
+            pauses.fetch_add(1, Ordering::SeqCst);
+        };
+        assert_eq!(settled_fingerprint(Some(&path), pause), None, "no file");
+        assert_eq!(settled_fingerprint(None, pause), None, "no path");
+        // Whole, and naming no account: there is nothing to wait for.
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(settled_fingerprint(Some(&path), pause), None);
+        assert_eq!(pauses.load(Ordering::SeqCst), 0);
     }
 
     #[test]

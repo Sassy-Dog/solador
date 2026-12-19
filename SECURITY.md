@@ -40,9 +40,12 @@ URLs out of transport errors for exactly this reason: a SAS token is a URL
 query string, and error messages get pasted into issues. The one credential
 Solador reads that it did not store is another tool's own sign-in, for the
 AI Usage tile's plan limits: off until picked and finished in that source's
-steps, read for one request per poll, never copied, written or refreshed
-(`docs/SECRETS.md`, "Borrowed sign-ins"). A path that makes either one
-leave that request, or be modified, is a vulnerability too.
+steps, with the token used for one request per poll, never copied, written or
+refreshed. For Claude Code and Codex, the account IDs in their files are read
+about once a minute and kept only as a one-way hash (`docs/SECRETS.md`,
+"Borrowed sign-ins"). A path that makes either credential leave that request,
+or be modified, is a vulnerability too, and so is one that makes a raw account
+ID leave its own vendor or be stored.
 
 **Token permissions.** Each GitHub token asks for the narrowest grant its read
 needs, and the docs say so in those words: the Actions billing token is

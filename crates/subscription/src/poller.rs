@@ -113,9 +113,11 @@ impl Poller {
     /// name the provider and fixed words only.
     ///
     /// [`PlanErrorKind::AccountChanged`] leaves the provider due: nothing is
-    /// wrong with the sign-in, and the caller is saying "trying again". Only the
+    /// wrong with the sign-in, and the card says it will read it again. Only the
     /// first in a row does. A second waits the cadence like any failure, so an
-    /// account that never settles is not a request on every pass.
+    /// account that is merely unreadable at one end is not a request on every
+    /// pass. (An account that really switches on every request still is: a
+    /// switch resets the poller, which forgets the count.)
     pub fn settle(
         &mut self,
         generation: u64,

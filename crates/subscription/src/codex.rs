@@ -112,13 +112,34 @@ struct FingerprintTokens {
 fn read_tokens<T: serde::de::DeserializeOwned>(
     path: Option<&Path>,
 ) -> Result<Option<T>, PlanErrorKind> {
-    let path = path.ok_or(PlanErrorKind::NotSignedIn)?;
+    try_read_tokens(path).map_err(|e| match e {
+        TokensError::NotSignedIn => PlanErrorKind::NotSignedIn,
+        TokensError::Unreadable | TokensError::Unparsed => PlanErrorKind::CredentialUnreadable,
+    })
+}
+
+/// Why `auth.json` gave no tokens document. Carries no detail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TokensError {
+    /// No path, or no file.
+    NotSignedIn,
+    /// The file is there and cannot be read.
+    Unreadable,
+    /// The file was read and is not a whole document, which is what one read in
+    /// the middle of a rewrite looks like.
+    Unparsed,
+}
+
+fn try_read_tokens<T: serde::de::DeserializeOwned>(
+    path: Option<&Path>,
+) -> Result<Option<T>, TokensError> {
+    let path = path.ok_or(TokensError::NotSignedIn)?;
     let raw = std::fs::read_to_string(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => PlanErrorKind::NotSignedIn,
-        _ => PlanErrorKind::CredentialUnreadable,
+        std::io::ErrorKind::NotFound => TokensError::NotSignedIn,
+        _ => TokensError::Unreadable,
     })?;
     let Document(auth): Document<RawAuth<T>> =
-        serde_json::from_str(&raw).map_err(|_| PlanErrorKind::CredentialUnreadable)?;
+        serde_json::from_str(&raw).map_err(|_| TokensError::Unparsed)?;
     Ok(auth.tokens)
 }
 
@@ -164,9 +185,10 @@ struct AuthClaim {
 }
 
 /// The user ID in an id_token. The signature is **not** checked, on purpose:
-/// the value only groups cards by whether two machines share a login, and
-/// grants nothing, so a forged one gains nothing and a check would need keys
-/// this crate does not have. A malformed token is `None`.
+/// the value decides whether held figures are kept or dropped when the login
+/// changes, and grants nothing (no access, no request is made with it), so a
+/// forged one gains nothing and a check would need keys this crate does not
+/// have. A malformed token is `None`.
 fn user_id(id_token: &str) -> Option<String> {
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use base64::Engine as _;
@@ -181,9 +203,24 @@ fn user_id(id_token: &str) -> Option<String> {
 /// dropped; the id_token (which carries the email) never leaves this function.
 #[must_use]
 pub fn read_fingerprint(path: Option<&Path>) -> Option<Fingerprint> {
-    let tokens = read_tokens::<FingerprintTokens>(path).ok()??;
-    let user = user_id(tokens.id_token.as_deref()?)?;
-    fingerprint(Provider::Codex, [tokens.account_id.as_deref()?, &user])
+    try_read_fingerprint(path).ok().flatten()
+}
+
+/// [`read_fingerprint`], saying when the file is there and not a whole document
+/// (`Err(Unparsed)`), which [`crate::machine`] reads again. `Ok(None)` is a file
+/// that parses and names no account.
+pub(crate) fn try_read_fingerprint(
+    path: Option<&Path>,
+) -> Result<Option<Fingerprint>, TokensError> {
+    let Some(tokens) = try_read_tokens::<FingerprintTokens>(path)? else {
+        return Ok(None);
+    };
+    Ok(tokens
+        .id_token
+        .as_deref()
+        .and_then(user_id)
+        .zip(tokens.account_id.as_deref())
+        .and_then(|(user, account)| fingerprint(Provider::Codex, [account, &user])))
 }
 
 /// The windows in one `/backend-api/wham/usage` body.

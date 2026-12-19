@@ -2441,6 +2441,8 @@ fn plan_limit_help_names_the_source_and_what_is_never_done_with_it() {
             "on each poll",
             "one read-only request",
             "never stores, refreshes or changes",
+            "about once a minute checks the account",
+            "keeping a one-way hash",
         ] {
             assert!(need.contains(needle), "{kind}: {needle}: {need}");
         }

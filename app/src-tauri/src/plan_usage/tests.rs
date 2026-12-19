@@ -1867,7 +1867,7 @@ async fn a_mid_read_switch_fails_once_and_the_next_pass_reads_again() {
 }
 
 /// A change during the read that the next look does not count as a switch: the
-/// card says "trying again", so the next pass does. Negative control: give
+/// card says it will read it again, so the next pass does. Negative control: give
 /// `AccountChanged` the cadence in `Poller::settle` and every second pass waits.
 #[tokio::test]
 async fn a_mid_read_change_that_is_no_switch_afterwards_is_read_again_on_the_next_pass() {

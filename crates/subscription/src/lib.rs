@@ -326,7 +326,7 @@ impl PlanUsageError {
             PlanErrorKind::Undecodable(_) => Fault::Undecodable.message(service),
             PlanErrorKind::CliFailed(_) => Fault::Unexpected.message(holder),
             PlanErrorKind::AccountChanged => {
-                format!("{holder}'s account changed during the read — trying again")
+                format!("{holder}'s account could not be confirmed — will read it again")
             }
         }
     }
@@ -486,7 +486,7 @@ mod tests {
         );
         assert_eq!(
             message(Provider::Claude, PlanErrorKind::AccountChanged),
-            "Claude Code's account changed during the read — trying again"
+            "Claude Code's account could not be confirmed — will read it again"
         );
     }
 
