@@ -1,5 +1,6 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use subscription::identity::Identity;
 use subscription::machine::FilesUnder;
 use subscription::{SESSION_MINUTES, WEEK_MINUTES};
 
@@ -948,8 +949,8 @@ async fn a_provider_turned_off_during_the_other_ones_read_is_not_read() {
 fn the_loop_sleeps_until_the_soonest_due_provider() {
     let mut claude = PlanSource::default();
     let mut codex = PlanSource::default();
-    claude.poller.begin(NOW - 100);
-    codex.poller.begin(NOW - 800);
+    claude.account.poller_mut().begin(NOW - 100);
+    codex.account.poller_mut().begin(NOW - 800);
     fn secs(sources: &[(bool, &PlanSource)]) -> u64 {
         next_wake(sources, NOW, CADENCE).as_secs()
     }
@@ -957,7 +958,7 @@ fn the_loop_sleeps_until_the_soonest_due_provider() {
     // An off or parked provider does not set the alarm.
     assert_eq!(secs(&[(true, &claude), (false, &codex)]), CADENCE - 100);
     assert_eq!(secs(&[(false, &claude), (false, &codex)]), CADENCE);
-    codex.poller.begin(NOW - 5 * CADENCE);
+    codex.account.poller_mut().begin(NOW - 5 * CADENCE);
     assert_eq!(
         secs(&[(true, &claude), (true, &codex)]),
         1,
@@ -974,7 +975,11 @@ fn the_loop_sleeps_until_the_soonest_due_provider() {
 fn the_loop_wakes_every_minute_only_while_a_borrowed_sign_in_is_on() {
     let mut usage = UsageState::new();
     for provider in Provider::ALL {
-        usage.plan_mut(provider).poller.begin(NOW - 100);
+        usage
+            .plan_mut(provider)
+            .account
+            .poller_mut()
+            .begin(NOW - 100);
     }
     let secs = |inputs: PlanInputs, now: u64| loop_sleep(inputs, &usage, now).as_secs();
     assert_eq!(secs(on(true, false), NOW), 60);
@@ -1367,7 +1372,11 @@ fn a_restored_wait_says_next_read_in_instead_of_reading() {
     assert!(due.loading);
     assert_eq!(due.sections[0]["value"], vm::LOADING_VALUE);
 
-    usage.plan_mut(Provider::Codex).poller.begin(NOW);
+    usage
+        .plan_mut(Provider::Codex)
+        .account
+        .poller_mut()
+        .begin(NOW);
     let in_flight = view(
         Provider::Codex,
         usage.plan(Provider::Codex),
@@ -1448,9 +1457,9 @@ async fn claude_pass<M: Machine>(
     .await
 }
 
-/// Negative controls: reset no schedule in `switch_account` and the pass after
-/// the switch waits out the old cadence; clear no figures there and the 503
-/// leaves the first account's on the card.
+/// Negative controls: reset no schedule in `Account::note` and the pass after
+/// the switch waits out the old cadence; clear no figures in `PlanSource::note`
+/// and the 503 leaves the first account's on the card.
 #[tokio::test]
 async fn an_account_switch_drops_the_old_reading_and_reads_again() {
     let home = tempfile::tempdir().unwrap();
@@ -1468,8 +1477,8 @@ async fn an_account_switch_drops_the_old_reading_and_reads_again() {
         let claude = state.plan_mut(Provider::Claude);
         let held = claude.state.summary.as_ref().expect("a reading");
         assert_eq!(held.plan.as_deref(), Some("Ultra"));
-        assert_eq!(claude.identity.fingerprint, Some(print("acct-1")));
-        assert_eq!(claude.identity.since, Some(NOW));
+        assert_eq!(claude.account.identity().fingerprint, Some(print("acct-1")));
+        assert_eq!(claude.account.identity().since, Some(NOW));
         claude.status_line = Some(status_line(120));
     }
     // The same account a minute later: noted, and nothing is sent.
@@ -1505,13 +1514,146 @@ async fn an_account_switch_drops_the_old_reading_and_reads_again() {
         claude.state.configured.is_present(),
         "a switch is not \"isn't set up\""
     );
-    assert_eq!(claude.identity.fingerprint, Some(print("acct-2")));
-    assert_eq!(claude.identity.since, Some(NOW + 120));
+    assert_eq!(claude.account.identity().fingerprint, Some(print("acct-2")));
+    assert_eq!(claude.account.identity().since, Some(NOW + 120));
+}
+
+/// Signs Codex in as `account` under `home`. The id_token's payload is
+/// `{"https://api.openai.com/auth":{"chatgpt_user_id":"user-1"}}`.
+fn sign_in_codex(home: &Path, account: &str) {
+    let id_token =
+        "e30.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF91c2VyX2lkIjoidXNlci0xIn19.sig";
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::fs::write(
+        home.join(".codex").join("auth.json"),
+        format!(
+            r#"{{"tokens":{{"id_token":"{id_token}","access_token":"tok-1","account_id":"{account}"}}}}"#
+        ),
+    )
+    .unwrap();
+}
+
+/// The same for Codex, whose account is in `auth.json`. Negative control: name
+/// no Codex account in `machine::identity_of` and the second pass waits.
+#[tokio::test]
+async fn a_codex_account_switch_drops_the_old_reading_and_reads_again() {
+    let home = tempfile::tempdir().unwrap();
+    sign_in_codex(home.path(), "acct-1");
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::path("/backend-api/wham/usage"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_raw(
+            r#"{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":18}}}"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    let clients = Clients {
+        claude: subscription::claude::Client::with_base_url(&server.uri()),
+        codex: subscription::codex::Client::with_base_url(&server.uri()),
+    };
+    let usage = Mutex::new(UsageState::new());
+    let codex_pass = |now: u64| {
+        poll_signed_in(
+            &usage,
+            &machine,
+            &clients,
+            Provider::Codex,
+            || true,
+            at(now),
+            CADENCE,
+        )
+    };
+    let print = |account: &str| {
+        let print = subscription::identity::fingerprint(Provider::Codex, [account, "user-1"]);
+        assert!(print.is_some());
+        print
+    };
+
+    assert_eq!(codex_pass(NOW).await, Gate::Due);
+    {
+        let state = usage.lock().unwrap();
+        let codex = state.plan(Provider::Codex);
+        assert!(codex.state.summary.is_some());
+        assert_eq!(codex.account.identity().fingerprint, print("acct-1"));
+    }
+
+    sign_in_codex(home.path(), "acct-2");
+    // Failing, so a figure left on the card is the old account's.
+    server.reset().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(wiremock::ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    assert_eq!(codex_pass(NOW + 60).await, Gate::Due);
+    assert_eq!(
+        requests(&server).await,
+        1,
+        "one request, for the new account"
+    );
+    let state = usage.lock().unwrap();
+    let codex = state.plan(Provider::Codex);
+    assert_eq!(codex.state.summary, None, "the old account's figures");
+    assert_eq!(codex.account.identity().fingerprint, print("acct-2"));
+    assert_eq!(codex.account.identity().since, Some(NOW + 60));
+}
+
+/// Back on an account inside the wait it was told: nothing is sent, and the
+/// card gives the 429 as the reason rather than only a time. Negative control:
+/// drop `say_rate_limited` from `PlanSource::note` and there is no sentence.
+#[tokio::test]
+async fn an_account_back_inside_its_429_wait_is_not_asked_and_its_card_says_why() {
+    let home = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-1");
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(wiremock::ResponseTemplate::new(429).insert_header("retry-after", "7200"))
+        .mount(&server)
+        .await;
+    let usage = Mutex::new(UsageState::new());
+    let clients = Clients {
+        claude: subscription::claude::Client::with_base_url(&server.uri()),
+        codex: subscription::codex::Client::with_base_url(&server.uri()),
+    };
+    claude_pass(&usage, &machine, &clients, NOW).await;
+
+    server.reset().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_raw(r#"{"five_hour":{"utilization":42}}"#, "application/json"),
+        )
+        .mount(&server)
+        .await;
+    sign_in(home.path(), "acct-2");
+    claude_pass(&usage, &machine, &clients, NOW + 60).await;
+    assert!(usage
+        .lock()
+        .unwrap()
+        .plan(Provider::Claude)
+        .state
+        .summary
+        .is_some());
+
+    sign_in(home.path(), "acct-1");
+    assert_eq!(
+        claude_pass(&usage, &machine, &clients, NOW + 120).await,
+        Gate::Wait(7_200 - 120)
+    );
+    assert_eq!(requests(&server).await, 1, "acct-2's one");
+    let state = usage.lock().unwrap();
+    let claude = state.plan(Provider::Claude);
+    assert_eq!(claude.state.summary, None, "acct-2's figures");
+    let throttled = failure(PlanErrorKind::RateLimited {
+        retry_after_secs: None,
+    });
+    assert_eq!(claude.state.last_error, Some(throttled.user_message()));
 }
 
 /// The new account's first read is refused, so its card asks the status line,
 /// whose file is still the old account's. Negative control: drop the
-/// `written_at` filter in `refresh_status_line` and the first check has a `Week`.
+/// `accepts_status_line` filter in `refresh_status_line` and the first check has a `Week`.
 #[tokio::test]
 async fn after_a_switch_only_a_status_line_written_since_is_shown() {
     let home = tempfile::tempdir().unwrap();
@@ -1542,39 +1684,6 @@ async fn after_a_switch_only_a_status_line_written_since_is_shown() {
     for written_at in [NOW + 120, NOW + 150] {
         write_status_line(data.path(), written_at);
         assert_eq!(shown(NOW + 160), ["Week"], "{written_at}");
-    }
-}
-
-/// A file that names an account and no honest time for it: it has been seen
-/// since this launch, so an older status line may be someone else's and a newer
-/// one is not. Negative controls: restore the time as it stands and a missing
-/// one shows the older figures, one in the future hides the newer.
-#[test]
-fn an_account_restored_without_an_honest_time_counts_from_the_launch() {
-    let data = tempfile::tempdir().unwrap();
-    for identity_since in [None, Some(NOW + 365 * 86_400)] {
-        let usage = Mutex::new(UsageState::new());
-        let mut schedules = Schedules::default();
-        schedules.set(
-            Provider::Claude,
-            Schedule {
-                rate_limited: 1,
-                not_before: Some(NOW + 600),
-                last_was_rate_limited: true,
-                identity: Some(print("acct-1")),
-                identity_since,
-                ..Schedule::default()
-            },
-        );
-        restore(&mut usage.lock().unwrap(), &schedules, NOW, CADENCE);
-        let held = |written_at: u64| {
-            write_status_line(data.path(), written_at);
-            refresh_status_line(&usage, true, Some(data.path()), NOW + 60);
-            let state = usage.lock().unwrap();
-            state.plan(Provider::Claude).status_line.is_some()
-        };
-        assert!(!held(NOW - 1), "{identity_since:?}");
-        assert!(held(NOW + 30), "{identity_since:?}");
     }
 }
 
@@ -1685,7 +1794,12 @@ async fn an_identity_read_while_the_provider_is_turned_off_is_dropped() {
         "the profile was read under the usage lock"
     );
     assert_eq!(
-        usage.lock().unwrap().plan(Provider::Claude).identity,
+        usage
+            .lock()
+            .unwrap()
+            .plan(Provider::Claude)
+            .account
+            .identity(),
         Identity::default()
     );
 
@@ -1717,8 +1831,8 @@ async fn a_provider_turned_off_forgets_its_identity_and_the_file_does_too() {
         .lock()
         .unwrap()
         .plan_mut(Provider::Claude)
-        .identity
-        .note(Some(print("acct-1")), NOW);
+        .account
+        .note(Some(print("acct-1")), false, NOW);
     persistence.persist(&usage);
     assert_eq!(saved().identity, Some(print("acct-1")));
 
@@ -1756,9 +1870,13 @@ fn an_identity_survives_a_relaunch_even_when_the_wait_does_not() {
         assert_eq!(claude.identity, Some(print("acct-1")), "{not_before:?}");
         assert_eq!(claude.identity_since, Some(NOW - 500), "{not_before:?}");
         let mut state = usage.lock().unwrap();
-        let identity = &mut state.plan_mut(Provider::Claude).identity;
-        assert!(!identity.note(Some(print("acct-1")), NOW));
-        assert_eq!(identity.since, Some(NOW - 500), "seen since then, not now");
+        let account = &mut state.plan_mut(Provider::Claude).account;
+        assert!(!account.note(Some(print("acct-1")), false, NOW));
+        assert_eq!(
+            account.identity().since,
+            Some(NOW - 500),
+            "seen since then, not now"
+        );
     }
 }
 
@@ -1814,7 +1932,7 @@ async fn a_parked_provider_stays_parked_when_acct_2_is_seen_after(held: Option<F
         let mut state = usage.lock().unwrap();
         let claude = state.plan_mut(Provider::Claude);
         claude.state.succeeded(reading(), NOW - 60, None);
-        claude.identity.note(held, NOW - 60);
+        claude.account.note(held, false, NOW - 60);
         claude.park_for_test();
         claude.state.failed(refused.user_message());
         claude.status_line = Some(status_line(120));
@@ -1830,7 +1948,7 @@ async fn a_parked_provider_stays_parked_when_acct_2_is_seen_after(held: Option<F
     assert_eq!(claude.state.last_updated, None);
     assert_eq!(claude.status_line, None, "nor its status line's");
     assert_eq!(claude.state.last_error, Some(refused.user_message()));
-    assert_eq!(claude.identity.fingerprint, Some(print("acct-2")));
+    assert_eq!(claude.account.identity().fingerprint, Some(print("acct-2")));
 }
 
 /// Switched while the request was out: that pass fails and says why, and the
@@ -1863,7 +1981,7 @@ async fn a_mid_read_switch_fails_once_and_the_next_pass_reads_again() {
     let claude = state.plan(Provider::Claude);
     assert!(claude.state.summary.is_some());
     assert_eq!(claude.state.last_error, None, "the sentence is gone");
-    assert_eq!(claude.identity.fingerprint, Some(print("acct-2")));
+    assert_eq!(claude.account.identity().fingerprint, Some(print("acct-2")));
 }
 
 /// A change during the read that the next look does not count as a switch: the
@@ -1919,7 +2037,11 @@ async fn a_mid_read_change_that_is_no_switch_afterwards_is_read_again_on_the_nex
         let claude = state.plan(Provider::Claude);
         assert_eq!(claude.state.last_updated, Some(NOW + 60), "{case}");
         assert_eq!(claude.state.last_error, None, "{case}");
-        assert_eq!(claude.identity.fingerprint, after.map(print), "{case}");
+        assert_eq!(
+            claude.account.identity().fingerprint,
+            after.map(print),
+            "{case}"
+        );
     }
 }
 
@@ -1972,7 +2094,7 @@ async fn figures_nobody_was_named_for_are_not_adopted_by_the_next_account() {
         let mut state = usage.lock().unwrap();
         let claude = state.plan_mut(Provider::Claude);
         assert!(claude.state.summary.is_some());
-        assert_eq!(claude.identity, Identity::default());
+        assert_eq!(claude.account.identity(), Identity::default());
         claude.status_line = Some(status_line(120));
     }
 
@@ -1993,7 +2115,7 @@ async fn figures_nobody_was_named_for_are_not_adopted_by_the_next_account() {
     assert_eq!(claude.state.summary, None);
     assert_eq!(claude.state.last_updated, None);
     assert_eq!(claude.status_line, None);
-    assert_eq!(claude.identity.fingerprint, Some(print("acct-2")));
+    assert_eq!(claude.account.identity().fingerprint, Some(print("acct-2")));
 }
 
 /// A schedule file from before accounts were kept: the first one seen has no
@@ -2026,12 +2148,12 @@ async fn the_first_account_seen_keeps_a_restored_429_wait_when_no_reading_is_hel
     let claude = state.plan(Provider::Claude);
     assert!(claude.is_rate_limited());
     assert_eq!(claude.schedule().rate_limited, 2);
-    assert_eq!(claude.identity.fingerprint, Some(print("acct-2")));
+    assert_eq!(claude.account.identity().fingerprint, Some(print("acct-2")));
 }
 
 /// A finished reading that names another account than the card's is refused.
-/// Negative control: drop the `accepts` check and the second account's figures
-/// land on the first one's card.
+/// Negative control: drop the `accepts` check in `Account::settle` and the second
+/// account's figures land on the first one's card.
 #[tokio::test]
 async fn a_reading_for_another_account_is_refused_and_the_first_one_is_adopted() {
     let usage = Mutex::new(UsageState::new());
@@ -2050,8 +2172,8 @@ async fn a_reading_for_another_account_is_refused_and_the_first_one_is_adopted()
     let updated = || {
         let state = usage.lock().unwrap();
         let claude = state.plan(Provider::Claude);
-        assert_eq!(claude.identity.fingerprint, Some(print("acct-1")));
-        assert_eq!(claude.identity.since, Some(NOW));
+        assert_eq!(claude.account.identity().fingerprint, Some(print("acct-1")));
+        assert_eq!(claude.account.identity().since, Some(NOW));
         (claude.state.last_updated, claude.state.last_error.clone())
     };
     assert_eq!(updated(), (Some(NOW), None));
@@ -2077,6 +2199,8 @@ async fn antigravity_has_no_identity_whatever_the_file_says() {
         },
     );
     restore(&mut usage.lock().unwrap(), &schedules, NOW, CADENCE);
+    let restored = snapshot(&usage.lock().unwrap()).antigravity;
+    assert_eq!(restored.identity, None);
     let reads = AtomicUsize::new(0);
     pass(
         &usage,

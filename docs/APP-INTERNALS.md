@@ -388,16 +388,20 @@
   least every minute (`plan_usage::loop_sleep`) and reads whose the sign-in is
   (`subscription::machine::identity_of`: files only, never the keychain, and
   nothing is sent). A different account than last time drops the old one's
-  figures and its wait, and the provider reads at once
-  (`PlanSource::switch_account`); a provider parked by a refused keychain drops
-  its figures and stays parked. An early wake never makes an early request: the
-  gate still decides. `subscription::machine::read` also takes the account before
+  figures and its wait, and the provider reads at once; a provider parked by a
+  refused keychain drops its figures and stays parked. The wait of an account
+  switched away from inside a 429 is remembered, in memory and for one account:
+  if that account comes back while the wait is still running it is not asked
+  again until the wait ends, and its card says it is rate-limited. These rules
+  are `subscription::account::Account`'s, kept beside the schedule
+  (`subscription::poller`) and apart from the app's state. An early wake never
+  makes an early request: the gate still decides. `subscription::machine::read` also takes the account before
   and after the request, and a reading whose two differ, or that names another
   account than the card's, is dropped as `PlanErrorKind::AccountChanged`. The
   first of those in a row leaves the provider due on the next pass; a second
   waits the cadence (`Poller::settle`). **A reading that names nobody at either
   end is kept**, and the card forgets its account rather than refuse every read
-  from then on (`Identity::attribute`). The next account seen does not inherit
+  from then on (`Account::settle`). The next account seen does not inherit
   such figures: they go, and it is read at once. With no reading held, a wait
   restored from a file that names no account is kept. A look between reads that
   finds nobody changes nothing. Turning the

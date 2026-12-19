@@ -2444,13 +2444,14 @@ line writes to `claude-statusline.json`, labelled as such with the file's age
 account was first seen is not used, because it may hold the previous account's.
 
 **One account's figures, kept apart as far as the files can tell.** Claude
-Code's profile and its keychain item are separate files, so the account is the
-one the profile names. It is read before and after
-each request, and a reading that straddles a switch is dropped (`Claude Code's
+Code's profile is one file and its sign-in is kept apart from it (on a Mac, in a
+keychain item), so the account is the one the profile names. It is read before
+and after each request, and a reading that straddles a switch is dropped (`Claude Code's
 account could not be confirmed — will read it again`) and tried again on the next pass;
 a second in a row waits the cadence. Between reads the loop looks
 every minute, without making a request: a different account drops the old one's
-figures and wait and is read at once. When nothing names the account at either
+figures and wait and is read at once, unless it is back inside a 429 wait it left
+since launch, which it then finishes. When nothing names the account at either
 end of a read, the figures show and belong to nobody: the old account is
 forgotten, and the next one seen starts clean. Only the one-way fingerprint and when it
 was first seen are kept, in `plan-schedule.json`, until the part is turned off.

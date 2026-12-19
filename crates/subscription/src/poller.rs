@@ -151,7 +151,8 @@ impl Poller {
             if error.kind == PlanErrorKind::KeychainRefused {
                 self.parked = true;
                 lines.push(format!(
-                    "plan usage: {id} parked until Plan limits is removed and added back"
+                    "plan usage: {id} parked: the keychain refused, and it will not be asked \
+                     again on its own"
                 ));
             }
             if error.kind == PlanErrorKind::AccountChanged && !repeated {
@@ -259,14 +260,22 @@ impl Poller {
         let not_before = schedule
             .not_before
             .filter(|at| *at <= now.saturating_add(longest_wait_secs(cadence_secs)));
-        let dropped = not_before != schedule.not_before;
+        self.resume(Schedule {
+            not_before,
+            ..schedule
+        });
+        not_before != schedule.not_before
+    }
+
+    /// Puts a wait back with its 429 count and the outcome it came from, not
+    /// `last_attempt`. Checks no time: the caller vouches for them.
+    pub(crate) fn resume(&mut self, schedule: Schedule) {
         self.last_attempt = None;
         self.rate_limited = schedule.rate_limited;
-        self.not_before = not_before;
+        self.not_before = schedule.not_before;
         if schedule.last_was_rate_limited {
             self.last_failure = Some(RATE_LIMITED_CODE.to_owned());
         }
-        dropped
     }
 }
 
@@ -346,9 +355,11 @@ mod tests {
         let refused = failure(PlanErrorKind::KeychainRefused);
         let lines = record(&mut poller, "codex-plan", Some(&refused), NOW);
         assert_eq!(
-            lines.iter().filter(|l| l.contains("parked")).count(),
-            1,
-            "{lines:?}"
+            lines,
+            [
+                "plan usage: codex-plan read failed (keychain-refused)",
+                "plan usage: codex-plan parked: the keychain refused, and it will not be asked again on its own"
+            ]
         );
         assert!(poller.parked);
     }

@@ -26,8 +26,9 @@
 //!   [`AccessToken`] for one request. It is never copied into Solador's
 //!   credential store, never logged, and never in a `Debug` or an error.
 //! - **Nothing here decides *whether* to read.** The opt-in lives in the shell
-//!   (`app/src-tauri/src/plan_usage.rs`). This crate only says how, and when
-//!   one read may follow another ([`poller`]).
+//!   (`app/src-tauri/src/plan_usage.rs`). This crate only says how, when
+//!   one read may follow another ([`poller`]) and whose the figures are
+//!   ([`account`]).
 //!
 //! The plan's **name** comes from a different file, Claude Code's cached
 //! profile `~/.claude.json`, which is not a credential but sits beside one: it
@@ -68,6 +69,7 @@
 //! `now` is always an argument, and chrono's `clock` feature is off. That is
 //! `crates/usage`'s rule, and for the same reason.
 
+pub mod account;
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
