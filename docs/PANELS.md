@@ -99,10 +99,14 @@
   `plan.source`, copied onto the overview row by `dashboard::plan_rows`), the
   header keeps its rate-limit warning, a window whose reset has passed is not
   shown (nor one that states no reset, once the file is as old as the window: 5
-  hours for `5h`, 7 days for `Week`), a file older than a day is not used, and
+  hours for `5h`, 7 days for `Week`), a file older than a week, or written before
+  the signed-in account was first seen, is not used, and
   the next successful read replaces them (`docs/APP-INTERNALS.md` has the snippet and the rules).
   Turning Plan limits off and on again clears the count and the wait and reads at
-  once (any toggle resets the provider); a relaunch does not.
+  once (any toggle resets the provider); a relaunch does not. Signing Claude Code
+  or Codex in to another account is noticed within a minute: the old account's
+  figures and wait are dropped and the new one is read at once
+  (`docs/APP-INTERNALS.md`).
   A plan is one row named by its provider and plan (`Claude · Ultra`,
   `Codex · Plus`; the name is the one the tool itself displays, never mapped from
   a tier code) carrying one meter per limit: `5h`, `Week`, a per-model weekly

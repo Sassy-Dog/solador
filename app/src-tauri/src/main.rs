@@ -4298,10 +4298,15 @@ fn data_dir(store: &Mutex<Store>) -> Option<std::path::PathBuf> {
 /// provider's opt-in is read from the store **at its own turn**, never once for
 /// the pass: Claude's reader runs first and may wait on a macOS keychain prompt
 /// for up to a minute (`subscription::keychain::DEFAULT_TIMEOUT`), and Codex
-/// turned off during that wait must not be read after it. A provider that is
-/// off is never read; nothing here reads a sign-in on its own. The credential
-/// readers run on the blocking pool, and the token they return goes straight
-/// into the one request and is dropped with it.
+/// turned off during that wait must not be read after it. No read starts for a
+/// provider that is off; one already out when it is turned off finishes, its
+/// second look at the account included, and is dropped. Nothing here reads a
+/// sign-in on its own. The readers run on the blocking pool, and the token goes
+/// straight into the one request and is dropped with it
+/// (`subscription::machine::read`).
+///
+/// While Claude or Codex is on, the loop wakes at least every minute to see
+/// whether its sign-in is another account's now ([`plan_usage::loop_sleep`]).
 async fn plan_usage_loop(app: Arc<App>) {
     // The schedule outlives a relaunch: a launch inside a 429's wait waits.
     let (mut schedule, lines) = plan_usage::SchedulePersistence::open(
@@ -4313,52 +4318,25 @@ async fn plan_usage_loop(app: Arc<App>) {
     for line in lines {
         eprintln!("{line}");
     }
+    let machine = Arc::new(subscription::machine::ThisMachine);
+    let clients = subscription::machine::Clients::default();
     loop {
         let cadence_secs = panel_interval(&app.store, PanelInterval::PlanUsage).as_secs();
-        plan_usage::poll(
-            &app.usage,
+        for provider in [
             subscription::Provider::Claude,
-            || plan_inputs(&app.store).claude,
-            panel::now_unix(),
-            cadence_secs,
-            || async {
-                tokio::task::spawn_blocking(subscription::claude::read_this_machine)
-                    .await
-                    .unwrap_or(Err(subscription::PlanErrorKind::CredentialUnreadable))
-            },
-            |token| async move {
-                let mut reading = subscription::claude::Client::default()
-                    .usage(&token, github::now_utc())
-                    .await?;
-                // The plan's name is not in the reply. It is Claude Code's
-                // cached profile, read here so it sits behind the same gate as
-                // the sign-in: nothing reads it while the provider is off.
-                reading.plan =
-                    tokio::task::spawn_blocking(subscription::claude::plan_name_this_machine)
-                        .await
-                        .unwrap_or(None);
-                Ok(reading)
-            },
-        )
-        .await;
-        plan_usage::poll(
-            &app.usage,
             subscription::Provider::Codex,
-            || plan_inputs(&app.store).codex,
-            panel::now_unix(),
-            cadence_secs,
-            || async {
-                tokio::task::spawn_blocking(subscription::codex::read_this_machine)
-                    .await
-                    .unwrap_or(Err(subscription::PlanErrorKind::CredentialUnreadable))
-            },
-            |login| async move {
-                subscription::codex::Client::default()
-                    .usage(&login, github::now_utc())
-                    .await
-            },
-        )
-        .await;
+        ] {
+            plan_usage::poll_signed_in(
+                &app.usage,
+                &machine,
+                &clients,
+                provider,
+                || plan_inputs(&app.store).enabled(provider),
+                github::now_utc(),
+                cadence_secs,
+            )
+            .await;
+        }
         app.read_passes.antigravity_plan.begin();
         plan_usage::poll(
             &app.usage,
@@ -4366,16 +4344,21 @@ async fn plan_usage_loop(app: Arc<App>) {
             || plan_inputs(&app.store).antigravity,
             panel::now_unix(),
             cadence_secs,
-            || async { Ok(()) },
-            |()| async move {
-                tokio::task::spawn_blocking(subscription::antigravity::read_this_machine)
-                    .await
-                    .unwrap_or_else(|_| {
-                        Err(subscription::PlanUsageError::new(
-                            subscription::Provider::Antigravity,
-                            subscription::PlanErrorKind::CliFailed("task panicked".into()),
-                        ))
-                    })
+            || async {
+                let usage =
+                    tokio::task::spawn_blocking(subscription::antigravity::read_this_machine)
+                        .await
+                        .unwrap_or_else(|_| {
+                            Err(subscription::PlanUsageError::new(
+                                subscription::Provider::Antigravity,
+                                subscription::PlanErrorKind::CliFailed("task panicked".into()),
+                            ))
+                        })?;
+                // Its CLI keeps its sign-in to itself, so nothing names it.
+                Ok(subscription::machine::Identified {
+                    usage,
+                    fingerprint: None,
+                })
             },
         )
         .await;
@@ -4388,7 +4371,7 @@ async fn plan_usage_loop(app: Arc<App>) {
         let inputs = plan_inputs(&app.store);
         let wait = {
             let usage = app.usage.lock().expect("usage state poisoned");
-            plan_usage::next_wake_all(inputs, &usage, panel::now_unix())
+            plan_usage::loop_sleep(inputs, &usage, panel::now_unix())
         };
         tokio::select! {
             () = tokio::time::sleep(wait) => {}

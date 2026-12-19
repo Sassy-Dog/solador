@@ -18,9 +18,10 @@ name = "subscription"
 # The stock message vocabulary. A leaf crate with no dependencies of its own.
 solador-fault = { path = "../fault" }
 serde_json = { workspace = true }
-# A typed parse of Claude Code's `~/.claude.json` that names one field and
-# skips the rest unread (`claude::read_plan_name`): the file can hold an API key
-# and the account's identity, and a `Value` parse would hold all of it.
+# A typed parse of Claude Code's `~/.claude.json` that names the plan's name and
+# two IDs (hashed, the IDs dropped) and skips the rest unread
+# (`claude::read_profile`): the file can hold an API key and the account's
+# identity, and a `Value` parse would hold all of it.
 serde = { workspace = true }
 # Home directory for the two credential files (`~/.claude/.credentials.json`,
 # `~/.codex/auth.json`; `%USERPROFILE%\…` on Windows). Already a workspace
@@ -33,6 +34,16 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # nothing here reads the wall clock — `now` is always an argument.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 thiserror = "2"
+# The one-way subscription fingerprint (`identity`): SHA-256, its lowercase hex,
+# and the base64url payload of Codex's id_token. The same versions
+# crates/openclaw uses, so one of each resolves.
+sha2 = "0.11"
+hex = "0.4"
+base64 = "0.23"
+
+# `spawn_blocking`, and nothing else: the file and keychain reads block, and a
+# read is async because its request is (`machine`).
+tokio = { version = "1", features = ["rt"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

@@ -140,3 +140,6 @@ glob = "0.3"
 tokio = { version = "1", features = ["net", "io-util"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+# The plan-usage pass against a local stand-in for the vendor: the same pin the
+# client crates test with.
+wiremock = "0.6"

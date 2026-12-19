@@ -26,14 +26,21 @@
 //!   [`AccessToken`] for one request. It is never copied into Solador's
 //!   credential store, never logged, and never in a `Debug` or an error.
 //! - **Nothing here decides *whether* to read.** The opt-in lives in the shell
-//!   (`app/src-tauri/src/plan_usage.rs`). This crate only says how.
+//!   (`app/src-tauri/src/plan_usage.rs`). This crate only says how, and when
+//!   one read may follow another ([`poller`]).
 //!
 //! The plan's **name** comes from a different file, Claude Code's cached
 //! profile `~/.claude.json`, which is not a credential but sits beside one: it
 //! can hold an API key and the account's identity. Only
-//! `oauthAccount.planDisplayName` is read out of it, through a typed parse
-//! that never holds the rest ([`claude::read_plan_name`]), and only behind the
-//! same opt-in.
+//! `oauthAccount.planDisplayName` is taken from it. Two IDs beside it
+//! (`accountUuid`, `organizationUuid`) are read only to be hashed on this
+//! machine into a one-way [`identity::Fingerprint`] and dropped, through a typed
+//! parse that never holds the rest ([`claude::read_profile`]), and only behind
+//! the same opt-in. Codex's `auth.json` is read the same way, for its access
+//! token, account ID and the user ID in its id_token ([`codex::read_fingerprint`]).
+//! The fingerprint is kept, with when it was first seen, in [`schedule`]'s file,
+//! and is not sent anywhere by this crate. [`machine::read`] is the one read that
+//! gives a plan together with it.
 //!
 //! The method is the one `stablyai/orca` uses for the same job. Each module
 //! cites the orca file and line it follows, and says where it parts from
@@ -65,7 +72,10 @@ pub mod antigravity;
 pub mod claude;
 pub mod codex;
 mod http;
+pub mod identity;
 pub mod keychain;
+pub mod machine;
+pub mod poller;
 mod retry;
 pub mod schedule;
 mod secret;
@@ -315,6 +325,9 @@ impl PlanUsageError {
             PlanErrorKind::Unreachable(_) => Fault::Unreachable.message(service),
             PlanErrorKind::Undecodable(_) => Fault::Undecodable.message(service),
             PlanErrorKind::CliFailed(_) => Fault::Unexpected.message(holder),
+            PlanErrorKind::AccountChanged => {
+                format!("{holder}'s account could not be confirmed — will read it again")
+            }
         }
     }
 }
@@ -365,6 +378,70 @@ pub enum PlanErrorKind {
     /// A CLI-backed reader (`agy`) ran and failed.
     #[error("cli failed: {0}")]
     CliFailed(String),
+    /// The sign-in's account was not the same one before and after the
+    /// request, or not the one the caller is reading for, so nobody can say
+    /// whose the figures are. They are dropped.
+    #[error("the account changed during the read")]
+    AccountChanged,
+}
+
+/// [`PlanErrorKind::code`] of a 429.
+pub(crate) const RATE_LIMITED_CODE: &str = "rate-limited";
+
+impl PlanErrorKind {
+    /// A name for this failure that is safe to write to the log: a fixed word
+    /// per variant, never the `Unreachable` / `Undecodable` detail (which can
+    /// carry transport text) and never a header, a URL or a token. `Http`
+    /// carries its status code (a `u16` from a fixed field, not server text),
+    /// so a 401 turning into a 503 is a different kind.
+    #[must_use]
+    pub fn code(&self) -> String {
+        let word = match self {
+            PlanErrorKind::NotSignedIn => "not-signed-in",
+            PlanErrorKind::NoSubscription => "no-subscription",
+            PlanErrorKind::KeychainRefused => "keychain-refused",
+            PlanErrorKind::CredentialUnreadable => "credential-unreadable",
+            PlanErrorKind::SignInExpired => "sign-in-expired",
+            PlanErrorKind::MissingScope => "missing-scope",
+            PlanErrorKind::RateLimited { .. } => RATE_LIMITED_CODE,
+            PlanErrorKind::Http { status } => return format!("http-status {status}"),
+            PlanErrorKind::Unreachable(_) => "unreachable",
+            PlanErrorKind::Undecodable(_) => "undecodable",
+            PlanErrorKind::CliFailed(_) => "cli-failed",
+            PlanErrorKind::AccountChanged => "account-changed",
+        };
+        word.to_owned()
+    }
+
+    /// The kind a [`code`](Self::code) names, or `None` for a word this build
+    /// does not know. A code carries no detail, so a detail string comes back
+    /// empty and a throttled read without its wait.
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<Self> {
+        if let Some(status) = code.strip_prefix("http-status ") {
+            let kind = PlanErrorKind::Http {
+                status: status.parse().ok()?,
+            };
+            // `parse` takes `+503`, which `code` never writes.
+            return (kind.code() == code).then_some(kind);
+        }
+        Some(match code {
+            "not-signed-in" => PlanErrorKind::NotSignedIn,
+            "no-subscription" => PlanErrorKind::NoSubscription,
+            "keychain-refused" => PlanErrorKind::KeychainRefused,
+            "credential-unreadable" => PlanErrorKind::CredentialUnreadable,
+            "sign-in-expired" => PlanErrorKind::SignInExpired,
+            "missing-scope" => PlanErrorKind::MissingScope,
+            RATE_LIMITED_CODE => PlanErrorKind::RateLimited {
+                retry_after_secs: None,
+            },
+            "unreachable" => PlanErrorKind::Unreachable(String::new()),
+            "undecodable" => PlanErrorKind::Undecodable(String::new()),
+            "cli-failed" => PlanErrorKind::CliFailed(String::new()),
+            "account-changed" => PlanErrorKind::AccountChanged,
+            _ => return None,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -407,6 +484,10 @@ mod tests {
             message(Provider::Codex, PlanErrorKind::Undecodable("x".into())),
             "couldn't read ChatGPT's response"
         );
+        assert_eq!(
+            message(Provider::Claude, PlanErrorKind::AccountChanged),
+            "Claude Code's account could not be confirmed — will read it again"
+        );
     }
 
     /// An expired sign-in is its own state: never "unreachable", and never
@@ -423,25 +504,86 @@ mod tests {
         }
     }
 
-    /// Every sentence fits a panel header, carries no URL and no detail, and
-    /// no two of them read alike.
-    #[test]
-    fn every_sentence_is_short_distinct_and_detail_free() {
-        let kinds = [
+    /// The kinds whose code says everything: no detail string, no status.
+    fn all_kinds_without_detail() -> Vec<PlanErrorKind> {
+        // A new variant stops compiling here, so it cannot miss the list below.
+        match PlanErrorKind::NotSignedIn {
+            PlanErrorKind::NotSignedIn
+            | PlanErrorKind::NoSubscription
+            | PlanErrorKind::KeychainRefused
+            | PlanErrorKind::CredentialUnreadable
+            | PlanErrorKind::SignInExpired
+            | PlanErrorKind::MissingScope
+            | PlanErrorKind::AccountChanged
+            | PlanErrorKind::RateLimited { .. }
+            | PlanErrorKind::Http { .. }
+            | PlanErrorKind::Unreachable(_)
+            | PlanErrorKind::Undecodable(_)
+            | PlanErrorKind::CliFailed(_) => {}
+        }
+        vec![
             PlanErrorKind::NotSignedIn,
             PlanErrorKind::NoSubscription,
             PlanErrorKind::KeychainRefused,
             PlanErrorKind::CredentialUnreadable,
             PlanErrorKind::SignInExpired,
             PlanErrorKind::MissingScope,
+            PlanErrorKind::AccountChanged,
             PlanErrorKind::RateLimited {
                 retry_after_secs: None,
             },
+        ]
+    }
+
+    #[test]
+    fn every_code_round_trips() {
+        for kind in all_kinds_without_detail() {
+            assert_eq!(PlanErrorKind::from_code(&kind.code()), Some(kind));
+        }
+        assert_eq!(
+            PlanErrorKind::from_code("http-status 503"),
+            Some(PlanErrorKind::Http { status: 503 })
+        );
+        // Detail is never in a code, so it comes back empty.
+        for (with, without) in [
+            (
+                PlanErrorKind::Unreachable("x".into()),
+                PlanErrorKind::Unreachable(String::new()),
+            ),
+            (
+                PlanErrorKind::Undecodable("x".into()),
+                PlanErrorKind::Undecodable(String::new()),
+            ),
+            (
+                PlanErrorKind::CliFailed("x".into()),
+                PlanErrorKind::CliFailed(String::new()),
+            ),
+        ] {
+            assert_eq!(PlanErrorKind::from_code(&with.code()), Some(without));
+        }
+        for unknown in [
+            "something-new",
+            "",
+            "http-status",
+            "http-status x",
+            "http-status +503",
+            "http-status 70000",
+        ] {
+            assert_eq!(PlanErrorKind::from_code(unknown), None, "{unknown:?}");
+        }
+    }
+
+    /// Every sentence fits a panel header, carries no URL and no detail, and
+    /// no two of them read alike.
+    #[test]
+    fn every_sentence_is_short_distinct_and_detail_free() {
+        let mut kinds = all_kinds_without_detail();
+        kinds.extend([
             PlanErrorKind::Http { status: 400 },
             PlanErrorKind::Unreachable("https://secret.example/?token=abc".into()),
             PlanErrorKind::Undecodable("expected value at line 1".into()),
             PlanErrorKind::CliFailed("exit 1".into()),
-        ];
+        ]);
         for provider in Provider::ALL {
             let sentences: Vec<String> =
                 kinds.iter().map(|k| message(provider, k.clone())).collect();

@@ -1,5 +1,6 @@
 use super::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use subscription::machine::FilesUnder;
 use subscription::{SESSION_MINUTES, WEEK_MINUTES};
 
 const NOW: u64 = 1_792_843_200; // 2026-10-24T12:00:00Z
@@ -48,29 +49,15 @@ fn enterprise() -> PlanUsage {
     }
 }
 
-/// A reader and a fetcher that count their calls.
-struct Calls {
-    reads: AtomicUsize,
-    fetches: AtomicUsize,
-}
-
-impl Calls {
-    fn new() -> Self {
-        Calls {
-            reads: AtomicUsize::new(0),
-            fetches: AtomicUsize::new(0),
-        }
-    }
-}
-
+/// One pass whose read answers `outcome` and counts itself in `reads`. It names
+/// no account, as a machine with no profile does not.
 async fn pass(
     usage: &Mutex<UsageState>,
     provider: Provider,
     enabled: bool,
     now: u64,
-    calls: &Calls,
-    read: Result<&'static str, PlanErrorKind>,
-    fetched: Result<PlanUsage, PlanErrorKind>,
+    reads: &AtomicUsize,
+    outcome: Result<PlanUsage, PlanErrorKind>,
 ) -> Gate {
     poll(
         usage,
@@ -79,268 +66,30 @@ async fn pass(
         now,
         CADENCE,
         || async {
-            calls.reads.fetch_add(1, Ordering::SeqCst);
-            read
-        },
-        |credential: &'static str| async move {
-            calls.fetches.fetch_add(1, Ordering::SeqCst);
-            assert_eq!(
-                credential, "token",
-                "the credential goes straight to the request"
-            );
-            fetched.map_err(|kind| PlanUsageError::new(provider, kind))
+            reads.fetch_add(1, Ordering::SeqCst);
+            identified(provider, outcome, None)
         },
     )
     .await
 }
 
-// ---- the log lines ---------------------------------------------------
+/// What a read gives for `outcome`, belonging to `fingerprint`.
+fn identified(
+    provider: Provider,
+    outcome: Result<PlanUsage, PlanErrorKind>,
+    fingerprint: Option<Fingerprint>,
+) -> Result<Identified, PlanUsageError> {
+    match outcome {
+        Ok(usage) => Ok(Identified { usage, fingerprint }),
+        Err(kind) => Err(PlanUsageError::new(provider, kind)),
+    }
+}
 
 fn failure(kind: PlanErrorKind) -> PlanUsageError {
     PlanUsageError::new(Provider::Claude, kind)
 }
 
-#[test]
-fn a_failure_logs_on_each_change_of_kind_and_on_recovery_never_per_poll() {
-    let mut source = PlanSource::default();
-    let p = Provider::Claude;
-    let expired = failure(PlanErrorKind::SignInExpired);
-    let first = record_outcome(&mut source, p, Some(&expired), NOW, CADENCE);
-    assert_eq!(
-        first,
-        ["plan usage: claude-plan read failed (sign-in-expired)"]
-    );
-    assert!(
-        record_outcome(&mut source, p, Some(&expired), NOW + 1, CADENCE).is_empty(),
-        "the same kind again is not news"
-    );
-    let other = failure(PlanErrorKind::Http { status: 503 });
-    assert_eq!(
-        record_outcome(&mut source, p, Some(&other), NOW + 2, CADENCE),
-        ["plan usage: claude-plan failure changed (sign-in-expired -> http-status 503)"]
-    );
-    assert_eq!(
-        record_outcome(&mut source, p, None, NOW + 3, CADENCE),
-        ["plan usage: claude-plan read ok again (was http-status 503)"]
-    );
-    assert!(record_outcome(&mut source, p, None, NOW + 4, CADENCE).is_empty());
-}
-
-/// Negative control: label `Http` as a bare `http-status` and the
-/// 401-to-503 change below logs nothing, and the first line loses its code.
-#[test]
-fn an_http_failure_carries_its_status_and_a_changed_status_is_a_changed_kind() {
-    let mut source = PlanSource::default();
-    let p = Provider::Codex;
-    let unauthorized = failure(PlanErrorKind::Http { status: 401 });
-    let unavailable = failure(PlanErrorKind::Http { status: 503 });
-    assert_eq!(
-        record_outcome(&mut source, p, Some(&unauthorized), NOW, CADENCE),
-        ["plan usage: codex-plan read failed (http-status 401)"]
-    );
-    assert!(record_outcome(&mut source, p, Some(&unauthorized), NOW + 1, CADENCE).is_empty());
-    assert_eq!(
-        record_outcome(&mut source, p, Some(&unavailable), NOW + 2, CADENCE),
-        ["plan usage: codex-plan failure changed (http-status 401 -> http-status 503)"]
-    );
-}
-
-#[test]
-fn a_park_logs_once_and_parks() {
-    let mut source = PlanSource::default();
-    let refused = failure(PlanErrorKind::KeychainRefused);
-    let lines = record_outcome(&mut source, Provider::Codex, Some(&refused), NOW, CADENCE);
-    assert_eq!(
-        lines.iter().filter(|l| l.contains("parked")).count(),
-        1,
-        "{lines:?}"
-    );
-    assert!(source.parked);
-}
-
-/// Negative control for "once": delete the `label != last_failure` guard
-/// and the second call returns a `read failed` line again.
-#[test]
-fn a_failure_repeated_logs_its_read_failed_line_once_and_carries_no_detail() {
-    let p = Provider::Codex;
-    let mut source = PlanSource::default();
-    let down = failure(PlanErrorKind::Http { status: 503 });
-    let first = record_outcome(&mut source, p, Some(&down), NOW, CADENCE);
-    assert!(first.iter().any(|l| l.contains("read failed")), "{first:?}");
-    let second = record_outcome(&mut source, p, Some(&down), NOW + 1, CADENCE);
-    assert!(
-        second.is_empty(),
-        "the same failure twice logged twice: {second:?}"
-    );
-
-    let leaky = failure(PlanErrorKind::Unreachable(
-        "https://example.test/?token=SECRET".into(),
-    ));
-    let lines = record_outcome(&mut PlanSource::default(), p, Some(&leaky), NOW, CADENCE);
-    assert_eq!(lines, ["plan usage: codex-plan read failed (unreachable)"]);
-}
-
-fn throttled(retry_after_secs: Option<u64>) -> PlanUsageError {
-    failure(PlanErrorKind::RateLimited { retry_after_secs })
-}
-
-/// Records `n` 429s in a row at `NOW` and returns the source.
-fn after_throttles(n: u32, retry_after_secs: Option<u64>) -> PlanSource {
-    let mut source = PlanSource::default();
-    for _ in 0..n {
-        record_outcome(
-            &mut source,
-            Provider::Claude,
-            Some(&throttled(retry_after_secs)),
-            NOW,
-            CADENCE,
-        );
-    }
-    source
-}
-
-/// Negative control: cap at `4 *` and the fourth rung reads 1h; drop the
-/// cap and the sixth reads 8h.
-#[test]
-fn consecutive_429s_back_off_cadence_times_two_to_the_n_capped_at_eight_cadences() {
-    let ladder: Vec<u64> = (1..=6).map(|n| backoff_secs(n, CADENCE)).collect();
-    assert_eq!(
-        ladder,
-        [30 * 60, 60 * 60, 120 * 60, 120 * 60, 120 * 60, 120 * 60],
-        "30m, 1h, 2h, then 2h at the default 15 minutes"
-    );
-    assert_eq!(backoff_secs(1, 5 * 60), 10 * 60, "it follows the cadence");
-    assert_eq!(
-        backoff_secs(u32::MAX, CADENCE),
-        8 * CADENCE,
-        "never overflows"
-    );
-
-    // The source walks the same ladder, and the gate enforces it.
-    let mut source = PlanSource::default();
-    for (n, wait) in [(1, 30 * 60), (2, 60 * 60), (3, 120 * 60), (4, 120 * 60)] {
-        record_outcome(
-            &mut source,
-            Provider::Claude,
-            Some(&throttled(None)),
-            NOW,
-            CADENCE,
-        );
-        assert_eq!(source.rate_limited, n);
-        assert_eq!(source.not_before, Some(NOW + wait), "after {n}");
-        source.last_attempt = Some(NOW);
-        assert_eq!(gate(true, &source, NOW + wait - 1, CADENCE), Gate::Wait(1));
-        assert_eq!(gate(true, &source, NOW + wait, CADENCE), Gate::Due);
-    }
-}
-
-/// A 429 with no `Retry-After` used to leave the next read at the cadence,
-/// which is what kept spending requests.
-#[test]
-fn the_first_429_without_a_retry_after_already_waits_past_the_cadence() {
-    let source = after_throttles(1, None);
-    assert_eq!(source.not_before, Some(NOW + 2 * CADENCE));
-}
-
-/// Negative control: use `retry_after` instead of the larger of the two and
-/// the 60s case waits 60s; use `backoff` alone and the 3-cadence case waits 2.
-#[test]
-fn a_longer_retry_after_wins_and_a_shorter_one_shortens_nothing() {
-    assert_eq!(
-        after_throttles(1, Some(3 * CADENCE)).not_before,
-        Some(NOW + 3 * CADENCE)
-    );
-    assert_eq!(
-        after_throttles(1, Some(60)).not_before,
-        Some(NOW + 2 * CADENCE),
-        "the backoff is a floor"
-    );
-    assert_eq!(
-        after_throttles(3, Some(60)).not_before,
-        Some(NOW + 8 * CADENCE)
-    );
-    assert_eq!(
-        after_throttles(3, Some(9 * CADENCE)).not_before,
-        Some(NOW + 9 * CADENCE),
-        "the service may ask for more than the cap"
-    );
-}
-
-/// The log says which of the two set the wait. Negative control: log the
-/// `retry-after` line whenever one is sent and the 60s half fails.
-#[test]
-fn a_429_logs_its_wait_and_says_retry_after_only_when_that_is_what_set_it() {
-    let p = Provider::Codex;
-    let mut source = PlanSource::default();
-    let lines = record_outcome(&mut source, p, Some(&throttled(Some(60))), NOW, CADENCE);
-    assert_eq!(
-        lines,
-        [
-            "plan usage: codex-plan read failed (rate-limited)",
-            "plan usage: codex-plan backing off 1800s after 1 rate limit(s) in a row"
-        ]
-    );
-    let lines = record_outcome(
-        &mut source,
-        p,
-        Some(&throttled(Some(5 * CADENCE))),
-        NOW,
-        CADENCE,
-    );
-    assert_eq!(
-        lines,
-        [format!(
-            "plan usage: codex-plan retry-after {}s",
-            5 * CADENCE
-        )],
-        "an unchanged failure kind adds no `read failed` line"
-    );
-}
-
-/// Negative control: leave `rate_limited` alone on success and the next 429
-/// waits 2h, not 30m.
-#[test]
-fn a_success_resets_the_count_and_the_wait() {
-    let mut source = after_throttles(2, None);
-    assert_eq!(source.rate_limited, 2);
-    record_outcome(&mut source, Provider::Claude, None, NOW + 1, CADENCE);
-    assert_eq!(source.rate_limited, 0);
-    assert_eq!(source.not_before, None);
-    record_outcome(
-        &mut source,
-        Provider::Claude,
-        Some(&throttled(None)),
-        NOW + 2,
-        CADENCE,
-    );
-    assert_eq!(source.not_before, Some(NOW + 2 + 2 * CADENCE), "30m again");
-}
-
-/// Negative control: zero the count in the other-failure arm and the final
-/// 429 waits 1h, not 2h.
-#[test]
-fn other_failures_leave_the_count_and_wait_only_the_cadence() {
-    let mut source = after_throttles(2, None);
-    let unavailable = failure(PlanErrorKind::Http { status: 503 });
-    record_outcome(
-        &mut source,
-        Provider::Claude,
-        Some(&unavailable),
-        NOW + 10,
-        CADENCE,
-    );
-    assert_eq!(source.rate_limited, 2, "a 503 is not a success");
-    assert_eq!(source.not_before, None, "and not a 429's backoff either");
-    record_outcome(
-        &mut source,
-        Provider::Claude,
-        Some(&throttled(None)),
-        NOW + 20,
-        CADENCE,
-    );
-    assert_eq!(source.rate_limited, 3);
-    assert_eq!(source.not_before, Some(NOW + 20 + 8 * CADENCE));
-}
+// ---- the schedule, across relaunches and passes ----------------------
 
 /// A relaunch inside the wait waits. Negative controls: skip `restore` and
 /// the second launch reads at once; drop `not_before` from `Schedule` and it
@@ -351,14 +100,13 @@ async fn a_relaunch_inside_a_429s_backoff_waits_it_out() {
     let first = Mutex::new(UsageState::new());
     let (mut persistence, _) =
         SchedulePersistence::open(Some(dir.path().to_path_buf()), &first, NOW, CADENCE);
-    let calls = Calls::new();
+    let reads = AtomicUsize::new(0);
     pass(
         &first,
         Provider::Claude,
         true,
         NOW,
-        &calls,
-        Ok("token"),
+        &reads,
         Err(PlanErrorKind::RateLimited {
             retry_after_secs: None,
         }),
@@ -375,25 +123,23 @@ async fn a_relaunch_inside_a_429s_backoff_waits_it_out() {
         CADENCE,
     );
     assert!(lines.is_empty(), "{lines:?}");
-    let calls = Calls::new();
+    let reads = AtomicUsize::new(0);
     let inside = pass(
         &relaunched,
         Provider::Claude,
         true,
         NOW + CADENCE,
-        &calls,
-        Ok("token"),
+        &reads,
         Ok(reading()),
     )
     .await;
     assert_eq!(inside, Gate::Wait(CADENCE), "30m from the 429, 15m gone");
-    assert_eq!(calls.reads.load(Ordering::SeqCst), 0, "no sign-in read");
-    assert_eq!(calls.fetches.load(Ordering::SeqCst), 0, "no request");
+    assert_eq!(reads.load(Ordering::SeqCst), 0, "no sign-in read");
     {
         let state = relaunched.lock().unwrap();
         let claude = state.plan(Provider::Claude);
         assert!(claude.is_rate_limited(), "the 429 is remembered");
-        assert_eq!(claude.rate_limited, 1);
+        assert_eq!(claude.schedule().rate_limited, 1);
         assert!(
             claude.state.last_error.is_some(),
             "and the header says so before any read"
@@ -407,13 +153,12 @@ async fn a_relaunch_inside_a_429s_backoff_waits_it_out() {
         Provider::Claude,
         true,
         NOW + 2 * CADENCE,
-        &calls,
-        Ok("token"),
+        &reads,
         Ok(reading()),
     )
     .await;
     assert_eq!(after, Gate::Due);
-    assert_eq!(calls.fetches.load(Ordering::SeqCst), 1);
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
     let fresh = Mutex::new(UsageState::new());
     assert_eq!(
         gate(
@@ -435,8 +180,7 @@ async fn the_schedule_that_is_saved_holds_no_token_and_nothing_of_the_reply() {
         Provider::Claude,
         true,
         NOW,
-        &Calls::new(),
-        Ok("token"),
+        &AtomicUsize::new(0),
         Err(PlanErrorKind::Unreachable(
             "https://example.test/?t=SECRET".into(),
         )),
@@ -461,6 +205,7 @@ async fn a_restored_schedule_for_a_provider_that_is_off_is_dropped() {
             rate_limited: 2,
             not_before: Some(NOW + 3_600),
             last_was_rate_limited: true,
+            ..Default::default()
         },
     );
     restore(&mut usage.lock().unwrap(), &schedules, NOW, CADENCE);
@@ -469,8 +214,7 @@ async fn a_restored_schedule_for_a_provider_that_is_off_is_dropped() {
         Provider::Claude,
         false,
         NOW,
-        &Calls::new(),
-        Ok("token"),
+        &AtomicUsize::new(0),
         Ok(reading()),
     )
     .await;
@@ -481,21 +225,9 @@ async fn a_restored_schedule_for_a_provider_that_is_off_is_dropped() {
     );
 }
 
-#[test]
-fn a_reset_forgets_the_last_failure_so_the_next_one_logs_again() {
-    let mut source = PlanSource::default();
-    let expired = failure(PlanErrorKind::SignInExpired);
-    record_outcome(&mut source, Provider::Claude, Some(&expired), NOW, CADENCE);
-    source.reset();
-    assert_eq!(
-        record_outcome(&mut source, Provider::Claude, Some(&expired), NOW, CADENCE).len(),
-        1
-    );
-}
-
-/// Runs `poll_logged` for Claude with a read that succeeds and a fetch of
-/// `fetched`; returns the lines the sink saw and whether the usage mutex
-/// was free while each was written.
+/// Runs `poll_logged` for Claude with a read that gives `fetched`; returns the
+/// lines the sink saw and whether the usage mutex was free while each was
+/// written.
 async fn logged_pass(
     usage: &Mutex<UsageState>,
     now: u64,
@@ -509,8 +241,7 @@ async fn logged_pass(
         || true,
         now,
         CADENCE,
-        || async { Ok("token") },
-        |_| async { fetched.map_err(|kind| PlanUsageError::new(Provider::Claude, kind)) },
+        || async { identified(Provider::Claude, fetched, None) },
         |line| {
             free.push(usage.try_lock().is_ok());
             lines.push(line.to_owned());
@@ -543,13 +274,11 @@ async fn poll_logs_a_failure_transition_without_holding_the_usage_lock() {
     assert_eq!(free, [true]);
 }
 
-/// A reading that lands after `reset()` is stale: no line, and
-/// `last_failure` is not touched. Negative controls: moving
-/// `record_outcome` above the generation check trips only the
-/// `last_failure` assertion (the stale path still returns before the sink
-/// loop); deleting the generation check entirely trips `lines.is_empty()`.
+/// A failure that lands after `reset()` is stale: no line, and the schedule
+/// stays as the reset left it. Negative control: delete the generation check
+/// and both the line and the attempt's time appear.
 #[tokio::test]
-async fn a_failure_that_lands_after_a_reset_logs_nothing_and_leaves_last_failure() {
+async fn a_failure_that_lands_after_a_reset_logs_nothing_and_leaves_the_schedule_fresh() {
     let usage = Mutex::new(UsageState::new());
     let mut lines = Vec::new();
     poll_logged(
@@ -558,8 +287,7 @@ async fn a_failure_that_lands_after_a_reset_logs_nothing_and_leaves_last_failure
         || true,
         NOW,
         CADENCE,
-        || async { Ok("token") },
-        |_| async {
+        || async {
             usage.lock().unwrap().plan_mut(Provider::Claude).reset();
             Err(PlanUsageError::new(
                 Provider::Claude,
@@ -570,10 +298,13 @@ async fn a_failure_that_lands_after_a_reset_logs_nothing_and_leaves_last_failure
     )
     .await;
     assert!(lines.is_empty(), "{lines:?}");
-    assert_eq!(
-        usage.lock().unwrap().plan(Provider::Claude).last_failure,
-        None
-    );
+    // The memory the next log line is decided against is `Poller`'s own, and
+    // `a_stale_failure_changes_no_memory_and_no_wait` (in `subscription`) reads
+    // it directly; here nothing of the stale read may be left on the schedule.
+    let state = usage.lock().unwrap();
+    let claude = state.plan(Provider::Claude);
+    assert!(!claude.is_rate_limited());
+    assert_eq!(claude.schedule(), Schedule::default());
 }
 
 /// Negative control: restore both times unchecked and the gate waits a
@@ -590,6 +321,7 @@ async fn a_restored_wait_dated_impossibly_far_ahead_is_dropped_and_reads_at_once
             rate_limited: 3,
             not_before: Some(NOW + year),
             last_was_rate_limited: true,
+            ..Default::default()
         },
     );
     let lines = restore(&mut usage.lock().unwrap(), &schedules, NOW, CADENCE);
@@ -601,55 +333,12 @@ async fn a_restored_wait_dated_impossibly_far_ahead_is_dropped_and_reads_at_once
         let state = usage.lock().unwrap();
         let claude = state.plan(Provider::Claude);
         assert_eq!(gate(true, claude, NOW, CADENCE), Gate::Due);
-        assert_eq!(claude.rate_limited, 3, "the count is not a time");
+        assert_eq!(claude.schedule().rate_limited, 3, "the count is not a time");
     }
-    let calls = Calls::new();
-    let gate = pass(
-        &usage,
-        Provider::Claude,
-        true,
-        NOW,
-        &calls,
-        Ok("token"),
-        Ok(reading()),
-    )
-    .await;
+    let reads = AtomicUsize::new(0);
+    let gate = pass(&usage, Provider::Claude, true, NOW, &reads, Ok(reading())).await;
     assert_eq!(gate, Gate::Due);
-    assert_eq!(calls.fetches.load(Ordering::SeqCst), 1);
-}
-
-/// Each field alone, and the edges: a wait up to the longest honest one is
-/// kept, one second past it is not.
-#[test]
-fn a_restored_time_is_kept_up_to_the_longest_honest_wait() {
-    let longest = longest_wait_secs(CADENCE);
-    assert_eq!(longest, 24 * 3_600, "a day beats 8 cadences at 15 minutes");
-    assert_eq!(
-        longest_wait_secs(4 * 3_600),
-        32 * 3_600,
-        "8 cadences beat a day at 4 hours"
-    );
-    let restored = |last_attempt, not_before| {
-        let mut source = PlanSource::default();
-        let dropped = source.restore(
-            Provider::Claude,
-            Schedule {
-                last_attempt,
-                not_before,
-                ..Schedule::default()
-            },
-            NOW,
-            CADENCE,
-        );
-        (source.last_attempt, source.not_before, dropped)
-    };
-    assert_eq!(
-        restored(Some(NOW), Some(NOW + longest)),
-        (None, Some(NOW + longest), false)
-    );
-    assert_eq!(restored(Some(NOW + 1), None), (None, None, false));
-    assert_eq!(restored(None, Some(NOW + longest + 1)), (None, None, true));
-    assert_eq!(restored(None, None), (None, None, false));
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -696,8 +385,7 @@ async fn the_schedule_is_saved_only_when_it_changed_and_a_failed_save_is_retried
         Provider::Claude,
         true,
         NOW,
-        &Calls::new(),
-        Ok("token"),
+        &AtomicUsize::new(0),
         Err(PlanErrorKind::RateLimited {
             retry_after_secs: None,
         }),
@@ -929,17 +617,22 @@ fn codex_never_shows_a_status_line() {
     assert_eq!(labels(&section), Vec::<String>::new());
 }
 
+/// The operator's status line writes its file in `dir` at `written_at`, with the
+/// week open.
+fn write_status_line(dir: &Path, written_at: u64) {
+    let text = format!(
+        "{{\"written_at\":{written_at},\"rate_limits\":{{\"seven_day\":{{\"used_percentage\":41.2,\"resets_at\":{}}}}}}}",
+        NOW + 86_400
+    );
+    std::fs::write(dir.join(subscription::statusline::FILE_NAME), text).unwrap();
+}
+
 /// The file is read only while the opt-in is on and the latest read was a
 /// 429, and what was held is dropped otherwise.
 #[test]
 fn the_file_is_read_only_while_on_and_throttled_and_dropped_otherwise() {
     let dir = tempfile::tempdir().unwrap();
-    let text = format!(
-        "{{\"written_at\":{},\"rate_limits\":{{\"seven_day\":{{\"used_percentage\":41.2,\"resets_at\":{}}}}}}}",
-        NOW - 30,
-        NOW + 86_400
-    );
-    std::fs::write(dir.path().join(subscription::statusline::FILE_NAME), text).unwrap();
+    write_status_line(dir.path(), NOW - 30);
     let usage = Mutex::new(UsageState::new());
     usage
         .lock()
@@ -995,12 +688,7 @@ fn the_file_is_read_only_while_on_and_throttled_and_dropped_otherwise() {
     );
 
     // Too old to use: not held.
-    let stale = format!(
-        "{{\"written_at\":{},\"rate_limits\":{{\"seven_day\":{{\"used_percentage\":41.2,\"resets_at\":{}}}}}}}",
-        NOW - subscription::statusline::MAX_AGE_SECS - 1,
-        NOW + 86_400
-    );
-    std::fs::write(dir.path().join(subscription::statusline::FILE_NAME), stale).unwrap();
+    write_status_line(dir.path(), NOW - subscription::statusline::MAX_AGE_SECS - 1);
     record_outcome(
         usage.lock().unwrap().plan_mut(Provider::Claude),
         Provider::Claude,
@@ -1017,30 +705,6 @@ fn the_file_is_read_only_while_on_and_throttled_and_dropped_otherwise() {
 
 // ---- the gate --------------------------------------------------------
 
-#[test]
-fn the_gate_reads_nothing_while_off_or_parked_and_keeps_the_cadence() {
-    let mut source = PlanSource::default();
-    assert_eq!(gate(false, &source, NOW, CADENCE), Gate::Off);
-    assert_eq!(gate(true, &source, NOW, CADENCE), Gate::Due);
-
-    source.last_attempt = Some(NOW - 60);
-    assert_eq!(gate(true, &source, NOW, CADENCE), Gate::Wait(CADENCE - 60));
-    assert_eq!(gate(true, &source, NOW - 60 + CADENCE, CADENCE), Gate::Due);
-    // Off outranks everything: a due provider that is off is still off.
-    assert_eq!(gate(false, &source, NOW + CADENCE, CADENCE), Gate::Off);
-
-    // A Retry-After past the cadence wins.
-    source.not_before = Some(NOW + 3_600);
-    assert_eq!(
-        gate(true, &source, NOW + CADENCE, CADENCE),
-        Gate::Wait(3_600 - CADENCE)
-    );
-
-    source.parked = true;
-    assert_eq!(gate(true, &source, NOW + 7_200, CADENCE), Gate::Parked);
-    assert_eq!(gate(false, &source, NOW + 7_200, CADENCE), Gate::Off);
-}
-
 /// **The opt-in gate.** A provider the operator has not turned on never
 /// has its credential read, and loses any reading it held. This is the
 /// test whose negative control is recorded on the change: remove the
@@ -1049,7 +713,7 @@ fn the_gate_reads_nothing_while_off_or_parked_and_keeps_the_cadence() {
 #[tokio::test]
 async fn a_provider_that_is_off_never_reads_the_sign_in_and_drops_its_reading() {
     let usage = Mutex::new(UsageState::new());
-    let calls = Calls::new();
+    let reads = AtomicUsize::new(0);
     // Something to drop: a reading from when it was on.
     usage
         .lock()
@@ -1060,25 +724,9 @@ async fn a_provider_that_is_off_never_reads_the_sign_in_and_drops_its_reading() 
 
     let mut gates = Vec::new();
     for provider in [Provider::Claude, Provider::Codex] {
-        gates.push(
-            pass(
-                &usage,
-                provider,
-                false,
-                NOW,
-                &calls,
-                Ok("token"),
-                Ok(reading()),
-            )
-            .await,
-        );
+        gates.push(pass(&usage, provider, false, NOW, &reads, Ok(reading())).await);
     }
-    assert_eq!(
-        calls.reads.load(Ordering::SeqCst),
-        0,
-        "no sign-in read while off"
-    );
-    assert_eq!(calls.fetches.load(Ordering::SeqCst), 0);
+    assert_eq!(reads.load(Ordering::SeqCst), 0, "no sign-in read while off");
     assert_eq!(gates, [Gate::Off, Gate::Off]);
     let state = usage.lock().unwrap();
     let claude = &state.plan(Provider::Claude).state;
@@ -1092,18 +740,9 @@ async fn a_provider_that_is_off_never_reads_the_sign_in_and_drops_its_reading() 
 #[tokio::test]
 async fn a_provider_that_is_on_reads_once_per_cadence() {
     let usage = Mutex::new(UsageState::new());
-    let calls = Calls::new();
+    let reads = AtomicUsize::new(0);
     assert_eq!(
-        pass(
-            &usage,
-            Provider::Codex,
-            true,
-            NOW,
-            &calls,
-            Ok("token"),
-            Ok(reading())
-        )
-        .await,
+        pass(&usage, Provider::Codex, true, NOW, &reads, Ok(reading())).await,
         Gate::Due
     );
     {
@@ -1120,15 +759,13 @@ async fn a_provider_that_is_on_reads_once_per_cadence() {
             Provider::Codex,
             true,
             NOW + 60,
-            &calls,
-            Ok("token"),
+            &reads,
             Ok(reading())
         )
         .await,
         Gate::Wait(CADENCE - 60)
     );
-    assert_eq!(calls.reads.load(Ordering::SeqCst), 1);
-    assert_eq!(calls.fetches.load(Ordering::SeqCst), 1);
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -1144,8 +781,7 @@ async fn an_answer_with_no_windows_is_a_reading_that_says_so() {
         Provider::Claude,
         true,
         NOW,
-        &Calls::new(),
-        Ok("token"),
+        &AtomicUsize::new(0),
         Ok(empty.clone()),
     )
     .await;
@@ -1160,41 +796,22 @@ async fn an_answer_with_no_windows_is_a_reading_that_says_so() {
 #[tokio::test]
 async fn a_refused_keychain_parks_the_provider_until_it_is_reset() {
     let usage = Mutex::new(UsageState::new());
-    let calls = Calls::new();
+    let reads = AtomicUsize::new(0);
     pass(
         &usage,
         Provider::Claude,
         true,
         NOW,
-        &calls,
+        &reads,
         Err(PlanErrorKind::KeychainRefused),
-        Ok(reading()),
     )
     .await;
-    assert_eq!(
-        calls.fetches.load(Ordering::SeqCst),
-        0,
-        "no token, no request"
-    );
     let later = NOW + 10 * CADENCE;
     assert_eq!(
-        pass(
-            &usage,
-            Provider::Claude,
-            true,
-            later,
-            &calls,
-            Ok("token"),
-            Ok(reading())
-        )
-        .await,
+        pass(&usage, Provider::Claude, true, later, &reads, Ok(reading())).await,
         Gate::Parked
     );
-    assert_eq!(
-        calls.reads.load(Ordering::SeqCst),
-        1,
-        "a Deny is not asked again"
-    );
+    assert_eq!(reads.load(Ordering::SeqCst), 1, "a Deny is not asked again");
     assert_eq!(
         usage
             .lock()
@@ -1207,16 +824,7 @@ async fn a_refused_keychain_parks_the_provider_until_it_is_reset() {
 
     usage.lock().unwrap().plan_mut(Provider::Claude).reset();
     assert_eq!(
-        pass(
-            &usage,
-            Provider::Claude,
-            true,
-            later,
-            &calls,
-            Ok("token"),
-            Ok(reading())
-        )
-        .await,
+        pass(&usage, Provider::Claude, true, later, &reads, Ok(reading())).await,
         Gate::Due
     );
 }
@@ -1226,24 +834,14 @@ async fn a_refused_keychain_parks_the_provider_until_it_is_reset() {
 #[tokio::test]
 async fn a_failure_keeps_the_last_reading_and_states_its_reason() {
     let usage = Mutex::new(UsageState::new());
-    let calls = Calls::new();
-    pass(
-        &usage,
-        Provider::Codex,
-        true,
-        NOW,
-        &calls,
-        Ok("token"),
-        Ok(reading()),
-    )
-    .await;
+    let reads = AtomicUsize::new(0);
+    pass(&usage, Provider::Codex, true, NOW, &reads, Ok(reading())).await;
     pass(
         &usage,
         Provider::Codex,
         true,
         NOW + CADENCE,
-        &calls,
-        Ok("token"),
+        &reads,
         Err(PlanErrorKind::SignInExpired),
     )
     .await;
@@ -1260,14 +858,13 @@ async fn a_failure_keeps_the_last_reading_and_states_its_reason() {
 #[tokio::test]
 async fn a_throttled_read_waits_out_the_retry_after() {
     let usage = Mutex::new(UsageState::new());
-    let calls = Calls::new();
+    let reads = AtomicUsize::new(0);
     pass(
         &usage,
         Provider::Claude,
         true,
         NOW,
-        &calls,
-        Ok("token"),
+        &reads,
         Err(PlanErrorKind::RateLimited {
             retry_after_secs: Some(3 * CADENCE),
         }),
@@ -1279,14 +876,13 @@ async fn a_throttled_read_waits_out_the_retry_after() {
             Provider::Claude,
             true,
             NOW + CADENCE,
-            &calls,
-            Ok("token"),
+            &reads,
             Ok(reading())
         )
         .await,
         Gate::Wait(2 * CADENCE)
     );
-    assert_eq!(calls.fetches.load(Ordering::SeqCst), 1);
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
 }
 
 /// Turned off while a read was in flight: the result is discarded.
@@ -1299,10 +895,9 @@ async fn a_result_that_lands_after_the_provider_was_turned_off_is_dropped() {
         || true,
         NOW,
         CADENCE,
-        || async { Ok("token") },
-        |_| async {
+        || async {
             usage.lock().unwrap().plan_mut(Provider::Claude).reset();
-            Ok(reading())
+            identified(Provider::Claude, Ok(reading()), None)
         },
     )
     .await;
@@ -1319,7 +914,7 @@ async fn a_result_that_lands_after_the_provider_was_turned_off_is_dropped() {
 #[tokio::test]
 async fn a_provider_turned_off_during_the_other_ones_read_is_not_read() {
     let usage = Mutex::new(UsageState::new());
-    let codex_on = std::sync::atomic::AtomicBool::new(true);
+    let codex_on = AtomicBool::new(true);
     poll(
         &usage,
         Provider::Claude,
@@ -1328,12 +923,11 @@ async fn a_provider_turned_off_during_the_other_ones_read_is_not_read() {
         CADENCE,
         || async {
             codex_on.store(false, Ordering::SeqCst);
-            Ok("token")
+            identified(Provider::Claude, Ok(reading()), None)
         },
-        |_| async { Ok(reading()) },
     )
     .await;
-    let calls = Calls::new();
+    let reads = AtomicUsize::new(0);
     let gate = poll(
         &usage,
         Provider::Codex,
@@ -1341,30 +935,21 @@ async fn a_provider_turned_off_during_the_other_ones_read_is_not_read() {
         NOW,
         CADENCE,
         || async {
-            calls.reads.fetch_add(1, Ordering::SeqCst);
-            Ok("token")
-        },
-        |_: &'static str| async {
-            calls.fetches.fetch_add(1, Ordering::SeqCst);
-            Ok(reading())
+            reads.fetch_add(1, Ordering::SeqCst);
+            identified(Provider::Codex, Ok(reading()), None)
         },
     )
     .await;
     assert_eq!(gate, Gate::Off);
-    assert_eq!(
-        calls.reads.load(Ordering::SeqCst),
-        0,
-        "Codex's sign-in was read"
-    );
-    assert_eq!(calls.fetches.load(Ordering::SeqCst), 0);
+    assert_eq!(reads.load(Ordering::SeqCst), 0, "Codex's sign-in was read");
 }
 
 #[test]
 fn the_loop_sleeps_until_the_soonest_due_provider() {
     let mut claude = PlanSource::default();
     let mut codex = PlanSource::default();
-    claude.last_attempt = Some(NOW - 100);
-    codex.last_attempt = Some(NOW - 800);
+    claude.poller.begin(NOW - 100);
+    codex.poller.begin(NOW - 800);
     fn secs(sources: &[(bool, &PlanSource)]) -> u64 {
         next_wake(sources, NOW, CADENCE).as_secs()
     }
@@ -1372,7 +957,7 @@ fn the_loop_sleeps_until_the_soonest_due_provider() {
     // An off or parked provider does not set the alarm.
     assert_eq!(secs(&[(true, &claude), (false, &codex)]), CADENCE - 100);
     assert_eq!(secs(&[(false, &claude), (false, &codex)]), CADENCE);
-    codex.last_attempt = Some(NOW - 5 * CADENCE);
+    codex.poller.begin(NOW - 5 * CADENCE);
     assert_eq!(
         secs(&[(true, &claude), (true, &codex)]),
         1,
@@ -1381,6 +966,33 @@ fn the_loop_sleeps_until_the_soonest_due_provider() {
 }
 
 // ---- the view --------------------------------------------------------
+
+/// A switch is noticed within a minute whatever the cadence, and only while a
+/// provider whose sign-in can switch is on. Waking early reads nothing: the
+/// gate still says how long to wait.
+#[test]
+fn the_loop_wakes_every_minute_only_while_a_borrowed_sign_in_is_on() {
+    let mut usage = UsageState::new();
+    for provider in Provider::ALL {
+        usage.plan_mut(provider).poller.begin(NOW - 100);
+    }
+    let secs = |inputs: PlanInputs, now: u64| loop_sleep(inputs, &usage, now).as_secs();
+    assert_eq!(secs(on(true, false), NOW), 60);
+    assert_eq!(secs(on(false, true), NOW), 60);
+    // Sooner than a minute stays sooner.
+    assert_eq!(secs(on(true, false), NOW + CADENCE - 130), 30);
+    let antigravity = PlanInputs {
+        antigravity: true,
+        ..PlanInputs::OFF
+    };
+    assert_eq!(secs(antigravity, NOW), CADENCE - 100);
+    assert_eq!(secs(PlanInputs::OFF, NOW), CADENCE);
+    assert_eq!(
+        gate(true, usage.plan(Provider::Claude), NOW + 60, CADENCE),
+        Gate::Wait(CADENCE - 160),
+        "the early wake is not an early read"
+    );
+}
 
 fn on(claude: bool, codex: bool) -> PlanInputs {
     PlanInputs {
@@ -1530,8 +1142,7 @@ async fn a_budget_with_no_windows_is_a_reading_with_one_budget_meter() {
         Provider::Claude,
         true,
         NOW,
-        &Calls::new(),
-        Ok("token"),
+        &AtomicUsize::new(0),
         Ok(enterprise()),
     )
     .await;
@@ -1688,6 +1299,7 @@ fn healthy_providers_read_at_once_on_relaunch_while_backoffs_wait() {
                 rate_limited: 0,
                 not_before: None,
                 last_was_rate_limited: false,
+                ..Default::default()
             },
         );
         let lines = restore(&mut usage, &schedules, NOW, CADENCE);
@@ -1706,6 +1318,7 @@ fn healthy_providers_read_at_once_on_relaunch_while_backoffs_wait() {
                 rate_limited: 1,
                 not_before: Some(NOW + 600),
                 last_was_rate_limited: true,
+                ..Default::default()
             },
         );
         assert!(restore(&mut backed_off, &schedules, NOW, CADENCE).is_empty());
@@ -1727,6 +1340,7 @@ fn a_restored_wait_says_next_read_in_instead_of_reading() {
             rate_limited: 0,
             not_before: Some(NOW + 420),
             last_was_rate_limited: false,
+            ..Default::default()
         },
     );
     restore(&mut usage, &schedules, NOW, CADENCE);
@@ -1753,7 +1367,7 @@ fn a_restored_wait_says_next_read_in_instead_of_reading() {
     assert!(due.loading);
     assert_eq!(due.sections[0]["value"], vm::LOADING_VALUE);
 
-    usage.plan_mut(Provider::Codex).in_flight = true;
+    usage.plan_mut(Provider::Codex).poller.begin(NOW);
     let in_flight = view(
         Provider::Codex,
         usage.plan(Provider::Codex),
@@ -1762,4 +1376,720 @@ fn a_restored_wait_says_next_read_in_instead_of_reading() {
     );
     assert!(in_flight.loading);
     assert_eq!(in_flight.sections[0]["value"], vm::LOADING_VALUE);
+}
+
+// ---- whose reading it is ---------------------------------------------
+
+/// Signs Claude Code in as `account` under `home`.
+fn sign_in(home: &Path, account: &str) {
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(
+        home.join(".claude").join(".credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"tok-1"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        home.join(".claude.json"),
+        format!(
+            r#"{{"oauthAccount":{{"planDisplayName":"Ultra","accountUuid":"{account}","organizationUuid":"org-1"}}}}"#
+        ),
+    )
+    .unwrap();
+}
+
+/// Claude Code stays signed in under `home`, and its profile names no account.
+fn unname(home: &Path) {
+    std::fs::write(home.join(".claude.json"), "{}").unwrap();
+}
+
+fn print(account: &str) -> Fingerprint {
+    subscription::identity::fingerprint(Provider::Claude, [account, "org-1"]).unwrap()
+}
+
+/// Anthropic's usage endpoint, answering with one five-hour window and calling
+/// `during` while the request is out.
+async fn anthropic(during: impl Fn() + Send + Sync + 'static) -> (wiremock::MockServer, Clients) {
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::path("/api/oauth/usage"))
+        .respond_with(move |_: &wiremock::Request| {
+            during();
+            wiremock::ResponseTemplate::new(200)
+                .set_body_raw(r#"{"five_hour":{"utilization":42}}"#, "application/json")
+        })
+        .mount(&server)
+        .await;
+    let clients = Clients {
+        claude: subscription::claude::Client::with_base_url(&server.uri()),
+        codex: subscription::codex::Client::with_base_url(&server.uri()),
+    };
+    (server, clients)
+}
+
+async fn requests(server: &wiremock::MockServer) -> usize {
+    server.received_requests().await.unwrap().len()
+}
+
+/// One whole Claude pass, as the loop makes it.
+async fn claude_pass<M: Machine>(
+    usage: &Mutex<UsageState>,
+    machine: &Arc<M>,
+    clients: &Clients,
+    now: u64,
+) -> Gate {
+    poll_signed_in(
+        usage,
+        machine,
+        clients,
+        Provider::Claude,
+        || true,
+        at(now),
+        CADENCE,
+    )
+    .await
+}
+
+/// Negative controls: reset no schedule in `switch_account` and the pass after
+/// the switch waits out the old cadence; clear no figures there and the 503
+/// leaves the first account's on the card.
+#[tokio::test]
+async fn an_account_switch_drops_the_old_reading_and_reads_again() {
+    let home = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-1");
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let (server, clients) = anthropic(|| {}).await;
+    let usage = Mutex::new(UsageState::new());
+
+    assert_eq!(
+        claude_pass(&usage, &machine, &clients, NOW).await,
+        Gate::Due
+    );
+    {
+        let mut state = usage.lock().unwrap();
+        let claude = state.plan_mut(Provider::Claude);
+        let held = claude.state.summary.as_ref().expect("a reading");
+        assert_eq!(held.plan.as_deref(), Some("Ultra"));
+        assert_eq!(claude.identity.fingerprint, Some(print("acct-1")));
+        assert_eq!(claude.identity.since, Some(NOW));
+        claude.status_line = Some(status_line(120));
+    }
+    // The same account a minute later: noted, and nothing is sent.
+    assert_eq!(
+        claude_pass(&usage, &machine, &clients, NOW + 60).await,
+        Gate::Wait(CADENCE - 60)
+    );
+    assert_eq!(requests(&server).await, 1);
+
+    sign_in(home.path(), "acct-2");
+    // Failing, so a figure left on the card is the old account's.
+    server.reset().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(wiremock::ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    assert_eq!(
+        claude_pass(&usage, &machine, &clients, NOW + 120).await,
+        Gate::Due,
+        "not the old account's cadence"
+    );
+    assert_eq!(
+        requests(&server).await,
+        1,
+        "one request, for the new account"
+    );
+    let state = usage.lock().unwrap();
+    let claude = state.plan(Provider::Claude);
+    assert_eq!(claude.state.summary, None, "the old account's figures");
+    assert_eq!(claude.state.last_updated, None);
+    assert_eq!(claude.status_line, None);
+    assert!(
+        claude.state.configured.is_present(),
+        "a switch is not \"isn't set up\""
+    );
+    assert_eq!(claude.identity.fingerprint, Some(print("acct-2")));
+    assert_eq!(claude.identity.since, Some(NOW + 120));
+}
+
+/// The new account's first read is refused, so its card asks the status line,
+/// whose file is still the old account's. Negative control: drop the
+/// `written_at` filter in `refresh_status_line` and the first check has a `Week`.
+#[tokio::test]
+async fn after_a_switch_only_a_status_line_written_since_is_shown() {
+    let home = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-1");
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let (server, clients) = anthropic(|| {}).await;
+    let usage = Mutex::new(UsageState::new());
+    claude_pass(&usage, &machine, &clients, NOW).await;
+
+    write_status_line(data.path(), NOW + 100);
+    sign_in(home.path(), "acct-2");
+    server.reset().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(wiremock::ResponseTemplate::new(429))
+        .mount(&server)
+        .await;
+    claude_pass(&usage, &machine, &clients, NOW + 120).await;
+    let shown = |now: u64| {
+        refresh_status_line(&usage, true, Some(data.path()), now);
+        let state = usage.lock().unwrap();
+        let claude = state.plan(Provider::Claude);
+        assert!(claude.is_rate_limited());
+        labels(&view(Provider::Claude, claude, CLAUDE_ON, now).sections[0])
+    };
+    assert!(shown(NOW + 130).is_empty(), "the old account's figures");
+
+    for written_at in [NOW + 120, NOW + 150] {
+        write_status_line(data.path(), written_at);
+        assert_eq!(shown(NOW + 160), ["Week"], "{written_at}");
+    }
+}
+
+/// A file that names an account and no honest time for it: it has been seen
+/// since this launch, so an older status line may be someone else's and a newer
+/// one is not. Negative controls: restore the time as it stands and a missing
+/// one shows the older figures, one in the future hides the newer.
+#[test]
+fn an_account_restored_without_an_honest_time_counts_from_the_launch() {
+    let data = tempfile::tempdir().unwrap();
+    for identity_since in [None, Some(NOW + 365 * 86_400)] {
+        let usage = Mutex::new(UsageState::new());
+        let mut schedules = Schedules::default();
+        schedules.set(
+            Provider::Claude,
+            Schedule {
+                rate_limited: 1,
+                not_before: Some(NOW + 600),
+                last_was_rate_limited: true,
+                identity: Some(print("acct-1")),
+                identity_since,
+                ..Schedule::default()
+            },
+        );
+        restore(&mut usage.lock().unwrap(), &schedules, NOW, CADENCE);
+        let held = |written_at: u64| {
+            write_status_line(data.path(), written_at);
+            refresh_status_line(&usage, true, Some(data.path()), NOW + 60);
+            let state = usage.lock().unwrap();
+            state.plan(Provider::Claude).status_line.is_some()
+        };
+        assert!(!held(NOW - 1), "{identity_since:?}");
+        assert!(held(NOW + 30), "{identity_since:?}");
+    }
+}
+
+/// A machine that fails the test if it is asked anything. It counts as well as
+/// panics, because a panic on the blocking pool is only a failed read.
+#[derive(Default)]
+struct Untouchable(AtomicUsize);
+
+impl Untouchable {
+    fn touched(&self) -> ! {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        panic!("something was read")
+    }
+}
+
+impl Machine for Untouchable {
+    fn claude_token(&self) -> Result<subscription::AccessToken, PlanErrorKind> {
+        self.touched()
+    }
+    fn claude_profile(&self) -> Option<subscription::claude::Profile> {
+        self.touched()
+    }
+    fn codex_login(&self) -> Result<subscription::codex::Login, PlanErrorKind> {
+        self.touched()
+    }
+    fn codex_fingerprint(&self) -> Option<Fingerprint> {
+        self.touched()
+    }
+}
+
+/// Negative control: ask before the opt-in in `note_identity` and the count
+/// is 2.
+#[tokio::test]
+async fn a_provider_that_is_off_never_asks_for_an_identity() {
+    let usage = Mutex::new(UsageState::new());
+    let machine = Arc::new(Untouchable::default());
+    for provider in [Provider::Claude, Provider::Codex] {
+        let gate = poll_signed_in(
+            &usage,
+            &machine,
+            &Clients::default(),
+            provider,
+            || false,
+            at(NOW),
+            CADENCE,
+        )
+        .await;
+        assert_eq!(gate, Gate::Off);
+    }
+    assert_eq!(machine.0.load(Ordering::SeqCst), 0);
+}
+
+/// A machine whose operator turns the provider off while its profile is being
+/// read, as `apply_plan_usage` does: the store first, then the reset.
+struct TurnedOffMeanwhile {
+    on: Arc<AtomicBool>,
+    usage: Arc<Mutex<UsageState>>,
+    usage_was_free: AtomicBool,
+    signed_in_reads: AtomicUsize,
+}
+
+impl Machine for TurnedOffMeanwhile {
+    fn claude_token(&self) -> Result<subscription::AccessToken, PlanErrorKind> {
+        self.signed_in_reads.fetch_add(1, Ordering::SeqCst);
+        Err(PlanErrorKind::NotSignedIn)
+    }
+    fn claude_profile(&self) -> Option<subscription::claude::Profile> {
+        self.on.store(false, Ordering::SeqCst);
+        if let Ok(mut usage) = self.usage.try_lock() {
+            self.usage_was_free.store(true, Ordering::SeqCst);
+            usage.plan_mut(Provider::Claude).reset();
+        }
+        Some(subscription::claude::Profile {
+            plan_name: None,
+            fingerprint: Some(print("acct-1")),
+        })
+    }
+    fn codex_login(&self) -> Result<subscription::codex::Login, PlanErrorKind> {
+        Err(PlanErrorKind::NotSignedIn)
+    }
+    fn codex_fingerprint(&self) -> Option<Fingerprint> {
+        None
+    }
+}
+
+/// Negative control: note the answer without comparing generations and an
+/// off provider has an identity again.
+#[tokio::test]
+async fn an_identity_read_while_the_provider_is_turned_off_is_dropped() {
+    let on = Arc::new(AtomicBool::new(true));
+    let usage = Arc::new(Mutex::new(UsageState::new()));
+    let machine = Arc::new(TurnedOffMeanwhile {
+        on: Arc::clone(&on),
+        usage: Arc::clone(&usage),
+        usage_was_free: AtomicBool::new(false),
+        signed_in_reads: AtomicUsize::new(0),
+    });
+    note_identity(
+        &usage,
+        &machine,
+        Provider::Claude,
+        || on.load(Ordering::SeqCst),
+        NOW,
+    )
+    .await;
+    assert!(
+        machine.usage_was_free.load(Ordering::SeqCst),
+        "the profile was read under the usage lock"
+    );
+    assert_eq!(
+        usage.lock().unwrap().plan(Provider::Claude).identity,
+        Identity::default()
+    );
+
+    // The whole pass: the sign-in is not read after it.
+    on.store(true, Ordering::SeqCst);
+    let gate = poll_signed_in(
+        &usage,
+        &machine,
+        &Clients::default(),
+        Provider::Claude,
+        || on.load(Ordering::SeqCst),
+        at(NOW),
+        CADENCE,
+    )
+    .await;
+    assert_eq!(gate, Gate::Off);
+    assert_eq!(machine.signed_in_reads.load(Ordering::SeqCst), 0);
+}
+
+/// Turning a provider off forgets whose it was, here and in the file.
+#[tokio::test]
+async fn a_provider_turned_off_forgets_its_identity_and_the_file_does_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let usage = Mutex::new(UsageState::new());
+    let (mut persistence, _) =
+        SchedulePersistence::open(Some(dir.path().to_path_buf()), &usage, NOW, CADENCE);
+    let saved = || subscription::schedule::load(dir.path()).claude;
+    usage
+        .lock()
+        .unwrap()
+        .plan_mut(Provider::Claude)
+        .identity
+        .note(Some(print("acct-1")), NOW);
+    persistence.persist(&usage);
+    assert_eq!(saved().identity, Some(print("acct-1")));
+
+    let reads = AtomicUsize::new(0);
+    let gate = pass(&usage, Provider::Claude, false, NOW, &reads, Ok(reading())).await;
+    assert_eq!(gate, Gate::Off);
+    persistence.persist(&usage);
+    assert_eq!(saved(), Schedule::default());
+}
+
+/// Who it was and since when outlive a relaunch, whatever became of the wait,
+/// and the file holds neither ID. Negative control: restore the identity only
+/// beside a wait that was kept.
+#[test]
+fn an_identity_survives_a_relaunch_even_when_the_wait_does_not() {
+    let year = 365 * 24 * 3_600;
+    for not_before in [None, Some(NOW + 600), Some(NOW + year)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut schedules = Schedules::default();
+        schedules.set(
+            Provider::Claude,
+            Schedule {
+                not_before,
+                identity: Some(print("acct-1")),
+                identity_since: Some(NOW - 500),
+                ..Schedule::default()
+            },
+        );
+        subscription::schedule::save(dir.path(), &schedules).unwrap();
+        let usage = Mutex::new(UsageState::new());
+        let (mut persistence, _) =
+            SchedulePersistence::open(Some(dir.path().to_path_buf()), &usage, NOW, CADENCE);
+        persistence.persist(&usage);
+        let claude = subscription::schedule::load(dir.path()).claude;
+        assert_eq!(claude.identity, Some(print("acct-1")), "{not_before:?}");
+        assert_eq!(claude.identity_since, Some(NOW - 500), "{not_before:?}");
+        let mut state = usage.lock().unwrap();
+        let identity = &mut state.plan_mut(Provider::Claude).identity;
+        assert!(!identity.note(Some(print("acct-1")), NOW));
+        assert_eq!(identity.since, Some(NOW - 500), "seen since then, not now");
+    }
+}
+
+/// Signed in as someone else while Solador was closed: the saved wait was the
+/// old account's.
+#[tokio::test]
+async fn an_account_switched_while_closed_does_not_wait_out_the_old_ones_429() {
+    let home = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-2");
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let (_server, clients) = anthropic(|| {}).await;
+    let usage = Mutex::new(UsageState::new());
+    let mut schedules = Schedules::default();
+    schedules.set(
+        Provider::Claude,
+        Schedule {
+            rate_limited: 2,
+            not_before: Some(NOW + 3_600),
+            last_was_rate_limited: true,
+            identity: Some(print("acct-1")),
+            identity_since: Some(NOW - 500),
+            ..Schedule::default()
+        },
+    );
+    restore(&mut usage.lock().unwrap(), &schedules, NOW, CADENCE);
+    assert_eq!(
+        claude_pass(&usage, &machine, &clients, NOW).await,
+        Gate::Due
+    );
+    let state = usage.lock().unwrap();
+    let claude = state.plan(Provider::Claude);
+    assert!(claude.state.summary.is_some());
+    assert_eq!(claude.schedule().rate_limited, 0);
+}
+
+/// Only the operator un-parks a refused keychain: a switch, or an account first
+/// seen after figures nobody was named for, drops the figures and nothing else.
+#[tokio::test]
+async fn a_parked_provider_stays_parked_through_an_account_switch() {
+    for held in [Some(print("acct-1")), None] {
+        a_parked_provider_stays_parked_when_acct_2_is_seen_after(held).await;
+    }
+}
+
+async fn a_parked_provider_stays_parked_when_acct_2_is_seen_after(held: Option<Fingerprint>) {
+    let home = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-2");
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let (server, clients) = anthropic(|| {}).await;
+    let usage = Mutex::new(UsageState::new());
+    let refused = failure(PlanErrorKind::KeychainRefused);
+    {
+        let mut state = usage.lock().unwrap();
+        let claude = state.plan_mut(Provider::Claude);
+        claude.state.succeeded(reading(), NOW - 60, None);
+        claude.identity.note(held, NOW - 60);
+        claude.park_for_test();
+        claude.state.failed(refused.user_message());
+        claude.status_line = Some(status_line(120));
+    }
+    assert_eq!(
+        claude_pass(&usage, &machine, &clients, NOW).await,
+        Gate::Parked
+    );
+    assert_eq!(requests(&server).await, 0);
+    let state = usage.lock().unwrap();
+    let claude = state.plan(Provider::Claude);
+    assert_eq!(claude.state.summary, None, "the old account's figures");
+    assert_eq!(claude.state.last_updated, None);
+    assert_eq!(claude.status_line, None, "nor its status line's");
+    assert_eq!(claude.state.last_error, Some(refused.user_message()));
+    assert_eq!(claude.identity.fingerprint, Some(print("acct-2")));
+}
+
+/// Switched while the request was out: that pass fails and says why, and the
+/// next one, inside the cadence, reads the new account and stops saying it.
+#[tokio::test]
+async fn a_mid_read_switch_fails_once_and_the_next_pass_reads_again() {
+    let home = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-1");
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let path = home.path().to_path_buf();
+    let (server, clients) = anthropic(move || sign_in(&path, "acct-2")).await;
+    let usage = Mutex::new(UsageState::new());
+
+    claude_pass(&usage, &machine, &clients, NOW).await;
+    {
+        let state = usage.lock().unwrap();
+        let claude = state.plan(Provider::Claude);
+        assert_eq!(claude.state.summary, None);
+        assert_eq!(
+            claude.state.last_error,
+            Some(failure(PlanErrorKind::AccountChanged).user_message())
+        );
+    }
+    assert_eq!(
+        claude_pass(&usage, &machine, &clients, NOW + 60).await,
+        Gate::Due
+    );
+    assert_eq!(requests(&server).await, 2);
+    let state = usage.lock().unwrap();
+    let claude = state.plan(Provider::Claude);
+    assert!(claude.state.summary.is_some());
+    assert_eq!(claude.state.last_error, None, "the sentence is gone");
+    assert_eq!(claude.identity.fingerprint, Some(print("acct-2")));
+}
+
+/// A change during the read that the next look does not count as a switch: the
+/// card says it will read it again, so the next pass does. Negative control: give
+/// `AccountChanged` the cadence in `Poller::settle` and every second pass waits.
+#[tokio::test]
+async fn a_mid_read_change_that_is_no_switch_afterwards_is_read_again_on_the_next_pass() {
+    // Signed in as, what the request's time changes it to, and what the next
+    // pass finds. `None` is a profile that names nobody.
+    for [before, during, after] in [
+        [None, Some("acct-2"), Some("acct-2")],
+        [Some("acct-1"), None, None],
+        [Some("acct-1"), None, Some("acct-1")],
+        [Some("acct-1"), Some("acct-2"), Some("acct-1")],
+    ] {
+        let case = format!("{before:?} -> {during:?} -> {after:?}");
+        let name = |home: &Path, account: Option<&str>| match account {
+            Some(account) => sign_in(home, account),
+            None => unname(home),
+        };
+        let home = tempfile::tempdir().unwrap();
+        sign_in(home.path(), "acct-1");
+        name(home.path(), before);
+        let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+        let (path, first) = (home.path().to_path_buf(), AtomicBool::new(true));
+        let (server, clients) = anthropic(move || {
+            if first.swap(false, Ordering::SeqCst) {
+                name(&path, during);
+            }
+        })
+        .await;
+        let usage = Mutex::new(UsageState::new());
+
+        claude_pass(&usage, &machine, &clients, NOW).await;
+        assert_eq!(
+            usage
+                .lock()
+                .unwrap()
+                .plan(Provider::Claude)
+                .state
+                .last_error,
+            Some(failure(PlanErrorKind::AccountChanged).user_message()),
+            "{case}"
+        );
+        name(home.path(), after);
+        assert_eq!(
+            claude_pass(&usage, &machine, &clients, NOW + 60).await,
+            Gate::Due,
+            "{case}"
+        );
+        assert_eq!(requests(&server).await, 2, "{case}");
+        let state = usage.lock().unwrap();
+        let claude = state.plan(Provider::Claude);
+        assert_eq!(claude.state.last_updated, Some(NOW + 60), "{case}");
+        assert_eq!(claude.state.last_error, None, "{case}");
+        assert_eq!(claude.identity.fingerprint, after.map(print), "{case}");
+    }
+}
+
+/// Nobody is named at either end of the read, so the figures are nobody's and
+/// shown as that, rather than refused under a sentence that is not true.
+#[tokio::test]
+async fn a_known_account_that_stops_being_named_gives_figures_that_are_nobodys() {
+    let home = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-1");
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let (_server, clients) = anthropic(|| {}).await;
+    let usage = Mutex::new(UsageState::new());
+    let (mut persistence, _) =
+        SchedulePersistence::open(Some(data.path().to_path_buf()), &usage, NOW, CADENCE);
+    let mut saved = || {
+        persistence.persist(&usage);
+        let claude = subscription::schedule::load(data.path()).claude;
+        (claude.identity, claude.identity_since)
+    };
+    claude_pass(&usage, &machine, &clients, NOW).await;
+    assert_eq!(saved(), (Some(print("acct-1")), Some(NOW)));
+
+    // A look alone changes nothing: one unreadable profile is not a sign-out.
+    unname(home.path());
+    claude_pass(&usage, &machine, &clients, NOW + 60).await;
+    assert_eq!(saved(), (Some(print("acct-1")), Some(NOW)));
+
+    claude_pass(&usage, &machine, &clients, NOW + CADENCE).await;
+    assert_eq!(saved(), (None, None));
+    let state = usage.lock().unwrap();
+    let claude = state.plan(Provider::Claude);
+    assert!(claude.state.summary.is_some());
+    assert_eq!(claude.state.last_updated, Some(NOW + CADENCE));
+    assert_eq!(claude.state.last_error, None);
+}
+
+/// Figures read while nobody was named are not the next account's. Negative
+/// control: adopt the first account seen without looking for a held reading.
+#[tokio::test]
+async fn figures_nobody_was_named_for_are_not_adopted_by_the_next_account() {
+    let home = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-1");
+    unname(home.path());
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let (server, clients) = anthropic(|| {}).await;
+    let usage = Mutex::new(UsageState::new());
+    claude_pass(&usage, &machine, &clients, NOW).await;
+    {
+        let mut state = usage.lock().unwrap();
+        let claude = state.plan_mut(Provider::Claude);
+        assert!(claude.state.summary.is_some());
+        assert_eq!(claude.identity, Identity::default());
+        claude.status_line = Some(status_line(120));
+    }
+
+    sign_in(home.path(), "acct-2");
+    // Failing, so a figure left on the card is the unattributed one.
+    server.reset().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(wiremock::ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    assert_eq!(
+        claude_pass(&usage, &machine, &clients, NOW + 60).await,
+        Gate::Due
+    );
+    assert_eq!(requests(&server).await, 1);
+    let state = usage.lock().unwrap();
+    let claude = state.plan(Provider::Claude);
+    assert_eq!(claude.state.summary, None);
+    assert_eq!(claude.state.last_updated, None);
+    assert_eq!(claude.status_line, None);
+    assert_eq!(claude.identity.fingerprint, Some(print("acct-2")));
+}
+
+/// A schedule file from before accounts were kept: the first one seen has no
+/// figures to clear, and the 429 wait may well be its own. Negative control:
+/// treat every first account as a switch and the wait is gone.
+#[tokio::test]
+async fn the_first_account_seen_keeps_a_restored_429_wait_when_no_reading_is_held() {
+    let home = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-2");
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let (server, clients) = anthropic(|| {}).await;
+    let usage = Mutex::new(UsageState::new());
+    let mut schedules = Schedules::default();
+    schedules.set(
+        Provider::Claude,
+        Schedule {
+            rate_limited: 2,
+            not_before: Some(NOW + 3_600),
+            last_was_rate_limited: true,
+            ..Schedule::default()
+        },
+    );
+    restore(&mut usage.lock().unwrap(), &schedules, NOW, CADENCE);
+    assert_eq!(
+        claude_pass(&usage, &machine, &clients, NOW).await,
+        Gate::Wait(3_600)
+    );
+    assert_eq!(requests(&server).await, 0);
+    let state = usage.lock().unwrap();
+    let claude = state.plan(Provider::Claude);
+    assert!(claude.is_rate_limited());
+    assert_eq!(claude.schedule().rate_limited, 2);
+    assert_eq!(claude.identity.fingerprint, Some(print("acct-2")));
+}
+
+/// A finished reading that names another account than the card's is refused.
+/// Negative control: drop the `accepts` check and the second account's figures
+/// land on the first one's card.
+#[tokio::test]
+async fn a_reading_for_another_account_is_refused_and_the_first_one_is_adopted() {
+    let usage = Mutex::new(UsageState::new());
+    let land = |now: u64, whose: Option<Fingerprint>| {
+        poll(
+            &usage,
+            Provider::Claude,
+            || true,
+            now,
+            CADENCE,
+            move || async move { identified(Provider::Claude, Ok(reading()), whose) },
+        )
+    };
+    // No identity was known, so the reading's own is the card's from here on.
+    land(NOW, Some(print("acct-1"))).await;
+    let updated = || {
+        let state = usage.lock().unwrap();
+        let claude = state.plan(Provider::Claude);
+        assert_eq!(claude.identity.fingerprint, Some(print("acct-1")));
+        assert_eq!(claude.identity.since, Some(NOW));
+        (claude.state.last_updated, claude.state.last_error.clone())
+    };
+    assert_eq!(updated(), (Some(NOW), None));
+    let changed = failure(PlanErrorKind::AccountChanged).user_message();
+    land(NOW + CADENCE, Some(print("acct-2"))).await;
+    assert_eq!(updated(), (Some(NOW), Some(changed)));
+    land(NOW + 2 * CADENCE, Some(print("acct-1"))).await;
+    assert_eq!(updated(), (Some(NOW + 2 * CADENCE), None));
+}
+
+/// Antigravity names no account, so one in its part of the file (which Solador
+/// never writes) must not make every reading someone else's.
+#[tokio::test]
+async fn antigravity_has_no_identity_whatever_the_file_says() {
+    let usage = Mutex::new(UsageState::new());
+    let mut schedules = Schedules::default();
+    schedules.set(
+        Provider::Antigravity,
+        Schedule {
+            identity: Some(print("acct-1")),
+            identity_since: Some(NOW),
+            ..Schedule::default()
+        },
+    );
+    restore(&mut usage.lock().unwrap(), &schedules, NOW, CADENCE);
+    let reads = AtomicUsize::new(0);
+    pass(
+        &usage,
+        Provider::Antigravity,
+        true,
+        NOW,
+        &reads,
+        Ok(reading()),
+    )
+    .await;
+    let state = usage.lock().unwrap();
+    let antigravity = state.plan(Provider::Antigravity);
+    assert_eq!(antigravity.state.last_error, None);
+    assert!(antigravity.state.summary.is_some());
+    assert_eq!(antigravity.schedule().identity, None);
 }

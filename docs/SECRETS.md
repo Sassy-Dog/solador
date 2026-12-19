@@ -50,6 +50,27 @@ reads that tool's *own* saved sign-in, sends one read-only request, and drops
 the token. Nothing is copied into Solador's credential store, and the sign-in
 is never written, refreshed or rotated.
 
+Solador also reads which account each sign-in belongs to, so one account's
+figures are not shown as another's, as far as the files can tell.
+`~/.claude.json` and the keychain are separate files, so for Claude Code
+Solador can only go by the account that Claude Code's profile names. It looks
+before and after each request, and about once a minute in between while the
+provider is on; a look alone sends nothing and never opens the keychain. A file
+caught half-written is read again (up to three tries, 50 ms apart) before it
+counts as unreadable. It reads two IDs per tool:
+
+- **Claude Code:** the account ID and organization ID (`accountUuid` and
+  `organizationUuid` in `~/.claude.json`, where the plan's name is too).
+- **Codex:** the account ID (`tokens.account_id` in `auth.json`) and the user ID
+  inside that file's `id_token`.
+
+Each pair is hashed on this machine and dropped. Only the one-way hash is kept,
+in `plan-schedule.json` beside `store.json`, with when it was first seen, and
+turning the provider off removes both. The hash is not sent anywhere. Neither are
+the IDs, except that Codex's account ID goes to ChatGPT with the request, as
+Codex sends it itself. The IDs, and the email in the `id_token`, are never stored
+or logged.
+
 | Sign-in read | Where | Sent to |
 |---|---|---|
 | Claude Code | macOS keychain item `Claude Code-credentials`, else `~/.claude/.credentials.json` | `api.anthropic.com/api/oauth/usage` |

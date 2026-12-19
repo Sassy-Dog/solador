@@ -1012,8 +1012,9 @@ step** details (`walkLabels.moreLabel`) after the fields. A part that asks for
 nothing and needs nothing (This machine, Service health, Anthropic Local usage,
 Azure's Monthly budget) has no `need` key and shows its whole help as before.
 The two plan opt-ins put what the operator consents to in `need` (the saved
-sign-in is read on each poll, one read-only request is sent, and it is never
-stored, refreshed or changed), so the consent is never behind the details; the
+sign-in is read for one read-only request to the named vendor on each poll, it
+is never stored, refreshed or changed, and the account is checked each minute,
+keeping only a one-way hash), so the consent is never behind the details; the
 Settings plan toggle keeps its own help. A refusal from Finish (`saved: false`) is also drawn in the walk, wrapping
 and amber, directly above the action row, as well as in the top bar's status
 line; walking Back or Next clears it. **Advanced options** opens whenever an
@@ -1266,7 +1267,7 @@ The shell sits at the top of the root Cargo workspace, alongside `agent/`:
 | [`localhost`](../crates/localhost) | this machine's metrics; every field the platform can decline is an `Option` |
 | [`github`](../crates/github) | the GitHub client (REST, plus one GraphQL walk for the board's Ready column): workflows, runners, roster/presence |
 | [`usage`](../crates/usage) | Claude Code log rollups, Neon consumption, Sentry stats, Vercel spend, and Anthropic and OpenAI API spend (`api_spend`) |
-| [`subscription`](../crates/subscription) | the Claude, Codex and Antigravity plans' limits (windows, and an Enterprise seat's spend cap) and the plan's name: reads Claude Code's and Codex's saved sign-in (read-only) against one undocumented usage endpoint each (plus one field of `~/.claude.json`), and runs the official Antigravity CLI (`agy usage --json`) using its own sign-in; app-only |
+| [`subscription`](../crates/subscription) | the Claude, Codex and Antigravity plans' limits (windows, and an Enterprise seat's spend cap) and the plan's name: reads Claude Code's and Codex's saved sign-in (read-only) against one undocumented usage endpoint each (plus the plan's name from `~/.claude.json`, and each tool's account IDs, kept only as a one-way hash), and runs the official Antigravity CLI (`agy usage --json`) using its own sign-in; app-only |
 | [`copilotusage`](../crates/copilotusage) | the GitHub Copilot usage reader (#789): month-to-date AI credits (every GitHub product's, folded per product with at most three models across the report beneath their products; and premium requests, where the plan still bills them) for an organization or a person, from the Actions billing token or the personal token (Plan: read, for Billed to you). The billing API reports no plan pool, so those halves have no meter; the token owner's own plan or seat limit (`seat`, #797) comes from the undocumented `/copilot_internal/user` and is the Copilot card's (`copilot-plan`) meter. App-only: `agent/` never resolves it |
 | [`azurecost`](../crates/azurecost) | the Cost Management export reader (SAS blob list + RFC4180 CSV) |
 | [`actionsbilling`](../crates/actionsbilling) | the GitHub org billing reader (#768): month-to-date Actions minutes and net spend by SKU and repo, and the org's Actions budget, from a dedicated billing token. App-only: `agent/` never resolves it |
@@ -2230,7 +2231,7 @@ a walk of `~/.claude/projects` on `PanelInterval::ClaudeRollups`
 (`staleAfter` 2.5 cycles, 150s at the default 60s). Neon consumption and Sentry event stats are API reads
 inside the same loop on `PanelInterval::UsageProviders`, hourly by default (`staleAfter` 1.5 cycles of the providers' own cadence, 90m at the default, [#635](https://github.com/Sassy-Dog/solador/issues/635)). The loop runs each half only when its own cadence is due and sleeps until the next one is, so neither cadence is rounded to the other's; the log walk runs on its own setting, plus once when a resume from sleep forces it ([below](#waking-up-with-the-machine)). The providers also run once five minutes after the Copilot seat's period resets (`seat_rollover_in`), because a seat read last month is muted as `reset since read` until it is read again; the sleep is cut to that point, never stretched past the cadence, and a pass that started after it clears it whatever it returned. The Claude and Codex plan
 limits are a fifth, on a loop of their own (`plan_usage_loop`, every 15 minutes
-by default, longer after a 429, `staleAfter` twice the cadence) and only once the operator has opted in;
+by default, longer after a 429, `staleAfter` twice the cadence, with a look each minute at whose the sign-in is) and only once the operator has opted in;
 see [the plans' own limits](#the-plans-own-limits). Azure cost is its own loop
 on 4h (`azurecost::POLL_INTERVAL`, its default since the cadence became the
 operator's in [#301](https://github.com/Sassy-Dog/solador/issues/301)), because
@@ -2422,7 +2423,8 @@ step that could change the other tool's state:
 | request | `GET https://api.anthropic.com/api/oauth/usage` (`anthropic-beta: oauth-2025-04-20`) | `GET https://chatgpt.com/backend-api/wham/usage` (`OpenAI-Beta: codex-1`, `ChatGPT-Account-Id`) |
 | windows | `five_hour`, `seven_day`, and any per-model weekly in `limits[]`; each only when the reply carries it (a verified Ultra account has no `five_hour`) | `rate_limit.primary_window` / `secondary_window`, named by their length |
 | spend | an Enterprise seat's cap: `spend` (`used`, `limit` or `cap.money`, `percent`, `enabled`), else `extra_usage` (`used_credits`, `monthly_limit`, `currency`, `decimal_places`; never its ambiguous `utilization`) | none |
-| plan name | `oauthAccount.planDisplayName` from `~/.claude.json`, the only field read from that file | the reply's `plan_type` |
+| plan name | `oauthAccount.planDisplayName` from `~/.claude.json`; the same file's `accountUuid` and `organizationUuid` are read only to be hashed into a one-way fingerprint and dropped, and nothing else is read | the reply's `plan_type` |
+| account | that fingerprint | `tokens.account_id` and the user ID in `tokens.id_token`, hashed into one the same way and dropped |
 
 **Read-only, and never kept.** Solador never writes, refreshes or rotates either
 sign-in, and never starts `claude` or `codex` (orca's Codex RPC path spawns the
@@ -2438,7 +2440,20 @@ provider off: after the n-th in a row its next read waits `cadence × 2^n`, at m
 relaunch (`plan-schedule.json`, beside `store.json`). While Claude's latest read
 was a 429 its card shows the 5-hour and weekly figures Claude Code's own status
 line writes to `claude-statusline.json`, labelled as such with the file's age
-(`docs/APP-INTERNALS.md` has the snippet).
+(`docs/APP-INTERNALS.md` has the snippet). A file written before the signed-in
+account was first seen is not used, because it may hold the previous account's.
+
+**One account's figures, kept apart as far as the files can tell.** Claude
+Code's profile and its keychain item are separate files, so the account is the
+one the profile names. It is read before and after
+each request, and a reading that straddles a switch is dropped (`Claude Code's
+account could not be confirmed — will read it again`) and tried again on the next pass;
+a second in a row waits the cadence. Between reads the loop looks
+every minute, without making a request: a different account drops the old one's
+figures and wait and is read at once. When nothing names the account at either
+end of a read, the figures show and belong to nobody: the old account is
+forgotten, and the next one seen starts clean. Only the one-way fingerprint and when it
+was first seen are kept, in `plan-schedule.json`, until the part is turned off.
 
 **The keychain prompt is asked for, never sprung.** Reading Claude Code's item
 from another binary may make macOS ask (whether it does is unverified; see
@@ -2450,13 +2465,16 @@ refused prompt is not re-asked every 15 minutes. **Windows and Linux** have no
 keychain step: the file is the only source there, and a Codex configured to keep
 its sign-in in the OS keyring reads as not signed in.
 
-**The plan's name is read, never derived.** The reply names no plan, so after a
-successful Claude read the shell reads Claude Code's cached profile,
-`~/.claude.json`, behind the same opt-in. That file can also hold an API key,
+**The plan's name is read, never derived.** The reply names no plan, so it comes
+from Claude Code's cached profile, `~/.claude.json`, behind the same opt-in. The
+profile is read before and after each request, and about once a minute while the
+part is on, because it also says whose account it is (above). That file can also hold an API key,
 the account's identity and every project's history, so it is parsed into a
-typed struct naming one field, `oauthAccount.planDisplayName`, and nothing else
-is kept; it is size-checked before it is opened, and a failed parse is "no
-name" with no error text. Tier codes are never mapped to names: Anthropic
+typed struct naming three fields, `oauthAccount.planDisplayName` (kept) and
+`accountUuid` plus `organizationUuid` (hashed into a one-way fingerprint on this
+machine and dropped; the fingerprint is not sent anywhere), and nothing
+else is kept; it is size-checked before it is opened, one wrongly typed field
+loses only itself, and a failed parse is "no name" with no error text. Tier codes are never mapped to names: Anthropic
 renamed Max 20x to Ultra on 2026-10-30 while the tier still read
 `default_claude_max_20x`.
 

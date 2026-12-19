@@ -261,8 +261,15 @@ the security design.
   dropped, and no error message, `Debug` output or test assertion may carry it
   (`secret.rs`'s redaction is tested). The plan's name comes from Claude
   Code's `~/.claude.json` behind the same gate; that file can hold an API key,
-  so it is a typed parse that keeps `oauthAccount.planDisplayName` and nothing
-  else (`claude::read_plan_name`). The crate is app-only, and
+  so it is a typed parse that keeps `oauthAccount.planDisplayName`, plus
+  `accountUuid` and `organizationUuid`, which are hashed into a one-way
+  fingerprint (`identity`) and dropped, and nothing else
+  (`claude::read_profile`). Codex's `auth.json` is read by two typed parses, one
+  naming the access token and account ID, the other the account ID and id_token;
+  the user ID inside its id_token is hashed the same way
+  (`codex::read_fingerprint`). The IDs are read around each request and about once
+  a minute while the provider is on; only the fingerprint is kept
+  (`plan-schedule.json`), and it is not sent anywhere. The crate is app-only, and
   `scripts/agent-deps-guard.sh` asserts `agent/` never resolves it. A change
   that would write, refresh or rotate either sign-in needs the operator's
   explicit approval first: refreshing a shared OAuth token rotates it for the

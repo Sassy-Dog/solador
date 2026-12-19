@@ -2123,7 +2123,7 @@ fn a_walk_reads_back_the_current_choices_and_only_whether_a_key_exists() {
     assert_eq!(parts[1]["on"], true);
     assert_eq!(
         parts[1]["status"],
-        "On. Reads Claude Code's sign-in every 15 minutes."
+        "On. Reads Claude Code's sign-in every 15 minutes, and checks its account every minute."
     );
     assert_eq!(parts[2]["on"], false);
 }
@@ -2438,19 +2438,34 @@ fn plan_limit_help_names_the_source_and_what_is_never_done_with_it() {
         // The consent leads the step, so it is in `need`, never behind the details.
         let need = part["need"].as_str().unwrap();
         for needle in [
-            "on each poll",
-            "one read-only request",
-            "never stores, refreshes or changes",
+            "each poll",
+            "one read-only request to",
+            "never storing, refreshing or changing",
+            "checks the account each minute",
+            "keeping only a one-way hash",
         ] {
             assert!(need.contains(needle), "{kind}: {needle}: {need}");
         }
+        // The consent names who receives the request.
+        let recipient = if kind == "anthropic" {
+            "Anthropic"
+        } else {
+            "ChatGPT"
+        };
+        assert!(
+            need.contains(&format!("request to {recipient}")),
+            "{kind}: {need}"
+        );
         format!("{need} {}", part["help"].as_str().unwrap())
     };
     let claude = help("anthropic");
     for needle in [
         "Claude Code-credentials",
         ".credentials.json",
-        "never stores",
+        "never storing",
+        "account and organization IDs",
+        "only the one-way hash is kept",
+        "about once a minute",
         "undocumented",
     ] {
         assert!(claude.contains(needle), "{needle}: {claude}");
@@ -2459,8 +2474,12 @@ fn plan_limit_help_names_the_source_and_what_is_never_done_with_it() {
     for needle in [
         "auth.json",
         "CODEX_HOME",
-        "never stores",
+        "never storing",
         "keyring",
+        "account ID in that file",
+        "user ID",
+        "only the one-way hash is kept",
+        "about once a minute",
         "undocumented",
     ] {
         assert!(codex.contains(needle), "{needle}: {codex}");
