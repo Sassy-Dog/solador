@@ -2123,7 +2123,7 @@ fn a_walk_reads_back_the_current_choices_and_only_whether_a_key_exists() {
     assert_eq!(parts[1]["on"], true);
     assert_eq!(
         parts[1]["status"],
-        "On. Reads Claude Code's sign-in every 15 minutes."
+        "On. Reads Claude Code's sign-in every 15 minutes, and checks its account every minute."
     );
     assert_eq!(parts[2]["on"], false);
 }
@@ -2453,6 +2453,7 @@ fn plan_limit_help_names_the_source_and_what_is_never_done_with_it() {
         "never stores",
         "account and organization IDs",
         "only the one-way hash is kept",
+        "about once a minute",
         "undocumented",
     ] {
         assert!(claude.contains(needle), "{needle}: {claude}");
@@ -2466,6 +2467,7 @@ fn plan_limit_help_names_the_source_and_what_is_never_done_with_it() {
         "account ID in that file",
         "user ID",
         "only the one-way hash is kept",
+        "about once a minute",
         "undocumented",
     ] {
         assert!(codex.contains(needle), "{needle}: {codex}");

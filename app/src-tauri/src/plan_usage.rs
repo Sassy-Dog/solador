@@ -46,7 +46,9 @@
 //! ([`loop_sleep`]), and a different fingerprint drops the old account's
 //! figures and its wait and reads at once ([`PlanSource`]'s `switch_account`).
 //! A reading that turns out to be another account's is dropped
-//! ([`PlanErrorKind::AccountChanged`]).
+//! ([`PlanErrorKind::AccountChanged`]) and tried again on the next pass, once.
+//! One that names no account is kept as nobody's, and the next account seen
+//! does not inherit it.
 //!
 //! # A subscription is not the machine
 //!
@@ -186,9 +188,9 @@ impl PlanSource {
         self.state.unconfigure();
     }
 
-    /// The sign-in is another account's now: the figures were the old one's, and
-    /// so was the wait, so both go and the provider is due. It stays set up,
-    /// which [`reset`](Self::reset) would deny.
+    /// The sign-in is another account's now: the figures were the old one's (or
+    /// nobody's), and so was the wait, so both go and the provider is due. It
+    /// stays set up, which [`reset`](Self::reset) would deny.
     ///
     /// A provider parked by a refused keychain stays parked and keeps saying so:
     /// only the operator asks that prompt again.
@@ -360,6 +362,9 @@ pub async fn poll_signed_in<M: Machine, E: Fn() -> bool>(
 
 /// Notices that `provider` is signed in to another account than its card's, and
 /// clears the old one's figures and wait ([`PlanSource`]'s `switch_account`).
+/// The first account seen after figures read for nobody clears those the same
+/// way. With no reading held there is nothing to clear, and a wait restored from
+/// a file that names no account is kept.
 ///
 /// Nothing is opened while the provider is off. The files are read on the
 /// blocking pool with no lock held, and an answer that lands after the provider
@@ -389,7 +394,12 @@ async fn note_identity<M: Machine>(
             .unwrap_or(None);
     let mut state = usage.lock().expect("usage state poisoned");
     let source = state.plan_mut(provider);
-    if source.poller.generation() == generation && source.identity.note(seen, now) {
+    if source.poller.generation() != generation {
+        return;
+    }
+    let unattributed = source.identity.fingerprint.is_none() && source.state.summary.is_some();
+    let switched = source.identity.note(seen, now);
+    if switched || (unattributed && seen.is_some()) {
         source.switch_account();
     }
 }
@@ -399,7 +409,8 @@ async fn note_identity<M: Machine>(
 /// `read` makes the whole read: the sign-in, the one request, and whose it is.
 /// It is not called unless [`gate`] says [`Gate::Due`], which it never does for
 /// a provider the operator has not turned on. A reading for another account
-/// than the card's is [`PlanErrorKind::AccountChanged`] and is dropped.
+/// than the card's is [`PlanErrorKind::AccountChanged`] and is dropped; one that
+/// names no account is kept, and the card is nobody's from then on.
 ///
 /// `enabled` is asked **here, at this provider's turn**, not taken as a value
 /// the caller read earlier. The loop polls Claude before Codex, and Claude's
@@ -491,9 +502,9 @@ where
                 // Turned off (or off and on) while this read was in flight.
                 return Gate::Due;
             };
-            // Accepted, so this is the account already known or the first one
-            // seen: the next switch is judged against it either way.
-            source.identity.note(fingerprint, now);
+            // Accepted, so this is the account already known, the first one
+            // seen, or nobody: the next switch is judged against it.
+            source.identity.attribute(fingerprint, now);
             let note = reading.is_empty().then(|| NO_WINDOWS_MESSAGE.to_owned());
             source.state.succeeded(reading, now, note);
             lines

@@ -113,11 +113,21 @@ impl Identity {
         replaced
     }
 
-    /// Whether a reading may be kept: no identity is known yet, or the
-    /// reading's is the same one.
+    /// Whether a finished reading may be kept: only one that names another
+    /// account than the known one may not.
     #[must_use]
     pub fn accepts(&self, reading: Option<Fingerprint>) -> bool {
-        self.fingerprint.is_none() || self.fingerprint == reading
+        self.fingerprint.is_none() || reading.is_none() || self.fingerprint == reading
+    }
+
+    /// Makes this the account of a reading just kept. Unlike
+    /// [`note`](Self::note), `None` forgets the known one: the machine named
+    /// nobody before and after the request, so the figures are nobody's.
+    pub fn attribute(&mut self, reading: Option<Fingerprint>, now: u64) {
+        if reading.is_none() {
+            *self = Identity::default();
+        }
+        self.note(reading, now);
     }
 }
 
@@ -301,8 +311,12 @@ mod tests {
         assert_eq!((id.fingerprint, id.since), (Some(a), Some(10)));
         assert!(id.note(Some(b), 30));
         assert_eq!(id.since, Some(30));
-        assert!(id.accepts(Some(b)) && !id.accepts(Some(a)) && !id.accepts(None));
+        assert!(id.accepts(Some(b)) && !id.accepts(Some(a)) && id.accepts(None));
         assert!(Identity::default().accepts(None));
+        id.attribute(Some(b), 40);
+        assert_eq!((id.fingerprint, id.since), (Some(b), Some(30)));
+        id.attribute(None, 50);
+        assert_eq!(id, Identity::default());
     }
 
     #[test]

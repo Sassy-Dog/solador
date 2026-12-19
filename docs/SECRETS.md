@@ -51,7 +51,9 @@ the token. Nothing is copied into Solador's credential store, and the sign-in
 is never written, refreshed or rotated.
 
 Solador also reads which account each sign-in belongs to, so one account's
-figures are never shown as another's. It reads two IDs per tool:
+figures are never shown as another's. It looks before and after each request,
+and about once a minute in between while the provider is on; a look alone sends
+nothing and never opens the keychain. It reads two IDs per tool:
 
 - **Claude Code:** the account ID and organization ID (`accountUuid` and
   `organizationUuid` in `~/.claude.json`, where the plan's name is too).

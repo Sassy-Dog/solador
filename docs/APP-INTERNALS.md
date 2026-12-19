@@ -392,9 +392,15 @@
   (`PlanSource::switch_account`); a provider parked by a refused keychain drops
   its figures and stays parked. An early wake never makes an early request: the
   gate still decides. `subscription::machine::read` also takes the account before
-  and after the request, and a reading whose two differ, or that is not the
-  card's account, is dropped as `PlanErrorKind::AccountChanged`. A profile that
-  cannot be read changes nothing when it is asked whose it is. Turning the
+  and after the request, and a reading whose two differ, or that names another
+  account than the card's, is dropped as `PlanErrorKind::AccountChanged`. The
+  first of those in a row leaves the provider due on the next pass; a second
+  waits the cadence (`Poller::settle`). **A reading that names nobody at either
+  end is kept**, and the card forgets its account rather than refuse every read
+  from then on (`Identity::attribute`). The next account seen does not inherit
+  such figures: they go, and it is read at once. With no reading held, a wait
+  restored from a file that names no account is kept. A look between reads that
+  finds nobody changes nothing. Turning the
   provider off forgets the account. Antigravity names none.
   **While Claude's latest read was a 429, its card shows Claude Code's
   status-line figures** (below).
@@ -654,8 +660,10 @@
   the rollups, the reading is machine-local: it is whichever account the tool
   is signed in as, and is not modelled as an account.
   **The plan's name** comes from the same gate. The usage reply carries none,
-  so after a successful Claude read Solador reads Claude Code's cached profile,
-  `~/.claude.json` (`%USERPROFILE%\.claude.json` on Windows), and keeps exactly
+  so Solador takes it from Claude Code's cached profile, `~/.claude.json`
+  (`%USERPROFILE%\.claude.json` on Windows). It reads that file before and after
+  each request, and about once a minute while the provider is on, to see whose
+  account it is (above), and keeps exactly
   one field of it, `oauthAccount.planDisplayName` (`"Ultra"`; of the two IDs
   below only a one-way hash is kept), trimmed, and
   dropped (no name shown) if it is longer than 40 characters or carries a

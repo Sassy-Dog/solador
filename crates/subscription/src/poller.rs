@@ -111,6 +111,11 @@ impl Poller {
     /// is longer than the backoff) or the backoff. Polls the gate skips never
     /// get here, so a parked or waiting provider logs nothing more. The lines
     /// name the provider and fixed words only.
+    ///
+    /// [`PlanErrorKind::AccountChanged`] leaves the provider due: nothing is
+    /// wrong with the sign-in, and the caller is saying "trying again". Only the
+    /// first in a row does. A second waits the cadence like any failure, so an
+    /// account that never settles is not a request on every pass.
     pub fn settle(
         &mut self,
         generation: u64,
@@ -126,7 +131,8 @@ impl Poller {
         self.in_flight = false;
         let mut lines = Vec::new();
         let label = failure.map(|error| error.kind.code());
-        if label != self.last_failure {
+        let repeated = label == self.last_failure;
+        if !repeated {
             match (self.last_failure.as_deref(), label.as_deref()) {
                 (None, Some(new)) => lines.push(format!("plan usage: {id} read failed ({new})")),
                 (Some(old), Some(new)) => {
@@ -146,6 +152,9 @@ impl Poller {
                     "plan usage: {id} parked until Plan limits is removed and added back"
                 ));
             }
+            if error.kind == PlanErrorKind::AccountChanged && !repeated {
+                self.last_attempt = None;
+            }
             if matches!(error.kind, PlanErrorKind::RateLimited { .. }) {
                 self.rate_limited = self.rate_limited.saturating_add(1);
                 let backoff = backoff_secs(self.rate_limited, cadence_secs);
@@ -161,7 +170,7 @@ impl Poller {
                     ),
                 });
             } else {
-                // Another failure waits only the cadence, and leaves the count.
+                // Another failure waits the cadence at most, and leaves the count.
                 self.not_before = None;
             }
         } else {
@@ -493,6 +502,30 @@ mod tests {
         record(&mut poller, "claude-plan", Some(&throttled(None)), NOW + 20);
         assert_eq!(poller.rate_limited, 3);
         assert_eq!(poller.not_before, Some(NOW + 20 + 8 * CADENCE));
+    }
+
+    /// Negative controls: treat it like any failure and the first one waits the
+    /// cadence; retry every one at once and the second is due too, which is a
+    /// request on every pass.
+    #[test]
+    fn an_account_change_is_read_again_at_once_but_never_twice_in_a_row() {
+        let id = "claude-plan";
+        let mut poller = Poller::default();
+        let changed = failure(PlanErrorKind::AccountChanged);
+        record(&mut poller, id, Some(&changed), NOW);
+        assert_eq!(poller.gate(true, NOW, CADENCE), Gate::Due);
+        for at in [NOW + 1, NOW + 1 + CADENCE] {
+            record(&mut poller, id, Some(&changed), at);
+            assert_eq!(poller.gate(true, at, CADENCE), Gate::Wait(CADENCE));
+        }
+        // Any other outcome in between makes the next one a first again.
+        let unavailable = failure(PlanErrorKind::Http { status: 503 });
+        for between in [None, Some(&unavailable)] {
+            record(&mut poller, id, between, NOW);
+            assert_eq!(poller.gate(true, NOW, CADENCE), Gate::Wait(CADENCE));
+            record(&mut poller, id, Some(&changed), NOW);
+            assert_eq!(poller.gate(true, NOW, CADENCE), Gate::Due);
+        }
     }
 
     #[test]

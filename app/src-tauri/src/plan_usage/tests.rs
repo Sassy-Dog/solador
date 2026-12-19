@@ -1397,6 +1397,11 @@ fn sign_in(home: &Path, account: &str) {
     .unwrap();
 }
 
+/// Claude Code stays signed in under `home`, and its profile names no account.
+fn unname(home: &Path) {
+    std::fs::write(home.join(".claude.json"), "{}").unwrap();
+}
+
 fn print(account: &str) -> Fingerprint {
     subscription::identity::fingerprint(Provider::Claude, [account, "org-1"]).unwrap()
 }
@@ -1789,10 +1794,16 @@ async fn an_account_switched_while_closed_does_not_wait_out_the_old_ones_429() {
     assert_eq!(claude.schedule().rate_limited, 0);
 }
 
-/// Only the operator un-parks a refused keychain: a switch drops the figures
-/// and nothing else.
+/// Only the operator un-parks a refused keychain: a switch, or an account first
+/// seen after figures nobody was named for, drops the figures and nothing else.
 #[tokio::test]
 async fn a_parked_provider_stays_parked_through_an_account_switch() {
+    for held in [Some(print("acct-1")), None] {
+        a_parked_provider_stays_parked_when_acct_2_is_seen_after(held).await;
+    }
+}
+
+async fn a_parked_provider_stays_parked_when_acct_2_is_seen_after(held: Option<Fingerprint>) {
     let home = tempfile::tempdir().unwrap();
     sign_in(home.path(), "acct-2");
     let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
@@ -1803,7 +1814,7 @@ async fn a_parked_provider_stays_parked_through_an_account_switch() {
         let mut state = usage.lock().unwrap();
         let claude = state.plan_mut(Provider::Claude);
         claude.state.succeeded(reading(), NOW - 60, None);
-        claude.identity.note(Some(print("acct-1")), NOW - 60);
+        claude.identity.note(held, NOW - 60);
         claude.park_for_test();
         claude.state.failed(refused.user_message());
         claude.status_line = Some(status_line(120));
@@ -1855,7 +1866,170 @@ async fn a_mid_read_switch_fails_once_and_the_next_pass_reads_again() {
     assert_eq!(claude.identity.fingerprint, Some(print("acct-2")));
 }
 
-/// A finished reading is kept only for the account the card belongs to.
+/// A change during the read that the next look does not count as a switch: the
+/// card says "trying again", so the next pass does. Negative control: give
+/// `AccountChanged` the cadence in `Poller::settle` and every second pass waits.
+#[tokio::test]
+async fn a_mid_read_change_that_is_no_switch_afterwards_is_read_again_on_the_next_pass() {
+    // Signed in as, what the request's time changes it to, and what the next
+    // pass finds. `None` is a profile that names nobody.
+    for [before, during, after] in [
+        [None, Some("acct-2"), Some("acct-2")],
+        [Some("acct-1"), None, None],
+        [Some("acct-1"), None, Some("acct-1")],
+        [Some("acct-1"), Some("acct-2"), Some("acct-1")],
+    ] {
+        let case = format!("{before:?} -> {during:?} -> {after:?}");
+        let name = |home: &Path, account: Option<&str>| match account {
+            Some(account) => sign_in(home, account),
+            None => unname(home),
+        };
+        let home = tempfile::tempdir().unwrap();
+        sign_in(home.path(), "acct-1");
+        name(home.path(), before);
+        let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+        let (path, first) = (home.path().to_path_buf(), AtomicBool::new(true));
+        let (server, clients) = anthropic(move || {
+            if first.swap(false, Ordering::SeqCst) {
+                name(&path, during);
+            }
+        })
+        .await;
+        let usage = Mutex::new(UsageState::new());
+
+        claude_pass(&usage, &machine, &clients, NOW).await;
+        assert_eq!(
+            usage
+                .lock()
+                .unwrap()
+                .plan(Provider::Claude)
+                .state
+                .last_error,
+            Some(failure(PlanErrorKind::AccountChanged).user_message()),
+            "{case}"
+        );
+        name(home.path(), after);
+        assert_eq!(
+            claude_pass(&usage, &machine, &clients, NOW + 60).await,
+            Gate::Due,
+            "{case}"
+        );
+        assert_eq!(requests(&server).await, 2, "{case}");
+        let state = usage.lock().unwrap();
+        let claude = state.plan(Provider::Claude);
+        assert_eq!(claude.state.last_updated, Some(NOW + 60), "{case}");
+        assert_eq!(claude.state.last_error, None, "{case}");
+        assert_eq!(claude.identity.fingerprint, after.map(print), "{case}");
+    }
+}
+
+/// Nobody is named at either end of the read, so the figures are nobody's and
+/// shown as that, rather than refused under a sentence that is not true.
+#[tokio::test]
+async fn a_known_account_that_stops_being_named_gives_figures_that_are_nobodys() {
+    let home = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-1");
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let (_server, clients) = anthropic(|| {}).await;
+    let usage = Mutex::new(UsageState::new());
+    let (mut persistence, _) =
+        SchedulePersistence::open(Some(data.path().to_path_buf()), &usage, NOW, CADENCE);
+    let mut saved = || {
+        persistence.persist(&usage);
+        let claude = subscription::schedule::load(data.path()).claude;
+        (claude.identity, claude.identity_since)
+    };
+    claude_pass(&usage, &machine, &clients, NOW).await;
+    assert_eq!(saved(), (Some(print("acct-1")), Some(NOW)));
+
+    // A look alone changes nothing: one unreadable profile is not a sign-out.
+    unname(home.path());
+    claude_pass(&usage, &machine, &clients, NOW + 60).await;
+    assert_eq!(saved(), (Some(print("acct-1")), Some(NOW)));
+
+    claude_pass(&usage, &machine, &clients, NOW + CADENCE).await;
+    assert_eq!(saved(), (None, None));
+    let state = usage.lock().unwrap();
+    let claude = state.plan(Provider::Claude);
+    assert!(claude.state.summary.is_some());
+    assert_eq!(claude.state.last_updated, Some(NOW + CADENCE));
+    assert_eq!(claude.state.last_error, None);
+}
+
+/// Figures read while nobody was named are not the next account's. Negative
+/// control: adopt the first account seen without looking for a held reading.
+#[tokio::test]
+async fn figures_nobody_was_named_for_are_not_adopted_by_the_next_account() {
+    let home = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-1");
+    unname(home.path());
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let (server, clients) = anthropic(|| {}).await;
+    let usage = Mutex::new(UsageState::new());
+    claude_pass(&usage, &machine, &clients, NOW).await;
+    {
+        let mut state = usage.lock().unwrap();
+        let claude = state.plan_mut(Provider::Claude);
+        assert!(claude.state.summary.is_some());
+        assert_eq!(claude.identity, Identity::default());
+        claude.status_line = Some(status_line(120));
+    }
+
+    sign_in(home.path(), "acct-2");
+    // Failing, so a figure left on the card is the unattributed one.
+    server.reset().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(wiremock::ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    assert_eq!(
+        claude_pass(&usage, &machine, &clients, NOW + 60).await,
+        Gate::Due
+    );
+    assert_eq!(requests(&server).await, 1);
+    let state = usage.lock().unwrap();
+    let claude = state.plan(Provider::Claude);
+    assert_eq!(claude.state.summary, None);
+    assert_eq!(claude.state.last_updated, None);
+    assert_eq!(claude.status_line, None);
+    assert_eq!(claude.identity.fingerprint, Some(print("acct-2")));
+}
+
+/// A schedule file from before accounts were kept: the first one seen has no
+/// figures to clear, and the 429 wait may well be its own. Negative control:
+/// treat every first account as a switch and the wait is gone.
+#[tokio::test]
+async fn the_first_account_seen_keeps_a_restored_429_wait_when_no_reading_is_held() {
+    let home = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-2");
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let (server, clients) = anthropic(|| {}).await;
+    let usage = Mutex::new(UsageState::new());
+    let mut schedules = Schedules::default();
+    schedules.set(
+        Provider::Claude,
+        Schedule {
+            rate_limited: 2,
+            not_before: Some(NOW + 3_600),
+            last_was_rate_limited: true,
+            ..Schedule::default()
+        },
+    );
+    restore(&mut usage.lock().unwrap(), &schedules, NOW, CADENCE);
+    assert_eq!(
+        claude_pass(&usage, &machine, &clients, NOW).await,
+        Gate::Wait(3_600)
+    );
+    assert_eq!(requests(&server).await, 0);
+    let state = usage.lock().unwrap();
+    let claude = state.plan(Provider::Claude);
+    assert!(claude.is_rate_limited());
+    assert_eq!(claude.schedule().rate_limited, 2);
+    assert_eq!(claude.identity.fingerprint, Some(print("acct-2")));
+}
+
+/// A finished reading that names another account than the card's is refused.
 /// Negative control: drop the `accepts` check and the second account's figures
 /// land on the first one's card.
 #[tokio::test]
@@ -1882,12 +2056,10 @@ async fn a_reading_for_another_account_is_refused_and_the_first_one_is_adopted()
     };
     assert_eq!(updated(), (Some(NOW), None));
     let changed = failure(PlanErrorKind::AccountChanged).user_message();
-    for (passes, whose) in [(1, Some(print("acct-2"))), (2, None)] {
-        land(NOW + passes * CADENCE, whose).await;
-        assert_eq!(updated(), (Some(NOW), Some(changed.clone())), "{whose:?}");
-    }
-    land(NOW + 3 * CADENCE, Some(print("acct-1"))).await;
-    assert_eq!(updated(), (Some(NOW + 3 * CADENCE), None));
+    land(NOW + CADENCE, Some(print("acct-2"))).await;
+    assert_eq!(updated(), (Some(NOW), Some(changed)));
+    land(NOW + 2 * CADENCE, Some(print("acct-1"))).await;
+    assert_eq!(updated(), (Some(NOW + 2 * CADENCE), None));
 }
 
 /// Antigravity names no account, so one in its part of the file (which Solador

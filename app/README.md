@@ -2444,9 +2444,12 @@ account was first seen is not used, because it may hold the previous account's.
 
 **One account's figures, never another's.** The account is read before and after
 each request, and a reading that straddles a switch is dropped (`Claude Code's
-account changed during the read — trying again`). Between reads the loop looks
+account changed during the read — trying again`) and tried again on the next pass;
+a second in a row waits the cadence. Between reads the loop looks
 every minute, without making a request: a different account drops the old one's
-figures and wait and is read at once. Only the one-way fingerprint and when it
+figures and wait and is read at once. When nothing names the account at either
+end of a read, the figures show and belong to nobody: the old account is
+forgotten, and the next one seen starts clean. Only the one-way fingerprint and when it
 was first seen are kept, in `plan-schedule.json`, until the part is turned off.
 
 **The keychain prompt is asked for, never sprung.** Reading Claude Code's item
@@ -2459,9 +2462,10 @@ refused prompt is not re-asked every 15 minutes. **Windows and Linux** have no
 keychain step: the file is the only source there, and a Codex configured to keep
 its sign-in in the OS keyring reads as not signed in.
 
-**The plan's name is read, never derived.** The reply names no plan, so after a
-successful Claude read the shell reads Claude Code's cached profile,
-`~/.claude.json`, behind the same opt-in. That file can also hold an API key,
+**The plan's name is read, never derived.** The reply names no plan, so it comes
+from Claude Code's cached profile, `~/.claude.json`, behind the same opt-in. The
+profile is read before and after each request, and about once a minute while the
+part is on, because it also says whose account it is (above). That file can also hold an API key,
 the account's identity and every project's history, so it is parsed into a
 typed struct naming three fields, `oauthAccount.planDisplayName` (kept) and
 `accountUuid` plus `organizationUuid` (hashed into a one-way fingerprint on this
