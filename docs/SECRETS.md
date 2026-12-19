@@ -50,6 +50,13 @@ reads that tool's *own* saved sign-in, sends one read-only request, and drops
 the token. Nothing is copied into Solador's credential store, and the sign-in
 is never written, refreshed or rotated.
 
+Beside the sign-in, two IDs are read and kept only as a hash: Claude Code's
+`~/.claude.json` (`accountUuid`, `organizationUuid`, with the plan's name) and
+the user ID inside the `id_token` of Codex's `auth.json`. Each pair is hashed on
+this machine into a one-way fingerprint and dropped; the IDs, the token and the
+email in it are never stored or logged, and the fingerprint is not sent anywhere
+by this change.
+
 | Sign-in read | Where | Sent to |
 |---|---|---|
 | Claude Code | macOS keychain item `Claude Code-credentials`, else `~/.claude/.credentials.json` | `api.anthropic.com/api/oauth/usage` |

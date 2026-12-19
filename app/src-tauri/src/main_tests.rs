@@ -3111,6 +3111,7 @@ fn checking_antigravity_forces_only_antigravity_and_leaves_claude_and_codex_wait
             not_before: Some(now + 600),
             rate_limited: 1,
             last_was_rate_limited: true,
+            ..Default::default()
         };
         let mut schedules = subscription::schedule::Schedules::default();
         schedules.set(subscription::Provider::Claude, wait);

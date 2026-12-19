@@ -3122,7 +3122,7 @@ fn anthropic_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]
                     s.claude_plan_usage_enabled,
                     "Your plan\u{2019}s limits",
                     "Reads Claude Code\u{2019}s saved sign-in on each poll, sends one read-only request for your plan\u{2019}s limits to Anthropic, and never stores, refreshes or changes it.",
-                    "Off by default. The sign-in is read from the keychain item \u{201c}Claude Code-credentials\u{201d} on a Mac, otherwise (or if the keychain has none) from ~/.claude/.credentials.json, and the token is dropped after the request. The plan\u{2019}s name comes from Claude Code\u{2019}s ~/.claude.json, keeping that one field and nothing else from the file. On a Mac, macOS may ask once whether to allow the read; if it is refused, the AI Usage panel says so and nothing is asked again until you turn this off and on, or restart Solador. The endpoint is undocumented and may change.",
+                    "Off by default. The sign-in is read from the keychain item \u{201c}Claude Code-credentials\u{201d} on a Mac, otherwise (or if the keychain has none) from ~/.claude/.credentials.json, and the token is dropped after the request. The plan\u{2019}s name comes from Claude Code\u{2019}s ~/.claude.json, which is also where two IDs are read, hashed on this machine and dropped (the hash is not sent anywhere); nothing else is kept from the file. On a Mac, macOS may ask once whether to allow the read; if it is refused, the AI Usage panel says so and nothing is asked again until you turn this off and on, or restart Solador. The endpoint is undocumented and may change.",
                 ),
                 walk_part(
                     "local",
@@ -3409,7 +3409,7 @@ fn plan_usage_section(settings: &Settings) -> Value {
             settings.claude_plan_usage_enabled,
             "Read Claude Code's sign-in",
             "Claude Code",
-            "Off by default. When on, Solador reads Claude Code's saved sign-in on each poll (on a Mac, the keychain item \u{201c}Claude Code-credentials\u{201d}; otherwise, or if the keychain has none, ~/.claude/.credentials.json), sends one read-only request for the plan's limits to Anthropic, and drops the token. It also reads the plan's name from Claude Code's ~/.claude.json, keeping that one field and nothing else from the file. It never stores, refreshes or changes the sign-in. On a Mac, macOS may ask once whether to allow the read; if it is refused, the AI Usage panel says so and nothing is asked again until you turn this off and on, or restart Solador. The endpoint is undocumented and may change.",
+            "Off by default. When on, Solador reads Claude Code's saved sign-in on each poll (on a Mac, the keychain item \u{201c}Claude Code-credentials\u{201d}; otherwise, or if the keychain has none, ~/.claude/.credentials.json), sends one read-only request for the plan's limits to Anthropic, and drops the token. It also reads the plan's name from Claude Code's ~/.claude.json, plus two IDs that are hashed on this machine and dropped (the hash is not sent anywhere), keeping nothing else from the file. It never stores, refreshes or changes the sign-in. On a Mac, macOS may ask once whether to allow the read; if it is refused, the AI Usage panel says so and nothing is asked again until you turn this off and on, or restart Solador. The endpoint is undocumented and may change.",
         ),
         "codex": entry(
             settings.codex_plan_usage_enabled,

@@ -32,9 +32,13 @@
 //! The plan's **name** comes from a different file, Claude Code's cached
 //! profile `~/.claude.json`, which is not a credential but sits beside one: it
 //! can hold an API key and the account's identity. Only
-//! `oauthAccount.planDisplayName` is read out of it, through a typed parse
-//! that never holds the rest ([`claude::read_plan_name`]), and only behind the
-//! same opt-in.
+//! `oauthAccount.planDisplayName` is kept out of it. Two IDs beside it
+//! (`accountUuid`, `organizationUuid`) are read only to be hashed on this
+//! machine into a one-way [`identity::Fingerprint`] and dropped, through a typed
+//! parse that never holds the rest ([`claude::read_profile`]), and only behind
+//! the same opt-in. Codex's `auth.json` is read the same way, for its access
+//! token, account ID and the user ID in its id_token ([`codex::read_fingerprint`]).
+//! The fingerprint is not sent anywhere by this crate.
 //!
 //! The method is the one `stablyai/orca` uses for the same job. Each module
 //! cites the orca file and line it follows, and says where it parts from
@@ -66,6 +70,7 @@ pub mod antigravity;
 pub mod claude;
 pub mod codex;
 mod http;
+pub mod identity;
 pub mod keychain;
 pub mod poller;
 mod retry;

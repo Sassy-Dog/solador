@@ -37,7 +37,9 @@
 //! - **The plan's name is read**, which orca does not do: from Claude Code's
 //!   cached profile, `~/.claude.json`'s `oauthAccount.planDisplayName`. It is
 //!   the display name and not `organizationType` or a tier code, because only
-//!   the display name followed the 2026-10-30 rename of Max 20x to Ultra.
+//!   the display name followed the 2026-10-30 rename of Max 20x to Ultra. The
+//!   same read hashes `accountUuid` and `organizationUuid` into a one-way
+//!   fingerprint ([`crate::identity`]) and drops them.
 //!
 //! # Enterprise seats
 //!
@@ -53,6 +55,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
+use crate::identity::lenient::{self, Document};
+use crate::identity::{fingerprint, Fingerprint};
 use crate::keychain::{KeychainError, KeychainReader};
 use crate::{
     http, plan_name, used_percent, AccessToken, Money, PlanErrorKind, PlanSpend, PlanUsage,
@@ -214,34 +218,62 @@ pub fn profile_file(home: &Path) -> PathBuf {
     home.join(".claude.json")
 }
 
-/// The largest profile [`read_plan_name`] will parse. The file also holds
+/// The largest profile [`read_profile`] will parse. The file also holds
 /// Claude Code's per-project history, so it grows; this one is 100 KB on a
 /// working machine, and a file past the cap is skipped rather than read.
 pub const PROFILE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 
-/// The one field read out of the profile. Every other key is skipped by
-/// serde without being held: the file can carry `primaryApiKey` and the
-/// account's email and name.
+/// What this machine's Claude Code profile says about the subscription.
+///
+/// The IDs the fingerprint is made of are not here: they are hashed inside
+/// [`read_profile`] and dropped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profile {
+    /// The plan's display name (`"Ultra"`, `"Enterprise"`), when usable.
+    pub plan_name: Option<String>,
+    /// A one-way fingerprint of the account and organization, when both are
+    /// present.
+    pub fingerprint: Option<Fingerprint>,
+}
+
+/// The fields read out of the profile, and no more. Every other key is skipped
+/// by serde without being held: the file can carry `primaryApiKey` and the
+/// account's email and name. Each field is its own `Option`, so one wrongly
+/// typed value loses only itself. No `Debug`: it holds the raw IDs.
 #[derive(serde::Deserialize)]
-struct Profile {
-    #[serde(rename = "oauthAccount")]
+struct RawProfile {
+    #[serde(rename = "oauthAccount", default, deserialize_with = "lenient::object")]
     oauth_account: Option<OauthAccount>,
 }
 
 #[derive(serde::Deserialize)]
 struct OauthAccount {
-    #[serde(rename = "planDisplayName")]
+    #[serde(
+        rename = "planDisplayName",
+        default,
+        deserialize_with = "lenient::string"
+    )]
     plan_display_name: Option<String>,
+    #[serde(rename = "accountUuid", default, deserialize_with = "lenient::string")]
+    account_uuid: Option<String>,
+    #[serde(
+        rename = "organizationUuid",
+        default,
+        deserialize_with = "lenient::string"
+    )]
+    organization_uuid: Option<String>,
 }
 
-/// The plan's display name from a profile file (`"Ultra"`, `"Enterprise"`),
-/// or `None`: no file, an oversized or unparseable one, or no usable name.
+/// The plan's name and subscription fingerprint from a profile file, or `None`
+/// for no file, an oversized one, or one that does not parse.
 ///
-/// A half-written file (Claude Code rewrites it often) is `None` for one read.
-/// The parse error is dropped unformatted, because serde's messages can quote
-/// the value they choked on.
+/// A wrongly typed or blank field loses only itself: a profile with a numeric
+/// account ID still gives the name, and one with a numeric name still gives the
+/// fingerprint. A half-written file (Claude Code rewrites it often) is `None`
+/// for one read. The parse error is dropped unformatted, because serde's
+/// messages can quote the value they choked on.
 #[must_use]
-pub fn read_plan_name(path: &Path) -> Option<String> {
+pub fn read_profile(path: &Path) -> Option<Profile> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > PROFILE_MAX_BYTES {
         return None;
@@ -249,12 +281,22 @@ pub fn read_plan_name(path: &Path) -> Option<String> {
     // `take`: a file that grew past the cap since `metadata` is cut short and
     // fails to parse, rather than being read whole.
     let file = std::fs::File::open(path).ok()?.take(PROFILE_MAX_BYTES);
-    let profile: Profile = serde_json::from_reader(std::io::BufReader::new(file)).ok()?;
-    profile
-        .oauth_account?
-        .plan_display_name
-        .as_deref()
-        .and_then(plan_name)
+    let Document(raw): Document<RawProfile> =
+        serde_json::from_reader(std::io::BufReader::new(file)).ok()?;
+    let Some(account) = raw.oauth_account else {
+        return Some(Profile {
+            plan_name: None,
+            fingerprint: None,
+        });
+    };
+    let fingerprint = match (&account.account_uuid, &account.organization_uuid) {
+        (Some(a), Some(o)) => fingerprint(Provider::Claude, [a, o]),
+        _ => None,
+    };
+    Some(Profile {
+        plan_name: account.plan_display_name.as_deref().and_then(plan_name),
+        fingerprint,
+    })
 }
 
 /// This machine's plan name, from the profile under the real home directory.
@@ -263,7 +305,7 @@ pub fn read_plan_name(path: &Path) -> Option<String> {
 /// only behind the opt-in.
 #[must_use]
 pub fn plan_name_this_machine() -> Option<String> {
-    read_plan_name(&profile_file(&dirs::home_dir()?))
+    read_profile(&profile_file(&dirs::home_dir()?))?.plan_name
 }
 
 /// `resets_at` as orca reads it (`claude-usage-window.ts:10-30`): a number, or
@@ -775,11 +817,15 @@ mod tests {
         path
     }
 
+    fn plan_of(path: &Path) -> Option<String> {
+        read_profile(path)?.plan_name
+    }
+
     #[test]
     fn the_plan_name_is_the_display_name_trimmed() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(profile_file(dir.path()), dir.path().join(".claude.json"));
-        let name = read_plan_name(&profile(dir.path(), PROFILE));
+        let name = plan_of(&profile(dir.path(), PROFILE));
         assert_eq!(name.as_deref(), Some("Ultra"));
     }
 
@@ -797,19 +843,15 @@ mod tests {
             r#""planDisplayName": " ","#,
         ] {
             let raw = PROFILE.replace(named, without);
-            assert_eq!(
-                read_plan_name(&profile(dir.path(), &raw)),
-                None,
-                "{without}"
-            );
+            assert_eq!(plan_of(&profile(dir.path(), &raw)), None, "{without}");
         }
     }
 
     #[test]
     fn a_missing_or_unusable_plan_name_is_none() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read_plan_name(&dir.path().join("absent.json")), None);
-        assert_eq!(read_plan_name(dir.path()), None, "a directory");
+        assert_eq!(plan_of(&dir.path().join("absent.json")), None);
+        assert_eq!(plan_of(dir.path()), None, "a directory");
         let long = format!(
             r#"{{"oauthAccount":{{"planDisplayName":"{}"}}}}"#,
             "x".repeat(crate::PLAN_NAME_MAX_CHARS + 1)
@@ -827,8 +869,88 @@ mod tests {
             r#"{"oauthAccount":{"planDisplayName":"Ul\ntra"}}"#,
             &long,
         ] {
-            assert_eq!(read_plan_name(&profile(dir.path(), raw)), None, "{raw}");
+            assert_eq!(plan_of(&profile(dir.path(), raw)), None, "{raw}");
         }
+    }
+
+    const ACCOUNT: &str = "MARK-account-uuid";
+    const ORG: &str = "MARK-org-uuid";
+
+    fn with_ids(extra: &str) -> String {
+        format!(
+            r#"{{"primaryApiKey":"MARK-key","oauthAccount":{{"emailAddress":"MARK@example.com",{extra}}}}}"#
+        )
+    }
+
+    #[test]
+    fn a_profile_gives_the_name_and_the_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = with_ids(&format!(
+            r#""planDisplayName":" Ultra ","accountUuid":"{ACCOUNT}","organizationUuid":"{ORG}""#
+        ));
+        let got = read_profile(&profile(dir.path(), &raw)).expect("profile");
+        assert_eq!(got.plan_name.as_deref(), Some("Ultra"));
+        assert_eq!(
+            got.fingerprint,
+            crate::identity::fingerprint(Provider::Claude, [ACCOUNT, ORG])
+        );
+        assert!(got.fingerprint.is_some());
+        // The fixture has an account but no organization: no fingerprint.
+        let fixture = read_profile(&profile(dir.path(), PROFILE)).expect("fixture");
+        assert_eq!(fixture.plan_name.as_deref(), Some("Ultra"));
+        assert_eq!(fixture.fingerprint, None);
+    }
+
+    #[test]
+    fn a_profile_with_one_id_gives_the_name_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        for ids in [
+            format!(r#""accountUuid":"{ACCOUNT}""#),
+            format!(r#""organizationUuid":"{ORG}""#),
+            format!(r#""accountUuid":"{ACCOUNT}","organizationUuid":"  ""#),
+        ] {
+            let raw = with_ids(&format!(r#""planDisplayName":"Pro",{ids}"#));
+            let got = read_profile(&profile(dir.path(), &raw)).expect("profile");
+            assert_eq!(got.plan_name.as_deref(), Some("Pro"), "{ids}");
+            assert_eq!(got.fingerprint, None, "{ids}");
+        }
+    }
+
+    /// One wrongly typed field loses only itself.
+    #[test]
+    fn a_wrongly_typed_field_does_not_lose_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let numeric_id = with_ids(&format!(
+            r#""planDisplayName":"Pro","accountUuid":42,"organizationUuid":"{ORG}""#
+        ));
+        let got = read_profile(&profile(dir.path(), &numeric_id)).expect("profile");
+        assert_eq!(
+            (got.plan_name.as_deref(), got.fingerprint),
+            (Some("Pro"), None)
+        );
+        let numeric_name = with_ids(&format!(
+            r#""planDisplayName":7,"accountUuid":"{ACCOUNT}","organizationUuid":"{ORG}""#
+        ));
+        let got = read_profile(&profile(dir.path(), &numeric_name)).expect("profile");
+        assert_eq!(got.plan_name, None);
+        assert!(got.fingerprint.is_some());
+        // A non-object account is no name and no fingerprint, but still a profile.
+        let got = read_profile(&profile(dir.path(), r#"{"oauthAccount":"x"}"#)).expect("profile");
+        assert_eq!((got.plan_name, got.fingerprint), (None, None));
+    }
+
+    #[test]
+    fn debug_output_holds_no_id_or_email() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = with_ids(&format!(
+            r#""planDisplayName":"Ultra","accountUuid":"{ACCOUNT}","organizationUuid":"{ORG}""#
+        ));
+        let got = read_profile(&profile(dir.path(), &raw)).expect("profile");
+        let printed = format!("{got:?}");
+        for marked in ["MARK", ACCOUNT, ORG] {
+            assert!(!printed.contains(marked), "{printed}");
+        }
+        assert!(printed.contains("Ultra"));
     }
 
     #[test]
@@ -837,7 +959,7 @@ mod tests {
         let path = profile(dir.path(), PROFILE);
         let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         file.set_len(PROFILE_MAX_BYTES + 1).unwrap();
-        assert_eq!(read_plan_name(&path), None);
+        assert_eq!(read_profile(&path), None);
     }
 
     #[test]

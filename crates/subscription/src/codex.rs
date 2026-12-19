@@ -12,7 +12,9 @@
 //!
 //! `$CODEX_HOME/auth.json`, else `~/.codex/auth.json`, on every platform
 //! (`codex-backend-auth.ts:62-64,73`). Fields read:
-//! `{ tokens: { access_token, account_id } }` (`codex-backend-auth.ts:14-19`).
+//! `{ tokens: { access_token, account_id } }` (`codex-backend-auth.ts:14-19`),
+//! and, for [`read_fingerprint`] alone, the user ID in `tokens.id_token`'s
+//! payload, hashed with the account ID and dropped.
 //! Codex configured to keep its login in the OS keyring
 //! (`cli_auth_credentials_store = "keyring"`) has no file, so it reads as not
 //! signed in.
@@ -35,6 +37,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
+use crate::identity::lenient::{self, Document};
+use crate::identity::{fingerprint, Fingerprint};
 use crate::{
     http, used_percent, AccessToken, PlanErrorKind, PlanUsage, PlanUsageError, PlanWindow,
     Provider, Slot, WindowSpan, SESSION_MINUTES, WEEK_MINUTES,
@@ -72,6 +76,39 @@ pub fn auth_file(codex_home: Option<&Path>, home: Option<&Path>) -> Option<PathB
         .map(|dir| dir.join("auth.json"))
 }
 
+/// The three fields read from `auth.json`, and no more: the refresh token and
+/// everything else are skipped by serde without being held. Each field is its
+/// own `Option`, so one wrongly typed value loses only itself. No `Debug`: it
+/// holds the access token and the id_token.
+#[derive(serde::Deserialize)]
+struct RawAuth {
+    #[serde(default, deserialize_with = "lenient::object")]
+    tokens: Option<RawTokens>,
+}
+
+#[derive(serde::Deserialize)]
+struct RawTokens {
+    #[serde(default, deserialize_with = "lenient::string")]
+    access_token: Option<String>,
+    #[serde(default, deserialize_with = "lenient::string")]
+    account_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient::string")]
+    id_token: Option<String>,
+}
+
+/// The file's document, or why it is not one. The parse error is dropped
+/// unformatted: serde's messages can quote the value they choked on.
+fn read_auth(path: Option<&Path>) -> Result<RawAuth, PlanErrorKind> {
+    let path = path.ok_or(PlanErrorKind::NotSignedIn)?;
+    let raw = std::fs::read_to_string(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => PlanErrorKind::NotSignedIn,
+        _ => PlanErrorKind::CredentialUnreadable,
+    })?;
+    let Document(auth): Document<RawAuth> =
+        serde_json::from_str(&raw).map_err(|_| PlanErrorKind::CredentialUnreadable)?;
+    Ok(auth)
+}
+
 /// Reads the login from `auth.json`. Reads only.
 ///
 /// # Errors
@@ -80,29 +117,60 @@ pub fn auth_file(codex_home: Option<&Path>, home: Option<&Path>) -> Option<PathB
 /// and [`PlanErrorKind::NoSubscription`] when it holds no ChatGPT access token
 /// (an API-key login).
 pub fn read_login(path: Option<&Path>) -> Result<Login, PlanErrorKind> {
-    let path = path.ok_or(PlanErrorKind::NotSignedIn)?;
-    let raw = std::fs::read_to_string(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => PlanErrorKind::NotSignedIn,
-        _ => PlanErrorKind::CredentialUnreadable,
-    })?;
-    // Parsed as a `Value` and dropped at the end of this function: the
-    // document also holds the refresh token, which is never looked at.
-    let doc: Value = serde_json::from_str(&raw).map_err(|_| PlanErrorKind::CredentialUnreadable)?;
-    if !doc.is_object() {
-        return Err(PlanErrorKind::CredentialUnreadable);
-    }
-    let field = |name: &str| {
-        doc.pointer(&format!("/tokens/{name}"))
-            .and_then(Value::as_str)
-    };
-    let token = field("access_token")
+    let tokens = read_auth(path)?.tokens;
+    let token = tokens
+        .as_ref()
+        .and_then(|t| t.access_token.as_deref())
         .and_then(AccessToken::new)
         .ok_or(PlanErrorKind::NoSubscription)?;
-    let account_id = field("account_id")
+    let account_id = tokens
+        .as_ref()
+        .and_then(|t| t.account_id.as_deref())
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .map(str::to_owned);
     Ok(Login { token, account_id })
+}
+
+/// The claims read from the id_token's payload: the one namespaced object, and
+/// in it the user's ID. The email beside it is never named.
+#[derive(serde::Deserialize)]
+struct Claims {
+    #[serde(
+        rename = "https://api.openai.com/auth",
+        default,
+        deserialize_with = "lenient::object"
+    )]
+    auth: Option<AuthClaim>,
+}
+
+#[derive(serde::Deserialize)]
+struct AuthClaim {
+    #[serde(default, deserialize_with = "lenient::string")]
+    chatgpt_user_id: Option<String>,
+}
+
+/// The user ID in an id_token. The signature is **not** checked, on purpose:
+/// the value only groups cards by whether two machines share a login, and
+/// grants nothing, so a forged one gains nothing and a check would need keys
+/// this crate does not have. A malformed token is `None`.
+fn user_id(id_token: &str) -> Option<String> {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine as _;
+    let payload = URL_SAFE_NO_PAD.decode(id_token.split('.').nth(1)?).ok()?;
+    let Document(claims): Document<Claims> = serde_json::from_slice(&payload).ok()?;
+    claims.auth?.chatgpt_user_id
+}
+
+/// A one-way fingerprint of the ChatGPT user and workspace in `auth.json`, or
+/// `None` when the file, the account ID or the id_token's user claim is missing
+/// or malformed. It never affects [`read_login`]. Both IDs are hashed here and
+/// dropped; the id_token (which carries the email) never leaves this function.
+#[must_use]
+pub fn read_fingerprint(path: Option<&Path>) -> Option<Fingerprint> {
+    let tokens = read_auth(path).ok()?.tokens?;
+    let user = user_id(tokens.id_token.as_deref()?)?;
+    fingerprint(Provider::Codex, [tokens.account_id.as_deref()?, &user])
 }
 
 /// This machine's `auth.json`. The one production entry point; **no test
@@ -388,6 +456,130 @@ mod tests {
             !printed.contains("at-1") && !printed.contains("acct-9"),
             "{printed}"
         );
+    }
+
+    /// An unsigned JWT, as the tests need one: the payload is all that is read.
+    fn jwt(payload: &str) -> String {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine as _;
+        format!(
+            "{}.{}.sig",
+            URL_SAFE_NO_PAD.encode(r#"{"alg":"none"}"#),
+            URL_SAFE_NO_PAD.encode(payload)
+        )
+    }
+
+    fn auth_with(id_token: &str, account_id: &str) -> String {
+        format!(
+            r#"{{"tokens":{{"id_token":"{id_token}","access_token":"MARK-at","refresh_token":"MARK-rt","account_id":"{account_id}"}}}}"#
+        )
+    }
+
+    fn claim(user: &str) -> String {
+        jwt(&format!(
+            r#"{{"email":"MARK@example.com","https://api.openai.com/auth":{{"chatgpt_user_id":"{user}"}}}}"#
+        ))
+    }
+
+    #[test]
+    fn the_user_id_comes_from_the_id_token_claim() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), &auth_with(&claim("user-1"), "acct-1"));
+        let got = read_fingerprint(Some(&path));
+        assert_eq!(
+            got,
+            crate::identity::fingerprint(Provider::Codex, ["acct-1", "user-1"])
+        );
+        assert!(got.is_some());
+    }
+
+    #[test]
+    fn two_users_in_one_workspace_differ() {
+        let dir = tempfile::tempdir().unwrap();
+        let one = read_fingerprint(Some(&write(
+            dir.path(),
+            &auth_with(&claim("user-1"), "acct-1"),
+        )));
+        let two = read_fingerprint(Some(&write(
+            dir.path(),
+            &auth_with(&claim("user-2"), "acct-1"),
+        )));
+        assert!(one.is_some() && two.is_some());
+        assert_ne!(one, two);
+    }
+
+    #[test]
+    fn a_malformed_id_token_is_no_fingerprint_and_the_login_still_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let no_claim = jwt(r#"{"email":"MARK@example.com"}"#);
+        let numeric = jwt(r#"{"https://api.openai.com/auth":{"chatgpt_user_id":5}}"#);
+        let not_json = jwt("MARK not json");
+        for id_token in [
+            "",
+            "garbage",
+            "a.b",
+            "a.!!!.c",
+            no_claim.as_str(),
+            numeric.as_str(),
+            not_json.as_str(),
+        ] {
+            let path = write(dir.path(), &auth_with(id_token, "acct-1"));
+            assert_eq!(read_fingerprint(Some(&path)), None, "{id_token}");
+            let login = read_login(Some(&path)).expect("login still reads");
+            assert_eq!(login.token.expose(), "MARK-at");
+            assert_eq!(login.account_id.as_deref(), Some("acct-1"));
+        }
+        // No id_token key, a non-string one, and no account id.
+        for raw in [
+            r#"{"tokens":{"access_token":"at","account_id":"a"}}"#,
+            r#"{"tokens":{"id_token":7,"access_token":"at","account_id":"a"}}"#,
+        ] {
+            let path = write(dir.path(), raw);
+            assert_eq!(read_fingerprint(Some(&path)), None, "{raw}");
+            assert!(read_login(Some(&path)).is_ok(), "{raw}");
+        }
+        let path = write(dir.path(), &auth_with(&claim("user-1"), " "));
+        assert_eq!(read_fingerprint(Some(&path)), None, "no account id");
+        assert_eq!(read_fingerprint(None), None);
+        assert_eq!(
+            read_fingerprint(Some(&dir.path().join("absent.json"))),
+            None
+        );
+    }
+
+    /// The typed parse keeps `read_login`'s outcome for every shape the untyped
+    /// one had a word for.
+    #[test]
+    fn a_wrongly_shaped_document_keeps_its_error_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        for (raw, want) in [
+            ("[]", PlanErrorKind::CredentialUnreadable),
+            ("\"x\"", PlanErrorKind::CredentialUnreadable),
+            ("{", PlanErrorKind::CredentialUnreadable),
+            ("{}", PlanErrorKind::NoSubscription),
+            (r#"{"tokens":"x"}"#, PlanErrorKind::NoSubscription),
+            (r#"{"tokens":[1]}"#, PlanErrorKind::NoSubscription),
+            (
+                r#"{"tokens":{"access_token":5}}"#,
+                PlanErrorKind::NoSubscription,
+            ),
+            (
+                r#"{"tokens":{"access_token":"  "}}"#,
+                PlanErrorKind::NoSubscription,
+            ),
+        ] {
+            assert_eq!(
+                read_login(Some(&write(dir.path(), raw))).expect_err(raw),
+                want,
+                "{raw}"
+            );
+        }
+        let login = read_login(Some(&write(
+            dir.path(),
+            r#"{"tokens":{"access_token":"at","account_id":9}}"#,
+        )))
+        .expect("login");
+        assert_eq!(login.account_id, None);
     }
 
     #[test]

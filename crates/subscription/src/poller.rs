@@ -210,6 +210,8 @@ impl Poller {
             rate_limited: self.rate_limited,
             not_before: self.not_before,
             last_was_rate_limited: self.is_rate_limited(),
+            // The identity is not the poller's business; it is kept beside it.
+            ..Schedule::default()
         }
     }
 

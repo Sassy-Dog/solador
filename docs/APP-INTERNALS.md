@@ -641,11 +641,15 @@
   **The plan's name** comes from the same gate. The usage reply carries none,
   so after a successful Claude read Solador reads Claude Code's cached profile,
   `~/.claude.json` (`%USERPROFILE%\.claude.json` on Windows), and keeps exactly
-  one field of it, `oauthAccount.planDisplayName` (`"Ultra"`), trimmed, and
+  one field of it, `oauthAccount.planDisplayName` (`"Ultra"`; the two IDs
+  below are hashed and dropped, never kept), trimmed, and
   dropped (no name shown) if it is longer than 40 characters or carries a
   control character. That file can also hold an API key, the account's
   identity and every project's history, so it is parsed into a typed struct
-  that names that one field and skips the rest unread, its size is checked
+  that names that field plus `accountUuid` and `organizationUuid` and skips the
+  rest unread (the two IDs are hashed on this machine into a one-way fingerprint,
+  `identity::fingerprint`, and dropped; the fingerprint is not sent anywhere,
+  and a wrongly typed field loses only itself), its size is checked
   before it is opened (32 MiB), and a parse failure is `None` with no serde
   error formatted (one can quote a value). Codex's name is the reply's own
   `plan_type`. Neither is ever derived from a tier code: Anthropic renamed

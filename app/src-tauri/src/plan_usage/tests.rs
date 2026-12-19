@@ -219,6 +219,7 @@ async fn a_restored_schedule_for_a_provider_that_is_off_is_dropped() {
             rate_limited: 2,
             not_before: Some(NOW + 3_600),
             last_was_rate_limited: true,
+            ..Default::default()
         },
     );
     restore(&mut usage.lock().unwrap(), &schedules, NOW, CADENCE);
@@ -340,6 +341,7 @@ async fn a_restored_wait_dated_impossibly_far_ahead_is_dropped_and_reads_at_once
             rate_limited: 3,
             not_before: Some(NOW + year),
             last_was_rate_limited: true,
+            ..Default::default()
         },
     );
     let lines = restore(&mut usage.lock().unwrap(), &schedules, NOW, CADENCE);
@@ -1380,6 +1382,7 @@ fn healthy_providers_read_at_once_on_relaunch_while_backoffs_wait() {
                 rate_limited: 0,
                 not_before: None,
                 last_was_rate_limited: false,
+                ..Default::default()
             },
         );
         let lines = restore(&mut usage, &schedules, NOW, CADENCE);
@@ -1398,6 +1401,7 @@ fn healthy_providers_read_at_once_on_relaunch_while_backoffs_wait() {
                 rate_limited: 1,
                 not_before: Some(NOW + 600),
                 last_was_rate_limited: true,
+                ..Default::default()
             },
         );
         assert!(restore(&mut backed_off, &schedules, NOW, CADENCE).is_empty());
@@ -1419,6 +1423,7 @@ fn a_restored_wait_says_next_read_in_instead_of_reading() {
             rate_limited: 0,
             not_before: Some(NOW + 420),
             last_was_rate_limited: false,
+            ..Default::default()
         },
     );
     restore(&mut usage, &schedules, NOW, CADENCE);

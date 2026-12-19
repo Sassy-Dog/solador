@@ -1266,7 +1266,7 @@ The shell sits at the top of the root Cargo workspace, alongside `agent/`:
 | [`localhost`](../crates/localhost) | this machine's metrics; every field the platform can decline is an `Option` |
 | [`github`](../crates/github) | the GitHub client (REST, plus one GraphQL walk for the board's Ready column): workflows, runners, roster/presence |
 | [`usage`](../crates/usage) | Claude Code log rollups, Neon consumption, Sentry stats, Vercel spend, and Anthropic and OpenAI API spend (`api_spend`) |
-| [`subscription`](../crates/subscription) | the Claude, Codex and Antigravity plans' limits (windows, and an Enterprise seat's spend cap) and the plan's name: reads Claude Code's and Codex's saved sign-in (read-only) against one undocumented usage endpoint each (plus one field of `~/.claude.json`), and runs the official Antigravity CLI (`agy usage --json`) using its own sign-in; app-only |
+| [`subscription`](../crates/subscription) | the Claude, Codex and Antigravity plans' limits (windows, and an Enterprise seat's spend cap) and the plan's name: reads Claude Code's and Codex's saved sign-in (read-only) against one undocumented usage endpoint each (plus the plan's name and two hashed-and-dropped IDs from `~/.claude.json`), and runs the official Antigravity CLI (`agy usage --json`) using its own sign-in; app-only |
 | [`copilotusage`](../crates/copilotusage) | the GitHub Copilot usage reader (#789): month-to-date AI credits (every GitHub product's, folded per product with at most three models across the report beneath their products; and premium requests, where the plan still bills them) for an organization or a person, from the Actions billing token or the personal token (Plan: read, for Billed to you). The billing API reports no plan pool, so those halves have no meter; the token owner's own plan or seat limit (`seat`, #797) comes from the undocumented `/copilot_internal/user` and is the Copilot card's (`copilot-plan`) meter. App-only: `agent/` never resolves it |
 | [`azurecost`](../crates/azurecost) | the Cost Management export reader (SAS blob list + RFC4180 CSV) |
 | [`actionsbilling`](../crates/actionsbilling) | the GitHub org billing reader (#768): month-to-date Actions minutes and net spend by SKU and repo, and the org's Actions budget, from a dedicated billing token. App-only: `agent/` never resolves it |
@@ -2422,7 +2422,7 @@ step that could change the other tool's state:
 | request | `GET https://api.anthropic.com/api/oauth/usage` (`anthropic-beta: oauth-2025-04-20`) | `GET https://chatgpt.com/backend-api/wham/usage` (`OpenAI-Beta: codex-1`, `ChatGPT-Account-Id`) |
 | windows | `five_hour`, `seven_day`, and any per-model weekly in `limits[]`; each only when the reply carries it (a verified Ultra account has no `five_hour`) | `rate_limit.primary_window` / `secondary_window`, named by their length |
 | spend | an Enterprise seat's cap: `spend` (`used`, `limit` or `cap.money`, `percent`, `enabled`), else `extra_usage` (`used_credits`, `monthly_limit`, `currency`, `decimal_places`; never its ambiguous `utilization`) | none |
-| plan name | `oauthAccount.planDisplayName` from `~/.claude.json`, the only field read from that file | the reply's `plan_type` |
+| plan name | `oauthAccount.planDisplayName` from `~/.claude.json`; the same file's `accountUuid` and `organizationUuid` are read only to be hashed into a one-way fingerprint and dropped, and nothing else is read | the reply's `plan_type` |
 
 **Read-only, and never kept.** Solador never writes, refreshes or rotates either
 sign-in, and never starts `claude` or `codex` (orca's Codex RPC path spawns the
@@ -2454,9 +2454,11 @@ its sign-in in the OS keyring reads as not signed in.
 successful Claude read the shell reads Claude Code's cached profile,
 `~/.claude.json`, behind the same opt-in. That file can also hold an API key,
 the account's identity and every project's history, so it is parsed into a
-typed struct naming one field, `oauthAccount.planDisplayName`, and nothing else
-is kept; it is size-checked before it is opened, and a failed parse is "no
-name" with no error text. Tier codes are never mapped to names: Anthropic
+typed struct naming three fields, `oauthAccount.planDisplayName` (kept) and
+`accountUuid` plus `organizationUuid` (hashed into a one-way fingerprint on this
+machine and dropped; the fingerprint is not sent anywhere by this), and nothing
+else is kept; it is size-checked before it is opened, one wrongly typed field
+loses only itself, and a failed parse is "no name" with no error text. Tier codes are never mapped to names: Anthropic
 renamed Max 20x to Ultra on 2026-10-30 while the tier still read
 `default_claude_max_20x`.
 

@@ -62,8 +62,9 @@
 │   │                       #   an Enterprise seat's spend cap) and the plan's
 │   │                       #   name: reads each tool's OWN saved sign-in
 │   │                       #   (read-only, never copied or refreshed), one
-│   │                       #   undocumented usage endpoint each, and one field
-│   │                       #   of ~/.claude.json, plus two small files of
+│   │                       #   undocumented usage endpoint each, and the plan's
+│   │                       #   name and two hashed-and-dropped IDs of
+│   │                       #   ~/.claude.json, plus two small files of
 │   │                       #   Solador's own data directory: the read schedule
 │   │                       #   it keeps across a relaunch (`schedule`) and
 │   │                       #   Claude Code's status-line limits (`statusline`,
