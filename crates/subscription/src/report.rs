@@ -25,7 +25,7 @@
 //!
 //! - A fingerprint that is not 64 lowercase hex characters is none; a plan name
 //!   goes through the crate's own rule (`crate::plan_name`).
-//! - A window with a negative or non-finite figure, or a scope that is blank,
+//! - A window with a negative, non-finite or over-[`MAX_PERCENT`] figure, or a scope that is blank,
 //!   over [`SCOPE_MAX_CHARS`] or carries a control character, is dropped whole.
 //!   A percentage over 100 is a true figure and is kept.
 //! - A window must state its length or a known slot. A reset that is not a
@@ -63,6 +63,11 @@ pub const MAX_INTERVAL_SECS: u64 = 86_400;
 /// The largest amount accepted, in minor units. Far above any real cap, and
 /// low enough that rounding an amount for display cannot overflow.
 pub const MAX_MINOR: i64 = 1 << 60;
+/// The largest percentage accepted from a host. Over 100 is a true figure (a
+/// service reporting 104% says something real), but the tile prints it in full,
+/// so an absurd one such as `1e308` would paint a 309-digit string. Above this
+/// the figure is bad: its window is dropped and a spend's percentage is absent.
+pub const MAX_PERCENT: f64 = 1_000_000.0;
 /// The largest exponent accepted: [`Money::exponent`] is 0 to 6.
 const MAX_EXPONENT: u8 = 6;
 
@@ -222,9 +227,10 @@ fn scope_name(raw: &str) -> Option<String> {
     ok.then(|| name.to_owned())
 }
 
-/// A percentage a host sent: finite and non-negative, and not clamped.
+/// A percentage a host sent: finite, non-negative and at most [`MAX_PERCENT`].
+/// Not clamped to 100.
 fn figure(value: f64) -> Option<f64> {
-    (value.is_finite() && value >= 0.0).then_some(value)
+    (value.is_finite() && (0.0..=MAX_PERCENT).contains(&value)).then_some(value)
 }
 
 fn spend_from_wire(spend: &wire::PlanSpend) -> Option<PlanSpend> {
@@ -583,6 +589,29 @@ mod tests {
         ]));
         let used: Vec<f64> = windows.iter().map(|x| x.used_percent).collect();
         assert_eq!(used, [104.0, 0.0]);
+    }
+
+    #[test]
+    fn a_percentage_past_the_ceiling_is_bad_and_one_at_it_is_kept() {
+        let windows = windows_of(&reading_of(vec![
+            w(Some(300), None, 1e308),
+            w(Some(300), None, MAX_PERCENT),
+            w(Some(300), None, MAX_PERCENT + 1.0),
+        ]));
+        let used: Vec<f64> = windows.iter().map(|x| x.used_percent).collect();
+        assert_eq!(used, [MAX_PERCENT]);
+
+        let stated = |percent: f64| {
+            spend_of(wire::PlanSpend {
+                stated_percent: Some(percent),
+                enabled: Some(true),
+                ..wire::PlanSpend::default()
+            })
+            .unwrap()
+            .stated_percent
+        };
+        assert_eq!(stated(1e308), None);
+        assert_eq!(stated(MAX_PERCENT), Some(MAX_PERCENT));
     }
 
     #[test]
