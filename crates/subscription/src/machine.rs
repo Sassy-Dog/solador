@@ -433,10 +433,10 @@ mod tests {
     async fn an_account_switched_mid_read_is_discarded() {
         let server = service().await;
         // Switched, signed in during the read, and signed out during it.
-        for accounts in [
-            [Some("acct-1"), Some("acct-2")],
-            [None, Some("acct-1")],
-            [Some("acct-1"), None],
+        for (case, accounts) in [
+            ("switched", [Some("acct-1"), Some("acct-2")]),
+            ("signed in", [None, Some("acct-1")]),
+            ("signed out", [Some("acct-1"), None]),
         ] {
             for (machine, provider) in [
                 (Scripted::claude(accounts), Provider::Claude),
@@ -446,7 +446,7 @@ mod tests {
                     .await
                     .unwrap_err();
                 assert_eq!(error.provider, provider);
-                assert_eq!(error.kind, PlanErrorKind::AccountChanged, "{accounts:?}");
+                assert_eq!(error.kind, PlanErrorKind::AccountChanged, "{case}");
             }
         }
     }
