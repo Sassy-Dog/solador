@@ -79,7 +79,9 @@
   client is built and no task is started; `agent/tests/plans.rs` holds that, and
   that no token, account ID or email reaches a response, a log or the disk. Those
   tests replaced a ban in `scripts/agent-deps-guard.sh`, so do not weaken them.
-  A request never causes a read. The account, 429 and keychain rules are
+  A request never causes a read, and neither does a start that fails: the reader
+  starts only once the port is bound, because the service manager repeats a failed
+  start every few seconds. The account, 429 and keychain rules are
   `subscription::account::Account`'s, shared with the app: change them there and
   never in `agent/`. The read schedule is `solador-agent.plan-schedule.json`
   beside the env file, found through `SOLADOR_AGENT_CONFIG_DIR` as the

@@ -216,15 +216,22 @@ async fn main() {
     // Start the background metrics sampler.
     let metrics = metrics::spawn_sampler();
 
-    let state = AppState {
-        metrics,
-        plans: start_plans(),
-        token: Arc::new(token),
-        hostname: hostname.clone(),
-        version: VERSION,
+    // Called once the port is bound, never before. Building the router starts the
+    // plan-limits reader, which opens a sign-in and asks a vendor at once, and a
+    // start that fails to bind is one the service manager repeats every few
+    // seconds.
+    let app = {
+        let hostname = hostname.clone();
+        move || {
+            build_router(AppState {
+                metrics,
+                plans: start_plans(),
+                token: Arc::new(token),
+                hostname,
+                version: VERSION,
+            })
+        }
     };
-
-    let app = build_router(state);
 
     // TLS is opt-in by config (#447): SOLADOR_AGENT_TLS=1 in the env file.
     let tls_on = tls::flag_enabled(std::env::var("SOLADOR_AGENT_TLS").ok().as_deref());
@@ -282,14 +289,15 @@ async fn main() {
         VERSION.map_or_else(|| "(no version)".to_string(), |v| format!("v{v}"))
     );
 
-    if let Err(e) = axum::serve(listener, app).await {
+    if let Err(e) = axum::serve(listener, app()).await {
         eprintln!("FATAL: server error: {e}");
         std::process::exit(1);
     }
 }
 
 /// Starts the plan-limits reader for the providers `SOLADOR_AGENT_PLAN_USAGE`
-/// names. With none, it starts and opens nothing (`plans::spawn`).
+/// names. With none, it starts and opens nothing (`plans::spawn`). Only for an
+/// agent that is already listening: see `app` in `main`.
 fn start_plans() -> plans::PlansState {
     // Lossy, so a value that is not UTF-8 is an unknown word the log can name
     // rather than a key that looks unset.
@@ -380,9 +388,16 @@ fn resolve_tls_config_dir(
 /// not depend on it (#449): they pin the certificate itself, name `localhost`
 /// (always in the baseline) and connect to the bind, an IP or a DNS name
 /// alike. A wildcard bind adds nothing.
+/// `app` builds the router and starts what feeds it, so it is called only once
+/// the socket is bound and ready to serve.
 /// Exits the process on any fatal error, the same way the plain-HTTP path
 /// above does.
-async fn serve_tls(app: axum::Router, addr: &str, bind_host: &str, hostname: &str) {
+async fn serve_tls(
+    app: impl FnOnce() -> axum::Router,
+    addr: &str,
+    bind_host: &str,
+    hostname: &str,
+) {
     let dir = match tls_config_dir() {
         Ok(d) => d,
         Err(e) => {
@@ -466,7 +481,7 @@ async fn serve_tls(app: axum::Router, addr: &str, bind_host: &str, hostname: &st
         VERSION.map_or_else(|| "(no version)".to_string(), |v| format!("v{v}"))
     );
 
-    if let Err(e) = server.serve(app.into_make_service()).await {
+    if let Err(e) = server.serve(app().into_make_service()).await {
         eprintln!("FATAL: server error: {e}");
         std::process::exit(1);
     }

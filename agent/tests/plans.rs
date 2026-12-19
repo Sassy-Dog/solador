@@ -962,15 +962,8 @@ mod binary {
         }
     }
 
-    /// Starts the agent in a temp home and returns what `/v1/plans` answers with
-    /// the token and the status without it, and what it logged.
-    async fn plans_of(home: &Path, key: Option<&str>) -> (serde_json::Value, u16, String) {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let log = home.join("log");
+    /// The agent in a temp home, on loopback at `port`, logging to `home/log`.
+    fn agent(home: &Path, port: u16, key: Option<&str>) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_solador-agent"));
         command
             // `CODEX_HOME` and the real `HOME` with it.
@@ -980,12 +973,63 @@ mod binary {
             .env("SOLADOR_AGENT_BIND", "127.0.0.1")
             .env("SOLADOR_AGENT_PORT", port.to_string())
             .env("PATH", "/usr/bin:/bin")
-            .stdout(Stdio::from(std::fs::File::create(&log).unwrap()))
+            .stdout(std::fs::File::create(home.join("log")).unwrap())
             .stderr(Stdio::null());
         if let Some(key) = key {
             command.env("SOLADOR_AGENT_PLAN_USAGE", key);
         }
-        let _server = Server(command.spawn().unwrap());
+        command
+    }
+
+    /// A start that fails is one the service manager repeats every few seconds,
+    /// so it must not open a sign-in or ask a vendor each time. Nothing of the
+    /// plan reader may run until the agent is listening.
+    ///
+    /// Negative control: call `start_plans` before the bind in `main` and every
+    /// case here logs that it is on.
+    #[test]
+    fn an_agent_that_cannot_listen_never_starts_the_reader() {
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        let in_use = format!("FATAL: failed to bind 127.0.0.1:{port}: ");
+        for (case, extra, message) in [
+            ("plain HTTP", None, in_use.as_str()),
+            ("TLS", Some("SOLADOR_AGENT_TLS"), in_use.as_str()),
+            (
+                "a refused bind",
+                Some("SOLADOR_AGENT_REQUIRE_TAILNET"),
+                "FATAL: ",
+            ),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let mut command = agent(home.path(), port, Some("codex"));
+            if let Some(extra) = extra {
+                command.env(extra, "1");
+            }
+            let mut child = Server(command.stderr(Stdio::piped()).spawn().unwrap());
+            let mut stderr = String::new();
+            let mut pipe = child.0.stderr.take().unwrap();
+            // Ends when the agent does.
+            io::Read::read_to_string(&mut pipe, &mut stderr).unwrap();
+            assert_eq!(child.0.wait().unwrap().code(), Some(1), "{case}");
+            assert!(stderr.starts_with(message), "{case}: {stderr}");
+            let log = std::fs::read_to_string(home.path().join("log")).unwrap();
+            assert!(!log.contains("plan usage"), "{case}: {log}");
+            let schedule = home.path().join(".config").join(SCHEDULE_FILE);
+            assert!(!schedule.exists(), "{case}: the reader ran");
+        }
+    }
+
+    /// Starts the agent in a temp home and returns what `/v1/plans` answers with
+    /// the token and the status without it, and what it logged.
+    async fn plans_of(home: &Path, key: Option<&str>) -> (serde_json::Value, u16, String) {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let log = home.join("log");
+        let _server = Server(agent(home, port, key).spawn().unwrap());
         let url = format!("http://127.0.0.1:{port}/v1/plans");
         let client = reqwest::Client::new();
         for _ in 0..100 {
@@ -996,6 +1040,9 @@ mod binary {
             assert_eq!(reply.status().as_u16(), 200);
             let body: serde_json::Value =
                 serde_json::from_slice(&reply.bytes().await.unwrap()).unwrap();
+            // Listed from the first answer, whether or not a pass has finished.
+            let listed = body["plans"].as_array().unwrap().len();
+            assert_eq!(listed, usize::from(key.is_some()));
             // The first pass may still be running.
             if key.is_some() && body.pointer("/plans/0/error").is_none() {
                 continue;
