@@ -39,10 +39,14 @@
 //!
 //! No wall clock: `now` is an argument.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use chrono::DateTime;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
+
+use crate::{PlanUsage, PlanWindow, WindowSpan, SESSION_MINUTES, WEEK_MINUTES};
 
 /// The file's name, in the directory `store.json` lives in.
 pub const FILE_NAME: &str = "claude-statusline.json";
@@ -59,6 +63,11 @@ pub const MAX_AGE_SECS: u64 = 7 * 24 * 60 * 60;
 /// How far ahead of `now` a write time may be before the file is distrusted. A
 /// status line run a moment after the caller took `now` is not in the future.
 pub const FUTURE_SKEW_SECS: u64 = 60;
+
+/// The data directory's name. `crates/store` owns the same string
+/// (`store::APP_DIR_NAME`), which this crate cannot depend on; a test pins
+/// the shape of the path.
+const APP_DIR_NAME: &str = "app.solador.desktop";
 
 /// One window as the status line reported it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -122,6 +131,34 @@ impl StatusLine {
         .into_iter()
         .filter_map(|(kind, window)| window.filter(|w| open(kind, w)).map(|w| (kind, w)))
         .collect()
+    }
+
+    /// The windows still open at `now` ([`Self::windows`]) as a plan reading,
+    /// with `plan` as its name (the status line never carries one). `None`
+    /// when no window is open: a name alone is not a reading. A reset that is
+    /// not a representable instant is an unknown reset.
+    #[must_use]
+    pub fn usage(&self, now: u64, plan: Option<String>) -> Option<PlanUsage> {
+        let windows: Vec<PlanWindow> = self
+            .windows(now)
+            .into_iter()
+            .map(|(kind, window)| PlanWindow {
+                span: WindowSpan::Minutes(match kind {
+                    Kind::FiveHour => SESSION_MINUTES,
+                    Kind::SevenDay => WEEK_MINUTES,
+                }),
+                scope: None,
+                used_percent: window.used_percent,
+                resets_at: window
+                    .resets_at
+                    .and_then(|secs| DateTime::from_timestamp(secs, 0)),
+            })
+            .collect();
+        (!windows.is_empty()).then_some(PlanUsage {
+            plan,
+            windows,
+            spend: None,
+        })
     }
 }
 
@@ -199,6 +236,14 @@ pub fn parse(text: &str, now: u64) -> Option<StatusLine> {
         seven_day: limits.seven_day,
     };
     (status_line.five_hour.is_some() || status_line.seven_day.is_some()).then_some(status_line)
+}
+
+/// The directory `store.json` lives in, and so where the documented snippet
+/// writes [`FILE_NAME`]: `app.solador.desktop` under the platform's config
+/// directory. `None` when the platform has none.
+#[must_use]
+pub fn default_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|dir| dir.join(APP_DIR_NAME))
 }
 
 /// Reads [`FILE_NAME`] in `dir`. `None` when it is absent, unreadable or not
@@ -389,5 +434,54 @@ mod tests {
         assert_eq!(read(dir.path(), NOW), None);
         std::fs::write(dir.path().join(FILE_NAME), file(NOW - 60, BOTH)).unwrap();
         assert_eq!(read(dir.path(), NOW).unwrap().written_at, NOW - 60);
+    }
+
+    #[test]
+    fn usage_is_the_open_windows_with_their_spans_and_the_given_name() {
+        let line = parse(&file(NOW - 120, BOTH), NOW).unwrap();
+        let usage = line.usage(NOW, Some("Ultra".into())).unwrap();
+        assert_eq!(usage.plan.as_deref(), Some("Ultra"));
+        assert_eq!(usage.spend, None);
+        let got: Vec<(WindowSpan, f64, Option<i64>)> = usage
+            .windows
+            .iter()
+            .map(|w| (w.span, w.used_percent, w.resets_at.map(|t| t.timestamp())))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (WindowSpan::Minutes(300), 23.5, Some(1_792_850_000)),
+                (WindowSpan::Minutes(10_080), 41.2, Some(1_793_100_000)),
+            ]
+        );
+    }
+
+    #[test]
+    fn usage_is_none_once_every_window_has_reset_and_a_name_alone_is_not_one() {
+        let line = parse(&file(NOW - 120, BOTH), NOW).unwrap();
+        assert_eq!(line.usage(1_793_100_001, Some("Ultra".into())), None);
+    }
+
+    #[test]
+    fn usage_keeps_an_unrepresentable_reset_as_an_unknown_one() {
+        let line = StatusLine {
+            written_at: NOW,
+            five_hour: Some(Window {
+                used_percent: 5.0,
+                resets_at: None,
+            }),
+            seven_day: None,
+        };
+        let usage = line.usage(NOW, None).unwrap();
+        assert_eq!(usage.windows[0].resets_at, None);
+    }
+
+    /// The path's shape only: the test never reads a file there.
+    #[test]
+    fn default_dir_is_the_data_directory_under_the_config_dir() {
+        if let Some(dir) = default_dir() {
+            assert_eq!(dir.file_name().unwrap(), "app.solador.desktop");
+            assert_eq!(dir.parent(), dirs::config_dir().as_deref());
+        }
     }
 }

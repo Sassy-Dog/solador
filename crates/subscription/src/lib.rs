@@ -40,7 +40,9 @@
 //! the same opt-in. Codex's `auth.json` is read the same way, for its access
 //! token, account ID and the user ID in its id_token ([`codex::read_fingerprint`]).
 //! The fingerprint is kept, with when it was first seen, in [`schedule`]'s file,
-//! and is not sent anywhere by this crate. [`machine::read`] is the one read that
+//! and is not sent anywhere by this crate: [`report`] only shapes it, with the
+//! rest of a reading, into the JSON contract a host will report in (nothing yet
+//! serves or reads that). [`machine::read`] is the one read that
 //! gives a plan together with it.
 //!
 //! The method is the one `stablyai/orca` uses for the same job. Each module
@@ -78,6 +80,7 @@ pub mod identity;
 pub mod keychain;
 pub mod machine;
 pub mod poller;
+pub mod report;
 mod retry;
 pub mod schedule;
 mod secret;

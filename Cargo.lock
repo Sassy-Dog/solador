@@ -4321,6 +4321,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "solador-fault",
+ "solador-wire",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
