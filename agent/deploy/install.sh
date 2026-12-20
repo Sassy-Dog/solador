@@ -36,7 +36,8 @@
 # serve them at /v1/plans. LIST is claude, codex or claude,codex. Off by
 # default: without it, no sign-in is ever opened. Not with --uninstall or
 # --verify, and --system-daemon takes only off, because a service user has no
-# such sign-in. See agent/README.md, "Plan limits".
+# such sign-in. A release too old to report plan limits refuses it (exit 1), but
+# keeps a value an earlier run wrote. See agent/README.md, "Plan limits".
 #
 # What it does:
 #   1. Detects the platform and maps it onto one of the four published
@@ -2144,6 +2145,33 @@ else
     echo "==> TLS: off ($TLS_SOURCE; re-run with --enable-tls to turn it on)"
 fi
 
+# Plan limits, the same question to the same verified bytes: a release that has
+# them names SOLADOR_AGENT_PLAN_USAGE in its --help (agent/src/main.rs has a test
+# that it keeps doing so), and an older one ignores the key. Asking for them from
+# such a release is refused. A value kept from the env file stays, with a warning:
+# unlike a TLS setting, an ignored key exposes nothing, and the next release that
+# knows it picks it up. Captured, then searched: a grep that stops at its match
+# can close the pipe on a --help still being written, which pipefail reports as
+# a failure.
+STAGED_BIN_SUPPORTS_PLANS=true
+if [ -n "$PLAN_USAGE" ]; then
+    STAGED_HELP="$("$STAGED_BIN" --help 2>/dev/null || true)"
+    case "$STAGED_HELP" in
+    *SOLADOR_AGENT_PLAN_USAGE*) ;;
+    *) STAGED_BIN_SUPPORTS_PLANS=false ;;
+    esac
+fi
+if [ "$STAGED_BIN_SUPPORTS_PLANS" != true ]; then
+    if [ -n "$PLAN_USAGE_GIVEN" ]; then
+        echo "ERROR: $PLAN_USAGE_SOURCE was given, but $ASSET ($TARGET_VERSION) does not report plan limits" >&2
+        echo "       (its --help does not name SOLADOR_AGENT_PLAN_USAGE). Pin a release that does" >&2
+        echo "       (SOLADOR_AGENT_RELEASE=agent-v<version> $RERUN_CMD --plan-usage=$PLAN_USAGE), or" >&2
+        echo "       wait for one and install without $PLAN_USAGE_SOURCE until then. Nothing has been changed." >&2
+        exit 1
+    fi
+    echo "WARNING: kept SOLADOR_AGENT_PLAN_USAGE in $ENV_FILE, but $ASSET ($TARGET_VERSION) does not report plan limits; a release that does will use it" >&2
+fi
+
 # The host with no bind address, now that TLS is decided (#449). TLS on: all
 # interfaces, and BIND_SOURCE says why. TLS off: the refusal, as before.
 # It takes a TLS the staged binary can actually serve: an explicit
@@ -2660,7 +2688,7 @@ fi
 if [ "$REQUIRE_TAILNET" = true ]; then
     echo "    Tailnet: only — SOLADOR_AGENT_REQUIRE_TAILNET=1 is set; the agent and this installer refuse any bind that is not a Tailscale address literal"
 fi
-if [ -n "$PLAN_USAGE_NAMES" ]; then
+if [ -n "$PLAN_USAGE_NAMES" ] && [ "$STAGED_BIN_SUPPORTS_PLANS" = true ]; then
     PLAN_USAGE_PROMPT=""
     if [ "$OS" = "Darwin" ]; then
         case "$PLAN_USAGE_NAMES" in

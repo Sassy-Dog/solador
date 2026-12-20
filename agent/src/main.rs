@@ -919,6 +919,15 @@ mod tests {
         assert_eq!(code, i32::from(VERSION.is_none()));
     }
 
+    /// `agent/deploy/install.sh` decides whether a release reports plan limits by
+    /// looking for this name in its `--help`. Without it the installer refuses
+    /// `--plan-usage` on a release that has the feature, so it is spelled out here
+    /// rather than read from [`plans::ENV_KEY`].
+    #[test]
+    fn help_names_the_plan_usage_key_because_the_installer_looks_for_it() {
+        assert!(usage().contains("SOLADOR_AGENT_PLAN_USAGE"), "{}", usage());
+    }
+
     #[test]
     fn usage_names_the_version_state_it_is_in() {
         let text = usage();

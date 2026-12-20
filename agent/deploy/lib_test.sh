@@ -2456,7 +2456,8 @@ make_checkout() {
 
 # make_fixture <version> <triple> <seckey|-> [exec-marker]
 # Writes FIXTURES/solador-agent-<version>-<triple> — a stub agent that answers
-# --version, that records having been EXECUTED by touching <exec-marker>
+# --version and names SOLADOR_AGENT_PLAN_USAGE at the top of a --help longer than
+# a pipe holds, that records having been EXECUTED by touching <exec-marker>
 # (the canary the rejection cases assert on), and that appends its argv to
 # AGENT_ARGV (so "no update check was made" is asserted on what the binary
 # was actually asked, not on curl's argv) — plus its .minisig, unless the
@@ -2483,12 +2484,29 @@ if [ "\$1" = "tls-fingerprint" ]; then
     printf '%s\n' '$FIXTURE_TLS_FINGERPRINT'
     exit 0
 fi
+if [ "\$1" = "--help" ]; then
+    printf '  SOLADOR_AGENT_PLAN_USAGE\n'
+    printf '%0400000d\n' 0
+    exit 0
+fi
 exit 0
 STUB
     rm -f "$f.minisig"
     if [ "$seckey" != "-" ]; then
         sign_fixture "$f" "$seckey"
     fi
+    printf '%s\n' "$f"
+}
+
+# make_pre_plans_fixture <version> <triple> <seckey>: make_fixture's agent as it
+# was before GET /v1/plans, differing in the one thing install.sh asks about:
+# its --help does not name SOLADOR_AGENT_PLAN_USAGE.
+make_pre_plans_fixture() {
+    local f
+    f="$(make_fixture "$1" "$2" -)"
+    sed -i.bak 's/SOLADOR_AGENT_PLAN_USAGE/SOLADOR_AGENT_PORT/' "$f"
+    rm -f "$f.bak"
+    sign_fixture "$f" "$3"
     printf '%s\n' "$f"
 }
 
@@ -10243,6 +10261,137 @@ test_install_plan_usage() {
     unset SOLADOR_AGENT_RELEASE STUB_CURL_BODY STUB_TAILSCALE_IP STUB_UNAME_S STUB_UNAME_M STUB_SW_VERS
 }
 
+# A release that does not know the key ignores it, so install.sh asks the verified
+# binary first and never says plan limits are on when they cannot be. Asking for
+# them is refused; a value already in the file is kept, because an ignored key
+# exposes nothing (unlike SOLADOR_AGENT_TLS=1, which would be plain HTTP).
+test_install_plan_usage_capability_gate() {
+    local home="$TMP/home-plans-gate" env_file bin out how mut before="$TMP/plans-gate-env" bin_before="$TMP/plans-gate-bin"
+    local triple=x86_64-unknown-linux-musl no_report="does not report plan limits"
+    if [ "$HAVE_MINISIGN" != true ]; then
+        skip_needs_minisign "install.sh: --plan-usage against a release that predates it"
+        return
+    fi
+    make_checkout "$TEST_KEY_DIR/a.pub"
+    rm -rf "$FIXTURES" "$home"
+    mkdir -p "$home"
+    make_pre_plans_fixture 2026.9.5 "$triple" "$TEST_KEY_DIR/a.key" >/dev/null
+    make_fixture 2026.9.8 "$triple" "$TEST_KEY_DIR/a.key" >/dev/null
+    export STUB_TAILSCALE_IP="100.64.0.9"
+    env_file="$home/.config/solador-agent.env"
+    bin="$home/.local/bin/solador-agent"
+    old_release() {
+        export SOLADOR_AGENT_RELEASE="v2026.9.5"
+        export STUB_CURL_BODY='{"status":"ok","hostname":"h","version":"2026.9.5"}'
+    }
+    new_release() {
+        export SOLADOR_AGENT_RELEASE="v2026.9.8"
+        export STUB_CURL_BODY='{"status":"ok","hostname":"h","version":"2026.9.8"}'
+    }
+
+    # ---- a clean host: asking for it is refused, by the flag or the variable ----
+    old_release
+    for how in flag environment; do
+        reset_argv_logs
+        if [ "$how" = flag ]; then
+            INSTALL_STDIN="tok-gate
+" run_install "$home" --plan-usage=claude
+        else
+            SOLADOR_AGENT_PLAN_USAGE=claude INSTALL_STDIN="tok-gate
+" run_install "$home"
+        fi
+        out="$(cat "$INSTALL_OUT")"
+        assert_eq "plan limits asked for by the $how are refused against a release without them" "1" "$INSTALL_STATUS"
+        assert_output_has "the refusal names the asset and version ($how)" "$out" "solador-agent-2026.9.5-$triple (2026.9.5)"
+        assert_output_has "the refusal names the reason ($how)" "$out" "$no_report"
+        assert_output_has "the refusal says to pin a release that has it ($how)" "$out" "SOLADOR_AGENT_RELEASE=agent-v<version>"
+        assert_output_has "the refusal says nothing changed ($how)" "$out" "Nothing has been changed."
+        assert_untouched "the refusal changes nothing ($how)" "$home"
+    done
+    assert_output_has "the refusal names the variable when that is what asked" "$out" "SOLADOR_AGENT_PLAN_USAGE was given"
+
+    # ---- controls: the same release installs without it, and with off ----
+    INSTALL_STDIN="tok-gate
+" run_install "$home"
+    assert_eq "negative control: the same release installs when plan limits are not asked for" "0" "$INSTALL_STATUS"
+    case "$(cat "$INSTALL_OUT")" in
+        *"$no_report"*) fail "an install that involves no plan limits does not mention them" "it did" ;;
+        *) pass "an install that involves no plan limits does not mention them" ;;
+    esac
+    printf 'SOLADOR_AGENT_PLAN_USAGE=claude\n' >> "$env_file"
+    INSTALL_STDIN="" run_install "$home" --plan-usage=off
+    assert_eq "--plan-usage=off works with a release without plan limits" "0" "$INSTALL_STATUS"
+    assert_empty "...and removes the line" "$(plan_line "$env_file")"
+
+    # ---- over an install: refused with the env file and binary as they were ----
+    cp "$env_file" "$before"
+    cp "$bin" "$bin_before"
+    reset_argv_logs
+    INSTALL_STDIN="" run_install "$home" --plan-usage=claude,codex
+    assert_eq "the refusal holds over an existing install" "1" "$INSTALL_STATUS"
+    if cmp -s "$before" "$env_file" && cmp -s "$bin_before" "$bin" && ! systemctl_mutated; then
+        pass "that refusal leaves the env file, the binary and the service alone"
+    else
+        fail "that refusal leaves the env file, the binary and the service alone" "one of them changed"
+    fi
+
+    # ---- control: a release that has it accepts the same run ----
+    new_release
+    INSTALL_STDIN="" run_install "$home" --plan-usage=claude,codex
+    assert_eq "negative control: a release with plan limits accepts the same flag" "0" "$INSTALL_STATUS"
+    assert_output_has "negative control: and the summary says they are on" "$(cat "$INSTALL_OUT")" "Plan limits: claude, codex"
+    # Why the help is captured before it is searched: a grep that stops at the
+    # match closes the pipe on a help still being written, and under pipefail
+    # that reads as "not there".
+    mut="$(plan_mutant 's/^    STAGED_HELP="\$("\$STAGED_BIN" --help 2>\/dev\/null || true)"$/    STAGED_HELP="$("$STAGED_BIN" --help 2>\/dev\/null | grep -q SOLADOR_AGENT_PLAN_USAGE \&\& echo SOLADOR_AGENT_PLAN_USAGE || true)"/')"
+    if [ -z "$mut" ]; then
+        fail "negative control: the captured --help was found" "the sed did not match install.sh"
+    else
+        INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home" --plan-usage=claude,codex
+        assert_eq "negative control: piping --help into grep -q refuses a release that has plan limits" "1" "$INSTALL_STATUS"
+    fi
+
+    # ---- a pinned downgrade: the kept line stays, the install proceeds ----
+    old_release
+    INSTALL_STDIN="" run_install "$home"
+    out="$(cat "$INSTALL_OUT")"
+    assert_eq "a downgrade below plan limits installs as asked" "0" "$INSTALL_STATUS"
+    assert_eq "the downgrade did install the older release" "2026.9.5" "$("$bin" --version)"
+    assert_eq "the downgrade keeps the line" "SOLADOR_AGENT_PLAN_USAGE=claude,codex" "$(plan_line "$env_file")"
+    assert_eq "it warns, in one line, that this release reports none" "1" \
+        "$(grep -c "^WARNING: .*$no_report" "$INSTALL_OUT")"
+    case "$out" in
+        *"Plan limits:"*) fail "the summary does not say plan limits are on" "it did" ;;
+        *) pass "the summary does not say plan limits are on" ;;
+    esac
+    mut="$(plan_mutant 's/^    \*) STAGED_BIN_SUPPORTS_PLANS=false ;;$/    *) ;;/')"
+    if [ -z "$mut" ]; then
+        fail "negative control: the capability answer was found" "the sed did not match install.sh"
+    else
+        INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home"
+        assert_output_has "negative control: without the probe the summary claims plan limits on that release" \
+            "$(cat "$INSTALL_OUT")" "Plan limits: claude, codex"
+        INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home" --plan-usage=claude
+        assert_eq "negative control: and the refusal is gone" "0" "$INSTALL_STATUS"
+    fi
+    # Back on a release that has it, the kept line is live again.
+    INSTALL_STDIN="" run_install "$home" --plan-usage=off
+    printf 'SOLADOR_AGENT_PLAN_USAGE=codex\n' >> "$env_file"
+    INSTALL_STDIN="" run_install "$home"
+    new_release
+    INSTALL_STDIN="" run_install "$home"
+    out="$(cat "$INSTALL_OUT")"
+    assert_output_has "the next release with plan limits picks the kept line up" "$out" "Plan limits: codex"
+    case "$out" in
+        *"$no_report"*) fail "and the warning is gone" "it is still printed" ;;
+        *) pass "and the warning is gone" ;;
+    esac
+
+    rm -f "$CHECKOUT/agent/deploy/install-plan-mut.sh"
+    unset -f old_release new_release
+    unset SOLADOR_AGENT_RELEASE STUB_CURL_BODY STUB_TAILSCALE_IP
+}
+
 # ---- watchdog self-test (#554) -----------------------------------------------
 
 # watchdog_nested_run <mode> <hang-secs> <bound-secs>: the suite in HANG mode as
@@ -10451,6 +10600,7 @@ CASES="
         test_install_linux_flow
         test_install_env_allowlist
         test_install_plan_usage
+        test_install_plan_usage_capability_gate
         test_install_tls
         test_install_tls_capability_gate
         test_install_tls_no_tailnet_bind

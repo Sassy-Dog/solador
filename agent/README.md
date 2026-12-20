@@ -285,9 +285,15 @@ SOLADOR_AGENT_PLAN_USAGE=claude,codex
 
 On a Mac that works only once `install.sh` has been run from a version that has
 `--plan-usage`: an older launcher does not pass the key on, and `solador-agent
-update` replaces the binary, never the launcher. An agent from before `/v1/plans`
-ignores the setting, and the installer does not check for that: if the route
-answers `404`, update the agent.
+update` replaces the binary, never the launcher.
+
+**An agent release from before `/v1/plans` ignores the setting.** The installer
+asks the release it has just verified. If that release does not report plan
+limits, `--plan-usage=claude,codex` is refused (exit 1) with nothing changed: pin
+one that does, or wait for it. A setting already in the env file is kept, with a
+warning, when you install such a release without the flag, and works again on the
+next release that has it. `--plan-usage=off` works with any release. Nothing checks
+a line added by hand: if `/v1/plans` answers `404`, update the agent.
 
 At start the log names what is on (`plan usage: on for claude, codex, …`) and
 each word it ignored. It takes `claude` and `codex` only; Antigravity is never

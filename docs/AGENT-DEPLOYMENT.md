@@ -80,7 +80,11 @@
   before anything changes. A kept value may be hand-edited, so it is written back
   as it stands, but one with a character a plain list has no use for (a CR, a
   quote, a backslash) is dropped with a warning: systemd would read more than one
-  setting out of it. It is an installer-owned key and in `run-agent.sh`'s
+  setting out of it. The staged, verified binary is asked whether it knows the key
+  (its `--help` names it; a test in `agent/src/main.rs` keeps that so): asking for
+  plan limits from one that does not is exit 1 with nothing changed, while a kept
+  value stays with a warning and the summary claims nothing, since an ignored key
+  exposes nothing, unlike a TLS setting. It is an installer-owned key and in `run-agent.sh`'s
   allow-list; `crates/hostsetup/remote/host.sh` unsets the variable, so a login
   shell cannot opt a host in. Unset or empty, the default, must keep
   meaning that no sign-in, `~/.claude.json` or `auth.json` is opened, no HTTP
