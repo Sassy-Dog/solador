@@ -365,8 +365,9 @@
   (the one Copilot card), `antigravity` (the Antigravity plan card), or one row (`item:<id>`).
   A Claude or Codex card whose account is known has an id of its own
   (`claude-plan:` and 12 characters). `item:claude-plan` keeps every Claude card,
-  and is what Configure offers while there is one; with more it reads
-  `All Claude plans` and each card is offered after it. The Anthropic and OpenAI row
+  and is what Configure offers while there is one; with more, or while a tile is
+  saved for that one card, it reads `All Claude plans` and each card is offered
+  after it. The Anthropic and OpenAI row
   ids are unchanged from the two tiles this one replaced, so a saved `item:`
   scope keeps working. The Copilot card is the one row `copilot-plan`; a saved
   `item:copilot-org` or `item:copilot-personal` (each a row of its own before the
