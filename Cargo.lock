@@ -4087,6 +4087,7 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "libc",
+ "log",
  "minisign-verify",
  "rcgen",
  "reqwest 0.12.28",

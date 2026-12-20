@@ -790,17 +790,26 @@ async fn marked_pass<M: Machine>(
 }
 
 /// Every way a read can end, over files and replies full of marked values: none
-/// is in the response, in the schedule file, or in anything any crate logs at
-/// trace level.
+/// is in the response, in the schedule file, or in what is logged at trace level,
+/// through `tracing` or through `log`. The vendors here are on plain HTTP, so
+/// what a TLS connection would log is not covered.
+///
+/// Negative control: give the client in `crates/subscription/src/http.rs`
+/// `.connection_verbose(true)`, which logs raw requests through `log`, and the
+/// last assertion fails.
 #[tokio::test]
 async fn no_response_or_log_line_holds_a_token_id_or_email() {
-    // Process-wide, so the blocking pool's threads and the HTTP stack count too.
+    // Process-wide, so the blocking pool's threads count too, and with `init`, as
+    // `init_tracing` in `main.rs` does it: that also takes what is logged through
+    // `log`, which is how reqwest logs.
     let logs = Captured::default();
-    tracing::subscriber::set_global_default(logs.subscriber()).unwrap();
+    tracing_subscriber::util::SubscriberInitExt::init(logs.subscriber());
     std::thread::spawn(|| tracing::trace!("the capture reaches other threads"))
         .join()
         .unwrap();
     assert!(logs.text().contains("reaches other threads"));
+    log::trace!("the capture takes log records");
+    assert!(logs.text().contains("takes log records"));
     assert!(leaks(&format!("x{EMAIL}x")) && leaks(&id_token_payload()));
 
     // Success, with the same marked values beside the figures.
@@ -821,6 +830,14 @@ async fn no_response_or_log_line_holds_a_token_id_or_email() {
     }
     let errors = marked_pass("success", &host.files(), &host.clients(), &host.dirs()).await;
     assert_eq!(errors, [None, None]);
+    // The HTTP client's own record of connecting to this host's vendor server.
+    let vendor = host.vendors.address().to_string();
+    assert!(
+        logs.text()
+            .lines()
+            .any(|line| line.contains(" reqwest::") && line.contains(&vendor)),
+        "nothing the HTTP client logged was captured"
+    );
     // The files were really read: the fingerprints of the marked IDs are there.
     for (provider, ids) in [
         (Provider::Claude, [ACCOUNT, ORG]),

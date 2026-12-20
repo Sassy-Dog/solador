@@ -198,6 +198,9 @@ tempfile = "3"
 # The vendors' usage endpoints, on loopback, for `tests/plans.rs`. The pin
 # crates/subscription uses.
 wiremock = "0.6"
+# One record through the `log` facade, which reqwest logs with: the control that
+# `tests/plans.rs` captures those too. Already in the tree under reqwest.
+log = "0.4"
 # Test-only: `CertificateDer`/`PrivateKeyDer`/`ServerName` for the TLS tests
 # (agent/src/tls.rs, agent/src/update.rs, agent/tests/update_flow.rs) that
 # drive a real rustls handshake or client verifier directly. The shipped
