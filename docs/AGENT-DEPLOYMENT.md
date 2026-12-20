@@ -74,7 +74,15 @@
   control.
 - **`SOLADOR_AGENT_PLAN_USAGE` in the env file lets the agent read Claude Code's
   and Codex's saved sign-ins** (`agent/src/plans.rs`, `GET /v1/plans`). It takes
-  `claude` and `codex`, comma-separated. Unset or empty, the default, must keep
+  `claude` and `codex`, comma-separated. `install.sh --plan-usage=LIST` writes it
+  and `--plan-usage=off` removes it; the flag beats an inherited variable, which
+  beats the env file, whose value a re-run keeps. An unusable value is exit 2
+  before anything changes. A kept value may be hand-edited, so it is written back
+  as it stands, but one with a character a plain list has no use for (a CR, a
+  quote, a backslash) is dropped with a warning: systemd would read more than one
+  setting out of it. It is an installer-owned key and in `run-agent.sh`'s
+  allow-list; `crates/hostsetup/remote/host.sh` unsets the variable, so a login
+  shell cannot opt a host in. Unset or empty, the default, must keep
   meaning that no sign-in, `~/.claude.json` or `auth.json` is opened, no HTTP
   client is built and no task is started; `agent/tests/plans.rs` holds that, and
   that no token, account ID or email reaches a response, a log or the disk. Those
@@ -85,8 +93,10 @@
   `subscription::account::Account`'s, shared with the app: change them there and
   never in `agent/`. The read schedule is `solador-agent.plan-schedule.json`
   beside the env file, found through `SOLADOR_AGENT_CONFIG_DIR` as the
-  certificate is. It needs the per-user install: a `--system-daemon` service user
-  has no such sign-in. `agent/README.md`'s "Plan limits" is the operator's page.
+  certificate is, and `--uninstall` keeps it, `--purge` removes it, as it does the
+  certificate. It needs the per-user install: a `--system-daemon` service user
+  has no such sign-in, so that mode refuses every `--plan-usage` value but `off`
+  and keeps a key it finds with a warning. `agent/README.md`'s "Plan limits" is the operator's page.
 - **`agent/deploy/bootstrap.sh` is the checkout-free path onto `install.sh`
   (#434).** No `git clone` needed: it downloads the repository archive at a
   `main` commit (or a `--ref` confirmed, via GitHub's compare API, reachable
@@ -180,7 +190,7 @@
   unless `--purge` also runs (it deletes the token, and the pre-rename
   `devcanopy-agent.env` beside it — install copied its token out of that
   file and never deleted it); `--purge` alone, or `--uninstall` beside
-  `--migrate-from-opt` or `--enable-timer`, is a usage error. Never runs
+  `--migrate-from-opt`, `--enable-timer` or `--plan-usage`, is a usage error. Never runs
   `loginctl disable-linger`, and is idempotent — a second run finds nothing
   left and says so. **Exit status:** `agent/deploy/install.sh`'s header is
   the one table of `--uninstall`'s exit codes (`--help` prints it); a run

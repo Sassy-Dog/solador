@@ -254,10 +254,12 @@ install_agent() {
     [ -n "$enable_tls" ] && set -- "$@" --enable-tls
     # The installer reads these ahead of the env file, and a login shell's rc
     # file may export any of them: left alone, one could remove
-    # REQUIRE_TAILNET, pick the bind, or move the service to a label this
-    # script does not look for, none of which is any flag's to decide.
+    # REQUIRE_TAILNET, pick the bind, let the agent read this user's Claude
+    # Code or Codex sign-in, or move the service to a label this script does
+    # not look for, none of which is any flag's to decide.
     unset SOLADOR_AGENT_BIND SOLADOR_AGENT_PORT SOLADOR_AGENT_REQUIRE_TAILNET \
-        SOLADOR_AGENT_TLS SOLADOR_AGENT_RELEASE SOLADOR_AGENT_LAUNCHD_LABEL
+        SOLADOR_AGENT_TLS SOLADOR_AGENT_RELEASE SOLADOR_AGENT_LAUNCHD_LABEL \
+        SOLADOR_AGENT_PLAN_USAGE
     # stdin closed: the installer's token prompt reads nothing and generates one.
     if [ -n "$bind_all" ]; then
         env SOLADOR_AGENT_BIND=0.0.0.0 bash "$dir/bootstrap.sh" "$@" </dev/null

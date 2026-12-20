@@ -117,6 +117,22 @@ bash bootstrap.sh</code></pre>
             the one the installer printed, choose <strong>Trust</strong>, and
             <strong>Add Host</strong>.
           </p>
+          <h3 id="plan-limits">Let it report plan limits <span class="optional">optional</span></h3>
+          <p>
+            If you use Claude Code or Codex on that host, its agent can report
+            those plans' limits. This is off until you ask for it. As the user
+            who is signed in to them, run:
+          </p>
+<pre><code>bash bootstrap.sh --plan-usage=claude,codex</code></pre>
+          <p>
+            Name only <code>claude</code> or <code>codex</code> for one of them, and
+            <code>--plan-usage=off</code> to stop. The agent reads the sign-in
+            that tool has saved and asks Anthropic or OpenAI directly, every
+            15 minutes; it never changes the sign-in, and serves only the figures,
+            to whoever holds the agent's token. On a Mac, macOS may ask on that
+            Mac's own screen whether Claude Code's keychain item may be read:
+            choose <strong>Always Allow</strong>.
+          </p>
           <h3 id="coding-agent">Or let a coding agent do it</h3>
           <p>
             The app is also a command-line tool that adds a host over

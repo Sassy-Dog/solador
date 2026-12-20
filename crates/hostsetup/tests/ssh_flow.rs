@@ -153,6 +153,7 @@ sed -e "s#/Library/LaunchDaemons#$ROOT/sys#" \
     -e "s#/Applications/Tailscale.app#$ROOT/Tailscale.app#" "$ROOT/script.sent" |
     env -i HOME="$ROOT/home" PATH="$ROOT/bin:/usr/bin:/bin" ROOT="$ROOT" \
         SOLADOR_AGENT_REQUIRE_TAILNET=0 SOLADOR_AGENT_BIND=10.9.9.9 \
+        SOLADOR_AGENT_PLAN_USAGE=claude \
         /bin/sh "$@"
 status=$?
 [ -f "$ROOT/after-$mode" ] && . "$ROOT/after-$mode"
@@ -234,6 +235,7 @@ const BOOTSTRAP: &str = r#"#!/bin/bash
 {
     echo "bootstrap $*"
     echo "bootstrap bind=${SOLADOR_AGENT_BIND-unset} require=${SOLADOR_AGENT_REQUIRE_TAILNET-unset}"
+    echo "bootstrap plans=${SOLADOR_AGENT_PLAN_USAGE-unset}"
     if IFS= read -r _; then echo "bootstrap stdin=data"; else echo "bootstrap stdin=closed"; fi
 } >> "$ROOT/calls"
 if [ -f "$ROOT/installer-fails" ]; then
@@ -824,13 +826,15 @@ fn no_agent_needs_install_which_runs_the_installer_with_stdin_closed() {
         calls.contains(&format!("bootstrap --ref {sha}\n")),
         "{calls}"
     );
-    // The installer generates the token, and neither the bind nor the
-    // tailnet rule is decided by whatever the login shell exported.
+    // The installer generates the token, and neither the bind, the tailnet
+    // rule nor the plan-limits opt-in is decided by whatever the login shell
+    // exported.
     assert!(calls.contains("bootstrap stdin=closed\n"), "{calls}");
     assert!(
         calls.contains("bootstrap bind=unset require=unset\n"),
         "{calls}"
     );
+    assert!(calls.contains("bootstrap plans=unset\n"), "{calls}");
     assert!(
         err.contains("Installed (stand-in installer)"),
         "the installer's output is relayed: {err}"

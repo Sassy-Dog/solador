@@ -19,8 +19,9 @@
   SOLADOR_AGENT_CONFIG_DIR. A daemon is not given the user's HOME the way a
   LaunchAgent is, and every path the agent derives (its state, its TLS
   keypair) is rooted in the service user's home, so both are set rather than
-  inherited. It asks for no launchd session: the agent uses no keychain, and
-  a session would only be a second thing to go wrong.
+  inherited. It asks for no launchd session. The one keychain item the agent can
+  read is Claude Code's sign-in, only with SOLADOR_AGENT_PLAN_USAGE set, and a
+  service user has none; a session would only be a second thing to go wrong.
 
   ProgramArguments is the launcher, then the binary, the env file and the log
   file, in exactly that order, the shape the LaunchAgent template has and

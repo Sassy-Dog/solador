@@ -198,8 +198,8 @@
   removes `SOLADOR_AGENT_REQUIRE_TAILNET`**, never rotates a token, never
   shadows another user's agent, installs no packages and never runs `sudo`: a
   system daemon's restart is printed with exit `3`. The installer runs with the
-  bind/port/TLS/tailnet/release/launchd-label variables unset, so a login rc file cannot
-  decide them. The app is asked first (exit `4` before any ssh), the agent's
+  bind/port/TLS/tailnet/release/launchd-label/plan-limits variables unset, so a login
+  rc file cannot decide them. The app is asked first (exit `4` before any ssh), the agent's
   fingerprint is sent as `expectedFingerprint`, and the app's own probe still
   has to match it. **After a step, only a TLS answer at the address ends the
   wait** (15 s, `remote::SETTLE`): an agent that never gives one is its own

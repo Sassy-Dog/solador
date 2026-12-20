@@ -243,7 +243,7 @@ answers `404`, which is how a reader tells "reports none" from "too old to ask".
 | `SOLADOR_AGENT_PORT`   | no       | `7878`  | TCP port. Bound on `SOLADOR_AGENT_BIND`. |
 | `SOLADOR_AGENT_TLS`    | no       | unset (HTTP) | `1` serves HTTPS on the same port, with a self-signed certificate kept for the host's lifetime. **Turn it on with `install.sh --enable-tls`, not by hand-editing this line**: an *older*, pre-#447 installed agent reacts differently per platform to a hand-set key. **On Linux**, `EnvironmentFile=` passes it straight through: `update` swaps in a new HTTPS-only binary but its own pre-#447 code still probes it with `http://` — the health check fails, `.prev` is restored, and `update` exits 5. **On macOS**, the launcher installed before #447 forwards only `TOKEN`, `BIND`, `PORT`, `SKIP_FSTYPES` and `RUST_LOG` to the agent — never this key, and `update` replaces only the binary, never the launcher — so the new binary never sees `SOLADOR_AGENT_TLS`, keeps serving plain HTTP, and `update` exits 0 with TLS silently off. See **TLS**, below. Any other value (or absent) is plain HTTP. |
 | `SOLADOR_AGENT_SKIP_FSTYPES` | no | see below | Comma-separated fstypes excluded from `volumes`. Setting it **replaces** the default list; an empty value disables filtering. |
-| `SOLADOR_AGENT_PLAN_USAGE` | no | unset (off) | `claude`, `codex` or `claude,codex`: read those plans' limits with the sign-in this user's Claude Code or Codex has saved, and serve them at `/v1/plans`. Unset or empty reads no sign-in. Any other word is logged and ignored. See **Plan limits**. |
+| `SOLADOR_AGENT_PLAN_USAGE` | no | unset (off) | `claude`, `codex` or `claude,codex`: read those plans' limits with the sign-in this user's Claude Code or Codex has saved, and serve them at `/v1/plans`. Unset or empty reads no sign-in. Any other word is logged and ignored. Turn it on with `install.sh --plan-usage=claude,codex`. See **Plan limits**. |
 | `RUST_LOG`               | no       | `info`  | Log filter (tracing).            |
 
 Default skipped fstypes (transient/remote/pseudo filesystems, so automounts like
@@ -262,13 +262,32 @@ filtering is enabled; `fuseblk` (NTFS via FUSE — a real local disk) is kept.
 
 **Off by default.** With `SOLADOR_AGENT_PLAN_USAGE` unset or empty the agent
 opens no sign-in, no `~/.claude.json` and no `auth.json`, starts no task for it
-and sends nothing. To turn it on, add the key to the env file
-(`~/.config/solador-agent.env`) of the user who runs Claude Code or Codex on this
-host, and restart the service:
+and sends nothing. To turn it on, re-run the installer as the user who runs Claude
+Code or Codex on this host:
+
+```bash
+./deploy/install.sh --plan-usage=claude,codex   # or =claude, or =codex
+./deploy/install.sh --plan-usage=off            # stop, and remove the setting
+bash bootstrap.sh --plan-usage=claude,codex     # the same, without a checkout
+```
+
+It writes `SOLADOR_AGENT_PLAN_USAGE` to the env file, restarts the agent and says
+which plans are on. A later run without the flag keeps the setting. Anything but
+those words, in lower case and once each, is refused (exit 2) before anything
+changes. `SOLADOR_AGENT_PLAN_USAGE` in the installer's own environment does the
+same as the flag, which beats it; `off` or empty there turns the setting off.
+
+By hand, add the line to `~/.config/solador-agent.env` and restart the service:
 
 ```
 SOLADOR_AGENT_PLAN_USAGE=claude,codex
 ```
+
+On a Mac that works only once `install.sh` has been run from a version that has
+`--plan-usage`: an older launcher does not pass the key on, and `solador-agent
+update` replaces the binary, never the launcher. An agent from before `/v1/plans`
+ignores the setting, and the installer does not check for that: if the route
+answers `404`, update the agent.
 
 At start the log names what is on (`plan usage: on for claude, codex, …`) and
 each word it ignored. It takes `claude` and `codex` only; Antigravity is never
@@ -309,14 +328,16 @@ again and it can be deleted. If it cannot be written the reads go on and the log
 says so once.
 
 **On a Mac, macOS may ask.** Reading the keychain item can raise a prompt **on
-that Mac's own screen**, where nobody may be looking. If it is refused, or not
-answered within a minute, Claude reads `keychain-refused` and is not asked for
-again until the agent restarts, even if another account signs in.
+that Mac's own screen**, where nobody may be looking. Choose **Always Allow**,
+or it will ask again. If it is refused, or not answered within a minute, Claude
+reads `keychain-refused` and is not asked for again until the agent restarts,
+even if another account signs in.
 
 **A service user has nothing to report.** `--system-daemon` runs the agent as a
 user with no Claude Code or Codex sign-in, so each provider answers with an
-`error` and no figures. Report plans from the default per-user install, under the
-login that uses the tool.
+`error` and no figures. `--system-daemon` therefore refuses every `--plan-usage`
+value but `off`; a key already in that env file is kept, with a warning. Report
+plans from the default per-user install, under the login that uses the tool.
 
 **Claude Code's status line** carries the 5-hour and weekly figures, and the agent
 passes them on if your status-line command saves them with the snippet in
@@ -1155,6 +1176,7 @@ From the crate directory on the target host:
 ./deploy/install.sh                      # latest published release, found through the signed agent-latest feed
 SOLADOR_AGENT_RELEASE=agent-v<version> ./deploy/install.sh   # a specific one (or a legacy v<version> that carries agent assets)
 ./deploy/install.sh --enable-timer       # ...and opt in to a daily unattended update check
+./deploy/install.sh --plan-usage=claude,codex   # ...and report those plans' limits (off by default; see Plan limits)
 ./deploy/install.sh --uninstall          # remove THIS USER's install (env file kept)
 ./deploy/install.sh --uninstall --purge  # ...and delete the env file (it holds the token) too
 ./deploy/install.sh --help
@@ -1222,7 +1244,8 @@ The script:
    Tailscale IP, else all interfaces if TLS is on, else refuse; under `SOLADOR_AGENT_REQUIRE_TAILNET=1` only a Tailscale literal, else refuse), the port (`SOLADOR_AGENT_PORT`, else the
    existing file's, else `7878`), `SOLADOR_AGENT_TLS` (see **TLS**, below,
    for how its value is decided) and, when on, `SOLADOR_AGENT_REQUIRE_TAILNET=1`
-   (see **Tailnet-only bind**), mode `600`, written beside the live file and
+   (see **Tailnet-only bind**) and `SOLADOR_AGENT_PLAN_USAGE` (`--plan-usage`,
+   else the existing file's; see **Plan limits**), mode `600`, written beside the live file and
    renamed into place. A re-run carries over only blank lines, `#` comments and
    the documented keys it does not itself write (`SOLADOR_AGENT_SKIP_FSTYPES=`,
    `RUST_LOG=`) — the same set of keys the macOS launcher exports. **Every other
@@ -1390,7 +1413,7 @@ it created, is user-owned):
 
 ```bash
 ./deploy/install.sh --uninstall           # keeps ~/.config/solador-agent.env (it holds the token)
-./deploy/install.sh --uninstall --purge   # ...and deletes it, and the pre-rename devcanopy-agent.env, too
+./deploy/install.sh --uninstall --purge   # ...and deletes it, the pre-rename devcanopy-agent.env, the TLS keypair and the plan-limits read schedule, too
 ```
 
 Its refusals run in this order, each untouched: **root** first (same reason
@@ -1498,11 +1521,13 @@ launcher (`solador-agent-launchd`), the Linux update guard
 It never runs `loginctl disable-linger` — another service on this login may
 depend on it. A second run finds nothing left to remove and says so;
 `--purge` alone (with no `--uninstall`) is refused, as is `--uninstall`
-beside `--migrate-from-opt` or `--enable-timer`. The env file is named in the
+beside `--migrate-from-opt`, `--enable-timer` or `--plan-usage`. The env file is named in the
 output whether it is kept or removed, since it is the one file here that
 carries the bearer token; `--purge` also removes the pre-rename
 `devcanopy-agent.env`, since install copied its token out of that file and
-never deleted it.
+never deleted it. The TLS keypair and the plan-limits read schedule
+(`solador-agent.plan-schedule.json`) follow the env file: kept and named, or
+removed with `--purge`.
 
 **Exit status**: `install.sh`'s header is the one table of `--uninstall`'s
 exit codes (0, 1, 2, 4 and 6, and what each claims); `./deploy/install.sh
@@ -1589,8 +1614,8 @@ that does not come back, or comes back on the wrong version, is restored from
 running*; `--verify` exits 0 only when `/v1/health` reports the installed
 version; `--uninstall --system-daemon` exits 0 when the user files are gone,
 with the root unload printed and not confirmed. `--verify` needs
-`--system-daemon` and does not combine with `--uninstall`, `--enable-tls` or
-`--migrate-from-opt` or `--enable-timer`.
+`--system-daemon` and does not combine with `--uninstall`, `--enable-tls`,
+`--migrate-from-opt`, `--enable-timer` or `--plan-usage`.
 
 ### Optional daily updates for the daemon
 
@@ -1636,7 +1661,8 @@ user; it deliberately does not apply the scheduling guard.
 ### Removing the daemon
 
 To remove it, run `./deploy/install.sh --uninstall --system-daemon` as the
-service user (add `--purge` to delete the token and TLS keypair too). It removes
+service user (add `--purge` to delete the token, the TLS keypair and the
+plan-limits read schedule too). It removes
 the user-owned files exactly as `--uninstall` does, needs no `gui/<uid>` domain,
 runs no `launchctl` and no `sudo`, and prints the matching root step:
 
