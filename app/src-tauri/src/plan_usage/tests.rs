@@ -2226,3 +2226,84 @@ async fn antigravity_has_no_identity_whatever_the_file_says() {
     assert!(antigravity.state.summary.is_some());
     assert_eq!(antigravity.schedule().identity, None);
 }
+
+// MARK: a host's report
+
+const HOST_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn host_report(reading: Option<PlanUsage>, error: Option<PlanErrorKind>) -> Report {
+    Report {
+        provider: Provider::Claude,
+        fingerprint: Fingerprint::parse(HOST_HEX),
+        interval_secs: 900,
+        reading: reading.map(|usage| Timed {
+            usage,
+            read_at: NOW,
+        }),
+        status_line: None,
+        error,
+    }
+}
+
+#[test]
+fn a_hosts_report_becomes_a_source_for_that_host() {
+    let id = uuid::Uuid::nil();
+    let mut report = host_report(Some(enterprise()), Some(PlanErrorKind::KeychainRefused));
+    report.status_line = Some(Timed {
+        usage: reading(),
+        read_at: NOW - 30,
+    });
+    let source = host_source(&id, "studio-mac", &report);
+    assert_eq!(
+        source.machine,
+        MachineRef::Host {
+            id: id.to_string(),
+            name: "studio-mac".into()
+        }
+    );
+    assert!(source.key.as_deref() == Some(HOST_HEX), "the key moved");
+    assert_eq!(source.interval_secs, 900);
+    let full = source.full.unwrap();
+    assert_eq!((full.read_at, full.plan), (NOW, mirror_plan(&enterprise())));
+    let line = source.status_line.unwrap();
+    assert_eq!(
+        (line.read_at, line.plan),
+        (NOW - 30, mirror_plan(&reading()))
+    );
+    assert_eq!(
+        source.error.as_deref(),
+        Some("keychain didn't share Claude Code's sign-in — restart the agent")
+    );
+}
+
+/// The words name the program whose sign-in failed, by provider.
+#[test]
+fn a_hosts_failure_names_its_own_provider() {
+    let mut report = host_report(None, Some(PlanErrorKind::SignInExpired));
+    report.provider = Provider::Codex;
+    report.fingerprint = None;
+    let source = host_source(&uuid::Uuid::nil(), "studio-mac", &report);
+    assert_eq!(
+        source.error.as_deref(),
+        Some("Codex's sign-in has expired — run it to refresh on the host")
+    );
+    assert!(source.key.is_none() && source.full.is_none());
+}
+
+/// A reading with no limit in it would otherwise win as the newest and blank a
+/// card another machine has figures for. A plan name alone is not a reading.
+#[test]
+fn a_hosts_reading_that_holds_nothing_is_no_figures() {
+    let nothing = PlanUsage {
+        plan: Some("Ultra".into()),
+        ..PlanUsage::default()
+    };
+    let mut report = host_report(Some(nothing.clone()), None);
+    report.status_line = Some(Timed {
+        usage: nothing,
+        read_at: NOW,
+    });
+    let source = host_source(&uuid::Uuid::nil(), "studio-mac", &report);
+    assert_eq!((source.full, source.status_line), (None, None));
+    assert!(source.key.is_some(), "whose it is stays known");
+}

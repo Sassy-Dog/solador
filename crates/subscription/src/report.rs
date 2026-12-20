@@ -24,10 +24,12 @@
 //! own and what fails is dropped, never painted and never replaced by a guess:
 //!
 //! - A fingerprint that is not 64 lowercase hex characters is none; a plan name
-//!   goes through the crate's own rule (`crate::plan_name`).
+//!   goes through the crate's own rule (`crate::plan_name`), which refuses
+//!   control, bidirectional and zero-width characters.
 //! - A window with a negative, non-finite or over-[`MAX_PERCENT`] figure, or a scope that is blank,
-//!   over [`SCOPE_MAX_CHARS`] or carries a control character, is dropped whole.
+//!   over [`SCOPE_MAX_CHARS`] or carries such a character, is dropped whole.
 //!   A percentage over 100 is a true figure and is kept.
+//! - Of two windows with the same span and scope, the first is kept.
 //! - A window must state its length or a known slot. A reset that is not a
 //!   representable instant makes that window's reset unknown, as it does
 //!   everywhere in this crate, and keeps the window.
@@ -49,7 +51,8 @@ use chrono::DateTime;
 
 use crate::identity::Fingerprint;
 use crate::{
-    plan_name, Money, PlanErrorKind, PlanSpend, PlanUsage, PlanWindow, Provider, Slot, WindowSpan,
+    bounded_name, plan_name, Money, PlanErrorKind, PlanSpend, PlanUsage, PlanWindow, Provider,
+    Slot, WindowSpan,
 };
 
 /// The most windows accepted from one reading.
@@ -180,12 +183,7 @@ fn timed_from_wire(reading: &wire::PlanReading, received_at: u64, full: bool) ->
     Timed {
         usage: PlanUsage {
             plan: reading.plan.as_deref().filter(|_| full).and_then(plan_name),
-            windows: reading
-                .windows
-                .iter()
-                .filter_map(window_from_wire)
-                .take(MAX_WINDOWS)
-                .collect(),
+            windows: windows_from_wire(&reading.windows),
             spend: reading
                 .spend
                 .as_ref()
@@ -194,6 +192,24 @@ fn timed_from_wire(reading: &wire::PlanReading, received_at: u64, full: bool) ->
         },
         read_at: received_at.saturating_sub(reading.age_seconds),
     }
+}
+
+/// The windows fit to show, at most [`MAX_WINDOWS`], the first of any two with
+/// one span and scope.
+fn windows_from_wire(windows: &[wire::PlanWindow]) -> Vec<PlanWindow> {
+    let mut kept: Vec<PlanWindow> = Vec::new();
+    for window in windows.iter().filter_map(window_from_wire) {
+        if kept.len() == MAX_WINDOWS {
+            break;
+        }
+        if !kept
+            .iter()
+            .any(|k| k.span == window.span && k.scope == window.scope)
+        {
+            kept.push(window);
+        }
+    }
+    kept
 }
 
 fn window_from_wire(window: &wire::PlanWindow) -> Option<PlanWindow> {
@@ -205,7 +221,7 @@ fn window_from_wire(window: &wire::PlanWindow) -> Option<PlanWindow> {
     };
     let scope = match window.scope.as_deref() {
         None => None,
-        Some(raw) => Some(scope_name(raw)?),
+        Some(raw) => Some(bounded_name(raw, SCOPE_MAX_CHARS)?),
     };
     Some(PlanWindow {
         span,
@@ -215,16 +231,6 @@ fn window_from_wire(window: &wire::PlanWindow) -> Option<PlanWindow> {
             .resets_at
             .and_then(|secs| DateTime::from_timestamp(secs, 0)),
     })
-}
-
-/// A scope as a host wrote it: trimmed, and `None` when blank, over
-/// [`SCOPE_MAX_CHARS`], or carrying a control character.
-fn scope_name(raw: &str) -> Option<String> {
-    let name = raw.trim();
-    let ok = !name.is_empty()
-        && name.chars().count() <= SCOPE_MAX_CHARS
-        && !name.chars().any(char::is_control);
-    ok.then(|| name.to_owned())
 }
 
 /// A percentage a host sent: finite, non-negative and at most [`MAX_PERCENT`].
@@ -585,7 +591,7 @@ mod tests {
             w(Some(300), None, f64::INFINITY),
             w(Some(300), None, -0.5),
             w(Some(300), None, 104.0),
-            w(Some(300), None, 0.0),
+            w(Some(10_080), None, 0.0),
         ]));
         let used: Vec<f64> = windows.iter().map(|x| x.used_percent).collect();
         assert_eq!(used, [104.0, 0.0]);
@@ -647,7 +653,9 @@ mod tests {
 
     #[test]
     fn at_most_32_windows_are_accepted_from_one_reading() {
-        let many: Vec<_> = (0..40).map(|i| w(Some(300), None, f64::from(i))).collect();
+        let many: Vec<_> = (0..40)
+            .map(|i| w(Some(300 + i), None, f64::from(i)))
+            .collect();
         let windows = windows_of(&reading_of(many));
         assert_eq!(windows.len(), 32);
         assert_eq!(windows[31].used_percent, 31.0);
@@ -664,6 +672,44 @@ mod tests {
         assert_eq!(scoped(&"s".repeat(65)), 0);
         assert_eq!(scoped("a\nb"), 0);
         assert_eq!(scoped("  "), 0);
+    }
+
+    /// Two windows with one span and scope would be two meters with one label.
+    #[test]
+    fn a_window_stated_twice_keeps_the_first() {
+        let scoped = |scope: &str, used: f64| wire::PlanWindow {
+            scope: Some(scope.to_owned()),
+            ..w(Some(10_080), None, used)
+        };
+        let windows = windows_of(&reading_of(vec![
+            w(Some(10_080), None, -1.0),
+            w(Some(10_080), None, 1.0),
+            scoped("Fable", 2.0),
+            w(Some(10_080), None, 3.0),
+            scoped(" Fable ", 4.0),
+            w(Some(300), None, 5.0),
+            w(None, Some("primary"), 6.0),
+            w(None, Some("primary"), 7.0),
+        ]));
+        let used: Vec<f64> = windows.iter().map(|x| x.used_percent).collect();
+        // The first one that is fit to show: a bad figure is not a window.
+        assert_eq!(used, [1.0, 2.0, 5.0, 6.0]);
+    }
+
+    /// A name that reorders or hides the text around it could make one machine's
+    /// card read as another's.
+    #[test]
+    fn a_name_with_bidi_or_zero_width_characters_is_dropped() {
+        for hidden in ['\u{202e}', '\u{2066}', '\u{200f}', '\u{200b}', '\u{feff}'] {
+            let mut report = reading_of(vec![wire::PlanWindow {
+                scope: Some(format!("Fa{hidden}ble")),
+                ..w(Some(300), None, 1.0)
+            }]);
+            report.reading.as_mut().unwrap().plan = Some(format!("Ul{hidden}tra"));
+            let usage = from_wire(&report, 10).unwrap().reading.unwrap().usage;
+            assert_eq!(usage.plan, None, "{hidden:?}");
+            assert!(usage.windows.is_empty(), "{hidden:?}");
+        }
     }
 
     fn spend_of(spend: wire::PlanSpend) -> Option<PlanSpend> {

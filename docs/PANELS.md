@@ -107,6 +107,10 @@
   or Codex in to another account is noticed within a minute: the old account's
   figures and wait are dropped and the new one is read at once
   (`docs/APP-INTERNALS.md`).
+  The app also asks each host's agent for the plan limits it reads, once a minute
+  and not on an operator's cadence (the agent reads the vendors on its own
+  15-minute timer). **This tile does not show them yet**: every plan row is this
+  machine's own read (`docs/APP-INTERNALS.md`, **Hosts & metrics**).
   A plan is one row named by its provider and plan (`Claude · Ultra`,
   `Codex · Plus`; the name is the one the tool itself displays, never mapped from
   a tier code) carrying one meter per limit: `5h`, `Week`, a per-model weekly

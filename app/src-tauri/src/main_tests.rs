@@ -3531,7 +3531,7 @@ fn a_resume_wakes_every_slow_loop() {
     use std::sync::atomic::Ordering;
     let (_dir, _rt, app) = test_app();
     wake_after_resume(&app);
-    let loops: [(&str, &tokio::sync::Notify); 9] = [
+    let loops: [(&str, &tokio::sync::Notify); 10] = [
         ("github", &app.github_wake),
         ("services", &app.services_wake),
         ("usage", &app.usage_wake),
@@ -3540,6 +3540,7 @@ fn a_resume_wakes_every_slow_loop() {
         ("containers", &app.containers_wake),
         ("crons", &app.crons_wake),
         ("plan usage", &app.plan_usage_wake),
+        ("host plans", &app.host_plans_wake),
         ("openclaw", &app.openclaw_wake),
     ];
     for (name, notify) in loops {
@@ -4100,6 +4101,8 @@ fn named_state(
         sample_age_seconds: None,
         version: None,
         plain_refused: false,
+        plans: HostPlans::Unknown,
+        plans_failure_logged: false,
     }
 }
 
@@ -5177,6 +5180,333 @@ fn the_hosts_version_follows_the_health_poll_and_survives_a_failed_one() {
     // the version we last heard.
     record_health(&mut s, Ok(health(None)));
     assert_eq!(s.version, None);
+}
+
+// MARK: hosts' plan limits
+
+const PLANS_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// What an agent answers with one Claude reading `age` seconds old.
+fn claude_plans(age: u64) -> wire::Plans {
+    serde_json::from_value(json!({ "plans": [{
+        "provider": "claude",
+        "fingerprint": PLANS_HEX,
+        "intervalSeconds": 900,
+        "reading": {
+            "ageSeconds": age,
+            "plan": "Ultra",
+            "windows": [{ "spanMinutes": 10_080, "usedPercent": 31.0 }],
+        },
+    }]}))
+    .unwrap()
+}
+
+/// When the one reading in `plans` was taken, on this machine's clock.
+fn read_at(plans: &HostPlans) -> Option<u64> {
+    match plans {
+        HostPlans::Reported(reports) => Some(reports[0].reading.as_ref()?.read_at),
+        HostPlans::Unknown | HostPlans::Unsupported => None,
+    }
+}
+
+#[test]
+fn a_failed_plans_read_keeps_the_last_one_and_it_goes_on_ageing() {
+    let mut s = live_state();
+    assert_eq!(s.plans, HostPlans::Unknown, "nobody has told us yet");
+    record_host_plans(&mut s, Ok(Some(claude_plans(60))), 10_000);
+    assert_eq!(read_at(&s.plans), Some(9_940));
+
+    for err in [
+        AgentError::Unreachable("blip".into()),
+        AgentError::AuthFailed,
+        AgentError::HttpStatus(503),
+        AgentError::DecodeFailed("skew".into()),
+    ] {
+        record_host_plans(&mut s, Err(err), 12_000);
+        assert_eq!(read_at(&s.plans), Some(9_940), "an error moved the reading");
+    }
+}
+
+/// An agent rolled back to a build without the route no longer says what the
+/// newer one said, and an opted-out one says it reports none.
+#[test]
+fn an_older_agent_and_an_empty_list_each_replace_the_last_answer() {
+    let mut s = live_state();
+    record_host_plans(&mut s, Ok(Some(claude_plans(60))), 10_000);
+    record_host_plans(&mut s, Ok(None), 10_060);
+    assert_eq!(s.plans, HostPlans::Unsupported);
+    record_host_plans(&mut s, Err(AgentError::HttpStatus(500)), 10_120);
+    assert_eq!(s.plans, HostPlans::Unsupported);
+    record_host_plans(&mut s, Ok(Some(wire::Plans::default())), 10_180);
+    assert_eq!(s.plans, HostPlans::Reported(vec![]));
+}
+
+/// Received at T and 60 s old, then the lid closed for 8 h. `received_at` is
+/// the wall clock, which the sleep moved.
+#[test]
+fn a_reading_received_before_a_long_sleep_is_not_current() {
+    const T: u64 = 1_792_843_200;
+    let mut s = live_state();
+    record_host_plans(&mut s, Ok(Some(claude_plans(60))), T);
+    let HostPlans::Reported(reports) = &s.plans else {
+        panic!("the reply was not kept");
+    };
+    let source = plan_usage::host_source(&Uuid::nil(), "studio-mac", &reports[0]);
+    assert!(viewmodel::plan_sources::is_current(&source, T));
+    assert!(!viewmodel::plan_sources::is_current(
+        &source,
+        T + 8 * 60 * 60
+    ));
+}
+
+/// A second request to a host whose data is arriving fine must not be able to
+/// redden its card, as with the health poll.
+#[test]
+fn a_failed_plans_read_changes_nothing_else_about_the_host() {
+    let mut s = live_state();
+    let before = view_for(&s);
+    for _ in 0..3 {
+        for err in [
+            AgentError::Unreachable("refused".into()),
+            AgentError::AuthFailed,
+            AgentError::CertificateChanged,
+            AgentError::HttpStatus(503),
+        ] {
+            record_host_plans(&mut s, Err(err), 10_000);
+        }
+    }
+    assert_eq!(view_for(&s), before);
+    assert!(s.error.is_none() && s.error_kind.is_none());
+    assert_eq!(s.consecutive_failures, 0);
+}
+
+/// What only this request can show is said once per streak. A host that is
+/// down, or that refuses the token or the pairing, says so on its own card.
+#[test]
+fn a_plans_route_that_fails_is_logged_once_until_it_answers() {
+    let mut s = live_state();
+    for err in [
+        AgentError::Unreachable("MARKER".into()),
+        AgentError::AuthFailed,
+        AgentError::CertificateChanged,
+        AgentError::NoTls,
+    ] {
+        assert_eq!(record_host_plans(&mut s, Err(err), 1), None);
+    }
+    let line = record_host_plans(&mut s, Err(AgentError::DecodeFailed("MARKER".into())), 1)
+        .expect("the first unreadable answer is logged");
+    assert!(
+        line.contains("test-host") && !line.contains("MARKER"),
+        "{line}"
+    );
+    assert_eq!(
+        record_host_plans(&mut s, Err(AgentError::HttpStatus(500)), 2),
+        None
+    );
+    assert_eq!(
+        record_host_plans(&mut s, Err(AgentError::Unreachable("x".into())), 3),
+        None
+    );
+    assert_eq!(
+        record_host_plans(&mut s, Err(AgentError::HttpStatus(500)), 4),
+        None,
+        "still the same streak"
+    );
+    assert_eq!(
+        record_host_plans(&mut s, Ok(Some(claude_plans(1))), 5),
+        None
+    );
+    assert!(record_host_plans(&mut s, Err(AgentError::HttpStatus(500)), 6).is_some());
+}
+
+/// A stand-in agent whose `/v1/plans` answers `template`.
+fn plans_agent(
+    rt: &tokio::runtime::Runtime,
+    template: wiremock::ResponseTemplate,
+) -> wiremock::MockServer {
+    rt.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/v1/plans"))
+            .respond_with(template)
+            .mount(&server)
+            .await;
+        server
+    })
+}
+
+fn plans_reply(age: u64) -> wiremock::ResponseTemplate {
+    wiremock::ResponseTemplate::new(200).set_body_json(claude_plans(age))
+}
+
+/// Files `server` as a watched host, with a token unless `token` is empty.
+fn watch_host(app: &App, name: &str, server: &wiremock::MockServer, token: &str) -> Uuid {
+    let mut host = Host::new(name, "127.0.0.1");
+    host.port = server.address().port();
+    let id = host.id;
+    app.store.lock().unwrap().upsert_host(host);
+    if !token.is_empty() {
+        app.credentials
+            .set_secret(SecretKey::HostToken(id), token)
+            .unwrap();
+    }
+    reload_hosts(app);
+    id
+}
+
+fn plans_requests(rt: &tokio::runtime::Runtime, server: &wiremock::MockServer) -> usize {
+    rt.block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/v1/plans")
+        .count()
+}
+
+#[test]
+fn a_plans_pass_asks_every_host_and_reports_in_settings_order() {
+    let (_dir, rt, app) = test_app();
+    let app = Arc::new(app);
+    let server = plans_agent(&rt, plans_reply(60));
+    let old = plans_agent(&rt, wiremock::ResponseTemplate::new(404));
+    // Settings lists hosts as they were added; the cockpit sorts them by name.
+    let studio = watch_host(&app, "studio-mac", &server, "t");
+    let build = watch_host(&app, "build-mac", &old, "t");
+    let no_token = watch_host(&app, "attic-mac", &server, "");
+
+    let before = panel::now_unix();
+    rt.block_on(poll_host_plans(&app));
+    let after = panel::now_unix();
+
+    let reports = host_plan_reports(&app);
+    let order: Vec<(Uuid, &str)> = reports.iter().map(|(id, n, _)| (*id, n.as_str())).collect();
+    assert_eq!(
+        order,
+        [
+            (studio, "studio-mac"),
+            (build, "build-mac"),
+            (no_token, "attic-mac")
+        ]
+    );
+    let read = read_at(&reports[0].2).expect("the answer was kept");
+    assert!((before - 60..=after - 60).contains(&read));
+    assert_eq!(reports[1].2, HostPlans::Unsupported);
+    assert_eq!(reports[2].2, HostPlans::Unknown);
+    assert_eq!(plans_requests(&rt, &server), 1, "no token, no request");
+}
+
+#[test]
+fn a_removed_host_takes_its_plans_with_it() {
+    let (_dir, rt, app) = test_app();
+    let app = Arc::new(app);
+    let server = plans_agent(&rt, plans_reply(60));
+    let gone = watch_host(&app, "studio-mac", &server, "t");
+    let kept = watch_host(&app, "build-mac", &server, "t");
+    rt.block_on(poll_host_plans(&app));
+    assert_eq!(host_plan_reports(&app).len(), 2);
+
+    remove_host_response(&app, &gone.to_string());
+    let left = host_plan_reports(&app);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].0, kept);
+    assert!(
+        read_at(&left[0].2).is_some(),
+        "the other host keeps its own"
+    );
+}
+
+/// A reply belongs to the host as it was when it was asked. Each edit lands
+/// while the reply is on its way, and the answer must not be filed under what
+/// the row says now.
+#[test]
+fn a_reply_to_a_host_that_changed_meanwhile_is_dropped() {
+    type Edit = fn(&Arc<App>, Uuid);
+    let edits: [(&str, Edit); 4] = [
+        ("removed", |app, id| {
+            remove_host_response(app, &id.to_string());
+        }),
+        ("address", |app, id| {
+            let mut store = app.store.lock().unwrap();
+            store.host_mut(id).unwrap().address = "localhost".into();
+            drop(store);
+            reload_hosts(app);
+        }),
+        ("token", |app, id| {
+            app.credentials
+                .set_secret(SecretKey::HostToken(id), "replaced")
+                .unwrap();
+            restart_host_task(app, id);
+            reload_hosts(app);
+        }),
+        ("pin", |app, id| {
+            let mut store = app.store.lock().unwrap();
+            store.host_mut(id).unwrap().tls_fingerprint =
+                Some(certpin::format(&[0x11; certpin::DIGEST_LEN]));
+            drop(store);
+            reload_hosts(app);
+        }),
+    ];
+    for (what, edit) in edits {
+        let (_dir, rt, app) = test_app();
+        let app = Arc::new(app);
+        let slow = plans_reply(60).set_delay(std::time::Duration::from_millis(600));
+        let server = plans_agent(&rt, slow);
+        let id = watch_host(&app, "studio-mac", &server, "t");
+
+        let pass = rt.spawn({
+            let app = Arc::clone(&app);
+            async move { poll_host_plans(&app).await }
+        });
+        // The request has arrived, so it is in flight; its reply is not due yet.
+        while plans_requests(&rt, &server) == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        edit(&app, id);
+        rt.block_on(pass).unwrap();
+
+        assert!(
+            host_plan_reports(&app)
+                .iter()
+                .all(|(_, _, plans)| *plans == HostPlans::Unknown),
+            "{what}: the old host's answer was kept"
+        );
+    }
+}
+
+/// A rename is not another host: the answer stays, under the new name.
+#[test]
+fn a_renamed_host_keeps_its_plans() {
+    let (_dir, rt, app) = test_app();
+    let app = Arc::new(app);
+    let server = plans_agent(&rt, plans_reply(60));
+    let id = watch_host(&app, "studio-mac", &server, "t");
+    rt.block_on(poll_host_plans(&app));
+    app.store.lock().unwrap().host_mut(id).unwrap().name = "den-mac".into();
+    reload_hosts(&app);
+    let reports = host_plan_reports(&app);
+    assert_eq!(reports[0].1, "den-mac");
+    assert!(read_at(&reports[0].2).is_some());
+}
+
+/// The loop asks once at launch and again as soon as it is woken, not a minute
+/// later.
+#[test]
+fn a_wake_asks_the_hosts_at_once() {
+    let (_dir, rt, app) = test_app();
+    let app = Arc::new(app);
+    let server = plans_agent(&rt, plans_reply(60));
+    watch_host(&app, "studio-mac", &server, "t");
+    let running = rt.spawn(host_plans_loop(Arc::clone(&app)));
+    let wait_for = |count: usize| {
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while plans_requests(&rt, &server) < count {
+            assert!(Instant::now() < deadline, "request {count} never came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    wait_for(1);
+    wake_after_resume(&app);
+    wait_for(2);
+    running.abort();
+    assert_eq!(HOST_PLANS_INTERVAL.as_secs(), 60);
 }
 
 /// (#489) Each outcome of the lookup becomes its own view state; only a

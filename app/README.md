@@ -1259,7 +1259,7 @@ The shell sits at the top of the root Cargo workspace, alongside `agent/`:
 | crate | what it owns |
 |---|---|
 | [`wire`](../crates/wire) | the agent's JSON contract (package `solador-wire`, imported as `wire`) |
-| [`agentclient`](../crates/agentclient) | the HTTP client for `/v1/snapshot`, `/v1/containers`, `/v1/health` — plain HTTP (only to loopback or Tailscale addresses, #449), or HTTPS pinned to one certificate for a paired host — and the certificate probe pairing starts from |
+| [`agentclient`](../crates/agentclient) | the HTTP client for `/v1/snapshot`, `/v1/containers`, `/v1/health`, `/v1/plans` — plain HTTP (only to loopback or Tailscale addresses, #449), or HTTPS pinned to one certificate for a paired host — and the certificate probe pairing starts from |
 | [`agentrelease`](../crates/agentrelease) | the newest *verified* agent release (#489): fetches `agent-latest.json` + `.minisig` and verifies the exact bytes under the agent's compiled-in keys before decoding; app-only |
 | [`certpin`](../crates/certpin) | the certificate fingerprint format (package `solador-certpin`), shared with the agent's `tls-fingerprint`; no dependencies |
 | [`viewmodel`](../crates/viewmodel) | every string, colour and layout number the frontend paints |
@@ -3002,7 +3002,7 @@ a portfolio fetch on a credential it has no use for.
 
 **A resume is the one caller allowed to wake every loop at once**, and it is not
 a mutation. Closing a laptop suspends every poll task, so the slow loops —
-GitHub, usage, Sentry Crons, Azure (4h), Actions billing, containers, OpenClaw, the plan limits — otherwise resume on their
+GitHub, usage, Sentry Crons, Azure (4h), Actions billing, containers, OpenClaw, the plan limits, the hosts' plan limits — otherwise resume on their
 own schedule and the cockpit paints last night's data for up to a full interval
 after the lid opens. The plan loop's wake reads only a provider that is on and
 due by the wall clock, so a short nap spends no request. The usage wake forces
@@ -3120,7 +3120,8 @@ Two things worth knowing about this surface:
   from the control being broken. Settings → Preferences only lists all nine
   cadences, read-only, with a link to each owning tile's Configure at its field
   ([#858](https://github.com/Sassy-Dog/solador/issues/858)). There is still no
-  control for the 1 Hz host poll or the 10s agent-health poll: neither has a
+  control for the 1 Hz host poll, the 10s agent-health poll or the once-a-minute
+  read of each host's plan limits: none has a
   `PanelInterval` to name it, deliberately. Since #647 the **core row span**, **row spacing**,
   **host overflow mode**, the Runners / Detail Table-or-List choices and a
   Repos tile's Cards-or-Sections **Layout** are per-tile fields (`coreRowSpan`,

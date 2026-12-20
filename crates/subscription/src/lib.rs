@@ -261,14 +261,38 @@ pub(crate) fn used_percent(value: Option<&serde_json::Value>) -> Option<f64> {
 /// `"Enterprise"`, `"plus"`); anything longer is not a name.
 pub const PLAN_NAME_MAX_CHARS: usize = 40;
 
-/// A plan name as another program wrote it: trimmed, and `None` when blank,
-/// over [`PLAN_NAME_MAX_CHARS`], or carrying a control character.
+/// A plan name as another program wrote it: [`bounded_name`] at
+/// [`PLAN_NAME_MAX_CHARS`].
 pub(crate) fn plan_name(raw: &str) -> Option<String> {
+    bounded_name(raw, PLAN_NAME_MAX_CHARS)
+}
+
+/// The rule for every name this crate takes from another program or another
+/// machine: trimmed, and `None` when blank, over `max_chars`, or carrying a
+/// character that does not show ([`is_invisible`]).
+pub(crate) fn bounded_name(raw: &str, max_chars: usize) -> Option<String> {
     let name = raw.trim();
-    let ok = !name.is_empty()
-        && name.chars().count() <= PLAN_NAME_MAX_CHARS
-        && !name.chars().any(char::is_control);
+    let ok =
+        !name.is_empty() && name.chars().count() <= max_chars && !name.chars().any(is_invisible);
     ok.then(|| name.to_owned())
+}
+
+/// A control character, or one that reorders the text around it (bidirectional
+/// controls), breaks its line or takes no width. On a card, such a name could
+/// pass for another one or rearrange the words beside it.
+fn is_invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{ad}' // soft hyphen
+                | '\u{61c}' // Arabic letter mark
+                | '\u{180e}' // Mongolian vowel separator
+                | '\u{200b}'..='\u{200f}' // zero-width space and joiners, LRM, RLM
+                | '\u{2028}'..='\u{202e}' // line and paragraph separators, bidi embeddings
+                | '\u{2060}'..='\u{206f}' // word joiner, bidi isolates
+                | '\u{feff}' // zero-width no-break space
+                | '\u{e0000}'..='\u{e007f}' // tags
+        )
 }
 
 /// Opens a file another program writes, to read at most `max` bytes of it.
@@ -351,6 +375,31 @@ impl PlanUsageError {
             PlanErrorKind::AccountChanged => {
                 format!("{holder}'s account could not be confirmed — will read it again")
             }
+        }
+    }
+
+    /// [`user_message`](Self::user_message) for a failure on **another**
+    /// machine, read here. A fix that is done at a machine says it is done on
+    /// the host, and a refused keychain names the host's own way back: there it
+    /// stays parked until that agent restarts, and this app's switch is not it.
+    #[must_use]
+    pub fn host_message(&self) -> String {
+        match &self.kind {
+            PlanErrorKind::KeychainRefused => format!(
+                "keychain didn't share {}'s sign-in — restart the agent",
+                self.provider.holder()
+            ),
+            PlanErrorKind::NotSignedIn
+            | PlanErrorKind::SignInExpired
+            | PlanErrorKind::MissingScope
+            | PlanErrorKind::CliFailed(_) => format!("{} on the host", self.user_message()),
+            PlanErrorKind::NoSubscription
+            | PlanErrorKind::CredentialUnreadable
+            | PlanErrorKind::RateLimited { .. }
+            | PlanErrorKind::Http { .. }
+            | PlanErrorKind::Unreachable(_)
+            | PlanErrorKind::Undecodable(_)
+            | PlanErrorKind::AccountChanged => self.user_message(),
         }
     }
 }
@@ -600,6 +649,17 @@ mod tests {
     /// no two of them read alike.
     #[test]
     fn every_sentence_is_short_distinct_and_detail_free() {
+        for provider in Provider::ALL {
+            let sentences: Vec<String> = every_kind()
+                .into_iter()
+                .map(|kind| message(provider, kind))
+                .collect();
+            assert_short_distinct_and_detail_free(&sentences);
+        }
+    }
+
+    /// Every kind once, with detail that must not reach a sentence.
+    fn every_kind() -> Vec<PlanErrorKind> {
         let mut kinds = all_kinds_without_detail();
         kinds.extend([
             PlanErrorKind::Http { status: 400 },
@@ -607,20 +667,110 @@ mod tests {
             PlanErrorKind::Undecodable("expected value at line 1".into()),
             PlanErrorKind::CliFailed("exit 1".into()),
         ]);
-        for provider in Provider::ALL {
-            let sentences: Vec<String> =
-                kinds.iter().map(|k| message(provider, k.clone())).collect();
+        kinds
+    }
+
+    fn assert_short_distinct_and_detail_free(sentences: &[String]) {
+        for s in sentences {
+            assert!(s.chars().count() <= 72, "{s}");
+            for forbidden in ["://", "token=", "line 1"] {
+                assert!(!s.contains(forbidden), "{s}");
+            }
+        }
+        for (i, a) in sentences.iter().enumerate() {
+            for b in &sentences[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
+
+    fn host_message(provider: Provider, kind: PlanErrorKind) -> String {
+        PlanUsageError::new(provider, kind).host_message()
+    }
+
+    /// A host's failure is read on another machine, so a fix says where it is
+    /// done, and none names a switch or a log of this app's.
+    #[test]
+    fn a_hosts_failure_names_a_fix_on_the_host() {
+        let claude = |kind| host_message(Provider::Claude, kind);
+        assert_eq!(
+            claude(PlanErrorKind::NotSignedIn),
+            "Claude Code not found — install it and sign in on the host"
+        );
+        assert_eq!(
+            claude(PlanErrorKind::SignInExpired),
+            "Claude Code's sign-in has expired — run it to refresh on the host"
+        );
+        assert_eq!(
+            claude(PlanErrorKind::MissingScope),
+            "Claude Code's token can't read usage — sign in with /login on the host"
+        );
+        assert_eq!(
+            claude(PlanErrorKind::CliFailed(String::new())),
+            "Claude Code failed — details in the log on the host"
+        );
+        assert_eq!(
+            claude(PlanErrorKind::KeychainRefused),
+            "keychain didn't share Claude Code's sign-in — restart the agent"
+        );
+        // Nothing to do, or nothing that depends on where: the same words.
+        for kind in [
+            PlanErrorKind::NoSubscription,
+            PlanErrorKind::CredentialUnreadable,
+            PlanErrorKind::AccountChanged,
+            PlanErrorKind::RateLimited {
+                retry_after_secs: None,
+            },
+            PlanErrorKind::Http { status: 503 },
+            PlanErrorKind::Unreachable(String::new()),
+            PlanErrorKind::Undecodable(String::new()),
+        ] {
+            assert_eq!(claude(kind.clone()), message(Provider::Claude, kind));
+        }
+    }
+
+    /// [`every_sentence_is_short_distinct_and_detail_free`]'s rules, for the
+    /// two providers a host reports.
+    #[test]
+    fn every_host_sentence_is_short_distinct_and_detail_free() {
+        for provider in [Provider::Claude, Provider::Codex] {
+            let sentences: Vec<String> = every_kind()
+                .into_iter()
+                .map(|kind| host_message(provider, kind))
+                .collect();
+            assert_short_distinct_and_detail_free(&sentences);
             for s in &sentences {
-                assert!(s.chars().count() <= 72, "{s}");
-                for forbidden in ["://", "token=", "line 1"] {
-                    assert!(!s.contains(forbidden), "{s}");
-                }
+                assert!(!s.contains("re-enable") && !s.contains("Settings"), "{s}");
             }
-            for (i, a) in sentences.iter().enumerate() {
-                for b in &sentences[i + 1..] {
-                    assert_ne!(a, b);
-                }
-            }
+        }
+    }
+
+    #[test]
+    fn a_name_is_trimmed_bounded_and_holds_nothing_invisible() {
+        assert_eq!(bounded_name("  Ultra ", 5).as_deref(), Some("Ultra"));
+        assert_eq!(bounded_name("Größe 5", 7).as_deref(), Some("Größe 5"));
+        assert_eq!(bounded_name("Ultras", 5), None);
+        assert_eq!(bounded_name("   ", 5), None);
+        for hidden in [
+            '\n',
+            '\u{7f}',
+            '\u{85}',
+            '\u{ad}',
+            '\u{61c}',
+            '\u{200b}',
+            '\u{200d}',
+            '\u{200e}',
+            '\u{200f}',
+            '\u{2028}',
+            '\u{202a}',
+            '\u{202e}',
+            '\u{2060}',
+            '\u{2066}',
+            '\u{2069}',
+            '\u{feff}',
+            '\u{e0041}',
+        ] {
+            assert_eq!(bounded_name(&format!("a{hidden}b"), 40), None, "{hidden:?}");
         }
     }
 

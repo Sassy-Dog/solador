@@ -234,6 +234,29 @@
 - Agent endpoints: `GET /v1/snapshot` (CPU/mem/disk/net/gpu/battery),
   `GET /v1/containers`, `GET /v1/health`, and `GET /v1/plans` (Claude and Codex
   plan limits, empty unless the host opted in; `agent/README.md`). All require `Authorization: Bearer <token>`.
+- **Each host with a token is asked for `/v1/plans` once a minute**
+  (`host_plans_loop`, `HOST_PLANS_INTERVAL`, fixed; a resume from sleep asks at
+  once), on a loop of its own over the same client, pin and plain-HTTP rules as
+  its other requests. The answer is kept in memory as `HostState.plans`:
+  `Unknown` (no answer yet), `Unsupported` (a 404: the agent is from before the
+  route, and it replaces an older answer) or `Reported`, empty when the host
+  reads no plans. **Nothing paints it yet**: the AI Usage tile and Settings show
+  only this machine's own plan reads. A failed read changes nothing, the host's
+  card and health included; the last answer stays and ages. Each reading is dated
+  by the wall clock when the reply landed, less the age the host sent, so a sleep
+  counts. A reply is filed in the state of the host that was asked, so one that
+  lands after the host was removed, or its address, token or pin changed, is
+  dropped; a removed or disabled host's plans go with it. Only a failure of this
+  route alone (an HTTP status, an unreadable body) is logged, once until it
+  answers again, and never with anything the host sent.
+  **A host's answer is untrusted and bounded**: `AgentClient::plans` refuses a
+  body over 256 KiB, takes at most 16 entries, and skips an entry or a window it
+  cannot read without losing the rest; a body with no `plans` list is an error,
+  never "reports none". `subscription::report::from_wire` then checks every
+  figure and name, and keeps the first of two windows with one span and scope.
+  `plan_usage::host_source` turns a report into a `viewmodel::plan_sources`
+  source: a reading with no window and no spend is no figures, and a failure is
+  worded for another machine (`PlanUsageError::host_message`).
 - **`/v1/health`'s `version` is the agent's own version, and it is optional
   (#390, #490).** The agent is a published artifact with a release train of its
   own, so a release's binary carries that release's `YYYY.M.N` (`agent-v…`), and
@@ -672,7 +695,8 @@
   one field of it, `oauthAccount.planDisplayName` (`"Ultra"`; of the two IDs
   below only a one-way hash is kept), trimmed, and
   dropped (no name shown) if it is longer than 40 characters or carries a
-  control character. That file can also hold an API key, the account's
+  control, bidirectional or zero-width character
+  (`subscription::bounded_name`, the rule for every name the crate takes). That file can also hold an API key, the account's
   identity and every project's history, so it is parsed into a typed struct
   that names that field plus `accountUuid` and `organizationUuid` and skips the
   rest unread (the two IDs are hashed on this machine into a one-way fingerprint,

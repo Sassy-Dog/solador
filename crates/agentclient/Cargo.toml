@@ -26,6 +26,7 @@ rustls = { version = "0.23.45", default-features = false, features = ["ring", "s
 # SHA-256 of the end-entity certificate. Same pin as `agent/` and
 # crates/openclaw, so one sha2 resolves.
 sha2 = "0.11"
+serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = "2"
 # The system resolver behind the plain-HTTP guard (#449) -- `lookup_host` only,

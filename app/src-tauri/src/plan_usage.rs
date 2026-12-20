@@ -71,6 +71,7 @@ use subscription::account::{Account, Settled};
 use subscription::identity::Fingerprint;
 use subscription::machine::{self, Clients, Identified, Machine};
 pub use subscription::poller::Gate;
+use subscription::report::{Report, Timed};
 use subscription::schedule::{Found, Schedule, Schedules};
 use subscription::statusline::{Kind as StatusLineKind, StatusLine};
 use subscription::{
@@ -79,6 +80,7 @@ use subscription::{
 };
 use viewmodel::color;
 use viewmodel::freshness::Freshness;
+use viewmodel::plan_sources::{Figures, MachineRef, Source};
 use viewmodel::plan_usage as vm;
 
 use crate::panel::{attributed_freshness_payload, attributed_status_footer};
@@ -895,6 +897,40 @@ fn mirror_plan(reading: &PlanUsage) -> vm::Plan {
             resets_at: None,
             reset_unreadable: false,
         }),
+    }
+}
+
+/// One host's report as a source of its provider's cards.
+///
+/// The failure's words are the host's own
+/// ([`PlanUsageError::host_message`]), because the sign-in that failed is on
+/// that machine. A reading with no window and no spend is no figures: it would
+/// otherwise win as the newest and blank a card another machine can fill.
+#[allow(
+    dead_code,
+    reason = "the AI Usage cards and the Settings host rows are its readers, and neither reads hosts yet"
+)]
+#[must_use]
+pub fn host_source(id: &uuid::Uuid, name: &str, report: &Report) -> Source {
+    let figures = |timed: &Timed| {
+        (!timed.usage.is_empty()).then(|| Figures {
+            plan: mirror_plan(&timed.usage),
+            read_at: timed.read_at,
+        })
+    };
+    Source {
+        machine: MachineRef::Host {
+            id: id.to_string(),
+            name: name.to_owned(),
+        },
+        key: report.fingerprint.map(Fingerprint::to_hex),
+        interval_secs: report.interval_secs,
+        full: report.reading.as_ref().and_then(figures),
+        status_line: report.status_line.as_ref().and_then(figures),
+        error: report
+            .error
+            .clone()
+            .map(|kind| PlanUsageError::new(report.provider, kind).host_message()),
     }
 }
 
