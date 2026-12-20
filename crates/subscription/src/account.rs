@@ -329,11 +329,14 @@ mod tests {
         let refused = failure(PlanErrorKind::KeychainRefused);
         read(&mut account, Err(refused), NOW + 60);
         assert_eq!(gate(&account, NOW + 60), Gate::Parked);
-        for (account_id, held) in [("acct-3", true), ("acct-1", false)] {
-            assert!(account.note(print(account_id), held, NOW + 120));
-            assert_eq!(gate(&account, NOW + 120), Gate::Parked, "{account_id}");
-            assert!(!account.poller().is_rate_limited(), "{account_id}");
-            assert_eq!(account.identity().fingerprint, print(account_id));
+        for (case, id, held) in [
+            ("a third", "acct-3", true),
+            ("the first again", "acct-1", false),
+        ] {
+            assert!(account.note(print(id), held, NOW + 120));
+            assert_eq!(gate(&account, NOW + 120), Gate::Parked, "{case}");
+            assert!(!account.poller().is_rate_limited(), "{case}");
+            assert_eq!(account.identity().fingerprint, print(id));
         }
     }
 
