@@ -77,7 +77,7 @@ use subscription::machine::{self, Clients, Identified, Machine};
 pub use subscription::poller::Gate;
 use subscription::report::{Report, Timed};
 use subscription::schedule::{Found, Schedule, Schedules};
-use subscription::statusline::{StatusLine, FUTURE_SKEW_SECS};
+use subscription::statusline::StatusLine;
 use subscription::{
     Money, PlanErrorKind, PlanUsage, PlanUsageError, PlanWindow, Provider, Slot, WindowSpan,
     NO_WINDOWS_MESSAGE,
@@ -180,9 +180,10 @@ pub struct PlanSource {
     /// card belongs to: unknown while the provider is off, and always for
     /// Antigravity.
     pub(crate) account: Account,
-    /// Claude Code's status-line figures, as last read while Claude is on
-    /// ([`refresh_status_line`]). Whether they may stand for the account signed
-    /// in is asked when they are used ([`own_source`]).
+    /// Claude Code's status-line figures, as last read while Claude is on (at
+    /// each look at the account and by [`refresh_status_line`]) and taken
+    /// ([`hold_status_line`](Self::hold_status_line)). Whether they may stand for
+    /// the account signed in is asked again when they are used ([`own_source`]).
     pub(crate) status_line: Option<StatusLine>,
 }
 
@@ -215,6 +216,12 @@ impl PlanSource {
         self.state.clear_figures();
         self.state.last_error = refused;
         self.say_rate_limited(provider);
+    }
+
+    /// Takes what the status line's file holds now, if it can be this account's
+    /// ([`Account::status_line_to_hold`]).
+    fn hold_status_line(&mut self, read: Option<StatusLine>) {
+        self.status_line = self.account.status_line_to_hold(self.status_line, read);
     }
 
     /// Puts the 429 sentence on the card when the schedule just put back says the
@@ -331,20 +338,22 @@ pub fn gate(enabled: bool, source: &PlanSource, now: u64, cadence_secs: u64) -> 
 /// one the host does not read is read on the same pass.
 ///
 /// `enabled` is asked again by [`poll`] after the account is read, so a provider
-/// turned off during that has no sign-in read.
+/// turned off during that has no sign-in read. `status_line_dir` is where Claude
+/// Code's status-line file is ([`note_identity`]).
 #[allow(clippy::too_many_arguments)]
 pub async fn poll_signed_in<M: Machine, E: Fn() -> bool, C: FnOnce(Identity) -> bool>(
     usage: &Mutex<UsageState>,
     machine: &Arc<M>,
     clients: &Clients,
     provider: Provider,
+    status_line_dir: Option<&Path>,
     enabled: E,
     covered: C,
     now: DateTime<Utc>,
     cadence_secs: u64,
 ) -> Gate {
     let at = u64::try_from(now.timestamp()).unwrap_or(0);
-    note_identity(usage, machine, provider, &enabled, at).await;
+    note_identity(usage, machine, provider, status_line_dir, &enabled, at).await;
     poll(usage, provider, &enabled, covered, at, cadence_secs, || {
         machine::read(Arc::clone(machine), clients, provider, now)
     })
@@ -358,10 +367,15 @@ pub async fn poll_signed_in<M: Machine, E: Fn() -> bool, C: FnOnce(Identity) -> 
 /// blocking pool with no lock held, and an answer that lands after the provider
 /// was reset (turned off, or off and on) is dropped. No answer, a reader that
 /// panicked included, changes nothing.
+///
+/// Claude's status line is read with it, and **first**, as the agent does: only a
+/// line from before a look can be taken ([`Account::accepts_status_line`]), and a
+/// file that is rewritten every few seconds is at any later moment too new.
 async fn note_identity<M: Machine>(
     usage: &Mutex<UsageState>,
     machine: &Arc<M>,
     provider: Provider,
+    status_line_dir: Option<&Path>,
     enabled: impl Fn() -> bool,
     now: u64,
 ) {
@@ -377,14 +391,24 @@ async fn note_identity<M: Machine>(
         .poller()
         .generation();
     let asked = Arc::clone(machine);
-    let seen: Option<Fingerprint> =
-        tokio::task::spawn_blocking(move || machine::identity_of(&*asked, provider))
-            .await
-            .unwrap_or(None);
+    let dir = status_line_dir
+        .filter(|_| provider == Provider::Claude)
+        .map(Path::to_path_buf);
+    // The outer `None` is a file nobody looked for, which leaves the line held.
+    let (line, seen): (Option<Option<StatusLine>>, Option<Fingerprint>) =
+        tokio::task::spawn_blocking(move || {
+            let line = dir.map(|dir| subscription::statusline::read(&dir, now));
+            (line, machine::identity_of(&*asked, provider))
+        })
+        .await
+        .unwrap_or((None, None));
     let mut state = usage.lock().expect("usage state poisoned");
     let source = state.plan_mut(provider);
     if source.account.poller().generation() == generation {
         source.note(provider, seen, now);
+        if let Some(line) = line {
+            source.hold_status_line(line);
+        }
     }
 }
 
@@ -686,8 +710,11 @@ impl SchedulePersistence {
 /// Brings Claude's held status-line figures up to date for a render at `now`:
 /// read from `dir` while the opt-in is on, dropped otherwise, and the file is not
 /// opened while it is off. The read is bounded (`statusline::read`) and made
-/// outside the usage lock. Called by whatever builds the panel, so the figures
-/// are as new as the status line's last write and not as old as the last poll.
+/// outside the usage lock. Called by whatever builds the panel, so a file that is
+/// gone or out of date is dropped at once, and with no account known the figures
+/// are as new as the status line's last write. With one known, a line written
+/// since the last look at it waits for the next ([`note_identity`]), a minute at
+/// most.
 pub fn refresh_status_line(usage: &Mutex<UsageState>, enabled: bool, dir: Option<&Path>, now: u64) {
     let line = dir
         .filter(|_| enabled)
@@ -696,7 +723,7 @@ pub fn refresh_status_line(usage: &Mutex<UsageState>, enabled: bool, dir: Option
         .lock()
         .expect("usage state poisoned")
         .plan_mut(Provider::Claude)
-        .status_line = line;
+        .hold_status_line(line);
 }
 
 /// What the AI Usage panel reads at render time.
@@ -812,7 +839,7 @@ pub fn view(
         plan.loading |= unanswered && wait.is_none();
         let last_ok = |machine: &MachineRef| {
             let at = sources.iter().position(|s| s.machine == *machine)?;
-            last_reads[at]
+            last_reads[at].filter(|at| !plan_sources::dated_ahead(*at, now))
         };
         plan.ids.push(card.id.clone());
         plan.sections.push(card_section(provider, card, wait, now));
@@ -857,7 +884,8 @@ fn card_section(provider: Provider, card: &Card, wait: Option<u64>, now: u64) ->
 ///
 /// `last ok` is a promise about the machine that failed, so it is that
 /// machine's own last read (`last_ok`) and not the age of the figures shown,
-/// which may be another's or the status line's.
+/// which may be another's or the status line's. It is left out for a read dated
+/// ahead of the clock ([`plan_sources::dated_ahead`]), whose age is not known.
 fn card_warning(card: &Card, last_ok: impl Fn(&MachineRef) -> Option<u64>, now: u64) -> Value {
     let Some(warning) = &card.warning else {
         return Value::Null;
@@ -1019,9 +1047,8 @@ pub fn host_line(id: &uuid::Uuid, name: &str, plans: &HostPlans) -> Option<Strin
 /// Compared by the whole fingerprint, and current is [`plan_sources::is_current`]
 /// of the source its card is built from, so a read is put off only while that
 /// card has a plan reading to show. A status line or a reading that holds no
-/// limit is none. Nor is one dated after `now` by more than [`FUTURE_SKEW_SECS`]:
-/// the clock was set back since it came, and if its host has gone quiet it would
-/// put the read off until the clock caught up. Antigravity's is never a host's.
+/// limit is none, and nor is one dated ahead of the clock. Antigravity's is never
+/// a host's.
 fn covering_host(
     provider: Provider,
     identity: Identity,
@@ -1032,12 +1059,9 @@ fn covering_host(
         return None;
     }
     let signed_in = identity.fingerprint?;
-    let newest = now.saturating_add(FUTURE_SKEW_SECS);
     hosts.iter().find_map(|(id, name, plans)| {
         let report = host_report(provider, plans)?;
-        let dated = report.reading.as_ref().is_some_and(|r| r.read_at <= newest);
-        (dated
-            && report.fingerprint == Some(signed_in)
+        (report.fingerprint == Some(signed_in)
             && plan_sources::is_current(&host_source(id, name, report), now))
         .then_some(name.as_str())
     })
@@ -1078,12 +1102,14 @@ fn left_to<'a>(
 /// A plan that is left to one loses its failure line: the figures are current
 /// and the read that failed is not being made. Two stay, because they outlast
 /// the host's reading: a refused keychain, which only the operator can undo, and
-/// a 429 whose wait is still running.
+/// a 429 whose wait is still running, as the gate judges it at `cadence_secs`
+/// ([`subscription::poller::Poller::rate_limited_until`]).
 #[must_use]
 pub fn part_reads(
     usage: &UsageState,
     hosts: &[(uuid::Uuid, String, HostPlans)],
     now: u64,
+    cadence_secs: u64,
 ) -> crate::settings::PartReads {
     let mut reads = usage.part_reads();
     let mut left = Vec::new();
@@ -1101,8 +1127,8 @@ pub fn part_reads(
                 host: host.to_owned(),
             },
         ));
-        let waiting = source.schedule().not_before.is_some_and(|at| at > now);
-        if source.account.poller().is_parked() || waiting {
+        let poller = source.account.poller();
+        if poller.is_parked() || poller.rate_limited_until(now, cadence_secs).is_some() {
             continue;
         }
         reads.retain_mut(|(kind, id, read)| {
@@ -1137,8 +1163,8 @@ pub fn awaiting_hosts(hosts: &[(uuid::Uuid, String, HostPlans)]) -> Option<Strin
 
 /// This machine as a source of its provider's cards.
 ///
-/// The status line is Claude Code's, and counts only when it was written since
-/// the account signed in was first seen ([`Account::accepts_status_line`]).
+/// The status line is Claude Code's, and counts only when it was written while
+/// the account signed in is known to have been ([`Account::accepts_status_line`]).
 fn own_source(provider: Provider, source: &PlanSource, cadence_secs: u64, now: u64) -> Source {
     let reading = source.state.summary.as_ref();
     let account = &source.account;
@@ -1153,7 +1179,7 @@ fn own_source(provider: Provider, source: &PlanSource, cadence_secs: u64, now: u
         status_line: source
             .status_line
             .filter(|line| provider == Provider::Claude && account.accepts_status_line(line))
-            .and_then(|line| figures(&line.usage(now, None)?, line.written_at.min(now))),
+            .and_then(|line| figures(&line.usage(now, None)?, line.written_at)),
         error: source
             .state
             .last_error

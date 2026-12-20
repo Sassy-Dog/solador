@@ -628,6 +628,37 @@ async fn a_status_line_written_before_this_account_was_seen_is_not_sent() {
     );
 }
 
+/// A line dated after the look may be the next account's, so it waits a tick and
+/// the one held is still sent. One from before the look is sent on it.
+#[tokio::test]
+async fn a_status_line_dated_after_the_look_waits_for_the_next_one() {
+    let host = Host::new().await;
+    host.claude_signed_in_as("acct-1");
+    host.answers(ok()).await;
+    let state = PlansState::new(&[Provider::Claude]);
+    host.status_line_written_at(1_000);
+    let age = |now: u64| only(&state, now).status_line.map(|line| line.age_seconds);
+    for (look, written, age_then) in [
+        (1_000, 1_000, Some(0)),
+        (1_060, 1_045, Some(15)),
+        (1_120, 1_121, Some(75)),
+        (1_180, 1_121, Some(59)),
+    ] {
+        host.status_line_written_at(written);
+        host.tick(&state, look).await;
+        assert_eq!(age(look), age_then, "the look at {look}");
+    }
+
+    // acct-2 signs in and writes between two looks: neither account's.
+    host.claude_signed_in_as("acct-2");
+    host.status_line_written_at(1_200);
+    host.tick(&state, 1_240).await;
+    assert_eq!(age(1_240), None);
+    host.status_line_written_at(1_250);
+    host.tick(&state, 1_300).await;
+    assert_eq!(age(1_300), Some(50));
+}
+
 /// Whoever it names is replaced right after the first look, and the next account
 /// writes a status line at once.
 struct SwitchesAfterTheLook {

@@ -100,7 +100,9 @@
   says `from this machine · …` only while another card is beside it), and a machine
   with neither a fingerprint nor figures adds no card beside another. The newest plan read wins while it is
   within twice its own reader's interval; failing that, the newest of everything,
-  Claude Code's status line included. Figures are never mixed or summed. A card
+  Claude Code's status line included. A reading dated more than a minute ahead of
+  this machine's clock counts for nothing: the clock was set back, and its age is
+  not known. Figures are never mixed or summed. A card
   whose figures are not this machine's own read says so on a note line
   (`from studio-mac · 4m ago`). **A card warns only when none of its sources is
   current**, so an expired sign-in here, or a 429, is silent while another reading
@@ -125,7 +127,8 @@
   window whose reset has passed is not
   shown (nor one that states no reset, once the file is as old as the window: 5
   hours for `5h`, 7 days for `Week`), and a file older than a week, or written before
-  the signed-in account was first seen, is not used
+  the signed-in account was first seen, is not used, and one written since the
+  account was last looked at (once a minute) is shown after the next look
   (`docs/APP-INTERNALS.md` has the snippet and the rules).
   Turning Plan limits off and on again clears the count and the wait and reads at
   once (any toggle resets the provider); a relaunch does not. Signing Claude Code

@@ -414,7 +414,12 @@
   read and the cadence runs from there, and an impossible `not_before` is no wait.
   One that could be honest is waited out. For the same reason an agent sends no
   reading or status line dated that far ahead (`subscription::report::to_wire`):
-  as age 0 it would look new here every minute while neither machine read.
+  as age 0 it would look new here every minute while neither machine read. The
+  cards keep the rule too (`plan_sources::dated_ahead`, for this machine's readings
+  and the hosts'): such a reading is never shown, never current and never given an
+  age, or after a clock is set back it would hide every true one. What is a 429's
+  running wait is likewise one answer for the gate and for Settings
+  (`Poller::rate_limited_until`).
   On relaunch only an active `not_before` backoff defers the first
   read — a healthy `last_attempt` is not restored because readings are not
   persisted across restarts, so healthy providers populate immediately on launch
@@ -838,9 +843,18 @@
   (`statusline::MAX_AGE_SECS`, inclusive) is not used**, nor one dated more than a
   minute ahead of the clock; the card is then whatever its other sources have.
   **A file
-  written before the card's account was first seen is not used either**: it does
-  not say whose figures it holds, so after a switch the card waits for the status
-  line's next write rather than show the old account's. With no account known,
+  is used only if it was written while the card's account is known to have been
+  signed in**, because it does not say whose figures it holds: no earlier than the
+  account was first seen, and no later than the last look that named it
+  (`Account::accepts_status_line`; the app and the agent look once a minute). After
+  a switch the card therefore waits for a write made since the new account was
+  seen. That is as much as can be promised: a Claude Code session opened under the
+  old account and still running may write the file again after the switch, and its
+  figures then show as the new account's until a plan read or another session's
+  write replaces them. A line newer than the last look waits for the next, and
+  the one already held stays meanwhile (`Account::status_line_to_hold`); the file
+  is read at each look too, before the account, because one that is rewritten
+  every few seconds is nearly always too new at a render. With no account known,
   any file is taken. When the status line is what is shown, the card says so in
   Rust's words (`viewmodel::plan_sources::figures_note`: where the figures are
   from and how old the file is), shows only `5h` and `Week`, keeps the plan's name
@@ -851,8 +865,9 @@
   `detail`): `dashboard::plan_rows` copies it onto the overview row, and it is
   painted once as a note line under the meters of the overview tile's Claude card,
   in the tile's Detail (list and table) and on the Full view (#808). It is
-  read as the panel is built (`plan_usage::refresh_status_line`), not at the poll,
-  so it is as new as the status line's last write. The Codex card has no such
+  read at each look at the account and as the panel is built
+  (`plan_usage::refresh_status_line`), so it is at most a minute behind the status
+  line's last write. The Codex card has no such
   source.
 - **Anthropic and OpenAI → API spend**: an **Admin API key the operator gave
   Solador**, kept in the OS credential store (`SecretKey::AnthropicAdminKey`,

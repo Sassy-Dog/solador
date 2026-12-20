@@ -21,6 +21,10 @@
 //! A tie goes to the earlier source, so the result never depends on anything
 //! but the sources' order and their readings.
 //!
+//! A reading dated ahead of the clock ([`dated_ahead`]) is left out of all of
+//! this: the clock was set back since it was taken, so its age is not known.
+//! With nothing else its card is one with no figures.
+//!
 //! A source with no fingerprint is never merged with a keyed one. It is its own
 //! group per machine, and a source with neither a fingerprint nor figures makes
 //! a card only when no other source supplies one.
@@ -41,6 +45,12 @@ use crate::plan_usage::{countdown, provider_label, status_line_note, Plan};
 /// How long a status line's figures count as current, whichever machine wrote
 /// them.
 pub const STATUS_LINE_CURRENT_SECS: u64 = 1_800;
+
+/// How far ahead of the clock a reading may be dated and still count, as zero
+/// seconds old. `subscription::statusline::FUTURE_SKEW_SECS` is the same
+/// tolerance for the read schedule and the wire; a test in the app, which has
+/// both, holds them equal.
+pub const FUTURE_SKEW_SECS: u64 = 60;
 
 /// How many hex characters of the fingerprint a card's ID carries.
 const ID_KEY_CHARS: usize = 12;
@@ -114,16 +124,24 @@ pub struct Card {
     pub warning: Option<Warning>,
 }
 
-/// `true` when `source`'s full reading is no older than twice its interval. A
-/// reading dated after `now` has age zero, and the arithmetic saturates.
+/// Whether a reading taken at `read_at` is dated so far after `now` that its age
+/// cannot be told. At age zero it would beat every true reading until the clock
+/// caught up.
 #[must_use]
-pub fn is_current(source: &Source, now: u64) -> bool {
-    source
-        .full
-        .as_ref()
-        .is_some_and(|f| age(f, now) <= source.interval_secs.saturating_mul(2))
+pub fn dated_ahead(read_at: u64, now: u64) -> bool {
+    read_at > now.saturating_add(FUTURE_SKEW_SECS)
 }
 
+/// `true` when `source`'s full reading is no older than twice its interval, and
+/// not [`dated_ahead`]. The arithmetic saturates.
+#[must_use]
+pub fn is_current(source: &Source, now: u64) -> bool {
+    source.full.as_ref().is_some_and(|f| {
+        !dated_ahead(f.read_at, now) && age(f, now) <= source.interval_secs.saturating_mul(2)
+    })
+}
+
+/// How old a reading is. One dated a moment after `now` is zero seconds old.
 fn age(figures: &Figures, now: u64) -> u64 {
     now.saturating_sub(figures.read_at)
 }
@@ -144,6 +162,7 @@ struct Candidate<'a> {
     current: bool,
 }
 
+/// The group's readings, but for any [`dated_ahead`].
 fn candidates<'a>(group: &[&'a Source], now: u64) -> Vec<Candidate<'a>> {
     let mut out = Vec::new();
     for &source in group {
@@ -164,6 +183,7 @@ fn candidates<'a>(group: &[&'a Source], now: u64) -> Vec<Candidate<'a>> {
             });
         }
     }
+    out.retain(|c| !dated_ahead(c.figures.read_at, now));
     out
 }
 
@@ -531,20 +551,109 @@ mod tests {
         assert!(!at(900, 1_801));
     }
 
-    /// Fails if arithmetic overflows or a reading from the future is stale.
+    /// Fails if arithmetic overflows, or if a reading dated well ahead of the
+    /// clock is current however long its interval is.
     #[test]
     fn current_is_total_over_extreme_values() {
         let mut s = src(this(), Some(A), NOW + 500);
         s.interval_secs = u64::MAX;
-        assert!(is_current(&s, NOW));
+        assert!(!is_current(&s, NOW));
+        assert!(is_current(&s, u64::MAX));
         s.full = Some(figures(0));
         assert!(is_current(&s, u64::MAX));
         let cards = run(&[s]);
         assert_eq!(cards[0].current_for_secs, u64::MAX);
         let mut future = src(this(), Some(A), NOW + 500);
         future.interval_secs = 0;
-        assert!(is_current(&future, NOW));
+        assert!(!is_current(&future, NOW));
+        assert!(is_current(&future, NOW + 500));
         assert!(!is_current(&future, NOW + 501));
+    }
+
+    /// This machine's clock was an hour fast at its last read and has been set
+    /// back. Fails if that reading hides the host's true one, as its plan read
+    /// or as its status line.
+    #[test]
+    fn a_reading_dated_ahead_of_the_clock_never_beats_a_true_one() {
+        let ahead = src(this(), Some(A), NOW + 3_600);
+        let mut line_ahead = with_status_line(ahead.clone(), NOW + 3_600);
+        line_ahead.full = None;
+        for local in [ahead, line_ahead] {
+            let cards = run(&[local, src(host(), Some(A), NOW - 240)]);
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0].machine, host());
+            assert!(cards[0].warning.is_none());
+            assert_eq!(
+                figures_note(&cards[0], NOW).as_deref(),
+                Some("from studio-mac · 4m ago")
+            );
+        }
+    }
+
+    /// It is no current reading either, so it silences nothing: a local read
+    /// that keeps failing says so, beside older true figures as alone.
+    #[test]
+    fn a_reading_dated_ahead_of_the_clock_hides_no_failure() {
+        let mut local = with_status_line(src(this(), Some(A), NOW + 3_600), NOW + 3_600);
+        local.error = Some("sign in again".into());
+        let alone = run(&[local.clone()]);
+        assert_eq!(alone[0].figures, None);
+        let w = alone[0].warning.as_ref().unwrap();
+        assert_eq!(w.machine, this());
+        assert_eq!(w.error.as_deref(), Some("sign in again"));
+        assert_eq!(figures_note(&alone[0], NOW), None);
+
+        let beside = run(&[local, src(host(), Some(A), NOW - 5_000)]);
+        assert_eq!(
+            beside[0].figures.as_ref().unwrap().1.read_at,
+            NOW - 5_000,
+            "the newest reading whose age is known"
+        );
+        let w = beside[0].warning.as_ref().unwrap();
+        assert_eq!(w.error.as_deref(), Some("sign in again"));
+    }
+
+    /// A host that went quiet before the clock was set back keeps its last
+    /// reading here. With nothing else, its card has no figures and nothing
+    /// failed: it is waiting for an answer.
+    #[test]
+    fn a_quiet_hosts_reading_dated_ahead_of_the_clock_is_no_figures() {
+        let held = with_status_line(src(host(), Some(A), NOW + 3_600), NOW + 3_600);
+        let cards = run(&[held]);
+        assert_eq!(cards.len(), 1);
+        assert!(cards[0].figures.is_none() && cards[0].warning.is_none());
+        assert_eq!(cards[0].current_for_secs, 0);
+        // Once the clock is past it, it is a reading like any other.
+        let late = src(host(), Some(A), NOW + 3_600);
+        let cards = super::cards("claude-plan", "Claude", &[late], NOW + 3_600 + 240);
+        assert_eq!(cards[0].figures.as_ref().unwrap().1.read_at, NOW + 3_600);
+    }
+
+    /// A clock nudged by up to a minute disturbs nothing: such a reading is as
+    /// old as can be said, which is no time at all.
+    #[test]
+    fn a_reading_up_to_a_minute_ahead_of_the_clock_is_zero_seconds_old() {
+        let full = |ahead| src(host(), Some(A), NOW + ahead);
+        let line = |ahead| {
+            let mut s = with_status_line(full(0), NOW + ahead);
+            s.full = None;
+            s
+        };
+        assert!(is_current(&full(60), NOW));
+        assert!(!is_current(&full(61), NOW));
+        for (near, far, note) in [
+            (full(60), full(61), "from studio-mac · 0s ago"),
+            (
+                line(60),
+                line(61),
+                "from studio-mac · Claude Code's status line, 0s ago",
+            ),
+        ] {
+            let shown = run(&[near]);
+            assert!(shown[0].warning.is_none());
+            assert_eq!(figures_note(&shown[0], NOW).as_deref(), Some(note));
+            assert_eq!(run(&[far])[0].figures, None);
+        }
     }
 
     #[test]

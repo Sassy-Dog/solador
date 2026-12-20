@@ -96,16 +96,25 @@ impl Poller {
         }
         let newest = now.saturating_add(FUTURE_SKEW_SECS);
         let last_attempt = self.last_attempt.filter(|at| *at <= newest);
-        let latest_wait = newest.saturating_add(longest_wait_secs(cadence_secs));
-        let not_before = self.not_before.filter(|at| *at <= latest_wait);
         let due_at = last_attempt
             .map_or(now, |at| at.saturating_add(cadence_secs))
-            .max(not_before.unwrap_or(0));
+            .max(self.rate_limited_until(now, cadence_secs).unwrap_or(0));
         if due_at <= now {
             Gate::Due
         } else {
             Gate::Wait(due_at - now)
         }
+    }
+
+    /// When the 429's wait that is running at `now` ends, or `None` when none is:
+    /// none was asked for, it is over, or it ends further ahead than any wait can
+    /// and is ignored ([`gate`](Self::gate)).
+    #[must_use]
+    pub fn rate_limited_until(&self, now: u64, cadence_secs: u64) -> Option<u64> {
+        let latest = now
+            .saturating_add(FUTURE_SKEW_SECS)
+            .saturating_add(longest_wait_secs(cadence_secs));
+        self.not_before.filter(|at| *at > now && *at <= latest)
     }
 
     /// Starts a read at `now` and returns its generation, which [`settle`]
@@ -747,5 +756,31 @@ mod tests {
         assert!(poller.forced());
         poller.reset();
         assert!(!poller.forced(), "turned off, nothing is owed");
+    }
+
+    /// What the gate waits on and what Settings may call a running 429 are one
+    /// answer.
+    #[test]
+    fn a_429s_wait_is_running_only_while_the_gate_keeps_it() {
+        let mut poller = Poller::default();
+        assert_eq!(poller.rate_limited_until(NOW, CADENCE), None);
+        let limited = failure(PlanErrorKind::RateLimited {
+            retry_after_secs: None,
+        });
+        record(&mut poller, "claude-plan", Some(&limited), NOW);
+        let end = NOW + 2 * CADENCE;
+        let earliest = end - FUTURE_SKEW_SECS - longest_wait_secs(CADENCE);
+        for (now, until) in [
+            (NOW, Some(end)),
+            (end - 1, Some(end)),
+            (end, None),
+            // The clock was set back: up to the longest wait it may be honest.
+            (earliest, Some(end)),
+            (earliest - 1, None),
+        ] {
+            assert_eq!(poller.rate_limited_until(now, CADENCE), until);
+            let waits = matches!(poller.gate(true, now, CADENCE), Gate::Wait(_));
+            assert_eq!(waits, until.is_some());
+        }
     }
 }

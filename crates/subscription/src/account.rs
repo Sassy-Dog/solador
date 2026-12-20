@@ -24,6 +24,9 @@ pub struct Account {
     /// Whether the latest look named an account. `identity` outlives a look that
     /// named nobody, which is no proof the same account is still signed in.
     named: bool,
+    /// When the account was last found to be `identity`'s, by a look or a read.
+    /// Not restored at launch: nobody has looked yet.
+    named_at: Option<u64>,
     /// The last account that was switched away from inside a 429's wait, and the
     /// schedule that wait is in. In memory only, and one account at most.
     departed: Option<(Fingerprint, Schedule)>,
@@ -85,8 +88,17 @@ impl Account {
     /// With no figures held, the first account seen changes no wait: one restored
     /// from a file that names no account may well be its own. Seeing nobody
     /// changes nothing.
+    ///
+    /// `now` is also the time of the look ([`accepts_status_line`]), so it must be
+    /// taken before the machine is asked: a status line from before it was then
+    /// written under the account the machine goes on to name.
+    ///
+    /// [`accepts_status_line`]: Self::accepts_status_line
     pub fn note(&mut self, seen: Option<Fingerprint>, holds_reading: bool, now: u64) -> bool {
         self.named = seen.is_some();
+        if self.named {
+            self.named_at = Some(now);
+        }
         let before = self.identity.fingerprint;
         let replaced = self.identity.note(seen, now);
         let unattributed = before.is_none() && holds_reading;
@@ -145,20 +157,48 @@ impl Account {
             // Accepted, so this is the account already known, the first one
             // seen, or nobody: the next switch is judged against it.
             self.identity.attribute(read.fingerprint, now);
+            self.named_at = read.fingerprint.map(|_| now);
             read.usage
         });
         Some(Settled { result, lines })
     }
 
     /// Whether a status line may stand for the account now signed in. The file
-    /// does not say whose figures it holds, so one written before the account was
-    /// first seen may be the previous account's and is not taken. With no account
+    /// does not say whose figures it holds, so it is taken only when it was
+    /// written while that account is known to have been signed in: no earlier than
+    /// it was first seen, or it may be the previous account's, and no later than
+    /// the last look that named it, or it may be the next one's. With no account
     /// known, any is.
     #[must_use]
     pub fn accepts_status_line(&self, line: &StatusLine) -> bool {
         self.identity
             .since
-            .is_none_or(|since| line.written_at >= since)
+            .is_none_or(|since| line.written_at >= since && !self.written_since_the_look(line))
+    }
+
+    fn written_since_the_look(&self, line: &StatusLine) -> bool {
+        self.named_at.is_none_or(|look| line.written_at > look)
+    }
+
+    /// The status line to hold once the file has been read as `read`: that one
+    /// when it is accepted ([`accepts_status_line`](Self::accepts_status_line)).
+    /// One written since the last look has to wait for the next, and `held` stays
+    /// meanwhile. Claude Code can rewrite the file every few seconds, so without
+    /// that there would hardly ever be one to show. Otherwise none.
+    #[must_use]
+    pub fn status_line_to_hold(
+        &self,
+        held: Option<StatusLine>,
+        read: Option<StatusLine>,
+    ) -> Option<StatusLine> {
+        let read = read?;
+        if self.accepts_status_line(&read) {
+            Some(read)
+        } else if self.written_since_the_look(&read) {
+            held.filter(|held| self.accepts_status_line(held))
+        } else {
+            None
+        }
     }
 
     /// Back to "off": no schedule, not parked, and nobody's, the departed
@@ -168,6 +208,7 @@ impl Account {
         self.poller.reset();
         self.identity = Identity::default();
         self.named = false;
+        self.named_at = None;
         self.departed = None;
     }
 
@@ -198,6 +239,7 @@ impl Account {
                 .identity
                 .map(|_| schedule.identity_since.map_or(now, |since| since.min(now))),
         };
+        self.named_at = None;
         self.poller.restore(schedule, now, cadence_secs)
     }
 }
@@ -461,6 +503,69 @@ mod tests {
         assert!(account.accepts_status_line(&written(NOW)));
     }
 
+    /// The account is looked at once a minute and the file is read far more
+    /// often, so a line written since the last look may be the next account's.
+    /// Negative control: ask only whether it is older than the account and the
+    /// first assertion fails.
+    #[test]
+    fn a_status_line_written_since_the_last_look_waits_for_the_next_one() {
+        let mut account = Account::default();
+        account.note(print("acct-1"), false, NOW);
+        assert!(!account.accepts_status_line(&written(NOW + 1)));
+        account.note(print("acct-1"), false, NOW + 60);
+        assert!(account.accepts_status_line(&written(NOW + 1)));
+        assert!(account.accepts_status_line(&written(NOW + 60)));
+
+        // A look that names nobody vouches for nothing newer, and takes nothing
+        // back.
+        account.note(None, false, NOW + 120);
+        assert!(account.accepts_status_line(&written(NOW + 60)));
+        assert!(!account.accepts_status_line(&written(NOW + 61)));
+
+        // Written under acct-2 before anyone looked: nobody's, then and later.
+        account.note(print("acct-2"), false, NOW + 180);
+        assert!(!account.accepts_status_line(&written(NOW + 150)));
+        account.note(print("acct-2"), false, NOW + 240);
+        assert!(!account.accepts_status_line(&written(NOW + 150)));
+        assert!(account.accepts_status_line(&written(NOW + 200)));
+    }
+
+    /// Claude Code rewrites the file every few seconds, so at any moment it is
+    /// newer than the last look. Negative control: hold nothing while the file is
+    /// too new and the card loses its figures between looks.
+    #[test]
+    fn a_line_too_new_to_take_leaves_the_one_held() {
+        let line = |at| Some(written(at));
+        let mut account = Account::default();
+        assert_eq!(account.status_line_to_hold(None, line(5)), line(5));
+        account.note(print("acct-1"), false, NOW);
+        assert_eq!(account.status_line_to_hold(None, line(NOW)), line(NOW));
+        assert_eq!(
+            account.status_line_to_hold(line(NOW), line(NOW + 3)),
+            line(NOW)
+        );
+        assert_eq!(account.status_line_to_hold(None, line(NOW + 3)), None);
+        // A file that is gone, or is older than the account, is not stood in for.
+        assert_eq!(account.status_line_to_hold(line(NOW), None), None);
+        assert_eq!(account.status_line_to_hold(line(NOW), line(NOW - 1)), None);
+        // Nor does one from before a switch outlive it.
+        account.note(print("acct-2"), false, NOW + 60);
+        assert_eq!(account.status_line_to_hold(line(NOW), line(NOW + 63)), None);
+    }
+
+    /// A read names the account too, at the time it was begun.
+    #[test]
+    fn a_read_that_names_the_account_counts_as_a_look() {
+        let mut account = Account::default();
+        assert!(account.accepts_status_line(&written(NOW + 30)), "nobody");
+        read(&mut account, reading_for(print("acct-1")), NOW);
+        assert!(account.accepts_status_line(&written(NOW)));
+        assert!(!account.accepts_status_line(&written(NOW + 30)));
+        // Kept as nobody's, so any file is taken again.
+        read(&mut account, reading_for(None), NOW + CADENCE);
+        assert!(account.accepts_status_line(&written(NOW + 2 * CADENCE)));
+    }
+
     /// A file that names an account and no honest time for it: it has been seen
     /// since this launch, so an older status line may be someone else's and a
     /// newer one is not. Negative controls: restore the time as it stands and a
@@ -479,6 +584,11 @@ mod tests {
                 CADENCE,
             );
             assert_eq!(account.identity().fingerprint, print("acct-1"));
+            assert!(
+                !account.accepts_status_line(&written(NOW + 30)),
+                "nobody has looked since the launch"
+            );
+            account.note(print("acct-1"), false, NOW + 60);
             assert!(!account.accepts_status_line(&written(NOW - 1)));
             assert!(account.accepts_status_line(&written(NOW + 30)));
         }

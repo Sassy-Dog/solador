@@ -3273,10 +3273,12 @@ fn setup_rows(app: &App) -> Option<Vec<Value>> {
 /// while the store's is held (see [`settings_payload`]).
 fn part_reads(app: &App) -> settings::PartReads {
     let hosts = host_plan_reports(app);
+    let cadence_secs = panel_interval(&app.store, PanelInterval::PlanUsage).as_secs();
     let mut reads = plan_usage::part_reads(
         &app.usage.lock().expect("usage state poisoned"),
         &hosts,
         panel::now_unix(),
+        cadence_secs,
     );
     let crons = app.crons.lock().expect("crons state poisoned").last_read();
     let azure = app.azure.lock().expect("azure state poisoned").last_read();
@@ -4563,6 +4565,7 @@ async fn plan_usage_loop(app: Arc<App>) {
     }
     let machine = Arc::new(subscription::machine::ThisMachine);
     let clients = subscription::machine::Clients::default();
+    let status_line_dir = data_dir(&app.store);
     loop {
         let cadence_secs = panel_interval(&app.store, PanelInterval::PlanUsage).as_secs();
         for provider in [
@@ -4574,6 +4577,7 @@ async fn plan_usage_loop(app: Arc<App>) {
                 &machine,
                 &clients,
                 provider,
+                status_line_dir.as_deref(),
                 || plan_inputs(&app.store).enabled(provider),
                 |identity| plan_left_to_a_host(&app, provider, identity),
                 github::now_utc(),
@@ -5075,8 +5079,9 @@ fn ai_usage_unscoped(state: &App) -> Value {
     let plans = plan_inputs(&state.store);
     let now = panel::now_unix();
     // Claude Code's status line is one of the Claude card's sources, so its file
-    // is read as the panel is built, not as it was last polled: the status line
-    // writes it whenever it runs. Nothing is opened while Claude is off here.
+    // is read as the panel is built as well as at each look at the account: one
+    // that has gone is dropped on this frame, and with no account known a new one
+    // shows on it. Nothing is opened while Claude is off here.
     plan_usage::refresh_status_line(
         &state.usage,
         plans.claude,
