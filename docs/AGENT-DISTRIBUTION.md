@@ -1192,9 +1192,10 @@ now. See "Open items".
 **Uninstalling is the mirror of installing, and covers only the invoking
 user (#439).** `install.sh --uninstall` — `--uninstall --purge` also removes
 the env file, the pre-rename `devcanopy-agent.env` beside it (since
-install copied its token out of that file and never deleted it), and the
+install copied its token out of that file and never deleted it), the
 TLS keypair (`solador-agent.tls.key`/`solador-agent.tls.crt`, #447), on the
-same reasoning: purging credentials means a re-pair. Its
+same reasoning: purging credentials means a re-pair, and the plan-limits read
+schedule (`solador-agent.plan-schedule.json`). Its
 refusals run in this order, each untouched: **root** first, for the same
 reason `--enable-timer` refuses it; then an **unsupported platform** (this
 script supports Linux/systemd and macOS/launchd, named as such); then the
