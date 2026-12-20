@@ -49,7 +49,6 @@
 //! only limit that binds"). Beside windows, the same object is spend past the
 //! plan's limits instead. Which one it is, is the view's call.
 
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -59,8 +58,8 @@ use crate::identity::lenient::{self, Document};
 use crate::identity::{fingerprint, Fingerprint};
 use crate::keychain::{KeychainError, KeychainReader};
 use crate::{
-    http, plan_name, used_percent, AccessToken, Money, PlanErrorKind, PlanSpend, PlanUsage,
-    PlanUsageError, PlanWindow, Provider, WindowSpan, SESSION_MINUTES, WEEK_MINUTES,
+    http, open_capped, plan_name, used_percent, AccessToken, Money, PlanErrorKind, PlanSpend,
+    PlanUsage, PlanUsageError, PlanWindow, Provider, WindowSpan, SESSION_MINUTES, WEEK_MINUTES,
 };
 
 /// The keychain service Claude Code stores its default login under.
@@ -290,15 +289,7 @@ pub fn read_profile(path: &Path) -> Option<Profile> {
 
 /// [`read_profile`], saying which kind of nothing it found.
 pub(crate) fn try_read_profile(path: &Path) -> Result<Profile, ProfileError> {
-    let meta = std::fs::metadata(path).map_err(|_| ProfileError::Unavailable)?;
-    if !meta.is_file() || meta.len() > PROFILE_MAX_BYTES {
-        return Err(ProfileError::Unavailable);
-    }
-    // `take`: a file that grew past the cap since `metadata` is cut short and
-    // fails to parse, rather than being read whole.
-    let file = std::fs::File::open(path)
-        .map_err(|_| ProfileError::Unavailable)?
-        .take(PROFILE_MAX_BYTES);
+    let file = open_capped(path, PROFILE_MAX_BYTES).ok_or(ProfileError::Unavailable)?;
     let Document(raw): Document<RawProfile> =
         serde_json::from_reader(std::io::BufReader::new(file))
             .map_err(|_| ProfileError::Unparsed)?;

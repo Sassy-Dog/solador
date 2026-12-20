@@ -53,7 +53,7 @@
   negative control `scripts/shellcheck-pin-guard-test.sh` (stub binaries), the secrets guard and
   its mutation corpus (`scripts/secrets-guard.sh`, `scripts/secrets-guard-test.sh`),
   `scripts/agent-deps-guard.sh`'s `cargo tree` assertion that `agent/`
-  does not resolve `crates/updatefeed`, `crates/agentrelease`, `crates/hostsetup`, `crates/subscription`, `crates/actionsbilling` or `crates/copilotusage`, and `scripts/tauri-cli-pin-guard.sh`
+  does not resolve `crates/updatefeed`, `crates/agentrelease`, `crates/hostsetup`, `crates/actionsbilling` or `crates/copilotusage`, and `scripts/tauri-cli-pin-guard.sh`
   (#485: `TAURI_CLI_VERSION` and `Cargo.lock`'s `tauri` must share major.minor,
   text-only) with its negative control `scripts/tauri-cli-pin-guard-test.sh`, and
   `scripts/claude-dir-guard.sh` (nothing named `.claude` is tracked except
@@ -82,7 +82,8 @@
 > (one-time) wires it to a pre-push hook so lint failures never reach CI.
 >
 > `agent/` is a workspace member, so `./dev test` and `./dev lint` cover it.
-> Its CI job (`agent-tests`) runs on Linux and is scoped `-p solador-agent`:
+> Its CI job (`agent-tests`) runs on Linux and is scoped `-p solador-agent`,
+> plus the tests of `-p solador-subscription`, which the Linux agent carries:
 > a bare `cargo build` there would resolve the whole workspace, including
 > `app/src-tauri`, which needs webkit2gtk libraries the runner does not have.
 

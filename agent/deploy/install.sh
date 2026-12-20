@@ -6,9 +6,10 @@
 #   ./deploy/install.sh                     # download, verify, install, start, verify
 #   ./deploy/install.sh --enable-timer      # ...and opt in to a daily unattended update check
 #   ./deploy/install.sh --enable-tls        # ...and turn SOLADOR_AGENT_TLS on for an EXISTING install
+#   ./deploy/install.sh --plan-usage=claude,codex  # ...and let the agent report those plans' limits (--plan-usage=off stops it)
 #   ./deploy/install.sh --migrate-from-opt  # re-point an existing /opt install (Linux)
-#   ./deploy/install.sh --uninstall         # remove THIS USER's install (env file, TLS key/cert kept)
-#   ./deploy/install.sh --uninstall --purge # ...and delete the env file + TLS key/cert too
+#   ./deploy/install.sh --uninstall         # remove THIS USER's install (env file, TLS key/cert, plan-limits read schedule kept)
+#   ./deploy/install.sh --uninstall --purge # ...and delete the env file + TLS key/cert + read schedule too
 #   ./deploy/install.sh --system-daemon     # macOS: stage everything as the SERVICE USER, render a LaunchDaemon plist, print the root step (#506)
 #   ./deploy/install.sh --system-daemon --enable-timer # ...also stage a separate daily update LaunchDaemon
 #   ./deploy/install.sh --system-daemon --verify      # ...then, once root has loaded it: the /v1/health check
@@ -26,6 +27,17 @@
 #   SOLADOR_AGENT_TLS=0|1             pin the TLS opt-in (#447) outright, overriding both
 #                                     the fresh-install default and --enable-tls; as
 #                                     documented in agent/README.md's TLS section
+#   SOLADOR_AGENT_PLAN_USAGE=claude,codex   as --plan-usage, which beats it; off or empty
+#                                     turns it off. Persisted, and kept by a re-run that
+#                                     gives neither
+#
+# --plan-usage=LIST lets the agent read the sign-in this user's Claude Code
+# (claude) or Codex (codex) has saved, ask that vendor for the plan's limits and
+# serve them at /v1/plans. LIST is claude, codex or claude,codex. Off by
+# default: without it, no sign-in is ever opened. Not with --uninstall or
+# --verify, and --system-daemon takes only off, because a service user has no
+# such sign-in. A release too old to report plan limits refuses it (exit 1), but
+# keeps a value an earlier run wrote. See agent/README.md, "Plan limits".
 #
 # What it does:
 #   1. Detects the platform and maps it onto one of the four published
@@ -125,7 +137,9 @@
 # env file itself is) follow the SAME rule: KEPT — a re-install as this
 # user reuses them, so every cockpit that has pinned the fingerprint keeps
 # working — unless --purge is given, which removes them too (re-pairing is
-# then a fresh certificate on the next start). A binary an existing unit/plist names OUTSIDE
+# then a fresh certificate on the next start). The plan-limits read schedule
+# (solador-agent.plan-schedule.json, also beside the env file) follows it too.
+# A binary an existing unit/plist names OUTSIDE
 # ~/.local/bin — an unmigrated /opt host, most likely — is named as "left
 # behind" together with its actual remedy (this user cannot delete it; its
 # owner can) rather than silently ignored or pointed at a flag that does not
@@ -185,9 +199,10 @@
 #      SOLADOR_AGENT_LAUNCHD_LABEL. Nothing is changed, except that an empty
 #      lock file this run created may remain after a perl reopen failure.
 #   2  usage: an unknown argument, --purge without --uninstall, or
-#      --uninstall combined with --migrate-from-opt or --enable-timer; and,
-#      for --system-daemon (#506), --verify without it, --verify beside
-#      --uninstall, --enable-tls, --migrate-from-opt or --enable-timer.
+#      --uninstall combined with --migrate-from-opt, --enable-timer or
+#      --plan-usage; and, for --system-daemon (#506), --verify without it,
+#      --verify beside --uninstall, --enable-tls, --migrate-from-opt,
+#      --enable-timer or --plan-usage.
 #   4  the uninstall could not confirm the service is gone: a reachable
 #      manager refused a specific stop or disable request, or a unit's state
 #      could not be read. Every file this run found was still removed
@@ -232,6 +247,10 @@ ENV_FILE="$HOME/.config/${BIN_NAME}.env"
 # them; this script never reads or writes their contents.
 TLS_KEY_FILE="$HOME/.config/${BIN_NAME}.tls.key"
 TLS_CERT_FILE="$HOME/.config/${BIN_NAME}.tls.crt"
+# When each plan's limits were last read, and any 429 wait (agent/src/plans.rs's
+# SCHEDULE_FILE). The agent writes it; like the keypair, it is named here only
+# for --uninstall.
+PLAN_SCHEDULE_FILE="$HOME/.config/${BIN_NAME}.plan-schedule.json"
 # User-owned, no sudo — the owner decision recorded on #392. /opt is no longer
 # a destination; an existing /opt install is detected below and migrated only
 # on request.
@@ -329,6 +348,40 @@ ENABLE_TLS=false
 # LaunchDaemon plist, print the root step; --verify is its follow-up run.
 SYSTEM_DAEMON=false
 VERIFY=false
+# --plan-usage=LIST: "claude", "codex", "claude,codex" or "off"; empty means the
+# flag was not given, which leaves an existing choice alone.
+PLAN_USAGE_FLAG=""
+
+# plan_usage_list <value>: prints "off", or the providers <value> names, each at
+# most once, always in the order claude,codex. Anything else prints nothing and
+# returns 1.
+plan_usage_list() {
+    local rest="$1," word claude="" codex=""
+    if [ "$1" = "off" ]; then
+        echo off
+        return 0
+    fi
+    while [ -n "$rest" ]; do
+        word="${rest%%,*}"
+        rest="${rest#*,}"
+        case "$word" in
+            claude) [ -z "$claude" ] || return 1; claude=claude ;;
+            codex) [ -z "$codex" ] || return 1; codex=codex ;;
+            *) return 1 ;;
+        esac
+    done
+    echo "$claude${claude:+${codex:+,}}$codex"
+}
+
+# refuse_plan_usage <what was given>: the usage error for a value nobody can act
+# on. Guessing would be turning a sign-in reader on, or leaving it on, unasked.
+refuse_plan_usage() {
+    echo "ERROR: $1 is not a value the agent's plan limits take. Write --plan-usage=claude," >&2
+    echo "       --plan-usage=codex or --plan-usage=claude,codex (lower case, once each), or" >&2
+    echo "       --plan-usage=off to turn them off. Nothing has been changed." >&2
+    exit 2
+}
+
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --migrate-from-opt) MIGRATE_FROM_OPT=true ;;
@@ -338,12 +391,14 @@ while [ "$#" -gt 0 ]; do
         --enable-tls) ENABLE_TLS=true ;;
         --system-daemon) SYSTEM_DAEMON=true ;;
         --verify) VERIFY=true ;;
+        --plan-usage=*) PLAN_USAGE_FLAG="$(plan_usage_list "${1#*=}")" || refuse_plan_usage "'$1'" ;;
+        --plan-usage) refuse_plan_usage "'--plan-usage' with no =value" ;;
         -h | --help | help)
             usage
             exit 0
             ;;
         *)
-            echo "ERROR: unknown argument '$1'. Use: [--enable-timer] [--enable-tls] [--migrate-from-opt] [--system-daemon [--verify]] [--uninstall [--purge] [--system-daemon]] [--help]" >&2
+            echo "ERROR: unknown argument '$1'. Use: [--enable-timer] [--enable-tls] [--plan-usage=claude,codex|off] [--migrate-from-opt] [--system-daemon [--verify]] [--uninstall [--purge] [--system-daemon]] [--help]" >&2
             exit 2
             ;;
     esac
@@ -378,6 +433,12 @@ if [ "$UNINSTALL" = true ] && { [ "$MIGRATE_FROM_OPT" = true ] || [ "$ENABLE_TIM
     exit 2
 fi
 
+if [ -n "$PLAN_USAGE_FLAG" ] && { [ "$UNINSTALL" = true ] || [ "$VERIFY" = true ]; }; then
+    echo "ERROR: --plan-usage is an install setting; it does not combine with --uninstall or" >&2
+    echo "       --verify. Nothing has been changed." >&2
+    exit 2
+fi
+
 # --system-daemon's own argument rules (#506), usage errors like the rest and
 # for the same reason: before OS detection, before anything is touched.
 if [ "$VERIFY" = true ] && [ "$SYSTEM_DAEMON" != true ]; then
@@ -388,6 +449,25 @@ fi
 if [ "$VERIFY" = true ] && { [ "$UNINSTALL" = true ] || [ "$ENABLE_TLS" = true ] || [ "$MIGRATE_FROM_OPT" = true ] || [ "$ENABLE_TIMER" = true ]; }; then
     echo "ERROR: --verify only checks /v1/health; it does not combine with --uninstall," >&2
     echo "       --enable-tls, --migrate-from-opt or --enable-timer." >&2
+    exit 2
+fi
+
+# What this run was told about plan limits: the flag, else an inherited
+# SOLADOR_AGENT_PLAN_USAGE (set but empty is off, as for REQUIRE_TAILNET). Empty
+# when neither was given, and the env file's value then stands (below).
+# --uninstall and --verify write no setting, so they ignore the variable.
+PLAN_USAGE_GIVEN="$PLAN_USAGE_FLAG"
+PLAN_USAGE_SOURCE="--plan-usage"
+if [ -z "$PLAN_USAGE_GIVEN" ] && [ -n "${SOLADOR_AGENT_PLAN_USAGE+x}" ] \
+    && [ "$UNINSTALL" != true ] && [ "$VERIFY" != true ]; then
+    PLAN_USAGE_SOURCE="SOLADOR_AGENT_PLAN_USAGE"
+    PLAN_USAGE_GIVEN="$(plan_usage_list "${SOLADOR_AGENT_PLAN_USAGE:-off}")" \
+        || refuse_plan_usage "SOLADOR_AGENT_PLAN_USAGE='$SOLADOR_AGENT_PLAN_USAGE' in this run's environment"
+fi
+if [ "$SYSTEM_DAEMON" = true ] && [ -n "$PLAN_USAGE_GIVEN" ] && [ "$PLAN_USAGE_GIVEN" != off ]; then
+    echo "ERROR: --system-daemon does not take $PLAN_USAGE_SOURCE: a service user has no Claude Code or Codex sign-in" >&2
+    echo "       for the agent to read. Report plan limits from a per-user install, under the login that" >&2
+    echo "       uses those tools. Only --plan-usage=off applies here. Nothing has been changed." >&2
     exit 2
 fi
 
@@ -1190,6 +1270,7 @@ run_uninstall() {
         # purging IS "re-pair from scratch" — a fresh certificate next start.
         uninstall_remove "$TLS_KEY_FILE" "TLS key (--purge: re-pairing needs a fresh certificate)"
         uninstall_remove "$TLS_CERT_FILE" "TLS certificate (--purge: re-pairing needs a fresh certificate)"
+        uninstall_remove "$PLAN_SCHEDULE_FILE" "plan-limits read schedule (--purge)"
     else
         if [ -e "$ENV_FILE" ]; then
             echo "    left:    env file ($ENV_FILE) — holds the bearer token; remove it with:"
@@ -1200,6 +1281,11 @@ run_uninstall() {
             echo "               this user reuses them; every cockpit that has pinned the"
             echo "               fingerprint keeps working. --purge also removes them (re-pairing"
             echo "               then generates a fresh certificate on the next start):"
+            echo "               $RERUN_CMD --uninstall --purge"
+        fi
+        if [ -e "$PLAN_SCHEDULE_FILE" ]; then
+            echo "    left:    plan-limits read schedule ($PLAN_SCHEDULE_FILE) — a re-install as"
+            echo "               this user keeps any wait a vendor asked for; remove it with:"
             echo "               $RERUN_CMD --uninstall --purge"
         fi
     fi
@@ -1695,6 +1781,47 @@ REQUIRE_TAILNET_RAW="${REQUIRE_TAILNET_RAW#"${REQUIRE_TAILNET_RAW%%[![:space:]]*
 REQUIRE_TAILNET_RAW="${REQUIRE_TAILNET_RAW%"${REQUIRE_TAILNET_RAW##*[![:space:]]}"}"
 [ "$REQUIRE_TAILNET_RAW" = "1" ] && REQUIRE_TAILNET=true
 
+# SOLADOR_AGENT_PLAN_USAGE: what this run was given (decided with the arguments,
+# above), else the env file's value as it stands, so a re-run and `update` keep
+# an operator's choice. A kept value may be hand-edited, and the agent ignores
+# the words it does not know, so it is not corrected here. But it is written back
+# into a file systemd parses, where a CR starts another setting and an open quote
+# or a trailing backslash swallows the next one: a value with any character a
+# plain list has no use for is dropped, which is off, and named without being
+# printed. In a UTF-8 locale bash 3.2 sorts accented letters between A and Z, so
+# the check is made in the C locale, in a subshell, which leaves the script's own
+# locale alone.
+plan_usage_is_plain() (
+    LC_ALL=C
+    case "$1" in
+        *[!A-Za-z0-9,._' '$'\t'-]*) exit 1 ;;
+    esac
+)
+PLAN_USAGE="$PLAN_USAGE_GIVEN"
+if [ "$PLAN_USAGE" = off ]; then
+    PLAN_USAGE=""
+elif [ -z "$PLAN_USAGE" ]; then
+    PLAN_USAGE="$(env_value "$ENV_FILE" SOLADOR_AGENT_PLAN_USAGE)"
+    PLAN_USAGE_SOURCE="kept from the existing env file"
+    if ! plan_usage_is_plain "$PLAN_USAGE"; then
+        echo "WARNING: SOLADOR_AGENT_PLAN_USAGE in $ENV_FILE is not a plain list, so it will be dropped and plan limits will be off (turn them on with --plan-usage=claude,codex)" >&2
+        PLAN_USAGE=""
+    fi
+fi
+# The providers that value turns on, read as the agent reads it
+# (agent/src/plans.rs's parse_enabled): any case, spaces around a word allowed.
+PLAN_USAGE_NAMES=""
+PLAN_USAGE_WORDS="$(printf ',%s,' "$PLAN_USAGE" | tr 'A-Z' 'a-z' | sed 's/[[:space:]]*,[[:space:]]*/,/g')"
+case "$PLAN_USAGE_WORDS" in *,claude,*) PLAN_USAGE_NAMES="claude" ;; esac
+case "$PLAN_USAGE_WORDS" in *,codex,*) PLAN_USAGE_NAMES="${PLAN_USAGE_NAMES:+$PLAN_USAGE_NAMES, }codex" ;; esac
+# Only a kept value can name none, or meet a service user: both are refused above
+# when this run asks for them.
+if [ -n "$PLAN_USAGE" ] && [ -z "$PLAN_USAGE_NAMES" ]; then
+    echo "WARNING: kept SOLADOR_AGENT_PLAN_USAGE in $ENV_FILE, but it names no known provider, so it does nothing (--plan-usage takes claude and codex, or off to remove it)" >&2
+elif [ -n "$PLAN_USAGE" ] && [ "$SYSTEM_DAEMON" = true ]; then
+    echo "WARNING: kept SOLADOR_AGENT_PLAN_USAGE from $ENV_FILE, but a service user has no Claude Code or Codex sign-in to read (remove it with --plan-usage=off)" >&2
+fi
+
 # The core sentence of the refusal. It is the agent's own
 # (agent/src/update.rs's `TAILNET_REFUSAL_CORE`, its start-time FATAL), and
 # lib_test.sh requires the two to be byte-identical.
@@ -2025,6 +2152,34 @@ else
     echo "==> TLS: off ($TLS_SOURCE; re-run with --enable-tls to turn it on)"
 fi
 
+# Plan limits, the same question to the same verified bytes: a release that has
+# them names SOLADOR_AGENT_PLAN_USAGE in its --help (agent/src/main.rs has a test
+# that it keeps doing so), and an older one ignores the key. Asking for them from
+# such a release is refused. A value kept from the env file stays, with a warning:
+# unlike a TLS setting, an ignored key exposes nothing, and the next release that
+# knows it picks it up. A value that names no provider is not asked about: no
+# release will use it. Captured, then searched: a grep that stops at its match
+# can close the pipe on a --help still being written, which pipefail reports as
+# a failure.
+STAGED_BIN_SUPPORTS_PLANS=true
+if [ -n "$PLAN_USAGE_NAMES" ]; then
+    STAGED_HELP="$("$STAGED_BIN" --help 2>/dev/null || true)"
+    case "$STAGED_HELP" in
+    *SOLADOR_AGENT_PLAN_USAGE*) ;;
+    *) STAGED_BIN_SUPPORTS_PLANS=false ;;
+    esac
+fi
+if [ "$STAGED_BIN_SUPPORTS_PLANS" != true ]; then
+    if [ -n "$PLAN_USAGE_GIVEN" ]; then
+        echo "ERROR: $PLAN_USAGE_SOURCE was given, but $ASSET ($TARGET_VERSION) does not report plan limits" >&2
+        echo "       (its --help does not name SOLADOR_AGENT_PLAN_USAGE). Pin a release that does" >&2
+        echo "       (SOLADOR_AGENT_RELEASE=agent-v<version> $RERUN_CMD --plan-usage=$PLAN_USAGE), or" >&2
+        echo "       wait for one and install without $PLAN_USAGE_SOURCE until then. Nothing has been changed." >&2
+        exit 1
+    fi
+    echo "WARNING: kept SOLADOR_AGENT_PLAN_USAGE in $ENV_FILE, but $ASSET ($TARGET_VERSION) does not report plan limits; a release that does will use it" >&2
+fi
+
 # The host with no bind address, now that TLS is decided (#449). TLS on: all
 # interfaces, and BIND_SOURCE says why. TLS off: the refusal, as before.
 # It takes a TLS the staged binary can actually serve: an explicit
@@ -2164,7 +2319,7 @@ fi
 # macOS launcher). That script is installed standalone and cannot source this
 # one, so lib_test.sh asserts the parity.
 ENV_CARRIED_KEYS="SOLADOR_AGENT_SKIP_FSTYPES RUST_LOG"
-ENV_OWNED_KEYS="SOLADOR_AGENT_TOKEN SOLADOR_AGENT_BIND SOLADOR_AGENT_PORT SOLADOR_AGENT_TLS SOLADOR_AGENT_BIND_AUTO SOLADOR_AGENT_REQUIRE_TAILNET"
+ENV_OWNED_KEYS="SOLADOR_AGENT_TOKEN SOLADOR_AGENT_BIND SOLADOR_AGENT_PORT SOLADOR_AGENT_TLS SOLADOR_AGENT_BIND_AUTO SOLADOR_AGENT_REQUIRE_TAILNET SOLADOR_AGENT_PLAN_USAGE"
 
 # carry_env_lines <file>: the lines of <file> that survive a re-run, on stdout;
 # one warning per dropped key on stderr.
@@ -2248,6 +2403,10 @@ ENV_NEW="$ENV_FILE.new"
         # is the absence of the key.
         if [ "$REQUIRE_TAILNET" = true ]; then
             printf 'SOLADOR_AGENT_REQUIRE_TAILNET=1\n'
+        fi
+        # Likewise: off is the absence of the key.
+        if [ -n "$PLAN_USAGE" ]; then
+            printf 'SOLADOR_AGENT_PLAN_USAGE=%s\n' "$PLAN_USAGE"
         fi
         if [ -f "$ENV_FILE" ]; then
             carry_env_lines "$ENV_FILE"
@@ -2536,6 +2695,15 @@ else
 fi
 if [ "$REQUIRE_TAILNET" = true ]; then
     echo "    Tailnet: only — SOLADOR_AGENT_REQUIRE_TAILNET=1 is set; the agent and this installer refuse any bind that is not a Tailscale address literal"
+fi
+if [ -n "$PLAN_USAGE_NAMES" ] && [ "$STAGED_BIN_SUPPORTS_PLANS" = true ]; then
+    PLAN_USAGE_PROMPT=""
+    if [ "$OS" = "Darwin" ]; then
+        case "$PLAN_USAGE_NAMES" in
+            claude*) PLAN_USAGE_PROMPT='; macOS may show a keychain prompt on this Mac, which needs "Always Allow"' ;;
+        esac
+    fi
+    echo "    Plan limits: $PLAN_USAGE_NAMES ($PLAN_USAGE_SOURCE) — the agent reads $(id -un)'s saved sign-in and asks the vendor directly$PLAN_USAGE_PROMPT"
 fi
 case "$OS" in
     Linux)

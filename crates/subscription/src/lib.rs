@@ -25,9 +25,11 @@
 //! - **Read when needed, used once, dropped.** A token lives in an
 //!   [`AccessToken`] for one request. It is never copied into Solador's
 //!   credential store, never logged, and never in a `Debug` or an error.
-//! - **Nothing here decides *whether* to read.** The opt-in lives in the shell
-//!   (`app/src-tauri/src/plan_usage.rs`). This crate only says how, and when
-//!   one read may follow another ([`poller`]).
+//! - **Nothing here decides *whether* to read.** The opt-in is the caller's: the
+//!   app's (`app/src-tauri/src/plan_usage.rs`) or a host's agent's
+//!   (`agent/src/plans.rs`), each off by default. This crate only says how, when
+//!   one read may follow another ([`poller`]) and whose the figures are
+//!   ([`account`]).
 //!
 //! The plan's **name** comes from a different file, Claude Code's cached
 //! profile `~/.claude.json`, which is not a credential but sits beside one: it
@@ -39,8 +41,10 @@
 //! the same opt-in. Codex's `auth.json` is read the same way, for its access
 //! token, account ID and the user ID in its id_token ([`codex::read_fingerprint`]).
 //! The fingerprint is kept, with when it was first seen, in [`schedule`]'s file,
-//! and is not sent anywhere by this crate. [`machine::read`] is the one read that
-//! gives a plan together with it.
+//! and is not sent anywhere by this crate: [`report`] only shapes it, with the
+//! rest of a reading, into the JSON contract, which the agent serves at
+//! `GET /v1/plans`. [`machine::read`] is the one read that gives a plan together
+//! with it.
 //!
 //! The method is the one `stablyai/orca` uses for the same job. Each module
 //! cites the orca file and line it follows, and says where it parts from
@@ -68,6 +72,7 @@
 //! `now` is always an argument, and chrono's `clock` feature is off. That is
 //! `crates/usage`'s rule, and for the same reason.
 
+pub mod account;
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
@@ -76,10 +81,14 @@ pub mod identity;
 pub mod keychain;
 pub mod machine;
 pub mod poller;
+pub mod report;
 mod retry;
 pub mod schedule;
 mod secret;
 pub mod statusline;
+
+use std::io::Read as _;
+use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use fault::Fault;
@@ -260,6 +269,20 @@ pub(crate) fn plan_name(raw: &str) -> Option<String> {
         && name.chars().count() <= PLAN_NAME_MAX_CHARS
         && !name.chars().any(char::is_control);
     ok.then(|| name.to_owned())
+}
+
+/// Opens a file another program writes, to read at most `max` bytes of it.
+/// `None` when it is absent, over `max`, cannot be opened, or is not a regular
+/// file: opening a FIFO would wait for a writer that may never come.
+///
+/// A file that grew past `max` since it was measured is cut short there, so it
+/// fails to parse rather than being read whole.
+pub(crate) fn open_capped(path: &Path, max: u64) -> Option<std::io::Take<std::fs::File>> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > max {
+        return None;
+    }
+    Some(std::fs::File::open(path).ok()?.take(max))
 }
 
 /// The 5-hour session window, in minutes.

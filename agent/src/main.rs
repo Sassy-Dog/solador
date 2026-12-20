@@ -1,8 +1,9 @@
 //! Solador per-host metrics agent.
 //!
-//! An axum HTTP server exposing host metrics and a container list as JSON,
-//! guarded by a bearer token. Solador polls it over whatever network path reaches
-//! the host (Tailscale is optional).
+//! An axum HTTP server exposing host metrics, a container list and, on a host that
+//! opts in, its user's Claude and Codex plan limits (`plans`) as JSON, guarded by a
+//! bearer token. Solador polls it over whatever network path reaches the host
+//! (Tailscale is optional).
 
 mod containers;
 mod gpu;
@@ -12,7 +13,7 @@ mod server;
 use std::sync::Arc;
 
 use server::{build_router, AppState};
-use solador_agent::{tls, update};
+use solador_agent::{plans, tls, update};
 
 /// The version this build ships as: the AGENT's own version, derived once by
 /// `scripts/get-version-info.sh --agent-version` and compiled in by `build.rs`
@@ -133,6 +134,11 @@ environment (systemd EnvironmentFile on Linux, launchd on macOS):
   SOLADOR_AGENT_PORT   listen port (default: 7878)
   SOLADOR_AGENT_TLS    1 serves HTTPS with a self-signed certificate kept for
                        the host's lifetime, instead of plain HTTP (default: unset)
+  SOLADOR_AGENT_PLAN_USAGE
+                       claude, codex or both, comma-separated: read those plans'
+                       limits with the sign-in this user's Claude Code or Codex
+                       has saved, and serve them at /v1/plans (default: unset,
+                       which reads no sign-in)
 
 Commands (run from a shell, never as the service itself):
   update           replace the installed agent with the latest published release:
@@ -211,14 +217,22 @@ async fn main() {
     // Start the background metrics sampler.
     let metrics = metrics::spawn_sampler();
 
-    let state = AppState {
-        metrics,
-        token: Arc::new(token),
-        hostname: hostname.clone(),
-        version: VERSION,
+    // Called once the port is bound, never before. Building the router starts the
+    // plan-limits reader, which opens a sign-in and asks a vendor at once, and a
+    // start that fails to bind is one the service manager repeats every few
+    // seconds.
+    let app = {
+        let hostname = hostname.clone();
+        move || {
+            build_router(AppState {
+                metrics,
+                plans: start_plans(),
+                token: Arc::new(token),
+                hostname,
+                version: VERSION,
+            })
+        }
     };
-
-    let app = build_router(state);
 
     // TLS is opt-in by config (#447): SOLADOR_AGENT_TLS=1 in the env file.
     let tls_on = tls::flag_enabled(std::env::var("SOLADOR_AGENT_TLS").ok().as_deref());
@@ -276,10 +290,34 @@ async fn main() {
         VERSION.map_or_else(|| "(no version)".to_string(), |v| format!("v{v}"))
     );
 
-    if let Err(e) = axum::serve(listener, app).await {
+    if let Err(e) = axum::serve(listener, app()).await {
         eprintln!("FATAL: server error: {e}");
         std::process::exit(1);
     }
+}
+
+/// Starts the plan-limits reader for the providers `SOLADOR_AGENT_PLAN_USAGE`
+/// names. With none, it starts and opens nothing, and removes what an earlier
+/// opt-in saved (`plans::spawn`). Only for an agent that is already listening: see
+/// `app` in `main`.
+fn start_plans() -> plans::PlansState {
+    // Lossy, so a value that is not UTF-8 is an unknown word the log can name
+    // rather than a key that looks unset.
+    let raw = std::env::var_os(plans::ENV_KEY);
+    let raw = raw.as_deref().map(std::ffi::OsStr::to_string_lossy);
+    let enabled = plans::enabled_from(raw.as_deref());
+    plans::spawn(
+        enabled,
+        plans::Dirs {
+            // Beside the env file, like the certificate. No such directory is not
+            // fatal here as it is for TLS: an empty path cannot be saved to, and
+            // the first pass logs that.
+            schedule: tls_config_dir()
+                .map(|dir| dir.join(plans::SCHEDULE_FILE))
+                .unwrap_or_default(),
+            status_line: subscription::statusline::default_dir(),
+        },
+    )
 }
 
 /// Where `tls::KEY_FILE` / `tls::CERT_FILE` live: beside
@@ -352,9 +390,16 @@ fn resolve_tls_config_dir(
 /// not depend on it (#449): they pin the certificate itself, name `localhost`
 /// (always in the baseline) and connect to the bind, an IP or a DNS name
 /// alike. A wildcard bind adds nothing.
+/// `app` builds the router and starts what feeds it, so it is called only once
+/// the socket is bound and ready to serve.
 /// Exits the process on any fatal error, the same way the plain-HTTP path
 /// above does.
-async fn serve_tls(app: axum::Router, addr: &str, bind_host: &str, hostname: &str) {
+async fn serve_tls(
+    app: impl FnOnce() -> axum::Router,
+    addr: &str,
+    bind_host: &str,
+    hostname: &str,
+) {
     let dir = match tls_config_dir() {
         Ok(d) => d,
         Err(e) => {
@@ -438,7 +483,7 @@ async fn serve_tls(app: axum::Router, addr: &str, bind_host: &str, hostname: &st
         VERSION.map_or_else(|| "(no version)".to_string(), |v| format!("v{v}"))
     );
 
-    if let Err(e) = server.serve(app.into_make_service()).await {
+    if let Err(e) = server.serve(app().into_make_service()).await {
         eprintln!("FATAL: server error: {e}");
         std::process::exit(1);
     }
@@ -876,6 +921,15 @@ mod tests {
         assert_eq!(code, i32::from(VERSION.is_none()));
     }
 
+    /// `agent/deploy/install.sh` decides whether a release reports plan limits by
+    /// looking for this name in its `--help`. Without it the installer refuses
+    /// `--plan-usage` on a release that has the feature, so it is spelled out here
+    /// rather than read from [`plans::ENV_KEY`].
+    #[test]
+    fn help_names_the_plan_usage_key_because_the_installer_looks_for_it() {
+        assert!(usage().contains("SOLADOR_AGENT_PLAN_USAGE"), "{}", usage());
+    }
+
     #[test]
     fn usage_names_the_version_state_it_is_in() {
         let text = usage();
@@ -885,6 +939,7 @@ mod tests {
         assert!(text.contains("rollback"), "{text}");
         assert!(text.contains("tls-fingerprint"), "{text}");
         assert!(text.contains("SOLADOR_AGENT_TLS"), "{text}");
+        assert!(text.contains(plans::ENV_KEY), "{text}");
         assert!(text.contains("75"), "{text}");
         match VERSION {
             Some(v) => assert!(text.contains(v), "{text}"),

@@ -62,8 +62,8 @@ solador-agentrelease = { path = "../../crates/agentrelease" }
 # agentrelease — `agent/` must never resolve it (`scripts/agent-deps-guard.sh`).
 solador-hostsetup = { path = "../../crates/hostsetup" }
 # The Usage panel's plan rows: reads Claude Code's and Codex's saved sign-ins,
-# read only and only behind the Settings opt-in (`src/plan_usage.rs`). App-only
-# — `agent/` must never resolve it (`scripts/agent-deps-guard.sh`).
+# read only and only behind the Settings opt-in (`src/plan_usage.rs`). The
+# agent resolves it too, behind an opt-in of its own (`agent/src/plans.rs`).
 solador-subscription = { path = "../../crates/subscription" }
 # The GitHub clocks are `DateTime<Utc>` (run start times, roster sightings), so
 # the panel layer speaks the same type rather than converting at every call.

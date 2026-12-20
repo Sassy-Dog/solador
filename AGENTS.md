@@ -12,8 +12,9 @@ It has three parts:
 - **App** (`app/`) — Tauri v2 shell plus a bundler-free HTML/CSS/JS frontend.
 - **Crates** (`crates/*`) — all the logic: polling, view models, storage,
   vendor clients. The shell is thin on purpose; panels are testable without a UI.
-- **Agent** (`agent/`) — Rust (axum) HTTP service exposing host metrics +
-  container list as JSON behind a bearer token, reached over any network path
+- **Agent** (`agent/`) — Rust (axum) HTTP service exposing host metrics, a
+  container list and, where the host opts in, its user's Claude and Codex plan
+  limits as JSON behind a bearer token, reached over any network path
   (Tailscale is optional). It is a
   member of the root workspace and has its own CI job (`agent-tests`, on Linux).
   See `agent/README.md`.
@@ -75,8 +76,8 @@ remain full validation.
   run a signed or notarized build casually.
 
 `agent/` is a workspace member (covered by `./dev test` / `./dev lint`); its
-CI job runs `-p solador-agent` on Linux, because a bare `cargo build` there
-would resolve `app/src-tauri` and need webkit2gtk.
+CI job runs `-p solador-agent` (and `crates/subscription`'s tests) on Linux,
+because a bare `cargo build` there would resolve `app/src-tauri` and need webkit2gtk.
 
 ### Releasing (summary; detail in `docs/RELEASING.md`)
 
@@ -105,9 +106,9 @@ per-host daemon, `scripts/` the build and guard shell scripts behind `./dev`,
 `tests/frontend` the Playwright suite, `site/` solador.app, `docs/` the
 long-form docs. **Dependency edges that must not exist:** `agent/` never
 resolves `crates/updatefeed`, `crates/agentrelease`, `crates/hostsetup`,
-`crates/subscription`, `crates/actionsbilling`, `crates/copilotusage`,
-`crates/crashreport` (asserted by `scripts/agent-deps-guard.sh`). The per-crate
-descriptions are in `docs/PROJECT-STRUCTURE.md`. `.claude/` is untracked except
+`crates/actionsbilling`, `crates/copilotusage`, `crates/crashreport`
+(asserted by `scripts/agent-deps-guard.sh`). The per-crate descriptions are in
+`docs/PROJECT-STRUCTURE.md`. `.claude/` is untracked except
 `.claude/sassy-dog/<name>.md` (see Security).
 
 ## Technology Stack
@@ -225,9 +226,9 @@ Deploy, CSP and screenshot detail: `docs/WEBSITE.md`.
    `PANEL_SECTIONS` all match the sources Rust declares.
 
 ### Working on the Agent
-Source in `agent/src/` (`server.rs`, `metrics.rs`, `containers.rs`); deploy via
-`agent/deploy`. **Read `docs/AGENT-DEPLOYMENT.md` before changing install,
-update, rollback, TLS, bind or timer behaviour** — its order of operations is
+Source in `agent/src/` (`server.rs`, `metrics.rs`, `containers.rs`, `plans.rs`);
+deploy via `agent/deploy`. **Read `docs/AGENT-DEPLOYMENT.md` before changing
+install, update, rollback, TLS, bind or timer behaviour** — its order of operations is
 the security design.
 
 ## Debugging
@@ -257,8 +258,9 @@ the security design.
 - Never log credentials or tokens (the agent must not echo its bearer token).
 - **Another program's credential is read, never kept** (`crates/subscription`).
   Nothing reads Claude Code's or Codex's sign-in until that provider's opt-in is
-  on; the reader runs on each poll, the token is used for one request and
-  dropped, and no error message, `Debug` output or test assertion may carry it
+  on (the app's in Settings, an agent's in its env file, below); the reader runs
+  on each poll, the token is used for one request and dropped, and no error
+  message, `Debug` output or test assertion may carry it
   (`secret.rs`'s redaction is tested). The plan's name comes from Claude
   Code's `~/.claude.json` behind the same gate; that file can hold an API key,
   so it is a typed parse that keeps `oauthAccount.planDisplayName`, plus
@@ -269,8 +271,12 @@ the security design.
   the user ID inside its id_token is hashed the same way
   (`codex::read_fingerprint`). The IDs are read around each request and about once
   a minute while the provider is on; only the fingerprint is kept
-  (`plan-schedule.json`), and it is not sent anywhere. The crate is app-only, and
-  `scripts/agent-deps-guard.sh` asserts `agent/` never resolves it. A change
+  (`plan-schedule.json`), and the app does not send it anywhere. **An agent reads
+  them too, only for a provider `SOLADOR_AGENT_PLAN_USAGE` names** (unset by
+  default: nothing is opened, no task starts), and serves the figures and that
+  fingerprint at `GET /v1/plans`, never a token or ID; a request never causes a
+  read. `agent/tests/plans.rs` holds all of that in place of a dependency ban, so
+  do not weaken it. A change
   that would write, refresh or rotate either sign-in needs the operator's
   explicit approval first: refreshing a shared OAuth token rotates it for the
   tool that owns it.

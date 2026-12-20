@@ -19,6 +19,7 @@
 ├── crates/
 │   ├── wire/               # Wire-format types shared with the agent's JSON
 │   │                       #   contract (package `solador-wire`, imported as `wire`)
+│   │                       #   (including the plan-limits payload, `Plans`)
 │   ├── buildversion/       # the git-derived versions — the cockpit's CalVer and
 │   │                       #   the agent's own (#490) — published to a crate at
 │   │                       #   build time, two entry points. A BUILD dependency
@@ -69,8 +70,10 @@
 │   │                       #   it keeps across a relaunch (`schedule`) and
 │   │                       #   Claude Code's status-line limits (`statusline`,
 │   │                       #   written by the operator's status line, not a
-│   │                       #   credential). APP-ONLY — agent/ must never
-│   │                       #   resolve it
+│   │                       #   credential). `report` converts a reading to and
+│   │                       #   from the wire crate's plan-limits JSON. Used by
+│   │                       #   app/src-tauri and, where a host opts in, agent/
+│   │                       #   (src/plans.rs); each brings its own opt-in
 │   ├── azurecost/          # Azure Cost Management export reader (SAS blob + CSV)
 │   ├── actionsbilling/     # GitHub org billing reader (#768): month-to-date Actions
 │   │                       #   minutes + spend and the org Actions budget, from a
@@ -126,9 +129,13 @@
 │   │                       #   (src/settings.rs)
 │   └── ui/                 # Frontend: plain HTML/CSS/JS, no bundler
 ├── agent/                  # Per-host metrics agent (workspace member, Linux CI)
-│   ├── src/main.rs         #   the daemon. `src/lib.rs` re-exports the two
+│   ├── src/main.rs         #   the daemon. `src/lib.rs` re-exports the three
 │   │                       #   modules `tests/` needs to reach (a binary
 │   │                       #   crate's own modules cannot be):
+│   ├── src/plans.rs        #   SOLADOR_AGENT_PLAN_USAGE — the Claude and Codex plan
+│   │                       #   limits of the user the agent runs as, read through
+│   │                       #   crates/subscription and served at /v1/plans; off by
+│   │                       #   default
 │   ├── src/tls.rs          #   SOLADOR_AGENT_TLS=1 (#447) — the self-signed
 │   │                       #   keypair's whole lifecycle, kept for the host's
 │   │                       #   lifetime; PEM on disk, DER in memory
@@ -136,7 +143,9 @@
 │   │                       #   compiled-in trust set, the feed consumer, the
 │   │                       #   stage/swap/restart/verify/restore transaction
 │   ├── tests/              #   update_flow.rs: that transaction end to end over
-│   │                       #   a loopback release + fakes; opt-in launchd smoke
+│   │                       #   a loopback release + fakes; opt-in launchd smoke.
+│   │                       #   plans.rs: the plan limits over a temp home and
+│   │                       #   loopback vendors, including that nothing leaks
 │   └── release-signing-key.pub  # the trust set's first key; a committed
 │                           #   release-signing-key-next.pub is its second
 ├── tests/fixtures/           # Wire-contract fixtures shared by agent/ + crates/,

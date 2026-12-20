@@ -654,3 +654,118 @@ fn the_local_mac_fixture_is_byte_identical_to_the_shared_one() {
          tests/fixtures/snapshot_mac.json — copy the shared one over it"
     );
 }
+
+use wire::{PlanMoney, PlanReading, PlanReport, PlanSpend, PlanWindow, Plans};
+
+fn one_plan() -> Plans {
+    Plans {
+        plans: vec![PlanReport {
+            provider: "claude".into(),
+            fingerprint: Some("a".repeat(64)),
+            interval_seconds: 300,
+            reading: Some(PlanReading {
+                age_seconds: 12,
+                plan: Some("Ultra".into()),
+                windows: vec![PlanWindow {
+                    span_minutes: Some(300),
+                    slot: Some("primary".into()),
+                    scope: Some("Fable".into()),
+                    used_percent: 42.5,
+                    resets_at: Some(1_792_850_000),
+                }],
+                spend: Some(PlanSpend {
+                    used: Some(PlanMoney {
+                        minor: 1_250,
+                        exponent: 2,
+                        currency: Some("USD".into()),
+                    }),
+                    limit: None,
+                    stated_percent: Some(12.5),
+                    enabled: Some(true),
+                }),
+            }),
+            status_line: Some(PlanReading::default()),
+            error: Some("rate-limited".into()),
+        }],
+    }
+}
+
+#[test]
+fn absent_plan_fields_are_omitted_never_null() {
+    let bare = Plans {
+        plans: vec![PlanReport {
+            provider: "codex".into(),
+            fingerprint: None,
+            interval_seconds: 60,
+            reading: Some(PlanReading {
+                age_seconds: 0,
+                plan: None,
+                windows: vec![PlanWindow {
+                    span_minutes: None,
+                    slot: None,
+                    scope: None,
+                    used_percent: 0.0,
+                    resets_at: None,
+                }],
+                spend: Some(PlanSpend::default()),
+            }),
+            status_line: None,
+            error: None,
+        }],
+    };
+    let text = serde_json::to_string(&bare).unwrap();
+    assert!(!text.contains("null"), "no null on the wire: {text}");
+    let v = serde_json::to_value(&bare).unwrap();
+    let report = v["plans"][0].as_object().unwrap();
+    for key in ["fingerprint", "statusLine", "error"] {
+        assert!(!report.contains_key(key), "{key} must be omitted");
+    }
+    let w = v["plans"][0]["reading"]["windows"][0].as_object().unwrap();
+    assert_eq!(w["usedPercent"], 0.0, "a measured zero stays on the wire");
+    for key in ["spanMinutes", "slot", "scope", "resetsAt"] {
+        assert!(!w.contains_key(key), "{key} must be omitted");
+    }
+    assert!(v["plans"][0]["reading"]["spend"]
+        .as_object()
+        .unwrap()
+        .is_empty());
+    let back: Plans = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, bare);
+}
+
+#[test]
+fn the_plan_keys_are_spelled_as_documented() {
+    let v = serde_json::to_value(one_plan()).unwrap();
+    let report = &v["plans"][0];
+    for key in [
+        "provider",
+        "fingerprint",
+        "intervalSeconds",
+        "reading",
+        "statusLine",
+        "error",
+    ] {
+        assert!(report.get(key).is_some(), "report key {key}");
+    }
+    let reading = &report["reading"];
+    for key in ["ageSeconds", "plan", "windows", "spend"] {
+        assert!(reading.get(key).is_some(), "reading key {key}");
+    }
+    let w = &reading["windows"][0];
+    for key in ["spanMinutes", "slot", "scope", "usedPercent", "resetsAt"] {
+        assert!(w.get(key).is_some(), "window key {key}");
+    }
+    let spend = &reading["spend"];
+    for key in ["used", "statedPercent", "enabled"] {
+        assert!(spend.get(key).is_some(), "spend key {key}");
+    }
+    for key in ["minor", "exponent", "currency"] {
+        assert!(spend["used"].get(key).is_some(), "money key {key}");
+    }
+}
+
+#[test]
+fn a_plans_payload_with_no_plans_key_decodes_to_none_of_them() {
+    let plans: Plans = serde_json::from_str("{}").unwrap();
+    assert!(plans.plans.is_empty());
+}

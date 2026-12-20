@@ -31,6 +31,17 @@ TLS certificate, is the stronger protection. See "Network exposure" in
 it shouldn't, or make it leak beyond the metrics it is meant to serve, that is
 a report worth filing.
 
+**The agent can read two other programs' sign-ins, and only where the host turned
+that on.** With `SOLADOR_AGENT_PLAN_USAGE` naming `claude` or `codex` in its env
+file, it reads the saved sign-in of the user it runs as, asks that vendor for the
+plan's limits, and serves the figures at `GET /v1/plans` behind the same bearer
+token. It is off by default, and then no sign-in is opened. Whoever holds the
+token can read the plan's name, its usage and spend, and a one-way hash that
+tells two subscriptions apart; they cannot cause a read. In scope: a sign-in
+opened on a host that did not name it, a request to the agent that causes a read,
+or a token, account ID, organization ID or email reaching a response, a log or
+the disk. `agent/README.md`, "Plan limits", is what it reads and sends.
+
 **Credentials.** Every token lives in the OS credential store — Keychain on
 macOS, Credential Manager on Windows — and never in `store.json`. There is a
 test asserting the settings file holds no secret material. A path that lands a
@@ -45,7 +56,8 @@ refreshed. For Claude Code and Codex, the account IDs in their files are read
 about once a minute and kept only as a one-way hash (`docs/SECRETS.md`,
 "Borrowed sign-ins"). A path that makes either credential leave that request,
 or be modified, is a vulnerability too, and so is one that makes a raw account
-ID leave its own vendor or be stored.
+ID leave its own vendor or be stored. The agent reads the same two by the same
+rules, under its own opt-in (above).
 
 **Token permissions.** Each GitHub token asks for the narrowest grant its read
 needs, and the docs say so in those words: the Actions billing token is

@@ -1267,7 +1267,7 @@ The shell sits at the top of the root Cargo workspace, alongside `agent/`:
 | [`localhost`](../crates/localhost) | this machine's metrics; every field the platform can decline is an `Option` |
 | [`github`](../crates/github) | the GitHub client (REST, plus one GraphQL walk for the board's Ready column): workflows, runners, roster/presence |
 | [`usage`](../crates/usage) | Claude Code log rollups, Neon consumption, Sentry stats, Vercel spend, and Anthropic and OpenAI API spend (`api_spend`) |
-| [`subscription`](../crates/subscription) | the Claude, Codex and Antigravity plans' limits (windows, and an Enterprise seat's spend cap) and the plan's name: reads Claude Code's and Codex's saved sign-in (read-only) against one undocumented usage endpoint each (plus the plan's name from `~/.claude.json`, and each tool's account IDs, kept only as a one-way hash), and runs the official Antigravity CLI (`agy usage --json`) using its own sign-in; app-only |
+| [`subscription`](../crates/subscription) | the Claude, Codex and Antigravity plans' limits (windows, and an Enterprise seat's spend cap) and the plan's name: reads Claude Code's and Codex's saved sign-in (read-only) against one undocumented usage endpoint each (plus the plan's name from `~/.claude.json`, and each tool's account IDs, kept only as a one-way hash), and runs the official Antigravity CLI (`agy usage --json`) using its own sign-in. A host's agent uses it too, for Claude and Codex, where that host opted in |
 | [`copilotusage`](../crates/copilotusage) | the GitHub Copilot usage reader (#789): month-to-date AI credits (every GitHub product's, folded per product with at most three models across the report beneath their products; and premium requests, where the plan still bills them) for an organization or a person, from the Actions billing token or the personal token (Plan: read, for Billed to you). The billing API reports no plan pool, so those halves have no meter; the token owner's own plan or seat limit (`seat`, #797) comes from the undocumented `/copilot_internal/user` and is the Copilot card's (`copilot-plan`) meter. App-only: `agent/` never resolves it |
 | [`azurecost`](../crates/azurecost) | the Cost Management export reader (SAS blob list + RFC4180 CSV) |
 | [`actionsbilling`](../crates/actionsbilling) | the GitHub org billing reader (#768): month-to-date Actions minutes and net spend by SKU and repo, and the org's Actions budget, from a dedicated billing token. App-only: `agent/` never resolves it |
@@ -2444,13 +2444,14 @@ line writes to `claude-statusline.json`, labelled as such with the file's age
 account was first seen is not used, because it may hold the previous account's.
 
 **One account's figures, kept apart as far as the files can tell.** Claude
-Code's profile and its keychain item are separate files, so the account is the
-one the profile names. It is read before and after
-each request, and a reading that straddles a switch is dropped (`Claude Code's
+Code's profile is one file and its sign-in is kept apart from it (on a Mac, in a
+keychain item), so the account is the one the profile names. It is read before
+and after each request, and a reading that straddles a switch is dropped (`Claude Code's
 account could not be confirmed — will read it again`) and tried again on the next pass;
 a second in a row waits the cadence. Between reads the loop looks
 every minute, without making a request: a different account drops the old one's
-figures and wait and is read at once. When nothing names the account at either
+figures and wait and is read at once, unless it is back inside a 429 wait it left
+since launch, which it then finishes. When nothing names the account at either
 end of a read, the figures show and belong to nobody: the old account is
 forgotten, and the next one seen starts clean. Only the one-way fingerprint and when it
 was first seen are kept, in `plan-schedule.json`, until the part is turned off.

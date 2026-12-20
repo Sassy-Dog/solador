@@ -54,6 +54,7 @@ source "$SCRIPT_DIR/lib.sh"
 unset CARGO_TARGET_DIR
 unset VERIFY_HEALTH_ATTEMPTS
 unset SOLADOR_AGENT_RELEASE SOLADOR_AGENT_BIND SOLADOR_AGENT_PORT SOLADOR_AGENT_LAUNCHD_LABEL
+unset SOLADOR_AGENT_PLAN_USAGE
 unset STUB_UNAME_S STUB_UNAME_M STUB_SW_VERS STUB_CURL_BODY
 unset STUB_LAUNCHCTL_DOMAIN_EXIT STUB_LAUNCHCTL_LOADED_EXIT STUB_LAUNCHCTL_BOOTSTRAP_EXIT
 unset STUB_LAUNCHCTL_DISABLED_LABEL STUB_LAUNCHCTL_DISABLED_WORD STUB_PLUTIL_EXIT
@@ -2455,7 +2456,8 @@ make_checkout() {
 
 # make_fixture <version> <triple> <seckey|-> [exec-marker]
 # Writes FIXTURES/solador-agent-<version>-<triple> — a stub agent that answers
-# --version, that records having been EXECUTED by touching <exec-marker>
+# --version and names SOLADOR_AGENT_PLAN_USAGE at the top of a --help longer than
+# a pipe holds, that records having been EXECUTED by touching <exec-marker>
 # (the canary the rejection cases assert on), and that appends its argv to
 # AGENT_ARGV (so "no update check was made" is asserted on what the binary
 # was actually asked, not on curl's argv) — plus its .minisig, unless the
@@ -2482,12 +2484,32 @@ if [ "\$1" = "tls-fingerprint" ]; then
     printf '%s\n' '$FIXTURE_TLS_FINGERPRINT'
     exit 0
 fi
+if [ "\$1" = "--help" ]; then
+    printf '  SOLADOR_AGENT_PLAN_USAGE\n'
+    # A write nobody reads any more kills this stub, unless it was started with
+    # SIGPIPE ignored, as some CI runners start a step. Then printf only reports the
+    # failure, and going on to exit 0 would hide it.
+    printf '%0400000d\n' 0 || exit 1
+    exit 0
+fi
 exit 0
 STUB
     rm -f "$f.minisig"
     if [ "$seckey" != "-" ]; then
         sign_fixture "$f" "$seckey"
     fi
+    printf '%s\n' "$f"
+}
+
+# make_pre_plans_fixture <version> <triple> <seckey>: make_fixture's agent as it
+# was before GET /v1/plans, differing in the one thing install.sh asks about:
+# its --help does not name SOLADOR_AGENT_PLAN_USAGE.
+make_pre_plans_fixture() {
+    local f
+    f="$(make_fixture "$1" "$2" -)"
+    sed -i.bak 's/SOLADOR_AGENT_PLAN_USAGE/SOLADOR_AGENT_PORT/' "$f"
+    rm -f "$f.bak"
+    sign_fixture "$f" "$3"
     printf '%s\n' "$f"
 }
 
@@ -2717,6 +2739,8 @@ test_install_arguments() {
     assert_output_has "--help prints the usage" "$(cat "$INSTALL_OUT")" "Usage:"
     assert_output_has "--help prints the canonical --uninstall exit table" "$(cat "$INSTALL_OUT")" "EXIT STATUS of --uninstall"
     assert_output_has "--help prints the whole exit table, to its last line" "$(cat "$INSTALL_OUT")" "reports when it meets this run's lock"
+    assert_output_has "--help documents --plan-usage" "$(cat "$INSTALL_OUT")" "--plan-usage=claude,codex"
+    assert_output_has "--help says --purge takes the plan-limits read schedule" "$(cat "$INSTALL_OUT")" "solador-agent.plan-schedule.json"
     assert_untouched "--help changes nothing" "$home"
     INSTALL_PATH=""
 }
@@ -6411,6 +6435,27 @@ STUB
         pass "the auto-bind marker is a recognised line"
     fi
     assert_file_has "an unknown key IS still logged as unrecognised" "$STDERR" "unrecognised line 5"
+
+    # The plan-limits opt-in reaches the agent. Control: a launcher without that
+    # arm, which is what a Mac keeps until install.sh is re-run, drops it.
+    cat > "$probe" <<'STUB'
+#!/bin/sh
+printf 'PLANS=%s\n' "${SOLADOR_AGENT_PLAN_USAGE:-<unset>}"
+STUB
+    printf 'SOLADOR_AGENT_TOKEN=tok\nSOLADOR_AGENT_PLAN_USAGE=claude,codex\n' > "$env_file"
+    run_launcher "$probe" "$env_file" "$log"
+    assert_eq "the launcher exports SOLADOR_AGENT_PLAN_USAGE" "PLANS=claude,codex" "$(cat "$INSTALL_OUT")"
+    sed 's/SOLADOR_AGENT_PLAN_USAGE=\* | //' "$SCRIPT_DIR/run-agent.sh" > "$TMP/run-agent-noplans.sh"
+    launcher="$TMP/run-agent-noplans.sh"
+    run_launcher "$probe" "$env_file" "$log"
+    assert_eq "negative control: a launcher that does not list the key drops it" "PLANS=<unset>" "$(cat "$INSTALL_OUT")"
+    assert_file_has "negative control: and logs the line as unrecognised" "$STDERR" "unrecognised line 2"
+    if cmp -s "$launcher" "$SCRIPT_DIR/run-agent.sh"; then
+        fail "negative control: the key was taken out of the launcher copy" "the sed did not match run-agent.sh"
+    else
+        pass "negative control: the key was taken out of the launcher copy"
+    fi
+    rm -f "$TMP/run-agent-noplans.sh"
 }
 
 # The launcher in update mode (#394): forwards exactly `update` to the binary,
@@ -7273,7 +7318,7 @@ STUB
 
 test_uninstall_linux() {
     local home="$TMP/home-uninstall-linux" env_file unit update_unit update_timer bin guard out
-    local tls_key tls_cert
+    local tls_key tls_cert plan_schedule
     if [ "$HAVE_MINISIGN" != true ]; then
         skip_needs_minisign "install.sh --uninstall (Linux)"
         return
@@ -7292,6 +7337,7 @@ test_uninstall_linux() {
     update_timer="$home/.config/systemd/user/solador-agent-update.timer"
     tls_key="$home/.config/solador-agent.tls.key"
     tls_cert="$home/.config/solador-agent.tls.crt"
+    plan_schedule="$home/.config/solador-agent.plan-schedule.json"
     bin="$home/.local/bin/solador-agent"
     guard="$home/.local/bin/solador-agent-update-guard"
 
@@ -7316,6 +7362,8 @@ test_uninstall_linux() {
     # real file to make either half of that claim about.
     printf 'FAKE-KEY-BYTES' > "$tls_key"
     printf 'FAKE-CERT-BYTES' > "$tls_cert"
+    # The agent's plan-limits read schedule, seeded for the same reason.
+    printf '{}' > "$plan_schedule"
 
     # ---- refuses while the transaction lock is held ----
     hold_fake_lock "$bin.update.lock"
@@ -7408,6 +7456,10 @@ test_uninstall_linux() {
         fail "the TLS key and certificate survive without --purge" "$tls_key or $tls_cert is gone"
     fi
     assert_output_has "the kept TLS key/certificate are named in the output" "$out" "$tls_key, $tls_cert"
+    [ -e "$plan_schedule" ] && pass "the plan-limits read schedule survives without --purge" \
+        || fail "the plan-limits read schedule survives without --purge" "$plan_schedule is gone"
+    assert_output_has "the kept read schedule is named as left, with what removes it" "$out" \
+        "left:    plan-limits read schedule ($plan_schedule)"
     assert_output_has "install.sh --uninstall reports success" "$out" "uninstalled for"
     if grep -q "disable-linger" "$STUB_SYSTEMCTL_ARGV"; then
         fail "install.sh --uninstall never disables linger" "loginctl disable-linger was called"
@@ -7453,6 +7505,10 @@ test_uninstall_linux() {
     else
         pass "--purge removes the TLS key and certificate"
     fi
+    [ -e "$plan_schedule" ] && fail "--purge removes the plan-limits read schedule" "$plan_schedule still exists" \
+        || pass "--purge removes the plan-limits read schedule"
+    assert_output_has "the purge names the read schedule removed" "$(cat "$INSTALL_OUT")" \
+        "removed: plan-limits read schedule (--purge) ($plan_schedule)"
     assert_output_has "the purge names the TLS key removed" "$out" "$tls_key"
     assert_output_has "the purge names the TLS certificate removed" "$out" "$tls_cert"
 
@@ -7994,7 +8050,7 @@ test_unowned_service_binary_survives_set_e() {
 
 test_uninstall_macos() {
     local home="$TMP/home-uninstall-macos" env_file plist update_plist launcher bin out
-    local tls_key tls_cert
+    local tls_key tls_cert plan_schedule
     if [ "$HAVE_MINISIGN" != true ]; then
         skip_needs_minisign "install.sh --uninstall (macOS)"
         return
@@ -8014,6 +8070,7 @@ test_uninstall_macos() {
     bin="$home/.local/bin/solador-agent"
     tls_key="$home/.config/solador-agent.tls.key"
     tls_cert="$home/.config/solador-agent.tls.crt"
+    plan_schedule="$home/.config/solador-agent.plan-schedule.json"
 
     reset_argv_logs
     INSTALL_STDIN="mac-uninstall-tok-MUST-NOT-BE-PRINTED
@@ -8033,6 +8090,8 @@ test_uninstall_macos() {
     # claim about.
     printf 'FAKE-KEY-BYTES' > "$tls_key"
     printf 'FAKE-CERT-BYTES' > "$tls_cert"
+    # The agent's plan-limits read schedule, seeded for the same reason.
+    printf '{}' > "$plan_schedule"
 
     # ---- the real uninstall: both loaded services must be bootout, both plists removed ----
     reset_argv_logs
@@ -8065,6 +8124,10 @@ test_uninstall_macos() {
         fail "macOS: the TLS key and certificate survive without --purge" "$tls_key or $tls_cert is gone"
     fi
     assert_output_has "macOS: the kept TLS key/certificate are named in the output" "$out" "$tls_key, $tls_cert"
+    [ -e "$plan_schedule" ] && pass "macOS: the plan-limits read schedule survives without --purge" \
+        || fail "macOS: the plan-limits read schedule survives without --purge" "$plan_schedule is gone"
+    assert_output_has "macOS: the kept read schedule is named as left, with what removes it" "$out" \
+        "left:    plan-limits read schedule ($plan_schedule)"
     if systemctl_mutated; then
         fail "macOS: install.sh --uninstall never calls systemctl" "it did"
     else
@@ -8098,6 +8161,10 @@ test_uninstall_macos() {
     else
         pass "macOS: --purge removes the TLS key and certificate"
     fi
+    [ -e "$plan_schedule" ] && fail "macOS: --purge removes the plan-limits read schedule" "$plan_schedule still exists" \
+        || pass "macOS: --purge removes the plan-limits read schedule"
+    assert_output_has "macOS: the purge names the read schedule removed" "$(cat "$INSTALL_OUT")" \
+        "removed: plan-limits read schedule (--purge) ($plan_schedule)"
 
     # ---- a fresh install, for the two manager-related cases below ----
     reset_argv_logs
@@ -8655,6 +8722,48 @@ PY
     STUB_LAUNCHCTL_DOMAIN_EXIT=0 INSTALL_STDIN="ctl-tok
 " run_install "$ctl_home" --enable-timer
     assert_eq "negative control: --enable-timer without --system-daemon is accepted" "0" "$INSTALL_STATUS"
+    rm -rf "$ctl_home"
+    mkdir -p "$ctl_home"
+
+    # ---- --plan-usage: a service user has no sign-in to read ----
+    local no_signin="no Claude Code or Codex sign-in" ctl_env="$ctl_home/.config/solador-agent.env" flags
+    for flags in "--system-daemon --plan-usage=claude" "--plan-usage=claude,codex --system-daemon"; do
+        reset_argv_logs
+        # shellcheck disable=SC2086
+        INSTALL_STDIN="ctl-tok
+" run_install "$ctl_home" $flags
+        assert_eq "$flags is a usage error" "2" "$INSTALL_STATUS"
+        assert_output_has "the refusal says why ($flags)" "$(cat "$INSTALL_OUT")" "$no_signin"
+        assert_untouched "$flags changes nothing" "$ctl_home"
+    done
+    reset_argv_logs
+    SOLADOR_AGENT_PLAN_USAGE=claude INSTALL_STDIN="ctl-tok
+" run_install "$ctl_home" --system-daemon
+    assert_eq "--system-daemon refuses an inherited SOLADOR_AGENT_PLAN_USAGE=claude too" "2" "$INSTALL_STATUS"
+    assert_untouched "that refusal changes nothing" "$ctl_home"
+    INSTALL_STDIN="ctl-tok
+" run_install "$ctl_home" --system-daemon --plan-usage=off
+    assert_eq "negative control: --system-daemon with --plan-usage=off is accepted" "0" "$INSTALL_STATUS"
+    assert_empty "--system-daemon --plan-usage=off writes no line" "$(plan_line "$ctl_env")"
+    case "$(cat "$INSTALL_OUT")" in
+        *"$no_signin"*) fail "a daemon install without the key warns about nothing" "it warned" ;;
+        *) pass "a daemon install without the key warns about nothing" ;;
+    esac
+    # A key that is already in the file is the operator's: kept, with a warning.
+    printf 'SOLADOR_AGENT_PLAN_USAGE=claude\n' >> "$ctl_env"
+    INSTALL_STDIN="" run_install "$ctl_home" --system-daemon
+    assert_eq "a --system-daemon re-run over a file with the key succeeds" "0" "$INSTALL_STATUS"
+    assert_eq "a --system-daemon re-run keeps the key" "SOLADOR_AGENT_PLAN_USAGE=claude" "$(plan_line "$ctl_env")"
+    assert_eq "it warns in one line that a service user has nothing to read" "1" \
+        "$(grep -c "^WARNING: .*$no_signin" "$INSTALL_OUT")"
+    INSTALL_STDIN="" run_install "$ctl_home" --system-daemon --plan-usage=off
+    assert_empty "--system-daemon --plan-usage=off removes a kept key" "$(plan_line "$ctl_env")"
+    # One that names no provider is told that alone: a sign-in would not help it.
+    printf 'SOLADOR_AGENT_PLAN_USAGE=gemini\n' >> "$ctl_env"
+    INSTALL_STDIN="" run_install "$ctl_home" --system-daemon
+    assert_eq "a kept value that names no provider gets one warning there, its own" "1:1" \
+        "$(grep -c '^WARNING: .*SOLADOR_AGENT_PLAN_USAGE' "$INSTALL_OUT"):$(grep -c 'names no known provider' "$INSTALL_OUT")"
+    INSTALL_STDIN="" run_install "$ctl_home" --system-daemon --plan-usage=off
     rm -rf "$ctl_home"
     mkdir -p "$ctl_home"
 
@@ -9882,6 +9991,503 @@ test_install_env_allowlist() {
     rm -f "$TMP/install-mut.sh" "$TMP/install-mut.sh.bak"
 }
 
+# ---- install.sh --plan-usage: the plan-limits opt-in ---------------------------
+#
+# SOLADOR_AGENT_PLAN_USAGE is consent for the agent to read another program's
+# saved sign-in, so what is asserted is that it is never written without being
+# asked for, never lost or widened by a re-run, and that every refusal lands
+# before anything changes. Each claim that could hold by accident has a negative
+# control: the same run against an installer with that one line broken.
+
+# plan_line <env file>: every SOLADOR_AGENT_PLAN_USAGE line, so one assert_eq
+# checks the value and that it is written once.
+plan_line() {
+    grep '^SOLADOR_AGENT_PLAN_USAGE=' "$1" 2>/dev/null || true
+}
+
+# plan_mutant <sed expression>: prints the path of a copy of the checkout's
+# install.sh with that one change, or nothing when the expression changed
+# nothing (a control that mutates nothing proves nothing).
+plan_mutant() {
+    local mut="$CHECKOUT/agent/deploy/install-plan-mut.sh"
+    sed "$1" "$CHECKOUT/agent/deploy/install.sh" > "$mut"
+    cmp -s "$mut" "$CHECKOUT/agent/deploy/install.sh" || printf '%s\n' "$mut"
+}
+
+test_install_plan_usage() {
+    local home="$TMP/home-plans" env_file out bad mut before="$TMP/plans-env-before"
+    if [ "$HAVE_MINISIGN" != true ]; then
+        skip_needs_minisign "install.sh: --plan-usage"
+        return
+    fi
+    make_checkout "$TEST_KEY_DIR/a.pub"
+    rm -rf "$FIXTURES" "$home"
+    mkdir -p "$home"
+    make_fixture 2026.9.8 x86_64-unknown-linux-musl "$TEST_KEY_DIR/a.key" >/dev/null
+    make_fixture 2026.9.8 aarch64-apple-darwin "$TEST_KEY_DIR/a.key" >/dev/null
+    export SOLADOR_AGENT_RELEASE="v2026.9.8"
+    export STUB_CURL_BODY='{"status":"ok","hostname":"h","version":"2026.9.8"}'
+    export STUB_TAILSCALE_IP="100.64.0.9"
+    env_file="$home/.config/solador-agent.env"
+
+    # ---- refused on a clean host: exit 2, nothing created, nothing fetched ----
+    for bad in --plan-usage=gemini --plan-usage= --plan-usage; do
+        reset_argv_logs
+        run_install "$home" "$bad"
+        assert_eq "install.sh refuses [$bad]" "2" "$INSTALL_STATUS"
+        assert_output_has "the refusal says what to write [$bad]" "$(cat "$INSTALL_OUT")" "--plan-usage=claude,codex"
+        assert_untouched "a refused value changes nothing [$bad]" "$home"
+        if [ -s "$STUB_CURL_ARGV" ]; then
+            fail "a refused value downloads nothing [$bad]" "curl was invoked"
+        else
+            pass "a refused value downloads nothing [$bad]"
+        fi
+    done
+
+    # ---- off by default ----
+    reset_argv_logs
+    INSTALL_STDIN="tok-plans
+" run_install "$home"
+    assert_eq "install.sh: a fresh install without --plan-usage" "0" "$INSTALL_STATUS"
+    assert_file_has "that install did write the env file" "$env_file" "SOLADOR_AGENT_TOKEN=tok-plans"
+    assert_empty "a fresh install without the flag writes no SOLADOR_AGENT_PLAN_USAGE line" "$(plan_line "$env_file")"
+    case "$(cat "$INSTALL_OUT")" in
+        *"Plan limits"*) fail "the summary says nothing about plan limits when they are off" "it did" ;;
+        *) pass "the summary says nothing about plan limits when they are off" ;;
+    esac
+    mut="$(plan_mutant 's/^        if \[ -n "\$PLAN_USAGE" \]; then$/        if true; then/')"
+    if [ -z "$mut" ]; then
+        fail "negative control: the write-only-when-set check was found" "the sed did not match install.sh"
+    else
+        INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home"
+        assert_eq "negative control: an installer that always writes the key does leave a line" \
+            "SOLADOR_AGENT_PLAN_USAGE=" "$(plan_line "$env_file")"
+    fi
+
+    # ---- on ----
+    reset_argv_logs
+    INSTALL_STDIN="" run_install "$home" --plan-usage=claude,codex
+    out="$(cat "$INSTALL_OUT")"
+    assert_eq "install.sh --plan-usage=claude,codex succeeds" "0" "$INSTALL_STATUS"
+    assert_eq "--plan-usage=claude,codex writes exactly that line, once" \
+        "SOLADOR_AGENT_PLAN_USAGE=claude,codex" "$(plan_line "$env_file")"
+    assert_output_has "the summary names the providers" "$out" "Plan limits: claude, codex"
+    assert_output_has "the summary says whose sign-in is read, and that the vendor is asked directly" "$out" \
+        "reads $(id -un)'s saved sign-in and asks the vendor directly"
+    assert_eq "the summary says it in one line" "1" "$(grep -c 'Plan limits' "$INSTALL_OUT")"
+    case "$out" in
+        *"Always Allow"*) fail "no keychain prompt is announced on Linux" "it was" ;;
+        *) pass "no keychain prompt is announced on Linux" ;;
+    esac
+    assert_eq "the env file is still mode 0600" "600" "$(file_mode "$env_file")"
+
+    # ---- kept on a re-run without the flag ----
+    reset_argv_logs
+    INSTALL_STDIN="" run_install "$home"
+    out="$(cat "$INSTALL_OUT")"
+    assert_eq "install.sh: a re-run without --plan-usage" "0" "$INSTALL_STATUS"
+    assert_eq "a re-run without the flag keeps the value" \
+        "SOLADOR_AGENT_PLAN_USAGE=claude,codex" "$(plan_line "$env_file")"
+    assert_output_has "the summary says the value was kept" "$out" "kept from the existing env file"
+    mut="$(plan_mutant 's/PLAN_USAGE="\$(env_value "\$ENV_FILE" SOLADOR_AGENT_PLAN_USAGE)"/PLAN_USAGE=""/')"
+    if [ -z "$mut" ]; then
+        fail "negative control: the read of the kept value was found" "the sed did not match install.sh"
+    else
+        INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home"
+        assert_empty "negative control: an installer that does not read the file loses the value" "$(plan_line "$env_file")"
+    fi
+
+    # ---- one provider, and one order ----
+    INSTALL_STDIN="" run_install "$home" --plan-usage=codex
+    assert_eq "--plan-usage=codex turns on Codex alone" "SOLADOR_AGENT_PLAN_USAGE=codex" "$(plan_line "$env_file")"
+    INSTALL_STDIN="" run_install "$home" --plan-usage=codex,claude
+    assert_eq "the line is written in one order, whatever order was given" \
+        "SOLADOR_AGENT_PLAN_USAGE=claude,codex" "$(plan_line "$env_file")"
+
+    # ---- refused over an existing install: the env file does not move ----
+    cp "$env_file" "$before"
+    for bad in gemini "" "claude," ",claude" "claude,,codex" "claude,claude" "claude, codex" Claude 1 "off,claude" \
+        "claude"$'\n'"LD_PRELOAD=/tmp/x.so" 'claude$(id)' "*"; do
+        reset_argv_logs
+        INSTALL_STDIN="" run_install "$home" "--plan-usage=$bad"
+        assert_eq "install.sh refuses --plan-usage=[$bad] over an install" "2" "$INSTALL_STATUS"
+        if cmp -s "$before" "$env_file" && [ ! -s "$STUB_CURL_ARGV" ] && ! systemctl_mutated; then
+            pass "--plan-usage=[$bad] changes nothing"
+        else
+            fail "--plan-usage=[$bad] changes nothing" "the env file changed, or curl or systemctl was called"
+        fi
+    done
+    mut="$(plan_mutant '/^plan_usage_list() {$/,/^}$/s/\*) return 1 ;;/*) ;;/')"
+    if [ -z "$mut" ]; then
+        fail "negative control: the unknown-word refusal was found" "the sed did not match install.sh"
+    else
+        INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home" --plan-usage=gemini
+        assert_eq "negative control: without the unknown-word refusal the same value is accepted" "0" "$INSTALL_STATUS"
+    fi
+
+    # ---- off ----
+    INSTALL_STDIN="" run_install "$home" --plan-usage=claude
+    assert_eq "the value is there to be removed" "SOLADOR_AGENT_PLAN_USAGE=claude" "$(plan_line "$env_file")"
+    INSTALL_STDIN="" run_install "$home" --plan-usage=off
+    assert_eq "install.sh --plan-usage=off succeeds" "0" "$INSTALL_STATUS"
+    assert_empty "--plan-usage=off removes the line" "$(plan_line "$env_file")"
+    assert_file_has "--plan-usage=off leaves the token" "$env_file" "SOLADOR_AGENT_TOKEN=tok-plans"
+    case "$(cat "$INSTALL_OUT")" in
+        *"Plan limits"*) fail "the summary says nothing about plan limits after off" "it did" ;;
+        *) pass "the summary says nothing about plan limits after off" ;;
+    esac
+
+    # ---- the environment: ahead of the file, behind the flag ----
+    SOLADOR_AGENT_PLAN_USAGE=codex INSTALL_STDIN="" run_install "$home"
+    assert_eq "SOLADOR_AGENT_PLAN_USAGE in the environment is written" \
+        "SOLADOR_AGENT_PLAN_USAGE=codex" "$(plan_line "$env_file")"
+    SOLADOR_AGENT_PLAN_USAGE=claude INSTALL_STDIN="" run_install "$home"
+    assert_eq "the environment beats the env file" "SOLADOR_AGENT_PLAN_USAGE=claude" "$(plan_line "$env_file")"
+    SOLADOR_AGENT_PLAN_USAGE=claude INSTALL_STDIN="" run_install "$home" --plan-usage=codex
+    assert_eq "the flag beats the environment" "SOLADOR_AGENT_PLAN_USAGE=codex" "$(plan_line "$env_file")"
+    SOLADOR_AGENT_PLAN_USAGE=claude INSTALL_STDIN="" run_install "$home" --plan-usage=off
+    assert_empty "--plan-usage=off beats the environment" "$(plan_line "$env_file")"
+    for bad in "" off; do
+        printf 'SOLADOR_AGENT_PLAN_USAGE=claude\n' >> "$env_file"
+        SOLADOR_AGENT_PLAN_USAGE="$bad" INSTALL_STDIN="" run_install "$home"
+        assert_eq "SOLADOR_AGENT_PLAN_USAGE=[$bad] installs" "0" "$INSTALL_STATUS"
+        assert_empty "SOLADOR_AGENT_PLAN_USAGE=[$bad] in the environment removes the line" "$(plan_line "$env_file")"
+    done
+    cp "$env_file" "$before"
+    reset_argv_logs
+    SOLADOR_AGENT_PLAN_USAGE=gemini INSTALL_STDIN="" run_install "$home"
+    assert_eq "an unusable SOLADOR_AGENT_PLAN_USAGE in the environment is refused" "2" "$INSTALL_STATUS"
+    assert_output_has "that refusal names the variable" "$(cat "$INSTALL_OUT")" "SOLADOR_AGENT_PLAN_USAGE"
+    if cmp -s "$before" "$env_file" && [ ! -s "$STUB_CURL_ARGV" ]; then
+        pass "an unusable environment value changes nothing"
+    else
+        fail "an unusable environment value changes nothing" "the env file changed or curl was called"
+    fi
+    SOLADOR_AGENT_PLAN_USAGE=gemini INSTALL_STDIN="" run_install "$home" --plan-usage=claude
+    assert_eq "a flag makes the environment's value moot, unusable or not" "0" "$INSTALL_STATUS"
+
+    # ---- a hand-edited value is kept as it is ----
+    INSTALL_STDIN="" run_install "$home" --plan-usage=off
+    cp "$env_file" "$before"
+    printf 'SOLADOR_AGENT_PLAN_USAGE=codex, Claude\n' >> "$env_file"
+    INSTALL_STDIN="" run_install "$home"
+    assert_eq "a hand-edited value is kept as written" \
+        "SOLADOR_AGENT_PLAN_USAGE=codex, Claude" "$(plan_line "$env_file")"
+    assert_output_has "the summary reads a hand-edited value as the agent does" "$(cat "$INSTALL_OUT")" \
+        "Plan limits: claude, codex"
+    cp "$before" "$env_file"
+    printf 'SOLADOR_AGENT_PLAN_USAGE=gemini\n' >> "$env_file"
+    INSTALL_STDIN="" run_install "$home"
+    assert_eq "a hand-edited value that names no provider is kept too" \
+        "SOLADOR_AGENT_PLAN_USAGE=gemini" "$(plan_line "$env_file")"
+    case "$(cat "$INSTALL_OUT")" in
+        *"Plan limits"*) fail "the summary claims no provider for it" "it did" ;;
+        *) pass "the summary claims no provider for it" ;;
+    esac
+    assert_eq "one line says it names no known provider and does nothing" "1" \
+        "$(grep -c '^WARNING: .*SOLADOR_AGENT_PLAN_USAGE.*names no known provider, so it does nothing' "$INSTALL_OUT")"
+    # Quotes keep a leading space, and the agent trims it: that names Claude.
+    cp "$before" "$env_file"
+    printf 'SOLADOR_AGENT_PLAN_USAGE=" claude , gemini"\n' >> "$env_file"
+    INSTALL_STDIN="" run_install "$home"
+    assert_output_has "a value with a space before its first word is read as the agent reads it" \
+        "$(cat "$INSTALL_OUT")" "Plan limits: claude ("
+    case "$(cat "$INSTALL_OUT")" in
+        *"names no known provider"*) fail "negative control: a value that names one provider gets no such line" "it did" ;;
+        *) pass "negative control: a value that names one provider gets no such line" ;;
+    esac
+
+    # ...unless it holds something systemd reads as more than a value: a CR ends
+    # a line there, an open quote or a trailing backslash swallows the next one.
+    for bad in "claude"$'\r'"LD_PRELOAD=/tmp/SECRETVALUE" '"claude,SECRETVALUE' "claude,SECRETVALUE'" \
+        'claude,SECRETVALUE\' 'claude,$(touch SECRETVALUE)' 'claude,`SECRETVALUE`' 'claude;SECRETVALUE'; do
+        cp "$before" "$env_file"
+        printf 'SOLADOR_AGENT_PLAN_USAGE=%s\n' "$bad" >> "$env_file"
+        INSTALL_STDIN="" run_install "$home"
+        out="$(cat "$INSTALL_OUT")"
+        assert_eq "a re-run over an unsafe kept value installs [$(printf '%q' "$bad")]" "0" "$INSTALL_STATUS"
+        if cmp -s "$before" "$env_file"; then
+            pass "an unsafe kept value leaves no trace in the env file [$(printf '%q' "$bad")]"
+        else
+            fail "an unsafe kept value leaves no trace in the env file [$(printf '%q' "$bad")]" "$(diff "$before" "$env_file")"
+        fi
+        assert_output_has "dropping it is said, by key" "$out" "WARNING: SOLADOR_AGENT_PLAN_USAGE in $env_file is not a plain list, so it will be dropped"
+        case "$out" in
+            *SECRETVALUE*) fail "the dropped value is not printed" "it was" ;;
+            *) pass "the dropped value is not printed" ;;
+        esac
+    done
+    mut="$(plan_mutant 's/^    if ! plan_usage_is_plain "\$PLAN_USAGE"; then$/    if false; then/')"
+    if [ -z "$mut" ]; then
+        fail "negative control: the kept-value check was found" "the sed did not match install.sh"
+    else
+        cp "$before" "$env_file"
+        printf 'SOLADOR_AGENT_PLAN_USAGE=claude\rLD_PRELOAD=/tmp/x.so\n' >> "$env_file"
+        INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home"
+        if grep -q 'LD_PRELOAD' "$env_file"; then
+            pass "negative control: without the check a second setting rides in behind a carriage return"
+        else
+            fail "negative control: without the check a second setting rides in behind a carriage return" "$(cat "$env_file")"
+        fi
+    fi
+
+    # The warning comes before the download, so a run that then fails has dropped
+    # nothing: it may say what will happen, never that it has.
+    cp "$before" "$env_file"
+    printf 'SOLADOR_AGENT_PLAN_USAGE=claude;SECRETVALUE\n' >> "$env_file"
+    cp "$env_file" "$before.unsafe"
+    SOLADOR_AGENT_RELEASE=v2026.9.1 INSTALL_STDIN="" run_install "$home"
+    out="$(cat "$INSTALL_OUT")"
+    if [ "$INSTALL_STATUS" -ne 0 ] && cmp -s "$before.unsafe" "$env_file"; then
+        pass "a run that fails at the download leaves the unsafe value where it was"
+    else
+        fail "a run that fails at the download leaves the unsafe value where it was" "exit $INSTALL_STATUS, or the env file changed"
+    fi
+    assert_output_has "that run had said the value will be dropped" "$out" "it will be dropped and plan limits will be off"
+    case "$out" in
+        *"dropped SOLADOR_AGENT_PLAN_USAGE"* | *"limits are off"*) fail "...and not that it was" "it did" ;;
+        *) pass "...and not that it was" ;;
+    esac
+
+    # "Plain" is ASCII whatever the operator's locale: in en_US.UTF-8 macOS's bash
+    # 3.2 sorts an accented letter between A and Z.
+    cp "$before" "$env_file"
+    printf 'SOLADOR_AGENT_PLAN_USAGE=claude,\303\251t\303\251\n' >> "$env_file"
+    cp "$env_file" "$before.unsafe"
+    (
+        export LC_ALL=en_US.UTF-8
+        INSTALL_STDIN="" run_install "$home"
+    ) || true
+    if cmp -s "$before" "$env_file"; then
+        pass "an accented letter is not plain in a UTF-8 locale either"
+    else
+        fail "an accented letter is not plain in a UTF-8 locale either" "the value was kept"
+    fi
+    if ! (
+        export LC_ALL=en_US.UTF-8
+        case "$(printf '\303\251')" in [A-Za-z]) exit 0 ;; esac
+        exit 1
+    ) 2>/dev/null; then
+        skip "negative control: the kept-value check without LC_ALL=C" "this bash reads A-Z as ASCII in en_US.UTF-8 too"
+    else
+        mut="$(plan_mutant '/^plan_usage_is_plain() ($/,/^)$/s/^    LC_ALL=C$/    :/')"
+        if [ -z "$mut" ]; then
+            fail "negative control: the kept-value check's locale was found" "the sed did not match install.sh"
+        else
+            cp "$before.unsafe" "$env_file"
+            (
+                export LC_ALL=en_US.UTF-8
+                INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home"
+            ) || true
+            if cmp -s "$before" "$env_file"; then
+                fail "negative control: without LC_ALL=C the accented letter is kept" "it was dropped"
+            else
+                pass "negative control: without LC_ALL=C the accented letter is kept"
+            fi
+        fi
+    fi
+    cp "$before" "$env_file"
+
+    # ---- not beside --uninstall or --verify ----
+    for bad in claude off; do
+        reset_argv_logs
+        run_install "$home" --uninstall "--plan-usage=$bad"
+        assert_eq "--uninstall with --plan-usage=$bad is a usage error" "2" "$INSTALL_STATUS"
+        assert_output_has "that refusal says they do not combine ($bad)" "$(cat "$INSTALL_OUT")" "--plan-usage is an install setting"
+        run_install "$home" "--plan-usage=$bad" --uninstall --purge
+        assert_eq "...in either order ($bad)" "2" "$INSTALL_STATUS"
+        run_install "$home" --system-daemon --verify "--plan-usage=$bad"
+        assert_eq "--verify with --plan-usage=$bad is a usage error" "2" "$INSTALL_STATUS"
+        assert_output_has "the --verify refusal says they do not combine ($bad)" "$(cat "$INSTALL_OUT")" "--plan-usage is an install setting"
+        if cmp -s "$before" "$env_file" && [ -x "$home/.local/bin/solador-agent" ] && ! systemctl_mutated; then
+            pass "those refusals change nothing ($bad)"
+        else
+            fail "those refusals change nothing ($bad)" "the env file, the binary or the service was touched"
+        fi
+    done
+    # Control, and a rule of its own: an inherited variable is not the flag, so
+    # an uninstall neither reads nor judges it.
+    SOLADOR_AGENT_PLAN_USAGE=gemini run_install "$home" --uninstall --purge
+    assert_eq "negative control: without the flag the same uninstall runs, whatever the environment holds" "0" "$INSTALL_STATUS"
+
+    # --purge can only remove the schedule under the name the agent gives it.
+    assert_file_has "the agent's schedule file is the one install.sh names" "$SCRIPT_DIR/../src/plans.rs" \
+        'SCHEDULE_FILE: &str = "solador-agent.plan-schedule.json"'
+    assert_file_has "install.sh names that file" "$SCRIPT_DIR/install.sh" \
+        'PLAN_SCHEDULE_FILE="$HOME/.config/${BIN_NAME}.plan-schedule.json"'
+
+    # ---- macOS: the keychain prompt is announced, for Claude only ----
+    rm -rf "$home"
+    mkdir -p "$home"
+    export STUB_UNAME_S=Darwin STUB_UNAME_M=arm64 STUB_SW_VERS=15.6
+    INSTALL_STDIN="tok-plans
+" run_install "$home" --plan-usage=claude
+    out="$(cat "$INSTALL_OUT")"
+    assert_eq "macOS: install.sh --plan-usage=claude succeeds" "0" "$INSTALL_STATUS"
+    assert_eq "macOS: the line is written" "SOLADOR_AGENT_PLAN_USAGE=claude" "$(plan_line "$env_file")"
+    assert_output_has "macOS: the summary says to choose Always Allow" "$(grep 'Plan limits' "$INSTALL_OUT")" "Always Allow"
+    INSTALL_STDIN="" run_install "$home" --plan-usage=codex
+    out="$(grep 'Plan limits' "$INSTALL_OUT")"
+    assert_output_has "macOS: the summary names Codex alone" "$out" "Plan limits: codex ("
+    case "$out" in
+        *"Always Allow"*) fail "macOS: no keychain prompt is announced for Codex" "it was" ;;
+        *) pass "macOS: no keychain prompt is announced for Codex" ;;
+    esac
+
+    rm -f "$CHECKOUT/agent/deploy/install-plan-mut.sh"
+    unset SOLADOR_AGENT_RELEASE STUB_CURL_BODY STUB_TAILSCALE_IP STUB_UNAME_S STUB_UNAME_M STUB_SW_VERS
+}
+
+# A release that does not know the key ignores it, so install.sh asks the verified
+# binary first and never says plan limits are on when they cannot be. Asking for
+# them is refused; a value already in the file is kept, because an ignored key
+# exposes nothing (unlike SOLADOR_AGENT_TLS=1, which would be plain HTTP).
+test_install_plan_usage_capability_gate() {
+    local home="$TMP/home-plans-gate" env_file bin out how mut before="$TMP/plans-gate-env" bin_before="$TMP/plans-gate-bin"
+    local triple=x86_64-unknown-linux-musl no_report="does not report plan limits"
+    if [ "$HAVE_MINISIGN" != true ]; then
+        skip_needs_minisign "install.sh: --plan-usage against a release that predates it"
+        return
+    fi
+    make_checkout "$TEST_KEY_DIR/a.pub"
+    rm -rf "$FIXTURES" "$home"
+    mkdir -p "$home"
+    make_pre_plans_fixture 2026.9.5 "$triple" "$TEST_KEY_DIR/a.key" >/dev/null
+    make_fixture 2026.9.8 "$triple" "$TEST_KEY_DIR/a.key" >/dev/null
+    export STUB_TAILSCALE_IP="100.64.0.9"
+    env_file="$home/.config/solador-agent.env"
+    bin="$home/.local/bin/solador-agent"
+    old_release() {
+        export SOLADOR_AGENT_RELEASE="v2026.9.5"
+        export STUB_CURL_BODY='{"status":"ok","hostname":"h","version":"2026.9.5"}'
+    }
+    new_release() {
+        export SOLADOR_AGENT_RELEASE="v2026.9.8"
+        export STUB_CURL_BODY='{"status":"ok","hostname":"h","version":"2026.9.8"}'
+    }
+
+    # ---- a clean host: asking for it is refused, by the flag or the variable ----
+    old_release
+    for how in flag environment; do
+        reset_argv_logs
+        if [ "$how" = flag ]; then
+            INSTALL_STDIN="tok-gate
+" run_install "$home" --plan-usage=claude
+        else
+            SOLADOR_AGENT_PLAN_USAGE=claude INSTALL_STDIN="tok-gate
+" run_install "$home"
+        fi
+        out="$(cat "$INSTALL_OUT")"
+        assert_eq "plan limits asked for by the $how are refused against a release without them" "1" "$INSTALL_STATUS"
+        assert_output_has "the refusal names the asset and version ($how)" "$out" "solador-agent-2026.9.5-$triple (2026.9.5)"
+        assert_output_has "the refusal names the reason ($how)" "$out" "$no_report"
+        assert_output_has "the refusal says to pin a release that has it ($how)" "$out" "SOLADOR_AGENT_RELEASE=agent-v<version>"
+        assert_output_has "the refusal says nothing changed ($how)" "$out" "Nothing has been changed."
+        assert_untouched "the refusal changes nothing ($how)" "$home"
+    done
+    assert_output_has "the refusal names the variable when that is what asked" "$out" "SOLADOR_AGENT_PLAN_USAGE was given"
+
+    # ---- controls: the same release installs without it, and with off ----
+    INSTALL_STDIN="tok-gate
+" run_install "$home"
+    assert_eq "negative control: the same release installs when plan limits are not asked for" "0" "$INSTALL_STATUS"
+    case "$(cat "$INSTALL_OUT")" in
+        *"$no_report"*) fail "an install that involves no plan limits does not mention them" "it did" ;;
+        *) pass "an install that involves no plan limits does not mention them" ;;
+    esac
+    printf 'SOLADOR_AGENT_PLAN_USAGE=claude\n' >> "$env_file"
+    INSTALL_STDIN="" run_install "$home" --plan-usage=off
+    assert_eq "--plan-usage=off works with a release without plan limits" "0" "$INSTALL_STATUS"
+    assert_empty "...and removes the line" "$(plan_line "$env_file")"
+
+    # ---- over an install: refused with the env file and binary as they were ----
+    cp "$env_file" "$before"
+    cp "$bin" "$bin_before"
+    reset_argv_logs
+    INSTALL_STDIN="" run_install "$home" --plan-usage=claude,codex
+    assert_eq "the refusal holds over an existing install" "1" "$INSTALL_STATUS"
+    if cmp -s "$before" "$env_file" && cmp -s "$bin_before" "$bin" && ! systemctl_mutated; then
+        pass "that refusal leaves the env file, the binary and the service alone"
+    else
+        fail "that refusal leaves the env file, the binary and the service alone" "one of them changed"
+    fi
+
+    # ---- control: a release that has it accepts the same run ----
+    new_release
+    INSTALL_STDIN="" run_install "$home" --plan-usage=claude,codex
+    assert_eq "negative control: a release with plan limits accepts the same flag" "0" "$INSTALL_STATUS"
+    assert_output_has "negative control: and the summary says they are on" "$(cat "$INSTALL_OUT")" "Plan limits: claude, codex"
+    # Why the help is captured before it is searched: a grep that stops at the
+    # match closes the pipe on a help still being written, and under pipefail
+    # that reads as "not there".
+    mut="$(plan_mutant 's/^    STAGED_HELP="\$("\$STAGED_BIN" --help 2>\/dev\/null || true)"$/    STAGED_HELP="$("$STAGED_BIN" --help 2>\/dev\/null | grep -q SOLADOR_AGENT_PLAN_USAGE \&\& echo SOLADOR_AGENT_PLAN_USAGE || true)"/')"
+    if [ -z "$mut" ]; then
+        fail "negative control: the captured --help was found" "the sed did not match install.sh"
+    else
+        INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home" --plan-usage=claude,codex
+        assert_eq "negative control: piping --help into grep -q refuses a release that has plan limits" "1" "$INSTALL_STATUS"
+    fi
+
+    # ---- a pinned downgrade: the kept line stays, the install proceeds ----
+    old_release
+    INSTALL_STDIN="" run_install "$home"
+    out="$(cat "$INSTALL_OUT")"
+    assert_eq "a downgrade below plan limits installs as asked" "0" "$INSTALL_STATUS"
+    assert_eq "the downgrade did install the older release" "2026.9.5" "$("$bin" --version)"
+    assert_eq "the downgrade keeps the line" "SOLADOR_AGENT_PLAN_USAGE=claude,codex" "$(plan_line "$env_file")"
+    assert_eq "it warns, in one line, that this release reports none" "1" \
+        "$(grep -c "^WARNING: .*$no_report" "$INSTALL_OUT")"
+    case "$out" in
+        *"Plan limits:"*) fail "the summary does not say plan limits are on" "it did" ;;
+        *) pass "the summary does not say plan limits are on" ;;
+    esac
+    mut="$(plan_mutant 's/^    \*) STAGED_BIN_SUPPORTS_PLANS=false ;;$/    *) ;;/')"
+    if [ -z "$mut" ]; then
+        fail "negative control: the capability answer was found" "the sed did not match install.sh"
+    else
+        INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home"
+        assert_output_has "negative control: without the probe the summary claims plan limits on that release" \
+            "$(cat "$INSTALL_OUT")" "Plan limits: claude, codex"
+        INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home" --plan-usage=claude
+        assert_eq "negative control: and the refusal is gone" "0" "$INSTALL_STATUS"
+    fi
+    # A kept value that names no provider is not one a later release will use.
+    INSTALL_STDIN="" run_install "$home" --plan-usage=off
+    printf 'SOLADOR_AGENT_PLAN_USAGE=gemini\n' >> "$env_file"
+    INSTALL_STDIN="" run_install "$home"
+    assert_eq "an older release installs over a value that names no provider" "0" "$INSTALL_STATUS"
+    assert_eq "...and keeps it" "SOLADOR_AGENT_PLAN_USAGE=gemini" "$(plan_line "$env_file")"
+    assert_eq "...with one warning, that it names no known provider" "1:1" \
+        "$(grep -c '^WARNING: .*SOLADOR_AGENT_PLAN_USAGE' "$INSTALL_OUT"):$(grep -c 'names no known provider, so it does nothing' "$INSTALL_OUT")"
+    case "$(cat "$INSTALL_OUT")" in
+        *"$no_report"* | *"will use it"*) fail "...and no promise that a later release will use it" "it made one" ;;
+        *) pass "...and no promise that a later release will use it" ;;
+    esac
+    mut="$(plan_mutant 's/^if \[ -n "\$PLAN_USAGE_NAMES" \]; then$/if [ -n "$PLAN_USAGE" ]; then/')"
+    if [ -z "$mut" ]; then
+        fail "negative control: the question's condition was found" "the sed did not match install.sh"
+    else
+        INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home"
+        assert_output_has "negative control: asking for any value at all makes that promise" "$(cat "$INSTALL_OUT")" "will use it"
+    fi
+    # Back on a release that has it, the kept line is live again.
+    INSTALL_STDIN="" run_install "$home" --plan-usage=off
+    printf 'SOLADOR_AGENT_PLAN_USAGE=codex\n' >> "$env_file"
+    INSTALL_STDIN="" run_install "$home"
+    new_release
+    INSTALL_STDIN="" run_install "$home"
+    out="$(cat "$INSTALL_OUT")"
+    assert_output_has "the next release with plan limits picks the kept line up" "$out" "Plan limits: codex"
+    case "$out" in
+        *"$no_report"*) fail "and the warning is gone" "it is still printed" ;;
+        *) pass "and the warning is gone" ;;
+    esac
+
+    rm -f "$CHECKOUT/agent/deploy/install-plan-mut.sh"
+    unset -f old_release new_release
+    unset SOLADOR_AGENT_RELEASE STUB_CURL_BODY STUB_TAILSCALE_IP
+}
+
 # ---- watchdog self-test (#554) -----------------------------------------------
 
 # watchdog_nested_run <mode> <hang-secs> <bound-secs>: the suite in HANG mode as
@@ -10089,6 +10695,8 @@ CASES="
         test_bootstrap_uninstall_rerun_hint
         test_install_linux_flow
         test_install_env_allowlist
+        test_install_plan_usage
+        test_install_plan_usage_capability_gate
         test_install_tls
         test_install_tls_capability_gate
         test_install_tls_no_tailnet_bind

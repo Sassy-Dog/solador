@@ -9,14 +9,19 @@ rust-version.workspace = true
 [lib]
 name = "subscription"
 
-# APP-ONLY, like crates/hostsetup and crates/agentrelease: this is the one crate
-# that reads a credential another program owns (Claude Code's and Codex's saved
-# sign-ins). `agent/` runs unattended on servers and must never resolve it —
-# `scripts/agent-deps-guard.sh` asserts that absence.
+# The one crate that reads a credential another program owns (Claude Code's and
+# Codex's saved sign-ins). Two programs resolve it, each behind an opt-in that is
+# off by default: the app (`app/src-tauri/src/plan_usage.rs`) and the agent
+# (`agent/src/plans.rs`), which runs unattended on servers. So nothing here may
+# read on its own, and its TLS stays on `ring`: `scripts/agent-deps-guard.sh`
+# fails if the agent resolves aws-lc through it.
 
 [dependencies]
 # The stock message vocabulary. A leaf crate with no dependencies of its own.
 solador-fault = { path = "../fault" }
+# The agent's JSON contract: `report` converts a reading to and from the plan
+# types it carries. A leaf crate with no dependencies beyond serde.
+solador-wire = { path = "../wire" }
 serde_json = { workspace = true }
 # A typed parse of Claude Code's `~/.claude.json` that names the plan's name and
 # two IDs (hashed, the IDs dropped) and skips the rest unread

@@ -6,6 +6,8 @@
 //! Field names mirror the agent sources exactly — `agent/src/metrics.rs` for
 //! [`Snapshot`], `agent/src/containers.rs` for [`Container`], and the `json!`
 //! literal in `agent/src/server.rs::health_handler` for [`Health`].
+//! [`Plans`] is `GET /v1/plans`: the Claude and Codex plan limits a host reports
+//! when it opted in (`agent/src/plans.rs`).
 //!
 //! # Unknown is representable
 //!
@@ -372,4 +374,133 @@ pub struct Health {
     /// Optional for the same reason as [`Health::sample_age_seconds`].
     #[serde(default, rename = "samplerStale")]
     pub sampler_stale: Option<bool>,
+}
+
+/// The plan-limits payload: the Claude and Codex subscription limits a host
+/// reports for the people signed in on it. Not part of the host snapshot.
+///
+/// Every `Option` below carries the same `default` + `skip_serializing_if` pair
+/// as [`Volume::fstype`]: unknown is an omitted key, never `null` and never `0`.
+/// The one identity on the wire is [`PlanReport::fingerprint`], a one-way hash;
+/// no token, account ID, organization ID or email is ever part of this payload.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Plans {
+    /// One report per provider the host reads. Empty when it reads none.
+    #[serde(default)]
+    pub plans: Vec<PlanReport>,
+}
+
+/// One provider's plan limits as a host knows them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PlanReport {
+    /// `"claude"` or `"codex"`. A provider this build does not know is skipped
+    /// by the reader, not treated as an error.
+    pub provider: String,
+    /// A one-way fingerprint of the subscription the figures belong to: 64
+    /// lowercase hex characters. Absent when the host could not tell whose
+    /// subscription it read. Anything that is not 64 lowercase hex characters
+    /// is read as absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// How often the host reads, in seconds. A reading counts as current for
+    /// twice this long, so the reader bounds it.
+    #[serde(rename = "intervalSeconds")]
+    pub interval_seconds: u64,
+    /// The latest plan read from the service, when the host has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<PlanReading>,
+    /// Claude Code's status-line limits (windows only), when the host has them.
+    #[serde(
+        default,
+        rename = "statusLine",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub status_line: Option<PlanReading>,
+    /// Why the last read failed, as one fixed word (`"rate-limited"`,
+    /// `"http-status 503"`, ...). Never a detail string, a URL or a token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// One set of figures and how old it is.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PlanReading {
+    /// Seconds between the host taking the figures and the host sending them.
+    /// The reader subtracts it from its own clock, so the two clocks never
+    /// need to agree.
+    #[serde(rename = "ageSeconds")]
+    pub age_seconds: u64,
+    /// The plan's name as the owning program displays it (`"Ultra"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    /// The limit windows in the order the service presents them. At most 32 are
+    /// read.
+    #[serde(default)]
+    pub windows: Vec<PlanWindow>,
+    /// A spend against a cap, when the plan has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend: Option<PlanSpend>,
+}
+
+/// One limit window.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PlanWindow {
+    /// The window's length in whole minutes (300 is the 5-hour session, 10080
+    /// the week). Absent when the service stated none; then `slot` says which
+    /// window it is.
+    #[serde(
+        default,
+        rename = "spanMinutes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub span_minutes: Option<u32>,
+    /// `"primary"` or `"secondary"`: Codex's window slot, sent when the length
+    /// is unstated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+    /// The model the window is scoped to, or absent for a whole-plan window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// Utilisation as a percentage of the allowance. Not clamped to 100: a
+    /// service reporting 104 is saying something true.
+    #[serde(rename = "usedPercent")]
+    pub used_percent: f64,
+    /// When the window resets, Unix seconds. Absent when not stated.
+    #[serde(default, rename = "resetsAt", skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<i64>,
+}
+
+/// A spend against a cap.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PlanSpend {
+    /// What has been spent, when stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<PlanMoney>,
+    /// The cap, when stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<PlanMoney>,
+    /// The service's own percentage of the cap, when it stated one.
+    #[serde(
+        default,
+        rename = "statedPercent",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stated_percent: Option<f64>,
+    /// Whether spending past the plan's windows is switched on, when stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+/// An amount of money: whole minor units at a stated exponent, so `50000` at
+/// exponent `2` is 500.00.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PlanMoney {
+    /// Non-negative, in minor units.
+    pub minor: i64,
+    /// Decimal places, 0 to 6.
+    pub exponent: u8,
+    /// An ISO 4217 code (`"USD"`). Absent when none was stated: a bare amount,
+    /// never dollars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
 }

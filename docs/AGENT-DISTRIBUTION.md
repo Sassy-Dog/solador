@@ -1192,9 +1192,10 @@ now. See "Open items".
 **Uninstalling is the mirror of installing, and covers only the invoking
 user (#439).** `install.sh --uninstall` — `--uninstall --purge` also removes
 the env file, the pre-rename `devcanopy-agent.env` beside it (since
-install copied its token out of that file and never deleted it), and the
+install copied its token out of that file and never deleted it), the
 TLS keypair (`solador-agent.tls.key`/`solador-agent.tls.crt`, #447), on the
-same reasoning: purging credentials means a re-pair. Its
+same reasoning: purging credentials means a re-pair, and the plan-limits read
+schedule (`solador-agent.plan-schedule.json`). Its
 refusals run in this order, each untouched: **root** first, for the same
 reason `--enable-timer` refuses it; then an **unsupported platform** (this
 script supports Linux/systemd and macOS/launchd, named as such); then the
@@ -1339,12 +1340,13 @@ left on one of them), and removes the binary with its
 launcher, the Linux guard, and the update stamp. The env file — the file
 that holds the bearer token — and the TLS keypair
 (`solador-agent.tls.key`/`solador-agent.tls.crt`, #447, beside it) are both
-**kept** and named in the output unless
+**kept** (as is the plan-limits read schedule,
+`solador-agent.plan-schedule.json`) and named in the output unless
 `--purge` says otherwise, for the same reason: a re-install as this user
 reuses them, so an operator's existing cockpit pairing (and an existing TLS pin, #448)
 survives. `--purge` alone is refused (it modifies
 `--uninstall`, it is never a mode of its own), and neither combines with
-`--migrate-from-opt` or `--enable-timer` (remove an install or
+`--migrate-from-opt`, `--enable-timer` or `--plan-usage` (remove an install or
 create/repoint one, never both in one run). It never runs `loginctl
 disable-linger` (another service on this login may depend on it), and is
 idempotent: a second run finds nothing left and says so — a lock file THIS
@@ -1395,7 +1397,7 @@ the LaunchAgent's plus `UserName`/`GroupName` and `HOME` and
 `SOLADOR_AGENT_CONFIG_DIR` in `EnvironmentVariables`, with `ProgramArguments`
 still `[launcher, binary, env file, log file]` (the shape `update.rs` parses),
 the same label, `KeepAlive`, `RunAtLoad` and `ThrottleInterval`, and no
-`SessionCreate` (no keychain). What it deliberately omits: the post-install
+`SessionCreate` (a service user has no keychain item the agent reads). What it deliberately omits: the post-install
 `/v1/health` check and the TLS fingerprint, which need a running agent and so
 belong to the follow-up `--system-daemon --verify` (same user, after root's
 step). With `--enable-timer`, it also stages

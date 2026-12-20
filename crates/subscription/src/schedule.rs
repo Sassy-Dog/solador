@@ -1,9 +1,11 @@
 //! Each provider's read schedule, kept across a relaunch.
 //!
-//! The shell backs a provider off after a 429 (`poller::Poller::settle`),
+//! The app and the agent back a provider off after a 429 (`poller::Poller::settle`),
 //! and a relaunch, an app update included, must not be a way round that wait: a
 //! launch inside it waits. So the facts the wait is made of are written to one
-//! small file beside `store.json`, [`FILE_NAME`]:
+//! small file beside `store.json`, [`FILE_NAME`] (a host's agent keeps the same
+//! file under a name of its own, beside its env file: [`load_file`],
+//! [`save_file`]):
 //!
 //! - when the provider's last read started,
 //! - how many 429s in a row it has had,
@@ -138,7 +140,13 @@ pub enum Found {
 /// [`load`], and which of the three it was.
 #[must_use]
 pub fn load_checked(dir: &Path) -> (Schedules, Found) {
-    let text = match std::fs::read_to_string(dir.join(FILE_NAME)) {
+    load_file(&dir.join(FILE_NAME))
+}
+
+/// [`load_checked`] for a file kept under another name: `path` is the file.
+#[must_use]
+pub fn load_file(path: &Path) -> (Schedules, Found) {
+    let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return (Schedules::default(), Found::Absent)
@@ -162,28 +170,56 @@ pub fn load_checked(dir: &Path) -> (Schedules, Found) {
 /// temporary file.
 static WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Writes `schedules` into `dir`: a temporary file in the same directory, then a
-/// rename over [`FILE_NAME`], so a reader never sees a half-written file.
+/// Writes `schedules` into `dir` as [`FILE_NAME`] ([`save_file`]).
 ///
 /// # Errors
-/// Whatever creating the directory, writing the temporary file or renaming it
-/// returns. The temporary file is removed on failure.
+/// See [`save_file`].
 pub fn save(dir: &Path, schedules: &Schedules) -> std::io::Result<()> {
+    save_file(&dir.join(FILE_NAME), schedules)
+}
+
+/// Writes `schedules` to `path`: a temporary file in the same directory, then a
+/// rename over `path`, so a reader never sees a half-written file. Its owner's
+/// alone on Unix, whatever the mode of the file it replaces.
+///
+/// # Errors
+/// A `path` that names no file, or whatever creating its directory, writing the
+/// temporary file or renaming it returns. The temporary file is removed on
+/// failure.
+pub fn save_file(path: &Path, schedules: &Schedules) -> std::io::Result<()> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
     std::fs::create_dir_all(dir)?;
     let json = serde_json::to_string(schedules)?;
     let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let temp = dir.join(format!(".{FILE_NAME}.{}.{seq}.tmp", std::process::id()));
+    let temp = dir.join(format!(
+        ".{}.{}.{seq}.tmp",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
     let written = (|| {
-        let mut file = std::fs::File::create(&temp)?;
+        let mut file = create_private(&temp)?;
         file.write_all(json.as_bytes())?;
         file.sync_all()?;
-        std::fs::rename(&temp, dir.join(FILE_NAME))
+        std::fs::rename(&temp, path)
     })();
     if written.is_err() {
         // Best effort: the write already failed, and a second error would mask it.
         let _ = std::fs::remove_file(&temp);
     }
     written
+}
+
+/// Creates `path` readable and writable by its owner alone (mode 0600 on Unix):
+/// the file names a subscription, if only by a one-way hash. The mode is given at
+/// creation, so there is no moment at which the file is open to others.
+fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
 }
 
 #[cfg(test)]
@@ -357,5 +393,46 @@ mod tests {
         let nested = dir.path().join("a").join("b");
         save(&nested, &Schedules::default()).unwrap();
         assert!(nested.join(FILE_NAME).is_file());
+    }
+
+    /// The agent keeps the same file under its own name, beside files that are
+    /// not Solador's.
+    #[test]
+    fn a_file_under_another_name_round_trips_and_touches_nothing_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("other.json");
+        let mut saved = Schedules::default();
+        saved.set(Provider::Claude, waiting());
+        save_file(&path, &saved).unwrap();
+        assert_eq!(load_file(&path), (saved, Found::Usable));
+        assert_eq!(load_checked(dir.path()).1, Found::Absent);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// Under the usual 022 umask a plain create gives 0644, so this fails without
+    /// the mode. A file an earlier version left readable is replaced, not kept.
+    #[cfg(unix)]
+    #[test]
+    fn the_file_is_its_owners_alone() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+        let temp = dir.path().join("as-created");
+        drop(create_private(&temp).unwrap());
+        assert_eq!(mode(&temp), 0o600, "before a byte is written");
+
+        save_file(&path, &Schedules::default()).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        save_file(&path, &Schedules::default()).unwrap();
+        assert_eq!(mode(&path), 0o600, "over a wider one");
+    }
+
+    #[test]
+    fn a_path_that_names_no_file_is_an_error_and_writes_nothing() {
+        assert!(save_file(Path::new(""), &Schedules::default()).is_err());
+        assert_eq!(load_file(Path::new("")).1, Found::Absent);
     }
 }

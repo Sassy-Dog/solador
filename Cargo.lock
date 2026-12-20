@@ -4077,15 +4077,17 @@ dependencies = [
 
 [[package]]
 name = "solador-agent"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "axum",
  "axum-server",
  "base64 0.23.1",
  "blake2",
+ "chrono",
  "ed25519-dalek",
  "hex",
  "libc",
+ "log",
  "minisign-verify",
  "rcgen",
  "reqwest 0.12.28",
@@ -4098,6 +4100,7 @@ dependencies = [
  "solador-buildversion",
  "solador-certpin",
  "solador-mempressure",
+ "solador-subscription",
  "solador-thermal",
  "solador-wire",
  "sysinfo",
@@ -4107,6 +4110,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "wiremock",
 ]
 
 [[package]]
@@ -4321,6 +4325,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "solador-fault",
+ "solador-wire",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

@@ -8,7 +8,8 @@
 //! The command-line tool is used rather than linking Security.framework, and
 //! that choice is about prompts:
 //!
-//! - **Security.framework would prompt for Solador's binary.** Its "Always
+//! - **Security.framework would prompt for Solador's binary** (the app's or the
+//!   agent's). Its "Always
 //!   Allow" would then add Solador to the item's access list, which modifies
 //!   another program's credential item.
 //! - **`security` probably reads without a prompt.** Claude Code is understood
@@ -20,9 +21,10 @@
 //! timeout is a minute rather than orca's 3 seconds, which would kill the
 //! process under an open dialog.
 //!
-//! Nothing here runs unless the operator turned the Claude source on. The
-//! gate is in the shell; this module is only the mechanism. Tests drive
-//! [`SecurityCli`] against stub scripts and never against the real tool.
+//! Nothing here runs unless the operator turned Claude on. The gate is the
+//! caller's (the app's shell, or the agent); this module is only the mechanism.
+//! Tests drive [`SecurityCli`] against stub scripts and never against the real
+//! tool.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};

@@ -198,8 +198,8 @@
   removes `SOLADOR_AGENT_REQUIRE_TAILNET`**, never rotates a token, never
   shadows another user's agent, installs no packages and never runs `sudo`: a
   system daemon's restart is printed with exit `3`. The installer runs with the
-  bind/port/TLS/tailnet/release/launchd-label variables unset, so a login rc file cannot
-  decide them. The app is asked first (exit `4` before any ssh), the agent's
+  bind/port/TLS/tailnet/release/launchd-label/plan-limits variables unset, so a login
+  rc file cannot decide them. The app is asked first (exit `4` before any ssh), the agent's
   fingerprint is sent as `expectedFingerprint`, and the app's own probe still
   has to match it. **After a step, only a TLS answer at the address ends the
   wait** (15 s, `remote::SETTLE`): an agent that never gives one is its own
@@ -232,7 +232,8 @@
   from the LAN too** is the operator procedure. A real agent bound to `0.0.0.0`
   may be bound there on purpose: report it, never "fix" it.
 - Agent endpoints: `GET /v1/snapshot` (CPU/mem/disk/net/gpu/battery),
-  `GET /v1/containers`, `GET /v1/health`. All require `Authorization: Bearer <token>`.
+  `GET /v1/containers`, `GET /v1/health`, and `GET /v1/plans` (Claude and Codex
+  plan limits, empty unless the host opted in; `agent/README.md`). All require `Authorization: Bearer <token>`.
 - **`/v1/health`'s `version` is the agent's own version, and it is optional
   (#390, #490).** The agent is a published artifact with a release train of its
   own, so a release's binary carries that release's `YYYY.M.N` (`agent-v…`), and
@@ -388,16 +389,20 @@
   least every minute (`plan_usage::loop_sleep`) and reads whose the sign-in is
   (`subscription::machine::identity_of`: files only, never the keychain, and
   nothing is sent). A different account than last time drops the old one's
-  figures and its wait, and the provider reads at once
-  (`PlanSource::switch_account`); a provider parked by a refused keychain drops
-  its figures and stays parked. An early wake never makes an early request: the
-  gate still decides. `subscription::machine::read` also takes the account before
+  figures and its wait, and the provider reads at once; a provider parked by a
+  refused keychain drops its figures and stays parked. The wait of an account
+  switched away from inside a 429 is remembered, in memory and for one account:
+  if that account comes back while the wait is still running it is not asked
+  again until the wait ends, and its card says it is rate-limited. These rules
+  are `subscription::account::Account`'s, kept beside the schedule
+  (`subscription::poller`) and apart from the app's state. An early wake never
+  makes an early request: the gate still decides. `subscription::machine::read` also takes the account before
   and after the request, and a reading whose two differ, or that names another
   account than the card's, is dropped as `PlanErrorKind::AccountChanged`. The
   first of those in a row leaves the provider due on the next pass; a second
   waits the cadence (`Poller::settle`). **A reading that names nobody at either
   end is kept**, and the card forgets its account rather than refuse every read
-  from then on (`Identity::attribute`). The next account seen does not inherit
+  from then on (`Account::settle`). The next account seen does not inherit
   such figures: they go, and it is read at once. With no reading held, a wait
   restored from a file that names no account is kept. A look between reads that
   finds nobody changes nothing. Turning the

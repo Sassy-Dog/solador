@@ -119,6 +119,14 @@ jobs:
           SOLADOR_AGENT_TEST_REQUIRE_NONLOOPBACK: "1"
         run: cargo test --locked -p solador-agent --verbose
 
+      # crates/subscription ships in the Linux agent (GET /v1/plans), and no other
+      # job runs it on Linux. One thread: its tests write stub programs and run
+      # them, and on Linux a parallel test's fork can hold such a file open for
+      # writing, which makes running it fail with ETXTBSY.
+      - name: Test the plan-limits reader
+        if: ${{ needs.changes.outputs.agent_rust == 'true' }}
+        run: cargo test --locked -p solador-subscription --verbose -- --test-threads=1
+
       # agent/deploy/ is the agent's only path onto a host, and until #269
       # nothing in CI executed it — not even a syntax check. #268 broke every
       # deploy for as long as it took someone to try one, behind three green

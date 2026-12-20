@@ -39,10 +39,15 @@
 //!
 //! No wall clock: `now` is an argument.
 
-use std::path::Path;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+use chrono::DateTime;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
+
+use crate::{open_capped, PlanUsage, PlanWindow, WindowSpan, SESSION_MINUTES, WEEK_MINUTES};
 
 /// The file's name, in the directory `store.json` lives in.
 pub const FILE_NAME: &str = "claude-statusline.json";
@@ -59,6 +64,18 @@ pub const MAX_AGE_SECS: u64 = 7 * 24 * 60 * 60;
 /// How far ahead of `now` a write time may be before the file is distrusted. A
 /// status line run a moment after the caller took `now` is not in the future.
 pub const FUTURE_SKEW_SECS: u64 = 60;
+
+/// The largest file [`read`] will read. The documented snippet writes one line:
+/// the time, and `rate_limits` as Claude Code handed it over, which is under 200
+/// bytes for the two windows and about 100 more for each other limit in it. 64 KiB
+/// is hundreds of those, and still holds the whole status-line input (a few KB)
+/// from a script that saves all of it.
+pub const MAX_BYTES: u64 = 64 * 1024;
+
+/// The data directory's name. `crates/store` owns the same string
+/// (`store::APP_DIR_NAME`), which this crate cannot depend on; a test in the app,
+/// which has both, holds them equal.
+pub const APP_DIR_NAME: &str = "app.solador.desktop";
 
 /// One window as the status line reported it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -122,6 +139,34 @@ impl StatusLine {
         .into_iter()
         .filter_map(|(kind, window)| window.filter(|w| open(kind, w)).map(|w| (kind, w)))
         .collect()
+    }
+
+    /// The windows still open at `now` ([`Self::windows`]) as a plan reading,
+    /// with `plan` as its name (the status line never carries one). `None`
+    /// when no window is open: a name alone is not a reading. A reset that is
+    /// not a representable instant is an unknown reset.
+    #[must_use]
+    pub fn usage(&self, now: u64, plan: Option<String>) -> Option<PlanUsage> {
+        let windows: Vec<PlanWindow> = self
+            .windows(now)
+            .into_iter()
+            .map(|(kind, window)| PlanWindow {
+                span: WindowSpan::Minutes(match kind {
+                    Kind::FiveHour => SESSION_MINUTES,
+                    Kind::SevenDay => WEEK_MINUTES,
+                }),
+                scope: None,
+                used_percent: window.used_percent,
+                resets_at: window
+                    .resets_at
+                    .and_then(|secs| DateTime::from_timestamp(secs, 0)),
+            })
+            .collect();
+        (!windows.is_empty()).then_some(PlanUsage {
+            plan,
+            windows,
+            spend: None,
+        })
     }
 }
 
@@ -201,11 +246,22 @@ pub fn parse(text: &str, now: u64) -> Option<StatusLine> {
     (status_line.five_hour.is_some() || status_line.seven_day.is_some()).then_some(status_line)
 }
 
-/// Reads [`FILE_NAME`] in `dir`. `None` when it is absent, unreadable or not
-/// usable ([`parse`]).
+/// The directory `store.json` lives in, and so where the documented snippet
+/// writes [`FILE_NAME`]: `app.solador.desktop` under the platform's config
+/// directory. `None` when the platform has none.
+#[must_use]
+pub fn default_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|dir| dir.join(APP_DIR_NAME))
+}
+
+/// Reads [`FILE_NAME`] in `dir`. `None` when it is absent, unreadable, over
+/// [`MAX_BYTES`], not a regular file or not usable ([`parse`]).
 #[must_use]
 pub fn read(dir: &Path, now: u64) -> Option<StatusLine> {
-    let text = std::fs::read_to_string(dir.join(FILE_NAME)).ok()?;
+    let mut text = String::new();
+    open_capped(&dir.join(FILE_NAME), MAX_BYTES)?
+        .read_to_string(&mut text)
+        .ok()?;
     parse(&text, now)
 }
 
@@ -389,5 +445,94 @@ mod tests {
         assert_eq!(read(dir.path(), NOW), None);
         std::fs::write(dir.path().join(FILE_NAME), file(NOW - 60, BOTH)).unwrap();
         assert_eq!(read(dir.path(), NOW).unwrap().written_at, NOW - 60);
+    }
+
+    /// Padded with spaces, so the only thing wrong with the longer one is its size.
+    #[test]
+    fn a_file_past_the_size_cap_is_not_read_and_one_at_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let mut text = file(NOW - 60, BOTH);
+        text.push_str(&" ".repeat(usize::try_from(MAX_BYTES).unwrap() - text.len()));
+        std::fs::write(&path, &text).unwrap();
+        assert!(read(dir.path(), NOW).is_some());
+        text.push(' ');
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(read(dir.path(), NOW), None);
+    }
+
+    #[test]
+    fn a_directory_in_the_files_place_is_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(FILE_NAME)).unwrap();
+        assert_eq!(read(dir.path(), NOW), None);
+    }
+
+    /// Opening a FIFO nobody writes to never returns, and would hold up every
+    /// later look. Read on a thread of its own, so that a regression is a failure
+    /// here and not a suite that hangs.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_the_files_place_is_answered_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.path().join(FILE_NAME))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (send, answer) = std::sync::mpsc::channel();
+        let at = dir.path().to_path_buf();
+        std::thread::spawn(move || send.send(read(&at, NOW)));
+        let answer = answer.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(answer, Ok(None), "it waited for a writer");
+    }
+
+    #[test]
+    fn usage_is_the_open_windows_with_their_spans_and_the_given_name() {
+        let line = parse(&file(NOW - 120, BOTH), NOW).unwrap();
+        let usage = line.usage(NOW, Some("Ultra".into())).unwrap();
+        assert_eq!(usage.plan.as_deref(), Some("Ultra"));
+        assert_eq!(usage.spend, None);
+        let got: Vec<(WindowSpan, f64, Option<i64>)> = usage
+            .windows
+            .iter()
+            .map(|w| (w.span, w.used_percent, w.resets_at.map(|t| t.timestamp())))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (WindowSpan::Minutes(300), 23.5, Some(1_792_850_000)),
+                (WindowSpan::Minutes(10_080), 41.2, Some(1_793_100_000)),
+            ]
+        );
+    }
+
+    #[test]
+    fn usage_is_none_once_every_window_has_reset_and_a_name_alone_is_not_one() {
+        let line = parse(&file(NOW - 120, BOTH), NOW).unwrap();
+        assert_eq!(line.usage(1_793_100_001, Some("Ultra".into())), None);
+    }
+
+    #[test]
+    fn usage_keeps_an_unrepresentable_reset_as_an_unknown_one() {
+        let line = StatusLine {
+            written_at: NOW,
+            five_hour: Some(Window {
+                used_percent: 5.0,
+                resets_at: None,
+            }),
+            seven_day: None,
+        };
+        let usage = line.usage(NOW, None).unwrap();
+        assert_eq!(usage.windows[0].resets_at, None);
+    }
+
+    /// The path's shape only: the test never reads a file there.
+    #[test]
+    fn default_dir_is_the_data_directory_under_the_config_dir() {
+        if let Some(dir) = default_dir() {
+            assert_eq!(dir.file_name().unwrap(), "app.solador.desktop");
+            assert_eq!(dir.parent(), dirs::config_dir().as_deref());
+        }
     }
 }

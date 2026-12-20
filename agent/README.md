@@ -1,7 +1,8 @@
 # Solador Agent
 
-A small per-host metrics agent. It exposes host metrics and a container/VM list
-as JSON, guarded by a bearer token. The [Solador](../) app polls it to render
+A small per-host metrics agent. It exposes host metrics, a container/VM list and,
+only where the host opts in, its user's Claude and Codex plan limits as JSON,
+guarded by a bearer token. The [Solador](../) app polls it to render
 a dashboard, over any network path that reaches the host: **Tailscale is
 optional**, not required.
 
@@ -42,6 +43,7 @@ All endpoints require `Authorization: Bearer <token>`. Missing or wrong token �
 | `GET /v1/snapshot`  | Host metrics snapshot (CPU / memory / disk / network / gpu / battery). |
 | `GET /v1/containers`| Array of containers/VMs from podman, docker, and tart.            |
 | `GET /v1/health`    | `{ "status": "ok", "hostname": "...", "version": "..." }`         |
+| `GET /v1/plans`     | Claude and Codex plan limits. An empty list unless this host opted in: see **Plan limits**. |
 
 `version` is the agent's own version (#472, #490) — for a release binary, the
 `YYYY.M.N` of the `agent-vYYYY.M.N` release it came from (`2026.11.1`); for a
@@ -183,6 +185,55 @@ Notes:
 VMs. Runtimes whose CLI is not on `PATH` are skipped silently. podman is queried
 rootless, so it works as a normal user.
 
+### `/v1/plans` shape
+
+One entry per provider named in `SOLADOR_AGENT_PLAN_USAGE` (**Plan limits**,
+below), and `{"plans":[]}` when none is. An agent too old to have this route
+answers `404`, which is how a reader tells "reports none" from "too old to ask".
+
+```json
+{
+  "plans": [
+    {
+      "provider": "claude",
+      "fingerprint": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "intervalSeconds": 900,
+      "reading": {
+        "ageSeconds": 240,
+        "plan": "Ultra",
+        "windows": [
+          { "spanMinutes": 10080, "usedPercent": 31.0, "resetsAt": 1793264400 },
+          { "spanMinutes": 10080, "scope": "Fable", "usedPercent": 18.0, "resetsAt": 1793264400 }
+        ],
+        "spend": {
+          "used": { "minor": 762, "exponent": 2, "currency": "USD" },
+          "limit": { "minor": 20000, "exponent": 2, "currency": "USD" },
+          "statedPercent": 4.0,
+          "enabled": true
+        }
+      },
+      "statusLine": {
+        "ageSeconds": 210,
+        "windows": [{ "spanMinutes": 10080, "usedPercent": 32.0, "resetsAt": 1793264400 }]
+      }
+    },
+    { "provider": "codex", "intervalSeconds": 900, "error": "not-signed-in" }
+  ]
+}
+```
+
+- Every key but `provider` and `intervalSeconds` is omitted when unknown, never
+  `null` and never `0`.
+- `fingerprint` is a one-way hash that says whether two machines hold the same
+  subscription. No token, account ID, organization ID or email is in the reply.
+- `reading` is the last read that worked, at its true age. It stays, ageing,
+  beside an `error`, which is why the **latest** read failed: one fixed word
+  (`rate-limited`, `sign-in-expired`, `not-signed-in`, `keychain-refused`,
+  `http-status 503`, …), gone at the next read that works.
+- `statusLine` is Claude's only: what Claude Code's own status line last said.
+- A request reads nothing. It gets what the agent's own timer last left, so
+  polling this route costs no request to Anthropic or ChatGPT.
+
 ## Configuration
 
 | Env var                  | Required | Default | Meaning                          |
@@ -193,6 +244,7 @@ rootless, so it works as a normal user.
 | `SOLADOR_AGENT_PORT`   | no       | `7878`  | TCP port. Bound on `SOLADOR_AGENT_BIND`. |
 | `SOLADOR_AGENT_TLS`    | no       | unset (HTTP) | `1` serves HTTPS on the same port, with a self-signed certificate kept for the host's lifetime. **Turn it on with `install.sh --enable-tls`, not by hand-editing this line**: an *older*, pre-#447 installed agent reacts differently per platform to a hand-set key. **On Linux**, `EnvironmentFile=` passes it straight through: `update` swaps in a new HTTPS-only binary but its own pre-#447 code still probes it with `http://` — the health check fails, `.prev` is restored, and `update` exits 5. **On macOS**, the launcher installed before #447 forwards only `TOKEN`, `BIND`, `PORT`, `SKIP_FSTYPES` and `RUST_LOG` to the agent — never this key, and `update` replaces only the binary, never the launcher — so the new binary never sees `SOLADOR_AGENT_TLS`, keeps serving plain HTTP, and `update` exits 0 with TLS silently off. See **TLS**, below. Any other value (or absent) is plain HTTP. |
 | `SOLADOR_AGENT_SKIP_FSTYPES` | no | see below | Comma-separated fstypes excluded from `volumes`. Setting it **replaces** the default list; an empty value disables filtering. |
+| `SOLADOR_AGENT_PLAN_USAGE` | no | unset (off) | `claude`, `codex` or `claude,codex`: read those plans' limits with the sign-in this user's Claude Code or Codex has saved, and serve them at `/v1/plans`. Unset or empty reads no sign-in. Any other word is logged and ignored. Turn it on with `install.sh --plan-usage=claude,codex`. See **Plan limits**. |
 | `RUST_LOG`               | no       | `info`  | Log filter (tracing).            |
 
 Default skipped fstypes (transient/remote/pseudo filesystems, so automounts like
@@ -206,6 +258,109 @@ squashfs, overlay, overlayfs, iso9660
 
 Any `fuse.*` subtype (e.g. `fuse.sshfs`, `fuse.rclone`) is also skipped whenever
 filtering is enabled; `fuseblk` (NTFS via FUSE — a real local disk) is kept.
+
+## Plan limits
+
+**Off by default.** With `SOLADOR_AGENT_PLAN_USAGE` unset or empty the agent
+opens no sign-in, no `~/.claude.json` and no `auth.json`, starts no task for it
+and sends nothing. To turn it on, re-run the installer as the user who runs Claude
+Code or Codex on this host:
+
+```bash
+./deploy/install.sh --plan-usage=claude,codex   # or =claude, or =codex
+./deploy/install.sh --plan-usage=off            # stop, and remove the setting
+bash bootstrap.sh --plan-usage=claude,codex     # the same, without a checkout
+```
+
+It writes `SOLADOR_AGENT_PLAN_USAGE` to the env file, restarts the agent and says
+which plans are on. A later run without the flag keeps the setting. Anything but
+those words, in lower case and once each, is refused (exit 2) before anything
+changes. `SOLADOR_AGENT_PLAN_USAGE` in the installer's own environment does the
+same as the flag, which beats it; `off` or empty there turns the setting off.
+
+By hand, add the line to `~/.config/solador-agent.env` and restart the service:
+
+```
+SOLADOR_AGENT_PLAN_USAGE=claude,codex
+```
+
+On a Mac that works only once `install.sh` has been run from a version that has
+`--plan-usage`: an older launcher does not pass the key on, and `solador-agent
+update` replaces the binary, never the launcher.
+
+**An agent release from before `/v1/plans` ignores the setting.** The installer
+asks the release it has just verified. If that release does not report plan
+limits, `--plan-usage=claude,codex` is refused (exit 1) with nothing changed: pin
+one that does, or wait for it. A setting already in the env file is kept, with a
+warning, when you install such a release without the flag, and works again on the
+next release that has it. `--plan-usage=off` works with any release. Nothing checks
+a line added by hand: if `/v1/plans` answers `404`, update the agent.
+
+At start the log names what is on (`plan usage: on for claude, codex, …`) and
+each word it ignored. It takes `claude` and `codex` only; Antigravity is never
+read, because its CLI does not say whose figures it gives.
+
+**What is read**, as the user the agent runs as, and only for a provider named in
+the key:
+
+| | Claude | Codex |
+|---|---|---|
+| Sign-in, at each request | macOS keychain item `Claude Code-credentials` (through `/usr/bin/security`), else `~/.claude/.credentials.json` | `$CODEX_HOME/auth.json` if the agent's own environment sets `CODEX_HOME`, else `~/.codex/auth.json` |
+| Whose it is, every minute | the plan's name and two IDs in `~/.claude.json` | two IDs in the same `auth.json` |
+| Status line, every minute | `claude-statusline.json` (below) | none |
+
+It only reads. The agent never writes, refreshes or rotates a sign-in and never
+starts `claude` or `codex`, so an expired one reads `sign-in-expired` until that
+tool is run again.
+
+**What is sent.** One read-only request per provider when the agent starts, every
+15 minutes after that, and within a minute of another account signing in. Each
+carries that provider's own token: to `api.anthropic.com/api/oauth/usage` for
+Claude, and to `chatgpt.com/backend-api/wham/usage` for Codex, whose account ID
+goes with it as Codex sends it itself. Neither endpoint is documented, so either may change.
+After a `429` the next read waits 30 minutes, then 1 hour, then 2, or as long as
+the service asks if that is longer. The token is dropped after the request. The
+IDs are hashed into the `fingerprint` and dropped. None of them is logged or
+served.
+
+**What the bearer token now buys.** Anyone holding it can read the figures in
+`/v1/plans`: the plan's name, how much of each limit is used, any spend and its
+cap, and the fingerprint. They cannot make the agent read anything.
+
+**What is kept.** `solador-agent.plan-schedule.json`, beside the env file: when
+each provider was last read, any `429` wait (so a restart is not a way round it),
+and the fingerprint with when it was first seen. Readings are not kept, so an
+agent that owes no wait reads at once when it starts. Turning one provider off
+clears its part at the next start, and turning both off removes the file. If it
+cannot be written the reads go on and the log says so once.
+
+**On a Mac, macOS may ask.** Reading the keychain item can raise a prompt **on
+that Mac's own screen**, where nobody may be looking. Choose **Always Allow**,
+or it will ask again. If it is refused, or not answered within a minute, Claude
+reads `keychain-refused` and is not asked for again until the agent restarts,
+even if another account signs in.
+
+**A service user has nothing to report.** `--system-daemon` runs the agent as a
+user with no Claude Code or Codex sign-in, so each provider answers with an
+`error` and no figures. `--system-daemon` therefore refuses every `--plan-usage`
+value but `off`; a key already in that env file is kept, with a warning. Report
+plans from the default per-user install, under the login that uses the tool.
+
+**Claude Code's status line** carries the 5-hour and weekly figures, and the agent
+passes them on if your status-line command saves them with the snippet in
+[`docs/APP-INTERNALS.md`](../docs/APP-INTERNALS.md) (search for
+`claude-statusline.json`). The snippet writes only into a directory that exists,
+and the Solador app is what creates it, so **on a host without the app, create it
+by hand**:
+
+```bash
+mkdir -p ~/Library/"Application Support"/app.solador.desktop           # macOS
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/app.solador.desktop"       # Linux
+```
+
+The agent looks only there: `SOLADOR_STORE_DIR` moves the app's directory, not the
+agent's. The file does not say whose figures it holds, so one written before the
+current account was first seen is not used.
 
 ## Command line
 
@@ -265,8 +420,7 @@ something else.
 
 [#447](https://github.com/Sassy-Dog/solador/issues/447), part 1 of
 [#445](https://github.com/Sassy-Dog/solador/issues/445). `SOLADOR_AGENT_TLS=1`
-in the env file serves `/v1/snapshot`, `/v1/containers` and `/v1/health` over
-HTTPS on the same `SOLADOR_AGENT_PORT` instead of plain HTTP — routes, auth
+in the env file serves every route over HTTPS on the same `SOLADOR_AGENT_PORT` instead of plain HTTP — routes, auth
 and JSON are unchanged either way.
 
 **The cockpit pairs with a TLS agent, and pins its certificate
@@ -794,9 +948,10 @@ toolchain pin. Run `cargo` from anywhere in the repo, and the repo's `./dev test
 and `./dev lint` cover the agent too.
 
 It keeps its own CI job (`agent-tests`) because it is the only piece that builds
-and deploys to Linux. That job is scoped `-p solador-agent` deliberately — a
-bare `cargo build` on the Linux runner would resolve the whole workspace,
-including `app/src-tauri` and its webkit2gtk system dependencies.
+and deploys to Linux. That job is scoped `-p solador-agent` deliberately (plus the
+tests of `crates/subscription`, which the Linux agent carries) — a bare
+`cargo build` on the Linux runner would resolve the whole workspace, including
+`app/src-tauri` and its webkit2gtk system dependencies.
 Change-based selection retains agent tests on Linux/macOS/Windows for agent
 changes and skips unrelated app builds; see [CI selection](../docs/CI.md).
 
@@ -1029,6 +1184,7 @@ From the crate directory on the target host:
 ./deploy/install.sh                      # latest published release, found through the signed agent-latest feed
 SOLADOR_AGENT_RELEASE=agent-v<version> ./deploy/install.sh   # a specific one (or a legacy v<version> that carries agent assets)
 ./deploy/install.sh --enable-timer       # ...and opt in to a daily unattended update check
+./deploy/install.sh --plan-usage=claude,codex   # ...and report those plans' limits (off by default; see Plan limits)
 ./deploy/install.sh --uninstall          # remove THIS USER's install (env file kept)
 ./deploy/install.sh --uninstall --purge  # ...and delete the env file (it holds the token) too
 ./deploy/install.sh --help
@@ -1096,7 +1252,8 @@ The script:
    Tailscale IP, else all interfaces if TLS is on, else refuse; under `SOLADOR_AGENT_REQUIRE_TAILNET=1` only a Tailscale literal, else refuse), the port (`SOLADOR_AGENT_PORT`, else the
    existing file's, else `7878`), `SOLADOR_AGENT_TLS` (see **TLS**, below,
    for how its value is decided) and, when on, `SOLADOR_AGENT_REQUIRE_TAILNET=1`
-   (see **Tailnet-only bind**), mode `600`, written beside the live file and
+   (see **Tailnet-only bind**) and `SOLADOR_AGENT_PLAN_USAGE` (`--plan-usage`,
+   else the existing file's; see **Plan limits**), mode `600`, written beside the live file and
    renamed into place. A re-run carries over only blank lines, `#` comments and
    the documented keys it does not itself write (`SOLADOR_AGENT_SKIP_FSTYPES=`,
    `RUST_LOG=`) — the same set of keys the macOS launcher exports. **Every other
@@ -1264,7 +1421,7 @@ it created, is user-owned):
 
 ```bash
 ./deploy/install.sh --uninstall           # keeps ~/.config/solador-agent.env (it holds the token)
-./deploy/install.sh --uninstall --purge   # ...and deletes it, and the pre-rename devcanopy-agent.env, too
+./deploy/install.sh --uninstall --purge   # ...and deletes it, the pre-rename devcanopy-agent.env, the TLS keypair and the plan-limits read schedule, too
 ```
 
 Its refusals run in this order, each untouched: **root** first (same reason
@@ -1372,11 +1529,13 @@ launcher (`solador-agent-launchd`), the Linux update guard
 It never runs `loginctl disable-linger` — another service on this login may
 depend on it. A second run finds nothing left to remove and says so;
 `--purge` alone (with no `--uninstall`) is refused, as is `--uninstall`
-beside `--migrate-from-opt` or `--enable-timer`. The env file is named in the
+beside `--migrate-from-opt`, `--enable-timer` or `--plan-usage`. The env file is named in the
 output whether it is kept or removed, since it is the one file here that
 carries the bearer token; `--purge` also removes the pre-rename
 `devcanopy-agent.env`, since install copied its token out of that file and
-never deleted it.
+never deleted it. The TLS keypair and the plan-limits read schedule
+(`solador-agent.plan-schedule.json`) follow the env file: kept and named, or
+removed with `--purge`.
 
 **Exit status**: `install.sh`'s header is the one table of `--uninstall`'s
 exit codes (0, 1, 2, 4 and 6, and what each claims); `./deploy/install.sh
@@ -1415,7 +1574,8 @@ to `EnvironmentVariables`; `ProgramArguments` keeps the same
 `[launcher, binary, env file, log file]` shape (`solador-agent update` parses
 it), `RunAtLoad`, `KeepAlive` and `ThrottleInterval` are unchanged, the label
 stays `app.solador.agent` (one host runs one agent), and there is no
-`SessionCreate` because the agent uses no keychain. It makes **no `gui/<uid>`
+`SessionCreate` because the agent needs no keychain: the one item it can read,
+Claude Code's sign-in (**Plan limits**), is a login user's. It makes **no `gui/<uid>`
 call at all**, so it works for a user with no login session.
 
 The agent is **not running** after step 1, so step 1 runs no health check and
@@ -1462,8 +1622,8 @@ that does not come back, or comes back on the wrong version, is restored from
 running*; `--verify` exits 0 only when `/v1/health` reports the installed
 version; `--uninstall --system-daemon` exits 0 when the user files are gone,
 with the root unload printed and not confirmed. `--verify` needs
-`--system-daemon` and does not combine with `--uninstall`, `--enable-tls` or
-`--migrate-from-opt` or `--enable-timer`.
+`--system-daemon` and does not combine with `--uninstall`, `--enable-tls`,
+`--migrate-from-opt`, `--enable-timer` or `--plan-usage`.
 
 ### Optional daily updates for the daemon
 
@@ -1509,7 +1669,8 @@ user; it deliberately does not apply the scheduling guard.
 ### Removing the daemon
 
 To remove it, run `./deploy/install.sh --uninstall --system-daemon` as the
-service user (add `--purge` to delete the token and TLS keypair too). It removes
+service user (add `--purge` to delete the token, the TLS keypair and the
+plan-limits read schedule too). It removes
 the user-owned files exactly as `--uninstall` does, needs no `gui/<uid>` domain,
 runs no `launchctl` and no `sudo`, and prints the matching root step:
 
