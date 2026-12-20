@@ -285,6 +285,7 @@ fn each_host_row_carries_its_agent_release_line() {
             versions: &versions,
             latest: &latest,
         },
+        &[],
         &MachineAlerts::default(),
     );
     let line = |i: usize| tab["rows"][i]["agentRelease"].clone();
@@ -300,6 +301,28 @@ fn each_host_row_carries_its_agent_release_line() {
     assert_ne!(line(2)["color"], color::hex(color::AMBER));
 }
 
+/// Each host row carries the sentence about the plans its agent reports, matched
+/// by id, and `null` where there is none: the frontend has nothing to decide.
+#[test]
+fn each_host_row_says_which_plans_it_reports_or_carries_null() {
+    let (_, _, _, stored) = sample();
+    let quiet = Host::new("build-box", "100.64.0.1");
+    let reports = Host::new("studio-mac", "100.64.0.2");
+    let lines = [(reports.id, "Plan limits: Claude, Codex".to_owned())];
+    let tab = hosts_tab(
+        &[quiet, reports],
+        &stored,
+        &[],
+        &[],
+        no_agent(),
+        &lines,
+        &MachineAlerts::default(),
+    );
+    let rows = tab["rows"].as_array().unwrap();
+    assert_eq!(rows[0].get("plans"), Some(&Value::Null));
+    assert_eq!(rows[1]["plans"], "Plan limits: Claude, Codex");
+}
+
 /// (#865) Add Host names the terminal route, and nothing paints a backtick.
 #[test]
 fn add_host_help_names_the_cli_and_neither_help_carries_a_backtick() {
@@ -310,6 +333,7 @@ fn add_host_help_names_the_cli_and_neither_help_carries_a_backtick() {
         &[],
         &[],
         no_agent(),
+        &[],
         &MachineAlerts::default(),
     );
     let add = tab["add"]["help"].as_str().unwrap();
@@ -396,6 +420,7 @@ fn a_host_row_before_the_first_check_is_not_checked() {
             versions: &versions,
             latest: &viewmodel::agent_release::Latest::NotChecked,
         },
+        &[],
         &MachineAlerts::default(),
     );
     assert_eq!(tab["rows"][0]["agentRelease"]["state"], "not-checked");
@@ -431,6 +456,7 @@ fn only_an_unpinned_host_row_carries_the_plain_refused_flag() {
         &[],
         &refused,
         no_agent(),
+        &[],
         &MachineAlerts::default(),
     );
     assert_eq!(tab["rows"][0]["plainRefused"], false);
@@ -441,6 +467,7 @@ fn only_an_unpinned_host_row_carries_the_plain_refused_flag() {
         &[],
         &[],
         no_agent(),
+        &[],
         &MachineAlerts::default(),
     );
     assert_eq!(calm["rows"][1]["plainRefused"], false);
@@ -609,6 +636,7 @@ fn a_pinned_host_row_carries_its_fingerprint_and_an_unpinned_one_does_not() {
         &changed,
         &[],
         no_agent(),
+        &[],
         &MachineAlerts::default(),
     );
     assert_eq!(tab["rows"][0]["pinned"], true);
@@ -623,6 +651,7 @@ fn a_pinned_host_row_carries_its_fingerprint_and_an_unpinned_one_does_not() {
         &[],
         &[],
         no_agent(),
+        &[],
         &MachineAlerts::default(),
     );
     assert_eq!(calm["rows"][0]["certificateChanged"], false);
@@ -816,6 +845,7 @@ fn sections<'a>(
         plain_refused: &[],
         agent_versions: &[],
         agent_release: &viewmodel::agent_release::Latest::NotChecked,
+        plan_lines: &[],
         part_reads: &NO_READS,
     }
 }
@@ -3910,6 +3940,7 @@ fn each_host_row_says_its_token_state_in_the_remove_prompt() {
         &[],
         &[],
         no_agent(),
+        &[],
         &MachineAlerts::default(),
     );
     let prompt = |i: usize| tab["rows"][i]["removePrompt"].as_str().unwrap().to_owned();

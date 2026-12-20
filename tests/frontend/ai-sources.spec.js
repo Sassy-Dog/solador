@@ -635,3 +635,42 @@ test("a rate-limited Claude plan row paints the status-line figures, says where 
   await expectPlan(page, recovered);
   await expect(planSection(page, "claude-plan").locator(".pv-note")).toHaveCount(0);
 });
+
+// The Claude cards while two hosts report plans (`--dump-ai-usage …
+// --plan-hosts`). This machine's own sign-in has expired and its figures are old;
+// `studio-mac` has current ones for the same subscription, and `build-box` is
+// signed in to another with the same plan name.
+test("a host's reading names its machine and raises no warning", async ({ page, baseURL }) => {
+  const payload = await gotoAiUsage(page, baseURL, "sample-ai-usage-plan-hosts.json");
+  const [plan] = payload.plans;
+  expect(plan.source, "Rust's sentence").toBe("from studio-mac \u00b7 4m ago");
+  await expectPlan(page, plan);
+  const note = planSection(page, plan.id).locator(".pv-note");
+  await expect(note).toHaveCount(1);
+  await expect(note).toHaveText(plan.source);
+  await expect(note).toBeVisible();
+  // This machine's read is still failing, but the figures shown are current.
+  expect(payload.footer).toBeNull();
+  expect(payload.freshness).toBeNull();
+  await expect(page.locator("#aiUsageStale")).toBeHidden();
+  await expect(page.locator("#aiUsagePanel")).not.toContainText("expired");
+});
+
+test("two subscriptions with one plan name are told apart", async ({ page, baseURL }) => {
+  const payload = await gotoAiUsage(page, baseURL, "sample-ai-usage-plan-hosts.json");
+  expect(payload.plans).toHaveLength(2);
+  await expect(page.locator("#aiUsageBody .pv-section[data-plan]")).toHaveCount(2);
+  for (const [plan, host] of [[payload.plans[0], "studio-mac"], [payload.plans[1], "build-box"]]) {
+    expect(plan.label).toBe(`Claude \u00b7 Ultra \u00b7 ${host}`);
+    // Its own figures under its own name, never the other card's.
+    await expectPlan(page, plan);
+    await expect(planSection(page, plan.id).locator(".pv-note")).toContainText(`from ${host}`);
+  }
+  expect(payload.plans[0].metrics[0].value).not.toBe(payload.plans[1].metrics[0].value);
+  // A narrow window keeps each card's machine in view.
+  await page.setViewportSize({ width: 420, height: 900 });
+  for (const plan of payload.plans) {
+    const label = planSection(page, plan.id).locator(".pv-row.plan .lbl");
+    await expect.poll(() => label.evaluate((el) => el.scrollWidth <= el.clientWidth), { message: plan.label }).toBe(true);
+  }
+});

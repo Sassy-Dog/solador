@@ -80,11 +80,14 @@ or logged.
 **A host's agent can read the same two sign-ins**, its own user's, and only where
 its env file says so: `SOLADOR_AGENT_PLAN_USAGE=claude,codex`, unset by default,
 is that host's opt-in and has nothing to do with the app's. It uses the same code
-(`crates/subscription`), files, endpoints and rules, every 15 minutes. What
+(`crates/subscription`), files, endpoints and rules: one read when it starts, one
+every 15 minutes after that, and one within a minute of another account signing
+in. A `429` puts an account's next read off, across a restart too. What
 differs is what leaves: the figures, the plan's name and the one-way hash are
 served at `GET /v1/plans` to whoever holds that agent's bearer token. The token,
 the IDs and the email are not. The hash and the read schedule are kept in
-`solador-agent.plan-schedule.json` beside the env file. Details:
+`solador-agent.plan-schedule.json` beside the env file. Turning one provider off
+clears its part at the agent's next start, and turning both off removes the file. Details:
 `agent/README.md`, "Plan limits".
 
 There is a test asserting the settings file holds no secret material, and the

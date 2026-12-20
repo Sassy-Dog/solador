@@ -332,7 +332,9 @@ each provider was last read, any `429` wait (so a restart is not a way round it)
 and the fingerprint with when it was first seen. Readings are not kept, so an
 agent that owes no wait reads at once when it starts. Turning one provider off
 clears its part at the next start, and turning both off removes the file. If it
-cannot be written the reads go on and the log says so once.
+cannot be written the reads go on and the log says so once. Two agents that share
+a config directory share that file and would overwrite each other's part of it, so
+turn plan limits on for only one of them.
 
 **On a Mac, macOS may ask.** Reading the keychain item can raise a prompt **on
 that Mac's own screen**, where nobody may be looking. Choose **Always Allow**,

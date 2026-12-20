@@ -330,6 +330,24 @@ pub fn warning_name(card: &Card) -> String {
     }
 }
 
+/// Which plans a host's agent reports, for its row in Settings: each provider by
+/// name, with the reason in brackets after one it could not read. `None` for a host
+/// that reports none.
+///
+/// This is where a host's failure is said while the tile keeps quiet about it,
+/// because another machine's figures are current.
+#[must_use]
+pub fn host_line(reports: &[(String, Option<String>)]) -> Option<String> {
+    let plans: Vec<String> = reports
+        .iter()
+        .map(|(name, error)| match error {
+            Some(error) => format!("{name} ({error})"),
+            None => name.clone(),
+        })
+        .collect();
+    (!plans.is_empty()).then(|| format!("Plan limits: {}", plans.join(", ")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,6 +410,36 @@ mod tests {
 
     fn run(sources: &[Source]) -> Vec<Card> {
         cards("claude-plan", "Claude", sources, NOW)
+    }
+
+    /// A host's reports as [`host_line`] takes them.
+    fn reports(of: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
+        of.iter()
+            .map(|(name, error)| ((*name).to_owned(), error.map(str::to_owned)))
+            .collect()
+    }
+
+    #[test]
+    fn a_hosts_line_names_each_plan_it_reports() {
+        assert_eq!(
+            host_line(&reports(&[("Claude", None), ("Codex", None)])).as_deref(),
+            Some("Plan limits: Claude, Codex")
+        );
+    }
+
+    /// Fails if a plan whose read fails is left out, or its reason is.
+    #[test]
+    fn a_hosts_line_says_why_a_plan_could_not_be_read_beside_its_name() {
+        let expired = "Claude Code's sign-in has expired \u{2014} run it to refresh";
+        assert_eq!(
+            host_line(&reports(&[("Claude", Some(expired)), ("Codex", None)])).as_deref(),
+            Some("Plan limits: Claude (Claude Code's sign-in has expired — run it to refresh), Codex")
+        );
+    }
+
+    #[test]
+    fn a_host_that_reports_no_plan_has_no_line() {
+        assert_eq!(host_line(&[]), None);
     }
 
     #[test]

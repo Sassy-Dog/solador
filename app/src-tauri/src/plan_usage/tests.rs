@@ -2343,6 +2343,64 @@ fn a_hosts_empty_reading_says_there_were_no_windows() {
     assert!(source.error.unwrap().contains("has expired"));
 }
 
+// MARK: a host's row in Settings
+
+fn line(plans: &HostPlans) -> Option<String> {
+    host_line(&uuid::Uuid::nil(), "studio-mac", plans)
+}
+
+/// The host's own wording, and each plan it was asked to read, the ones that
+/// fail included: the tile keeps quiet about a failure while another machine's
+/// figures are current, so this is where it is said.
+#[test]
+fn a_hosts_settings_line_names_its_plans_and_says_which_one_fails() {
+    let mut codex = host_report(Some(reading()), None);
+    codex.provider = Provider::Codex;
+    let claude = |error| host_report(None, error);
+    // Claude leads whatever order the agent sends them in.
+    let reported = |error| HostPlans::Reported(vec![codex.clone(), claude(error), claude(None)]);
+    assert_eq!(
+        line(&reported(Some(PlanErrorKind::SignInExpired))).as_deref(),
+        Some(
+            "Plan limits: Claude (Claude Code's sign-in has expired — run it to refresh \
+             on the host), Codex"
+        )
+    );
+    let throttled = PlanErrorKind::RateLimited {
+        retry_after_secs: None,
+    };
+    let said = PlanUsageError::new(Provider::Claude, throttled.clone()).host_message();
+    assert_eq!(
+        line(&reported(Some(throttled))),
+        Some(format!("Plan limits: Claude ({said}), Codex"))
+    );
+}
+
+/// One machine is one source, so its first report for a provider is the one
+/// that counts, as it is for the cards.
+#[test]
+fn a_hosts_settings_line_keeps_the_first_report_per_provider() {
+    let twice = HostPlans::Reported(vec![
+        host_report(Some(reading()), None),
+        host_report(None, Some(PlanErrorKind::SignInExpired)),
+    ]);
+    assert_eq!(line(&twice).as_deref(), Some("Plan limits: Claude"));
+}
+
+/// Nothing is said for a host that said nothing: not asked, not answered yet,
+/// too old to be asked, or with no plan turned on.
+#[test]
+fn a_host_that_reports_no_plan_has_no_settings_line() {
+    for plans in [
+        HostPlans::Unknown,
+        HostPlans::NotAsked,
+        HostPlans::Unsupported,
+        HostPlans::Reported(vec![]),
+    ] {
+        assert_eq!(line(&plans), None, "{plans:?}");
+    }
+}
+
 // MARK: one card per subscription
 
 const OTHER_HEX: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";

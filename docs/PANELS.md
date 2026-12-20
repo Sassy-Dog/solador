@@ -104,7 +104,8 @@
   whose figures are not this machine's own read says so on a note line
   (`from studio-mac · 4m ago`). **A card warns only when none of its sources is
   current**, so an expired sign-in here, or a 429, is silent while another reading
-  stands in. It names the machine whose read failed, never the one whose figures
+  stands in (a host's own failure is still named on its row in Settings).
+  It names the machine whose read failed, never the one whose figures
   are shown: `Claude · Ultra (studio-mac)`, or plain `Claude · Ultra` for this
   machine, which is named too (`Claude · Ultra (This machine)`) when two cards share
   that title and this one shows another machine's figures. This machine's card comes first, then the hosts' in Settings' order.

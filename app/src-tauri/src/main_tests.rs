@@ -8053,6 +8053,66 @@ fn the_showcase_dashboard_has_exactly_one_tile_out_of_true() {
     assert_eq!(flagged, vec![r#""ghWorkflows"/"acme/gadget""#]);
 }
 
+/// The `--plan-hosts` fixture is the case the feature exists for: this machine's
+/// Claude sign-in has expired and its figures are old, a host has current ones for
+/// the same subscription, and another host is signed in to a second one with the
+/// same plan name.
+#[test]
+fn the_plan_hosts_dump_has_two_claude_cards_from_two_hosts_and_no_warning() {
+    let vm = dump_ai_usage(usage::Fixture::PlanHosts, false);
+    let plans = vm["plans"].as_array().expect("plans");
+    let field =
+        |key: &str| -> Vec<&str> { plans.iter().map(|p| p[key].as_str().expect(key)).collect() };
+    assert_eq!(
+        field("label"),
+        [
+            "Claude \u{b7} Ultra \u{b7} studio-mac",
+            "Claude \u{b7} Ultra \u{b7} build-box"
+        ]
+    );
+    assert_eq!(
+        field("source"),
+        [
+            "from studio-mac \u{b7} 4m ago",
+            "from build-box \u{b7} 11m ago"
+        ]
+    );
+    let ids = field("id");
+    assert_ne!(ids[0], ids[1]);
+    assert!(ids.iter().all(|id| id.starts_with("claude-plan:")));
+    assert!(vm["footer"].is_null() && vm["freshness"].is_null());
+    // The expired sign-in is real in the fixture: with the hosts left out it
+    // is what the tile warns of.
+    let alone = usage::ai_usage_view(
+        &dump_usage_state(usage::Fixture::PlanHosts, false),
+        dump_plan_inputs(usage::Fixture::PlanHosts),
+        &[],
+        USAGE_DUMP_NOW,
+    );
+    assert!(alone["footer"].to_string().contains("has expired"));
+}
+
+/// The overview's `--plan-hosts` tile is one saved for Claude's plan before it
+/// could have two cards, and it keeps both.
+#[test]
+fn the_plan_hosts_dashboard_tile_saved_for_claudes_plan_keeps_both_cards() {
+    let vm = dump_plan_hosts_dashboard();
+    let tile = vm["tiles"]
+        .as_array()
+        .expect("tiles")
+        .iter()
+        .find(|t| t["source"] == "aiUsage")
+        .expect("the AI Usage tile");
+    let saved = vm["layout"]["tiles"]
+        .as_array()
+        .expect("layout")
+        .iter()
+        .find(|t| t["id"] == tile["id"])
+        .expect("its stored entry");
+    assert_eq!(saved["scope"], "item:claude-plan");
+    assert_eq!(tile["rows"].as_array().expect("rows").len(), 2);
+}
+
 /// The settings fixture must be stable across dumps (ids the Playwright
 /// suite can address) and mixed (both sides of every badge), or the specs
 /// it drives are only ever exercising one branch.
@@ -8070,6 +8130,14 @@ fn the_settings_dump_is_stable_and_covers_both_sides_of_every_badge() {
         .map(|row| row["agentRelease"]["state"].as_str().expect("state"))
         .collect();
     assert_eq!(states, ["behind", "up-to-date", "host-unknown"]);
+    // One host reports plans, one of them failing in the host's own words, and
+    // the others report none.
+    assert_eq!(
+        rows[0]["plans"],
+        "Plan limits: Claude (Claude Code's sign-in has expired — run it to refresh \
+         on the host), Codex"
+    );
+    assert!(rows[1]["plans"].is_null() && rows[2]["plans"].is_null());
     assert_eq!(rows[0]["tokenStored"], true);
     assert_eq!(rows[0]["enabled"], true);
     assert_eq!(rows[1]["tokenStored"], false);

@@ -996,6 +996,23 @@ pub fn host_source(id: &uuid::Uuid, name: &str, report: &Report) -> Source {
     }
 }
 
+/// The plans one host reports, as its row in Settings says them
+/// ([`plan_sources::host_line`]). Only a host that [`HostPlans::Reported`]
+/// something has a line. The failures are the ones its cards would give
+/// ([`host_source`]), a 429 included.
+#[must_use]
+pub fn host_line(id: &uuid::Uuid, name: &str, plans: &HostPlans) -> Option<String> {
+    let reports: Vec<(String, Option<String>)> = Provider::ALL
+        .into_iter()
+        .filter_map(|provider| {
+            let report = host_report(provider, plans)?;
+            let error = host_source(id, name, report).error;
+            Some((plain_name(provider).to_owned(), error))
+        })
+        .collect();
+    plan_sources::host_line(&reports)
+}
+
 /// The first of `hosts` with a current plan reading of the subscription
 /// `identity` names, or `None`.
 ///

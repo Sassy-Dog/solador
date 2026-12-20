@@ -1127,6 +1127,15 @@ fn host_plan_reports(app: &App) -> Vec<(Uuid, String, HostPlans)> {
         .collect()
 }
 
+/// What each watched host says about the plan limits it reads, for its row in
+/// Settings ([`plan_usage::host_line`]). A host that reports none is not here.
+fn host_plan_lines(app: &App) -> Vec<(Uuid, String)> {
+    host_plan_reports(app)
+        .iter()
+        .filter_map(|(id, name, plans)| Some((*id, plan_usage::host_line(id, name, plans)?)))
+        .collect()
+}
+
 /// How often the newest verified agent release is looked up (#489), after the
 /// check made at startup.
 ///
@@ -3132,6 +3141,7 @@ fn settings_payload(app: &App) -> Value {
     let certificate_changed = certificate_changed_hosts(app);
     let plain_refused = plain_refused_hosts(app);
     let versions = agent_versions(app);
+    let plan_lines = host_plan_lines(app);
     // Each part's last read: four locks, one at a time and each released before
     // the next, and all of them before the store's, like the reads above.
     let part_reads = part_reads(app);
@@ -3149,6 +3159,7 @@ fn settings_payload(app: &App) -> Value {
         settings::StoreSections {
             agent_versions: &versions,
             agent_release: &agent_release,
+            plan_lines: &plan_lines,
             settings: store.settings(),
             hosts: store.hosts(),
             repos: store.repos(),
@@ -3242,6 +3253,8 @@ fn setup_rows(app: &App) -> Option<Vec<Value>> {
             plain_refused: &plain_refused,
             // Only a source's steps show a last read; a row's status never does.
             part_reads: &settings::PartReads::default(),
+            // A Sources row doesn't carry it: it is on the open host.
+            plan_lines: &[],
         },
         &stored,
         &facts,
@@ -7961,8 +7974,9 @@ fn dump_plan_inputs(kind: usage::Fixture) -> plan_usage::PlanInputs {
             claude_local_logs: true,
             ..plan_usage::PlanInputs::OFF
         }
-    } else if kind == usage::Fixture::StatusLine {
-        // Only Claude's row, on: the dump is about its status-line fallback.
+    } else if matches!(kind, usage::Fixture::StatusLine | usage::Fixture::PlanHosts) {
+        // Only Claude, on: the dumps are about its status-line fallback and its
+        // readings from other hosts.
         plan_usage::PlanInputs {
             claude: true,
             ..plan_usage::PlanInputs::OFF
@@ -7998,7 +8012,7 @@ fn dump_ai_usage(kind: usage::Fixture, stale: bool) -> Value {
     usage::ai_usage_view(
         &dump_usage_state(kind, stale),
         dump_plan_inputs(kind),
-        &[],
+        &usage::fixture_hosts(kind, USAGE_DUMP_NOW),
         USAGE_DUMP_NOW,
     )
 }
@@ -8112,6 +8126,16 @@ fn dump_settings_view() -> Value {
         (spare.id, "2026.11.1".to_owned()),
     ];
     let agent_release = viewmodel::agent_release::Latest::Published("2026.11.1".to_owned());
+    // One host that reports plans and cannot read one of them, and two that report
+    // none, so the line is covered present and absent.
+    let plan_lines: Vec<(Uuid, String)> = plan_usage::host_line(
+        &live.id,
+        &live.name,
+        &HostPlans::Reported(usage::fixture_settings_plans()),
+    )
+    .map(|line| (live.id, line))
+    .into_iter()
+    .collect();
 
     // Two accounts and, between them, every rendering the row has: one with a
     // token and two repos depending on it (so the removal prompt exists), one
@@ -8175,6 +8199,7 @@ fn dump_settings_view() -> Value {
             hosts: &[live, spare, silent],
             agent_versions: &agent_versions,
             agent_release: &agent_release,
+            plan_lines: &plan_lines,
             // The dumped fixture has read nothing, so no part carries a
             // `lastRead`; specs add one through the stub's `edit` hook.
             part_reads: &settings::PartReads::default(),
@@ -8471,6 +8496,25 @@ fn dump_statusline_dashboard() -> Value {
     )
 }
 
+/// The default overview plus one AI Usage tile saved for Claude's plan, over the
+/// AI Usage `--plan-hosts` reading (`--dump-dashboard --plan-hosts`): two hosts
+/// signed in to two Claude subscriptions, both kept by that one saved scope.
+fn dump_plan_hosts_dashboard() -> Value {
+    let mut layout = dashboard::default_layout();
+    layout.tiles.push(store::DashboardTile::new(
+        "overview-aiUsage",
+        "aiUsage",
+        "AI Usage",
+        "item:claude-plan",
+    ));
+    dump_dashboard_with(
+        &layout,
+        dump_github(false, false),
+        usage::Fixture::PlanHosts,
+        None,
+    )
+}
+
 /// The overview over the three-owner Repos fixture (`--dump-dashboard
 /// --owners`): one wide tile showing every repo, so Cards packs at full width,
 /// and one medium tile limited to 5 per owner.
@@ -8596,6 +8640,8 @@ fn run_dump(args: &[String]) -> bool {
             dump_owners_dashboard()
         } else if args.iter().any(|arg| arg == "--plan-statusline") {
             dump_statusline_dashboard()
+        } else if args.iter().any(|arg| arg == "--plan-hosts") {
+            dump_plan_hosts_dashboard()
         } else if args.iter().any(|arg| arg == "--missing-logs") {
             dump_missing_logs_dashboard()
         } else {
@@ -8728,6 +8774,8 @@ fn run_dump(args: &[String]) -> bool {
             usage::Fixture::PlanEdges
         } else if args.iter().any(|arg| arg == "--plan-statusline") {
             usage::Fixture::StatusLine
+        } else if args.iter().any(|arg| arg == "--plan-hosts") {
+            usage::Fixture::PlanHosts
         } else if showcase {
             usage::Fixture::Showcase
         } else {

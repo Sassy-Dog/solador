@@ -5,7 +5,7 @@ import { boxes, lastArgs, swapReport } from "./tile-full.js";
 // edited tiles; Rust tests separately cover policy and actual disk persistence.
 async function openDashboard(page, baseURL, expanded = false, prepare = null) {
   const names = {
-    dashboard_view: expanded === "chips" ? "dashboard-chips" : expanded === "owners" ? "dashboard-owners" : expanded === "statusline" ? "dashboard-statusline" : expanded === "missing-logs" ? "dashboard-missing-logs" : expanded ? "dashboard-expanded" : "dashboard",
+    dashboard_view: expanded === "chips" ? "dashboard-chips" : expanded === "owners" ? "dashboard-owners" : expanded === "statusline" ? "dashboard-statusline" : expanded === "missing-logs" ? "dashboard-missing-logs" : expanded === "plan-hosts" ? "dashboard-plan-hosts" : expanded ? "dashboard-expanded" : "dashboard",
     cockpit: "cockpit",
     settings_view: "settings",
     repos: "repos",
@@ -341,7 +341,7 @@ async function openDashboard(page, baseURL, expanded = false, prepare = null) {
   );
   await page.goto("/index.html");
   await expect(page.locator("#dashboardOverview")).toBeVisible();
-  await expect(page.locator(".db-tile")).toHaveCount(expanded === "owners" ? 2 : 5);
+  await expect(page.locator(".db-tile")).toHaveCount(expanded === "owners" ? 2 : expanded === "plan-hosts" ? 6 : 5);
   return fixtures.dashboard_view;
 }
 const action = (page, name) =>
@@ -1116,6 +1116,29 @@ test('the overview card in the detailed presentation paints the status-line note
   await expect(card.locator('.db-source-note')).toHaveText(claude.source);
   const text = await card.innerText();
   expect(text.split(claude.source).length - 1, 'once in the card').toBe(1);
+});
+
+// A tile saved with `item:claude-plan`, from when Claude had one card, keeps
+// every Claude card. `sample-dashboard-plan-hosts.json` is Rust's own view of two
+// hosts signed in to two subscriptions with one plan name.
+test("a tile saved for Claude's plan shows both Claude cards", async ({page,baseURL}) => {
+  const view = await openDashboard(page, baseURL, 'plan-hosts');
+  expect(view.layout.tiles.find(t => t.id === 'overview-aiUsage').scope).toBe('item:claude-plan');
+  const rows = view.tiles.find(t => t.id === 'overview-aiUsage').rows;
+  expect(rows.map(r => r.label)).toEqual(['Claude \u00b7 Ultra \u00b7 studio-mac', 'Claude \u00b7 Ultra \u00b7 build-box']);
+  const cards = tile(page, 'aiUsage').locator('.db-host');
+  await expect(cards).toHaveCount(2);
+  for (const [i, row] of rows.entries()) {
+    await expect(cards.nth(i).locator('.db-item-name')).toHaveText(row.label);
+    await expect(cards.nth(i).locator('.db-source-note')).toHaveText(row.source);
+  }
+  await openDetail(page, 'aiUsage');
+  for (const row of rows) {
+    const item = page.locator(`#dashboardInspector [data-resource="${row.id}"]`).first();
+    await expect(item).toContainText(row.label);
+    await expect(item.locator('.db-source-note')).toHaveText(row.source);
+  }
+  await expect(page.locator('#dashboardInspector')).not.toContainText('no longer available');
 });
 
 // A tile's Detail warnings are source-level (its rows follow the scope): it

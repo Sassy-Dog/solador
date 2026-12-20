@@ -244,7 +244,10 @@
   reads no plans. The AI Usage tile's Claude and Codex cards are built from these
   and this machine's own reads (`plan_usage::view`; `docs/PANELS.md`), and
   they can put this machine's own read off (**Not reading twice**, under the plan
-  limits below), which its Settings line then says. A failed read changes nothing, the host's
+  limits below), which its Settings line then says. The host's own row in Settings
+  names each plan it reports, with the reason beside one that failed
+  (`plan_usage::host_line`; only `Reported` with an entry gives a line, and the
+  first entry per provider counts). A failed read changes nothing, the host's
   card and health included; the last answer stays and ages. Each reading is dated
   by the wall clock when the reply landed, less the age the host sent, so a sleep
   counts. An answer the machine slept through, a 404 included, is dropped like a

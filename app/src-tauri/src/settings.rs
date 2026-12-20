@@ -970,6 +970,10 @@ pub struct StoreSections<'a> {
     /// (#489). `NotChecked` until the first check settles — a state of its own,
     /// never a verdict.
     pub agent_release: &'a viewmodel::agent_release::Latest,
+    /// Each host's sentence about the plan limits its agent reports
+    /// ([`crate::plan_usage::host_line`]), for the hosts that report any. Live,
+    /// like the lists above, and shown on the host's own row alone.
+    pub plan_lines: &'a [(Uuid, String)],
     /// Each part's last read (see [`PartReads`]). Live, like the lists above,
     /// and only ever shown on a source's walk: a Sources row's status stays
     /// configuration alone, apart from OpenClaw's session state and a remote
@@ -1442,6 +1446,7 @@ pub fn view(
         plain_refused,
         agent_versions,
         agent_release,
+        plan_lines,
         part_reads: _,
     } = store;
     json!({
@@ -1465,6 +1470,7 @@ pub fn view(
                 versions: agent_versions,
                 latest: agent_release,
             },
+            plan_lines,
             &settings.machine_alerts,
         ),
         "services": services_tab(vendors),
@@ -3981,6 +3987,7 @@ fn hosts_tab(
     certificate_changed: &[Uuid],
     plain_refused: &[Uuid],
     agent: AgentRelease<'_>,
+    plan_lines: &[(Uuid, String)],
     alerts: &MachineAlerts,
 ) -> Value {
     json!({
@@ -4018,6 +4025,13 @@ fn hosts_tab(
                 // a line too, not an absence — so the frontend never decides
                 // what a missing key means.
                 "agentRelease": agent.line(host),
+                // Live: which plans this host's agent reports, or why it can't
+                // read one. `null` when it reports none, and then there is no
+                // line to paint.
+                "plans": plan_lines
+                    .iter()
+                    .find(|(id, _)| *id == host.id)
+                    .map(|(_, line)| line.as_str()),
             }))
             .collect::<Vec<_>>(),
         "add": {

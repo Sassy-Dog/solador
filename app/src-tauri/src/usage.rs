@@ -91,6 +91,8 @@ use crate::panel::{
 };
 use crate::plan_usage::{PlanInputs, PlanSource};
 use crate::settings::PartRead;
+use subscription::identity::Fingerprint;
+use subscription::report::Report;
 use subscription::Provider;
 
 // Re-exported so `main.rs` — where this module's name shadows the data crate's
@@ -2070,6 +2072,11 @@ pub enum Fixture {
     /// hours ago), so the Claude row shows Claude Code's status-line figures,
     /// labelled as such and current, so nothing warns. Claude content; Codex and the metered providers off.
     StatusLine,
+    /// Claude's plans from two hosts ([`fixture_hosts`]). This machine's sign-in
+    /// has expired and its last reading is old; one host has a current reading of
+    /// the same subscription, the other of a second one whose plan has the same
+    /// name. Two cards, and nothing warns. Claude's plan alone is on.
+    PlanHosts,
 }
 
 /// A hand-made state for the offline fixtures.
@@ -2271,6 +2278,23 @@ pub fn fixture_state(kind: Fixture, claude_at: u64, providers_at: u64) -> UsageS
                 seven_day: window(47.0, 3 * 86_400 + 4 * 3_600),
             });
         }
+        Fixture::PlanHosts => {
+            let source = state.plan_mut(Provider::Claude);
+            source
+                .account
+                .note(Fingerprint::parse(FIXTURE_ACCOUNT), false, at - 7 * 86_400);
+            let read_at = at - 9 * 3_600;
+            source
+                .state
+                .succeeded(fixture_claude_plan(at, 12.0, 4.0, 310), read_at, None);
+            source.state.failed(
+                subscription::PlanUsageError::new(
+                    Provider::Claude,
+                    subscription::PlanErrorKind::SignInExpired,
+                )
+                .user_message(),
+            );
+        }
         Fixture::Unmeasured => {
             state.apply_claude(Some(fixture_summary()), claude_at, None);
             state.neon.succeeded(
@@ -2354,6 +2378,100 @@ fn plan_window(
             0,
         ),
     }
+}
+
+/// Two made-up accounts for the host fixtures: counting numbers, not hashes.
+const FIXTURE_ACCOUNT: &str = "0000000000000000000000000000000000000000000000000000000000000001";
+const FIXTURE_SECOND_ACCOUNT: &str =
+    "1111111111110000000000000000000000000000000000000000000000000002";
+
+/// A Claude Ultra plan whose resets are counted from `at`: its week, its Fable
+/// week and its extra usage, in US cents of $200.
+fn fixture_claude_plan(at: u64, week: f64, fable: f64, cents: i64) -> subscription::PlanUsage {
+    use subscription::{Money, PlanSpend, PlanUsage, WEEK_MINUTES};
+    let reset = 5 * 86_400 + 19 * 3_600;
+    let usd = |minor| Money {
+        minor,
+        exponent: 2,
+        currency: Some("USD".into()),
+    };
+    PlanUsage {
+        plan: Some("Ultra".into()),
+        windows: vec![
+            plan_window(at, WEEK_MINUTES, None, week, reset),
+            plan_window(at, WEEK_MINUTES, Some("Fable"), fable, reset),
+        ],
+        spend: Some(PlanSpend {
+            used: Some(usd(cents)),
+            limit: Some(usd(20_000)),
+            stated_percent: None,
+            enabled: Some(true),
+        }),
+    }
+}
+
+fn fixture_report(
+    provider: Provider,
+    account: &str,
+    reading: Option<subscription::report::Timed>,
+    error: Option<subscription::PlanErrorKind>,
+) -> Report {
+    Report {
+        provider,
+        fingerprint: Fingerprint::parse(account),
+        interval_secs: 15 * 60,
+        reading,
+        status_line: None,
+        error,
+    }
+}
+
+/// The hosts a fixture's plans are also read on, by invented names. Only
+/// [`Fixture::PlanHosts`] has any.
+#[must_use]
+pub fn fixture_hosts(kind: Fixture, now: u64) -> Vec<(uuid::Uuid, String, crate::HostPlans)> {
+    if kind != Fixture::PlanHosts {
+        return Vec::new();
+    }
+    [
+        ("studio-mac", FIXTURE_ACCOUNT, 4, (31.0, 18.0, 762)),
+        ("build-box", FIXTURE_SECOND_ACCOUNT, 11, (64.0, 7.0, 0)),
+    ]
+    .into_iter()
+    .zip(1..)
+    .map(|((name, account, minutes, (week, fable, cents)), n)| {
+        let read_at = now - minutes * 60;
+        let reading = subscription::report::Timed {
+            usage: fixture_claude_plan(now, week, fable, cents),
+            read_at,
+        };
+        (
+            uuid::Uuid::from_u128(n),
+            name.to_owned(),
+            crate::HostPlans::Reported(vec![fixture_report(
+                Provider::Claude,
+                account,
+                Some(reading),
+                None,
+            )]),
+        )
+    })
+    .collect()
+}
+
+/// What the Settings fixture's first host reports: a Claude sign-in that has
+/// expired there, and a Codex one that works.
+#[must_use]
+pub fn fixture_settings_plans() -> Vec<Report> {
+    vec![
+        fixture_report(
+            Provider::Claude,
+            FIXTURE_ACCOUNT,
+            None,
+            Some(subscription::PlanErrorKind::SignInExpired),
+        ),
+        fixture_report(Provider::Codex, FIXTURE_SECOND_ACCOUNT, None, None),
+    ]
 }
 
 /// The measured fixture's plans, every reset counted from `at`. Shown only
