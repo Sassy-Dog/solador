@@ -75,7 +75,7 @@ or logged.
 
 | Sign-in read | Where | Sent to |
 |---|---|---|
-| Claude Code | macOS keychain item `Claude Code-credentials`, else `~/.claude/.credentials.json` | `api.anthropic.com/api/oauth/usage` |
+| Claude Code | macOS keychain item `Claude Code-credentials` or `~/.claude/.credentials.json`, whichever sign-in expires later | `api.anthropic.com/api/oauth/usage` |
 | Codex | `$CODEX_HOME/auth.json`, else `~/.codex/auth.json` | `chatgpt.com/backend-api/wham/usage` |
 
 **A host's agent can read the same two sign-ins**, its own user's, and only where

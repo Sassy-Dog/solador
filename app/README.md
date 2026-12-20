@@ -2445,7 +2445,7 @@ step that could change the other tool's state:
 
 | | Claude | Codex |
 |---|---|---|
-| sign-in read | macOS keychain item `Claude Code-credentials` (account `$USER`, via `/usr/bin/security`), else `~/.claude/.credentials.json` | `$CODEX_HOME/auth.json`, else `~/.codex/auth.json` |
+| sign-in read | macOS keychain item `Claude Code-credentials` (account `$USER`, via `/usr/bin/security`) or `~/.claude/.credentials.json`, whichever sign-in expires later | `$CODEX_HOME/auth.json`, else `~/.codex/auth.json` |
 | request | `GET https://api.anthropic.com/api/oauth/usage` (`anthropic-beta: oauth-2025-04-20`) | `GET https://chatgpt.com/backend-api/wham/usage` (`OpenAI-Beta: codex-1`, `ChatGPT-Account-Id`) |
 | windows | `five_hour`, `seven_day`, and any per-model weekly in `limits[]`; each only when the reply carries it (a verified Ultra account has no `five_hour`) | `rate_limit.primary_window` / `secondary_window`, named by their length |
 | spend | an Enterprise seat's cap: `spend` (`used`, `limit` or `cap.money`, `percent`, `enabled`), else `extra_usage` (`used_credits`, `monthly_limit`, `currency`, `decimal_places`; never its ambiguous `utilization`) | none |

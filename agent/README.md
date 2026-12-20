@@ -308,7 +308,7 @@ the key:
 
 | | Claude | Codex |
 |---|---|---|
-| Sign-in, at each request | macOS keychain item `Claude Code-credentials` (through `/usr/bin/security`), else `~/.claude/.credentials.json` | `$CODEX_HOME/auth.json` if the agent's own environment sets `CODEX_HOME`, else `~/.codex/auth.json` |
+| Sign-in, at each request | macOS keychain item `Claude Code-credentials` (through `/usr/bin/security`) or `~/.claude/.credentials.json`, whichever sign-in expires later | `$CODEX_HOME/auth.json` if the agent's own environment sets `CODEX_HOME`, else `~/.codex/auth.json` |
 | Whose it is, every minute | the plan's name and two IDs in `~/.claude.json` | two IDs in the same `auth.json` |
 | Status line, every minute | `claude-statusline.json` (below) | none |
 

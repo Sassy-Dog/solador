@@ -714,8 +714,9 @@
   source's steps, Settings → Sources → Add source, applied at Finish by
   `settings_save_source` (`store::source_save`), which changes it only when it differs, so reopening
   a source neither re-reads a sign-in nor un-parks a refused keychain). Claude: the macOS keychain item `Claude
-  Code-credentials` (account `$USER`), read by `/usr/bin/security`, else
-  `~/.claude/.credentials.json`; then `GET
+  Code-credentials` (account `$USER`), read by `/usr/bin/security`, or
+  `~/.claude/.credentials.json`, whichever sign-in expires later (a Mac whose
+  keychain refused a write has both, and the keychain's is the old one); then `GET
   https://api.anthropic.com/api/oauth/usage`. Codex: `$CODEX_HOME/auth.json`,
   else `~/.codex/auth.json`; then `GET
   https://chatgpt.com/backend-api/wham/usage`. Both endpoints are
