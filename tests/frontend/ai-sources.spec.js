@@ -604,9 +604,9 @@ test("a Codex-only scoped payload paints no Claude heading, window rows or Claud
 
 // The Claude card while Anthropic refuses the plan read. The payload is Rust's
 // own (`--dump-ai-usage … --plan-statusline`): Claude Code's status-line
-// figures as 5h and Week meters, the sentence that says so, and the header's
-// warning still in place. This file adds no words of its own.
-test("a rate-limited Claude plan row paints the status-line figures, says where they are from, and keeps the header warning", async ({
+// figures as 5h and Week meters, the sentence that says so, and no warning
+// while they are current. This file adds no words of its own.
+test("a rate-limited Claude plan row paints the status-line figures, says where they are from, and does not warn while they are current", async ({
   page,
   baseURL,
 }) => {
@@ -622,10 +622,10 @@ test("a rate-limited Claude plan row paints the status-line figures, says where 
   // The note sits between the header row and the meters.
   const order = await section.evaluate((el) => [...el.children].map((c) => c.className.split(" ")[0]));
   expect(order).toEqual(["pv-divider", "pv-row", "pv-note", "db-host-stats"]);
-  // The read is still being refused, and the header says so.
-  await expect(page.locator("#aiUsageStale")).toBeVisible();
-  await expect(page.locator("#aiUsageStale")).toHaveText(payload.footer.text);
-  expect(payload.footer.text).toMatch(/rate-limiting/);
+  // The read is still being refused, but the card has current figures.
+  expect(payload.footer).toBeNull();
+  expect(payload.freshness).toBeNull();
+  await expect(page.locator("#aiUsageStale")).toBeHidden();
 
   // A recovered read replaces them: no sentence, the plan read's own meters.
   const measured = await fixture(baseURL, "sample-ai-usage.json");

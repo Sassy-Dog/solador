@@ -15,7 +15,8 @@
 //!    line.
 //! 3. The winner is used whole. Figures from two readings are never mixed; only
 //!    the plan's **name**, a label and not a figure, may come from another
-//!    reading of the group.
+//!    reading of the group, one that held no figures included
+//!    ([`Source::plan_name`]).
 //!
 //! A tie goes to the earlier source, so the result never depends on anything
 //! but the sources' order and their readings.
@@ -68,6 +69,9 @@ pub struct Figures {
 pub struct Source {
     pub machine: MachineRef,
     pub key: Option<String>,
+    /// The plan's name from the latest read, figures or none. The last resort
+    /// for the card's title: a reading with figures names it first.
+    pub plan_name: Option<String>,
     /// The cadence this source reads at; a full reading is current for twice it.
     pub interval_secs: u64,
     pub full: Option<Figures>,
@@ -192,7 +196,8 @@ fn card(base_id: &str, provider: &str, group: &[&Source], now: u64) -> Card {
         .or_else(|| {
             newest(all.iter().filter(|c| c.figures.plan.name.is_some()))
                 .and_then(|c| c.figures.plan.name.as_deref())
-        });
+        })
+        .or_else(|| group.iter().find_map(|s| s.plan_name.as_deref()));
     let machine = winner
         .map(|w| &w.source.machine)
         .or_else(|| failed.map(|s| &s.machine))
@@ -342,6 +347,7 @@ mod tests {
         Source {
             machine,
             key: key.map(str::to_owned),
+            plan_name: None,
             interval_secs: 900,
             full: Some(figures(read_at)),
             status_line: None,
@@ -658,6 +664,20 @@ mod tests {
 
     /// The warning does not repeat a host a collision has already put in the
     /// title.
+    /// A plan name with no limits is not a reading, but it is still the plan.
+    #[test]
+    fn a_reading_with_no_figures_still_names_the_plan() {
+        let mut empty = failing(this(), Some(A), "no plan windows reported");
+        empty.plan_name = Some("Ultra".into());
+        let cards = run(&[empty.clone()]);
+        assert_eq!(cards[0].label, "Claude · Ultra");
+        assert_eq!(cards[0].figures, None);
+        // A reading with figures names it first.
+        let mut named = src(host(), Some(A), NOW - 60);
+        named.full.as_mut().unwrap().plan.name = Some("Pro".into());
+        assert_eq!(run(&[empty, named])[0].label, "Claude · Pro");
+    }
+
     #[test]
     fn a_warning_does_not_name_the_host_twice() {
         let mut one = src(host(), Some(A), NOW - 5_000);

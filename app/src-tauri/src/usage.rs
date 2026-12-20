@@ -1654,9 +1654,11 @@ pub(crate) fn nothing_added_message(reads: &[KeyRead]) -> Value {
 
 /// The AI Usage panel's payload: Claude's, Codex's and Copilot's plan limits, the
 /// Anthropic and OpenAI API spend, and this machine's Claude Code rollups, each
-/// only if the operator added it.
+/// only if the operator added it, and the Claude and Codex plans `hosts` report
+/// whatever this machine's own switches say (turning it on at the host is the
+/// opt-in).
 ///
-/// The body reads plans (Claude, Codex, then the one Copilot card: its seat's
+/// The body reads plans (Claude, Codex, each a card per subscription, then the one Copilot card: its seat's
 /// limit, then its `halves`, the organization's then the person's additional
 /// usage, each when set up), API spend (`apis`, Anthropic then OpenAI, always
 /// present and empty when neither is on), then the rollups, and the header's
@@ -1665,12 +1667,18 @@ pub(crate) fn nothing_added_message(reads: &[KeyRead]) -> Value {
 /// `inputs` is read at render time rather than captured by the poller: taking a
 /// part off must hide it now, not after the next poll has dropped it.
 ///
-/// Each plan's clock is dated against `inputs.cadence_secs`, and API spend's and
+/// Each Claude and Codex card's clock is dated against its own source's interval
+/// (`viewmodel::plan_sources`), Antigravity's against `inputs.cadence_secs`, and API spend's and
 /// Copilot's against `inputs.spend_cadence_secs`. The rollups contribute no clock, only a
 /// warning: they are on the much faster `PanelInterval::ClaudeRollups` cadence,
 /// and the warning already measures it.
 #[must_use]
-pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value {
+pub fn ai_usage_view(
+    state: &UsageState,
+    inputs: PlanInputs,
+    hosts: &[(uuid::Uuid, String, crate::HostPlans)],
+    now: u64,
+) -> Value {
     let kind = PanelKind::AiUsage;
     let logs_on = inputs.claude_local_logs;
     let Rollups {
@@ -1686,7 +1694,10 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     let mut apis: Vec<Value> = Vec::new();
     let plan_views: Vec<(Provider, crate::plan_usage::PlanView)> = Provider::ALL
         .into_iter()
-        .map(|p| (p, crate::plan_usage::view(p, state.plan(p), inputs, now)))
+        .map(|p| {
+            let view = crate::plan_usage::view(p, state.plan(p), hosts, inputs, now);
+            (p, view)
+        })
         .collect();
     let anthropic = api_section(
         ANTHROPIC_API_ID,
@@ -1768,17 +1779,23 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     // `footer` is the merged all-rows warning line every AI Usage tile carries;
     // a tile scoped to one vendor rebuilds only `freshness`, `loading` and
     // `message` from its own rows (`tile_scope::ai_header`).
-    let first = |v: &[Value]| v.first().cloned().unwrap_or(Value::Null);
     let claude_loading = logs_on && state.claude_loading;
-    let plan_line = |provider: Provider, view: &crate::plan_usage::PlanView| {
-        ai_line(
-            crate::plan_usage::section_id(provider),
-            inputs.enabled(provider),
-            first(&view.warnings),
-            first(&view.clocks),
-            view.loading,
-            KeyRead::default(),
-        )
+    // One line per card. A provider with none, off here and at every host, keeps
+    // one under its own id, which is what says it isn't set up.
+    let plan_lines = |provider: Provider, view: &crate::plan_usage::PlanView| -> Vec<Value> {
+        if view.ids.is_empty() {
+            let id = crate::plan_usage::section_id(provider);
+            let off = KeyRead::default();
+            return vec![ai_line(id, false, Value::Null, Value::Null, false, off)];
+        }
+        view.ids
+            .iter()
+            .zip(view.warnings.iter().zip(&view.clocks))
+            .map(|(id, (warning, clock))| {
+                let (warning, clock) = (warning.clone(), clock.clone());
+                ai_line(id, true, warning, clock, view.loading, KeyRead::default())
+            })
+            .collect()
     };
     let mut lines: Vec<Value> = Vec::new();
     // Copilot's seat sits between Codex and Antigravity in body order, matching
@@ -1819,7 +1836,7 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
                 lines.push(line);
             }
         }
-        lines.push(plan_line(*provider, view));
+        lines.extend(plan_lines(*provider, view));
     }
     if let Some(line) = copilot_line.take() {
         lines.push(line);
@@ -1920,6 +1937,7 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
 
     let mut copilot_card = crate::plan_usage::copilot_card(copilot_seat_section, halves);
     let mut plans: Vec<Value> = Vec::new();
+    let plan_views_any = plan_views.iter().any(|(_, view)| !view.ids.is_empty());
     for (provider, view) in plan_views {
         if provider == Provider::Antigravity {
             if let Some(card) = copilot_card.take() {
@@ -1934,7 +1952,7 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     // The setup sentence is for no part at all; a rollups line or a plan or
     // spend figure is something to show instead.
     let any_part = logs_on
-        || inputs.any_plan_enabled()
+        || plan_views_any
         || inputs.copilot_org
         || plan_on
         || !apis.is_empty()
@@ -1977,7 +1995,9 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
         "projects": projects,
         "footer": merged_footer(&warnings),
         "freshness": merged_freshness(&clocks),
-        // Per row, in body order, always all eight: `{id, on, warning, clock,
+        // Per row, in body order: one per plan card, or one under the
+        // provider's id when it has none, and always one for every other row.
+        // `{id, on, warning, clock,
         // loading, undecided, unreadable}`. `on`: the part is set up. `undecided`:
         // the row's key is not read yet. `unreadable`: the credential store would
         // not answer for it, so it has no section and its failure is its warning
@@ -2036,7 +2056,7 @@ pub enum Fixture {
     PlanEdges,
     /// Anthropic is refusing the Claude plan read (a 429 after a reading six
     /// hours ago), so the Claude row shows Claude Code's status-line figures,
-    /// labelled as such. Claude content; Codex and the metered providers off.
+    /// labelled as such and current, so nothing warns. Claude content; Codex and the metered providers off.
     StatusLine,
 }
 

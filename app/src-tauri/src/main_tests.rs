@@ -1072,7 +1072,7 @@ fn local_usage_off_never_walks_and_drops_the_last_walk() {
     rt.block_on(rollups_pass(&app, || {
         (Some(usage::UsageSummary::default()), None)
     }));
-    let on = usage::ai_usage_view(&app.usage.lock().unwrap(), inputs(&app), 1);
+    let on = usage::ai_usage_view(&app.usage.lock().unwrap(), inputs(&app), &[], 1);
     // An empty week is `—` with its reason, never `0 today` (#913).
     assert_eq!(on["claudeToday"], "");
     assert_eq!(on["trailing"], "");
@@ -1092,7 +1092,7 @@ fn local_usage_off_never_walks_and_drops_the_last_walk() {
         .unwrap()
         .settings_mut()
         .claude_local_logs_enabled = true;
-    let again = usage::ai_usage_view(&app.usage.lock().unwrap(), inputs(&app), 1);
+    let again = usage::ai_usage_view(&app.usage.lock().unwrap(), inputs(&app), &[], 1);
     assert_eq!(again["trailing"], "", "nothing retained");
     assert_eq!(again["claudeToday"], "", "nothing retained");
     assert_eq!(again["message"]["text"], usage::LOADING_MESSAGE);
@@ -1126,6 +1126,7 @@ fn a_spend_pass_follows_the_key() {
         usage::ai_usage_view(
             &app.usage.lock().unwrap(),
             plan_usage::PlanInputs::OFF,
+            &[],
             panel::now_unix(),
         )
     };
@@ -1219,6 +1220,7 @@ fn a_spend_pass_keeps_its_figure_when_the_keychain_will_not_answer() {
     let card = usage::ai_usage_view(
         &app.usage.lock().unwrap(),
         plan_usage::PlanInputs::OFF,
+        &[],
         panel::now_unix(),
     );
     assert_eq!(card["apis"][0]["id"], usage::ANTHROPIC_API_ID);
@@ -1311,7 +1313,7 @@ fn removing_a_key_hides_its_spend_on_the_same_frame() {
         assert_eq!(app.credentials.secret(key).unwrap(), None, "{kind}");
         let state = app.usage.lock().unwrap();
         let inputs = plan_usage::PlanInputs::OFF;
-        let card = usage::ai_usage_view(&state, inputs, panel::now_unix());
+        let card = usage::ai_usage_view(&state, inputs, &[], panel::now_unix());
         for (other, _, _, api_id) in KEYED_SOURCES {
             let hidden = !card_has_spend(&card, api_id);
             assert_eq!(hidden, other == kind, "removing {kind}, reading {other}");
@@ -1337,6 +1339,7 @@ fn copilot_card(app: &App) -> Value {
     usage::ai_usage_view(
         &app.usage.lock().unwrap(),
         plan_inputs(&app.store),
+        &[],
         panel::now_unix(),
     )
 }
@@ -2666,6 +2669,7 @@ fn every_answer_to_whether_a_source_is_added_agrees() {
         let tile = usage::ai_usage_view(
             &app.usage.lock().unwrap(),
             plan_inputs(&app.store),
+            &[],
             panel::now_unix(),
         );
         for ((kind, _, _, api_id), (keyed, added)) in KEYED_SOURCES.into_iter().zip(vendors) {
@@ -5457,6 +5461,31 @@ fn a_removed_host_takes_its_plans_with_it() {
         read_at(&left[0].2).is_some(),
         "the other host keeps its own"
     );
+}
+
+/// From the agent's reply to the tile, with every switch of this machine's off.
+#[test]
+fn a_hosts_plan_reaches_the_ai_usage_tile() {
+    let (_dir, rt, app) = test_app();
+    let app = Arc::new(app);
+    let server = plans_agent(&rt, plans_reply(60));
+    let id = watch_host(&app, "studio-mac", &server, "t");
+    assert!(ai_usage_unscoped(&app)["plans"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    rt.block_on(poll_host_plans(&app));
+    let payload = ai_usage_unscoped(&app);
+    assert_eq!(payload["plans"].as_array().unwrap().len(), 1);
+    assert_eq!(payload["plans"][0]["label"], "Claude · Ultra");
+    let note = payload["plans"][0]["source"].as_str().unwrap();
+    assert!(note.starts_with("from studio-mac · 1m"), "{note}");
+
+    remove_host_response(&app, &id.to_string());
+    assert!(ai_usage_unscoped(&app)["plans"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 }
 
 /// A reply belongs to the host as it was when it was asked. Each edit lands

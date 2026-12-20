@@ -1,6 +1,12 @@
 use super::*;
 
 const NOW: u64 = 1_700_000_000;
+
+/// [`super::ai_usage_view`] with no host reporting plans.
+fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value {
+    super::ai_usage_view(state, inputs, &[], now)
+}
+
 const QUOTA: u64 = 10_000;
 /// The rates the measured-fixture tests price against, so the estimate
 /// row (and the dumped `Fixture::Measured` payload) actually exercises

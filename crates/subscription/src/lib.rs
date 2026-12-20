@@ -389,10 +389,16 @@ impl PlanUsageError {
                 "keychain didn't share {}'s sign-in — restart the agent",
                 self.provider.holder()
             ),
+            // Also what a word this build does not know arrives as
+            // (`report::from_wire`). The agent starts neither program, so it
+            // must not say that one failed.
+            PlanErrorKind::CliFailed(_) => format!(
+                "couldn't read {}'s plan limits — details in the agent's log",
+                self.provider.holder()
+            ),
             PlanErrorKind::NotSignedIn
             | PlanErrorKind::SignInExpired
-            | PlanErrorKind::MissingScope
-            | PlanErrorKind::CliFailed(_) => format!("{} on the host", self.user_message()),
+            | PlanErrorKind::MissingScope => format!("{} on the host", self.user_message()),
             PlanErrorKind::NoSubscription
             | PlanErrorKind::CredentialUnreadable
             | PlanErrorKind::RateLimited { .. }
@@ -707,7 +713,8 @@ mod tests {
         );
         assert_eq!(
             claude(PlanErrorKind::CliFailed(String::new())),
-            "Claude Code failed — details in the log on the host"
+            "couldn't read Claude Code's plan limits — details in the agent's log",
+            "the agent never starts it, so it did not fail"
         );
         assert_eq!(
             claude(PlanErrorKind::KeychainRefused),

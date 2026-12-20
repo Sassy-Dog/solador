@@ -1725,7 +1725,7 @@ fn local_usage_off_is_no_claude_code_row() {
     );
     assert!(list(&source, "rows").is_empty());
     let state = crate::usage::UsageState::new();
-    let payload = crate::usage::ai_usage_view(&state, crate::plan_usage::PlanInputs::OFF, 1);
+    let payload = crate::usage::ai_usage_view(&state, crate::plan_usage::PlanInputs::OFF, &[], 1);
     let source = source_view("aiUsage", "AI Usage", &payload);
     assert!(list(&source, "rows")
         .iter()
@@ -1758,7 +1758,7 @@ fn local_usage_on_always_paints_the_claude_code_row() {
         (&missing, NO_DATA_MESSAGE, "missing"),
         (&empty, EMPTY_MESSAGE, "empty"),
     ] {
-        let payload = ai_usage_view(state, logs, now);
+        let payload = ai_usage_view(state, logs, &[], now);
         assert_eq!(payload["trailing"], "", "{name}: no header figure");
         let source = source_view("aiUsage", "AI Usage", &payload);
         let rows = list(&source, "rows");
@@ -1797,7 +1797,7 @@ fn local_usage_on_always_paints_the_claude_code_row() {
     }
     // With data, the figure replaces the dash and the reason.
     let measured = fixture_state(Fixture::Measured, now, now);
-    let payload = ai_usage_view(&measured, logs, now);
+    let payload = ai_usage_view(&measured, logs, &[], now);
     let source = source_view("aiUsage", "AI Usage", &payload);
     let r = list(&source, "rows")
         .iter()
@@ -1878,7 +1878,7 @@ fn an_ai_usage_card_carries_every_warning_but_only_its_own_clock() {
         .anthropic_api_mut()
         .failed("Anthropic key rejected".into());
     state.openai_api_mut().failed("OpenAI key rejected".into());
-    let payload = crate::usage::ai_usage_view(&state, crate::usage::FIXTURE_PLANS, now);
+    let payload = crate::usage::ai_usage_view(&state, crate::usage::FIXTURE_PLANS, &[], now);
     let source = source_view("aiUsage", "AI Usage", &payload);
     let want = source["warnings"].clone();
     let warns = list(&source, "warnings");
@@ -1965,7 +1965,7 @@ fn an_unreadable_key_warns_on_every_overview_card_once() {
             ..PlanInputs::OFF
         },
     ] {
-        let payload = crate::usage::ai_usage_view(&state, inputs, now);
+        let payload = crate::usage::ai_usage_view(&state, inputs, &[], now);
         let source = source_view("aiUsage", "AI Usage", &payload);
         assert!(list(&source, "warnings").iter().any(|w| {
             string(w, "text").contains("\u{26a0} Anthropic API spend: keychain locked")
@@ -2075,6 +2075,7 @@ fn a_copilot_plan_at_its_limit_is_a_red_attention_row_and_unlimited_is_not() {
                 copilot_personal: crate::usage::CopilotPersonalReads::BOTH,
                 ..PlanInputs::OFF
             },
+            &[],
             now,
         );
         source_view("aiUsage", "AI Usage", &payload)
@@ -2145,6 +2146,7 @@ fn a_copilot_warning_shows_on_every_ai_card_and_lights_only_the_amber_chip() {
             copilot_personal: crate::usage::CopilotPersonalReads::BOTH,
             ..PlanInputs::OFF
         },
+        &[],
         now,
     );
     let source = source_view("aiUsage", "AI Usage", &payload);
@@ -2190,7 +2192,8 @@ fn an_ai_usage_tiles_empty_text_is_its_own_vendors() {
     use crate::usage::UsageState;
     let now = 1_700_000_000;
     let empty = |state: &UsageState, scope: &str| -> String {
-        let payload = crate::usage::ai_usage_view(state, crate::plan_usage::PlanInputs::OFF, now);
+        let payload =
+            crate::usage::ai_usage_view(state, crate::plan_usage::PlanInputs::OFF, &[], now);
         let source = source_view("aiUsage", "AI Usage", &payload);
         let t = DashboardTile::new("t", "aiUsage", "AI Usage", scope);
         string(&tile_view(&t, &source), "empty").to_owned()
@@ -2243,7 +2246,7 @@ fn an_ai_usage_tiles_empty_text_ignores_the_other_vendors_rows() {
     use crate::usage::UsageState;
     let now = 1_700_000_000;
     let empty = |state: &UsageState, inputs: PlanInputs, scope: &str| -> (String, Value) {
-        let payload = crate::usage::ai_usage_view(state, inputs, now);
+        let payload = crate::usage::ai_usage_view(state, inputs, &[], now);
         let source = source_view("aiUsage", "AI Usage", &payload);
         let t = DashboardTile::new("t", "aiUsage", "AI Usage", scope);
         let view = tile_view(&t, &source);
@@ -2285,7 +2288,7 @@ fn every_narrowing_ai_scope_says_its_own_vendors_sentence_on_the_overview() {
     use crate::usage::UsageState;
     let now = 1_700_000_000;
     let empty = |state: &UsageState, inputs: PlanInputs, scope: &str| -> String {
-        let payload = crate::usage::ai_usage_view(state, inputs, now);
+        let payload = crate::usage::ai_usage_view(state, inputs, &[], now);
         let source = source_view("aiUsage", "AI Usage", &payload);
         let t = DashboardTile::new("t", "aiUsage", "AI Usage", scope);
         string(&tile_view(&t, &source), "empty").to_owned()
@@ -2477,6 +2480,7 @@ fn the_copilot_card_scope_shows_the_card_under_its_label() {
             copilot_personal: crate::usage::CopilotPersonalReads::BOTH,
             ..PlanInputs::OFF
         },
+        &[],
         now,
     );
     let source = source_view("aiUsage", "AI Usage", &payload);

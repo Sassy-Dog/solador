@@ -240,8 +240,9 @@
   its other requests. The answer is kept in memory as `HostState.plans`:
   `Unknown` (no answer yet), `Unsupported` (a 404: the agent is from before the
   route, and it replaces an older answer) or `Reported`, empty when the host
-  reads no plans. **Nothing paints it yet**: the AI Usage tile and Settings show
-  only this machine's own plan reads. A failed read changes nothing, the host's
+  reads no plans. The AI Usage tile's Claude and Codex cards are built from these
+  and this machine's own reads (`plan_usage::view`; `docs/PANELS.md`); Settings
+  shows none of it. A failed read changes nothing, the host's
   card and health included; the last answer stays and ages. Each reading is dated
   by the wall clock when the reply landed, less the age the host sent, so a sleep
   counts. An answer the machine slept through, a 404 included, is dropped like a
@@ -258,8 +259,10 @@
   never "reports none". `subscription::report::from_wire` then checks every
   figure and name, and keeps the first of two windows with one span and scope.
   `plan_usage::host_source` turns a report into a `viewmodel::plan_sources`
-  source: a reading with no window and no spend is no figures, and a failure is
-  worded for another machine (`PlanUsageError::host_message`).
+  source: a reading with no window and no spend is no figures and says
+  `no plan windows reported`, and a failure is
+  worded for another machine (`PlanUsageError::host_message`). Only a host's first
+  report for a provider counts.
 - **`/v1/health`'s `version` is the agent's own version, and it is optional
   (#390, #490).** The agent is a published artifact with a release train of its
   own, so a release's binary carries that release's `YYYY.M.N` (`agent-v…`), and
@@ -433,8 +436,7 @@
   restored from a file that names no account is kept. A look between reads that
   finds nobody changes nothing. Turning the
   provider off forgets the account. Antigravity names none.
-  **While Claude's latest read was a 429, its card shows Claude Code's
-  status-line figures** (below).
+  **Claude Code's status line is one of the Claude card's sources** (below).
 - **AI Usage is one tile over four sources.** The Anthropic, OpenAI, GitHub
   Copilot and Google Antigravity sources (Settings → Sources) all set `tile_source: "aiUsage"`, so
   `with_source_tile` offers one AI Usage tile and never two. Anthropic and OpenAI
@@ -484,13 +486,14 @@
   the same line its Full view paints (`dashboard::tile_warnings`). A key the
   credential store would not read has no section, so
   `ai_usage_view` gives its row a `⚠ Anthropic API spend: <reason>` segment itself; a
-  key merely unread warns of nothing. The payload also carries `lines` (always
-  the nine row ids in body order, each `{id, on, warning, clock, loading,
+  key merely unread warns of nothing. The payload also carries `lines` (the
+  nine row ids in body order, where a Claude or Codex with cards has one line per
+  card, by the card's id, and one with none keeps its own with `on` false; each `{id, on, warning, clock, loading,
   undecided, unreadable}`: `on` is the part being set up; `warning` its `⚠`
   segment, merged into `footer`; `clock` its freshness segment; `undecided` and
   `unreadable` its own key's read) and `rollupsMessage`. A tile narrowed by any
   scope but `all` and `attention` rebuilds only `freshness`, `loading` and
-  `message` from the rows its scope speaks for (`dashboard::ai_scope_rows`,
+  `message` from the rows its scope speaks for (`dashboard::ai_line_in_scope`,
   `tile_scope::ai_header`), with the same `merged_freshness`; its payload keeps
   only those rows' `lines` and drops `rollupsMessage`. Per scope: loading is the
   OR of the relevant rows' loading (an unread key holds its API row loading);
@@ -716,13 +719,15 @@
   `utilization` is never read: its unit is ambiguous). An amount with no
   currency is a bare number, never dollars, and no reset date is invented for
   it, so it has no pace.
-  **Claude Code's status line fills the card while the plan read is
-  rate-limited.** Anthropic answers this private endpoint with 429s even at the
-  default cadence, so while Claude's opt-in is on and its **latest read outcome
-  is a 429**, the Claude row shows the `five_hour` / `seven_day` utilisation
+  **Claude Code's status line fills the card while no plan read of that
+  subscription is current.** Anthropic answers this private endpoint with 429s
+  even at the default cadence, so while Claude's opt-in is on, whatever its
+  latest read said, the `five_hour` / `seven_day` utilisation
   Claude Code hands its status-line command as `rate_limits`
-  (<https://code.claude.com/docs/en/statusline>), until the next successful read
-  replaces it. The figures reach Solador through one small file in its own data
+  (<https://code.claude.com/docs/en/statusline>) is a source of the Claude card.
+  A plan read within twice its interval outranks it, because only that carries
+  the model's week and the spend; with none, the newest figures win. With the
+  opt-in off the file is not opened, even when a host reports Claude. The figures reach Solador through one small file in its own data
   directory, `claude-statusline.json` (beside `store.json`: macOS
   `~/Library/Application Support/app.solador.desktop/`, Linux
   `${XDG_CONFIG_HOME:-~/.config}/app.solador.desktop/`, Windows
@@ -796,24 +801,24 @@
   shown only while the file is younger than the window's span (under 5 hours for
   `5h`, under 7 days for `Week`). **A file written more than a week ago
   (`statusline::MAX_AGE_SECS`, inclusive) is not used**, nor one dated more than a
-  minute ahead of the clock; the card is then the dash with its header, as before.
-  The status line is set aside when the last successful plan read is newer than
-  the file (the retained reading is then the fresher figure). **A file
+  minute ahead of the clock; the card is then whatever its other sources have.
+  **A file
   written before the card's account was first seen is not used either**: it does
   not say whose figures it holds, so after a switch the card waits for the status
   line's next write rather than show the old account's. With no account known,
   any file is taken. When the status line is what is shown, the card says so in
-  Rust's words (`viewmodel::plan_usage::status_line_note`: where the figures are
+  Rust's words (`viewmodel::plan_sources::figures_note`: where the figures are
   from and how old the file is), shows only `5h` and `Week`, keeps the plan's name
-  from the last reading that had one, judges pace at the file's write time inside
-  the usual stale edge, and the header still carries the rate-limit warning. The
+  from the last reading that had one, and judges pace at the file's write time.
+  It counts as current for 30 minutes (`plan_sources::STATUS_LINE_CURRENT_SECS`),
+  and the header says nothing of the refused read until then. The
   sentence is the plan payload's `source` and nowhere else (never folded into
   `detail`): `dashboard::plan_rows` copies it onto the overview row, and it is
   painted once as a note line under the meters of the overview tile's Claude card,
   in the tile's Detail (list and table) and on the Full view (#808). It is
   read as the panel is built (`plan_usage::refresh_status_line`), not at the poll,
   so it is as new as the status line's last write. The Codex card has no such
-  fallback.
+  source.
 - **Anthropic and OpenAI → API spend**: an **Admin API key the operator gave
   Solador**, kept in the OS credential store (`SecretKey::AnthropicAdminKey`,
   `OpenAiAdminKey`) and never in `store.json`. `crates/usage::api_spend` asks

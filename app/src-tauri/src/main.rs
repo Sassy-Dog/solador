@@ -984,9 +984,11 @@ async fn health_loop(app: Arc<App>) {
 /// through ([`slept_through`]) is dropped like a failed read, a 404 included,
 /// and is not logged: the host did nothing wrong, and the next pass asks again.
 ///
-/// Only a failure of this route alone is worth a line, once until it answers
-/// again. A host that cannot be reached, or that refuses the token or the
-/// pairing, says so on its own card.
+/// Only a failure the agent answered with is worth a line, once until it answers
+/// again. A host that refuses the token or the pairing, or that nothing can
+/// reach, says so on its own card. One that answers everything but this route
+/// says it nowhere: its plans stop arriving, and its last figures go stale on the
+/// AI Usage tile under its name.
 fn record_host_plans(
     s: &mut HostState,
     result: Result<Option<wire::Plans>, AgentError>,
@@ -1103,10 +1105,6 @@ async fn host_plans_loop(app: Arc<App>) {
 /// host is not watched and is not here.
 ///
 /// The store's lock is released before the poll set's is taken.
-#[allow(
-    dead_code,
-    reason = "the AI Usage cards and the Settings host rows are its readers, and neither reads hosts yet"
-)]
 fn host_plan_reports(app: &App) -> Vec<(Uuid, String, HostPlans)> {
     assert_store_not_held(&app.store);
     let order: Vec<Uuid> = {
@@ -5021,18 +5019,19 @@ fn ai_usage_unscoped(state: &App) -> Value {
     // must hide its row on this frame, not after the next pass drops it.
     let plans = plan_inputs(&state.store);
     let now = panel::now_unix();
-    // Claude Code's status-line figures stand in for a plan read that Anthropic
-    // is refusing, so they are read as the panel is built, not as it was last
-    // polled: the status line writes them whenever it runs.
+    // Claude Code's status line is one of the Claude card's sources, so its file
+    // is read as the panel is built, not as it was last polled: the status line
+    // writes it whenever it runs. Nothing is opened while Claude is off here.
     plan_usage::refresh_status_line(
         &state.usage,
         plans.claude,
         data_dir(&state.store).as_deref(),
         now,
     );
+    let hosts = host_plan_reports(state);
     let payload = {
         let panel = state.usage.lock().expect("usage state poisoned");
-        usage::ai_usage_view(&panel, plans, now)
+        usage::ai_usage_view(&panel, plans, &hosts, now)
     };
     FIRST_AI_USAGE_REQUEST.call_once(|| {
         let plans = payload["plans"].as_array().map_or(0, Vec::len);
@@ -7957,6 +7956,7 @@ fn dump_ai_usage(kind: usage::Fixture, stale: bool) -> Value {
     usage::ai_usage_view(
         &dump_usage_state(kind, stale),
         dump_plan_inputs(kind),
+        &[],
         USAGE_DUMP_NOW,
     )
 }

@@ -23,7 +23,7 @@
 //! write goes through [`field_mut`], and a key that is absent or `null` stays
 //! exactly as it was.
 
-use crate::dashboard::{scoped_empty, scoped_row_ids, CLAUDE_TODAY_ID};
+use crate::dashboard::{ai_line_in_scope, scoped_empty, scoped_row_ids, CLAUDE_TODAY_ID};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use store::{DashboardLayout, DashboardTile};
@@ -199,7 +199,6 @@ fn scope_ai_usage(payload: &mut Value, kept: &BTreeSet<String>, scope: &str) {
     // scope's rows' alone, and so is what the payload carries per row: `lines` is
     // cut to those rows and `rollupsMessage` is gone.
     let narrowed = if let Some(header) = ai_header(payload, scope) {
-        let rows = crate::dashboard::ai_scope_rows(scope);
         if let Some(map) = payload.as_object_mut() {
             map.insert("freshness".into(), header.freshness);
             map.insert("loading".into(), Value::Bool(header.loading));
@@ -207,7 +206,7 @@ fn scope_ai_usage(payload: &mut Value, kept: &BTreeSet<String>, scope: &str) {
             map.remove("rollupsMessage");
         }
         if let Some(lines) = array_mut(payload, "lines") {
-            lines.retain(|l| rows.contains(&str_of(l, "id")));
+            lines.retain(|l| ai_line_in_scope(str_of(l, "id"), scope));
         }
         true
     } else {
@@ -249,12 +248,11 @@ fn scope_ai_usage(payload: &mut Value, kept: &BTreeSet<String>, scope: &str) {
 /// no `lines` (a setup or error state).
 ///
 /// **A tile's scope picks only which figures it shows.** Every `\u{26a0}` warning
-/// from a configured AI source (the three plans, Claude's, Codex's and Copilot's
-/// `copilot-plan`; both Admin keys; both Copilot billing halves; the Claude Code logs,
+/// from a configured AI source (every plan card, a host's included; both Admin keys; both Copilot billing halves; the Claude Code logs,
 /// and a key the credential store would not read) shows on every AI Usage tile,
 /// named by `section_name` (the id only scopes it): the payload's `footer` and an overview card's `\u{26a0}`
 /// entry are the whole tile's, whatever the scope. Only three things follow
-/// the scope's **relevant rows** (`ai_scope_rows`), never another vendor's:
+/// the scope's **relevant rows** (`ai_line_in_scope`), never another vendor's:
 /// `freshness` (the kept rows' clocks, merged as the whole tile's are),
 /// `loading` (a relevant row loading, or a relevant key unread), and the body
 /// `message`, which is, in order: (1) the loading line if a relevant key is
@@ -277,10 +275,9 @@ pub(crate) fn ai_header(inputs: &Value, scope: &str) -> Option<AiHeader> {
         return None;
     }
     let lines = inputs["lines"].as_array()?;
-    let rows = crate::dashboard::ai_scope_rows(scope);
     let mine: Vec<&Value> = lines
         .iter()
-        .filter(|l| rows.contains(&str_of(l, "id")))
+        .filter(|l| ai_line_in_scope(str_of(l, "id"), scope))
         .collect();
     let segments = |key: &str| -> Vec<Value> { mine.iter().map(|l| l[key].clone()).collect() };
     let rollups_on = mine
