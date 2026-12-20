@@ -358,7 +358,7 @@ impl AgentClient {
                 // The guard's resolver is the ONLY resolution this client
                 // performs, so the addresses it connects to are the addresses
                 // that were vetted. An IP literal skips resolvers, and is
-                // vetted in `get_body`.
+                // vetted in `get`.
                 .dns_resolver(std::sync::Arc::new(plain::Vetted::new(lookup, policy)))
                 // A proxy would receive the token and resolve the name where
                 // this client cannot see it, so the guarantee could not be
@@ -785,7 +785,7 @@ mod tests {
         assert_ne!(message, Fault::NotFound.message(AGENT));
     }
 
-    /// Pins the exact-`200` success rule in `get_body()`. A 204 has no body to
+    /// Pins the exact-`200` success rule in `get()`. A 204 has no body to
     /// decode, so treating it as success would hand `serde_json` an empty
     /// string and report a decode failure — or, worse, silently succeed if a
     /// payload ever gained defaults (`Vec<Container>` is one `#[serde(default)]`

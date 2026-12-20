@@ -184,9 +184,12 @@ Rules:
 <pre><code>bash bootstrap.sh --plan-usage=claude,codex</code></pre>
           <p>
             Name only <code>claude</code> or <code>codex</code> for one of them, and
-            <code>--plan-usage=off</code> to stop. It needs an agent release that can
-            report plan limits: if the latest one can't, the installer says so and
-            changes nothing. There is nothing to turn on in Solador: the AI Usage tile
+            <code>--plan-usage=off</code> to stop. It needs an up-to-date Solador and
+            an agent release that can report plan limits: if the latest agent can't,
+            the installer says so and changes nothing. An agent installed with
+            <code>--system-daemon</code> can't report them, because its service user
+            has no Claude Code or Codex sign-in. There is nothing to turn on in
+            Solador: the AI Usage tile
             (<strong>Edit dashboard</strong> adds one) shows a card for each
             subscription, with the most up-to-date reading from the machines you have
             turned it on for, and says which machine a reading came from when it is not
@@ -196,7 +199,7 @@ Rules:
             The agent reads the sign-in that tool has saved and asks Anthropic or
             OpenAI directly: when it starts, every 15 minutes after that, and when
             another account signs in. It never changes the sign-in, and sends it
-            nowhere else. What Solador gets is how much of each limit is used and
+            only to that vendor. What Solador gets is how much of each limit is used and
             when it resets, any spend and its cap, the plan's name and a one-way hash that tells two
             subscriptions apart. Whoever holds the agent's token can read the same. On a
             Mac, macOS may ask on that Mac's own screen whether Claude Code's
