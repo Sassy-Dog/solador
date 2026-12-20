@@ -8,6 +8,7 @@
 //! read: the opt-in is the caller's, passed to [`Poller::gate`] as `enabled`.
 
 use crate::schedule::Schedule;
+use crate::statusline::FUTURE_SKEW_SECS;
 use crate::{PlanErrorKind, PlanUsageError, MAX_RETRY_AFTER_SECS, RATE_LIMITED_CODE};
 
 /// The longest a run of 429s backs a provider off, as a multiple of the cadence.
@@ -42,6 +43,10 @@ pub enum Gate {
     Wait(u64),
     /// Read now.
     Due,
+    /// Due, and left alone: another machine already has a current reading of the
+    /// subscription. [`Poller::gate`] never answers it. Whether one has is the
+    /// caller's to know, like the opt-in, and it is no part of the schedule.
+    Covered,
 }
 
 /// One provider's schedule. Holds no reading and no token.
@@ -66,11 +71,21 @@ pub struct Poller {
     /// `last_attempt` so a restored cadence wait does not masquerade as an
     /// active read, and an active read does not flip to "next read in …".
     in_flight: bool,
+    /// The operator asked for a read ([`force_due`](Self::force_due)) and none
+    /// has begun since.
+    forced: bool,
 }
 
 impl Poller {
     /// Whether the provider may be read at `now`. Pure: the whole opt-in and
     /// schedule decision, with no I/O.
+    ///
+    /// A time no read of this clock could have left is ignored, or a clock that
+    /// was ahead and then corrected would hold the provider until it caught up:
+    /// a last read dated after `now`, and a 429's wait that ends further ahead
+    /// than any wait can ([`longest_wait_secs`]), as [`restore`](Self::restore)
+    /// does. Both allow [`FUTURE_SKEW_SECS`]. The read that follows is dated by
+    /// the corrected clock, so a step back costs one read, not one a pass.
     #[must_use]
     pub fn gate(&self, enabled: bool, now: u64, cadence_secs: u64) -> Gate {
         if !enabled {
@@ -79,15 +94,27 @@ impl Poller {
         if self.parked {
             return Gate::Parked;
         }
-        let due_at = self
-            .last_attempt
+        let newest = now.saturating_add(FUTURE_SKEW_SECS);
+        let last_attempt = self.last_attempt.filter(|at| *at <= newest);
+        let due_at = last_attempt
             .map_or(now, |at| at.saturating_add(cadence_secs))
-            .max(self.not_before.unwrap_or(0));
+            .max(self.rate_limited_until(now, cadence_secs).unwrap_or(0));
         if due_at <= now {
             Gate::Due
         } else {
             Gate::Wait(due_at - now)
         }
+    }
+
+    /// When the 429's wait that is running at `now` ends, or `None` when none is:
+    /// none was asked for, it is over, or it ends further ahead than any wait can
+    /// and is ignored ([`gate`](Self::gate)).
+    #[must_use]
+    pub fn rate_limited_until(&self, now: u64, cadence_secs: u64) -> Option<u64> {
+        let latest = now
+            .saturating_add(FUTURE_SKEW_SECS)
+            .saturating_add(longest_wait_secs(cadence_secs));
+        self.not_before.filter(|at| *at > now && *at <= latest)
     }
 
     /// Starts a read at `now` and returns its generation, which [`settle`]
@@ -97,6 +124,7 @@ impl Poller {
     pub fn begin(&mut self, now: u64) -> u64 {
         self.last_attempt = Some(now);
         self.in_flight = true;
+        self.forced = false;
         self.generation
     }
 
@@ -200,6 +228,15 @@ impl Poller {
         self.last_attempt = None;
         self.not_before = None;
         self.parked = false;
+        self.forced = true;
+    }
+
+    /// [`reset`](Self::reset) for another account's sign-in: a check the
+    /// operator asked for is still owed, whoever is signed in by now.
+    pub(crate) fn restart(&mut self) {
+        let forced = self.forced;
+        self.reset();
+        self.forced = forced;
     }
 
     /// Which run of this schedule it is: [`reset`](Self::reset) starts another.
@@ -208,6 +245,13 @@ impl Poller {
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Whether a read the operator asked for ([`force_due`](Self::force_due)) has
+    /// yet to begin. Such a read is made whoever else has the figures.
+    #[must_use]
+    pub fn forced(&self) -> bool {
+        self.forced
     }
 
     /// Whether a refused keychain has parked the provider.
@@ -633,5 +677,110 @@ mod tests {
         poller.parked = true;
         assert_eq!(poller.gate(true, NOW + 7_200, CADENCE), Gate::Parked);
         assert_eq!(poller.gate(false, NOW + 7_200, CADENCE), Gate::Off);
+    }
+
+    /// The clock was set back further than the skew allowed: how long ago the last
+    /// read was is unknown, so one is made, and the cadence runs from there.
+    /// Negative control: add the cadence to any `last_attempt` and the wait is
+    /// the hour plus the cadence.
+    #[test]
+    fn a_last_read_dated_ahead_of_the_clock_is_due_once() {
+        let mut poller = Poller::default();
+        record(&mut poller, "claude-plan", None, NOW + 3_600);
+        assert_eq!(poller.gate(true, NOW, CADENCE), Gate::Due);
+        // Read by the corrected clock, which every pass now agrees with.
+        record(&mut poller, "claude-plan", None, NOW);
+        for later in [0, 1, 60, CADENCE - 1] {
+            assert_eq!(
+                poller.gate(true, NOW + later, CADENCE),
+                Gate::Wait(CADENCE - later)
+            );
+        }
+        // A clock nudged by a few seconds keeps its schedule.
+        let skew = FUTURE_SKEW_SECS;
+        assert_eq!(
+            poller.gate(true, NOW - skew, CADENCE),
+            Gate::Wait(CADENCE + skew)
+        );
+        assert_eq!(poller.gate(true, NOW - skew - 1, CADENCE), Gate::Due);
+    }
+
+    /// No 429 asks for longer than [`longest_wait_secs`], so a wait that ends
+    /// later than that was set by a clock since corrected. One that could be
+    /// honest is kept, however the last read is dated.
+    #[test]
+    fn a_429s_wait_ends_within_the_longest_there_is_whatever_the_clock_did() {
+        let longest = longest_wait_secs(CADENCE);
+        let day = throttled(Some(MAX_RETRY_AFTER_SECS));
+        let mut poller = Poller::default();
+        record(&mut poller, "claude-plan", Some(&day), NOW);
+        let skew = FUTURE_SKEW_SECS;
+        assert_eq!(
+            poller.gate(true, NOW - skew, CADENCE),
+            Gate::Wait(longest + skew)
+        );
+        assert_eq!(poller.gate(true, NOW - skew - 1, CADENCE), Gate::Due);
+        assert_eq!(
+            poller.gate(true, NOW - 365 * 86_400, CADENCE),
+            Gate::Due,
+            "a year's wait is nobody's"
+        );
+
+        // Half an hour's wait, and a clock an hour fast when it was set.
+        let mut poller = Poller::default();
+        record(
+            &mut poller,
+            "claude-plan",
+            Some(&throttled(None)),
+            NOW + 3_600,
+        );
+        assert_eq!(
+            poller.gate(true, NOW, CADENCE),
+            Gate::Wait(3_600 + 2 * CADENCE),
+            "a 429 is not asked again early"
+        );
+    }
+
+    /// An operator's check is owed one read, and starting it pays it.
+    #[test]
+    fn a_check_is_forced_until_its_read_starts() {
+        let mut poller = Poller::default();
+        assert!(!poller.forced(), "due is not asked for");
+        record(&mut poller, "claude-plan", None, NOW);
+        poller.force_due();
+        assert!(poller.forced());
+        poller.begin(NOW);
+        assert!(!poller.forced());
+        // Asked again while that read is out: it is owed another.
+        poller.force_due();
+        assert!(poller.forced());
+        poller.reset();
+        assert!(!poller.forced(), "turned off, nothing is owed");
+    }
+
+    /// What the gate waits on and what Settings may call a running 429 are one
+    /// answer.
+    #[test]
+    fn a_429s_wait_is_running_only_while_the_gate_keeps_it() {
+        let mut poller = Poller::default();
+        assert_eq!(poller.rate_limited_until(NOW, CADENCE), None);
+        let limited = failure(PlanErrorKind::RateLimited {
+            retry_after_secs: None,
+        });
+        record(&mut poller, "claude-plan", Some(&limited), NOW);
+        let end = NOW + 2 * CADENCE;
+        let earliest = end - FUTURE_SKEW_SECS - longest_wait_secs(CADENCE);
+        for (now, until) in [
+            (NOW, Some(end)),
+            (end - 1, Some(end)),
+            (end, None),
+            // The clock was set back: up to the longest wait it may be honest.
+            (earliest, Some(end)),
+            (earliest - 1, None),
+        ] {
+            assert_eq!(poller.rate_limited_until(now, CADENCE), until);
+            let waits = matches!(poller.gate(true, now, CADENCE), Gate::Wait(_));
+            assert_eq!(waits, until.is_some());
+        }
     }
 }

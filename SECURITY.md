@@ -15,7 +15,8 @@ Worth stating plainly, because the interesting surface is not where it usually
 is for a desktop app.
 
 **The agent is the part to look at.** `agent/` is an HTTP service that reports
-host metrics and container lists, guarded by a single bearer token. It is
+host metrics, container lists and, only where the host turned that on, its user's
+Claude and Codex plan limits, guarded by a single bearer token. It is
 designed so that, over plain HTTP, it is tailnet-only **by default** and refuses
 to start without a tailnet address; an explicit `SOLADOR_AGENT_BIND` can change
 that. With TLS on (the default for a fresh install) and no Tailscale it binds
@@ -28,7 +29,7 @@ cloud-VPC networks also use, so an address there may not be on a tailnet at all
 last hop can leave the tailnet in cleartext). Pairing a host, which pins its
 TLS certificate, is the stronger protection. See "Network exposure" in
 `agent/README.md`. If you can make it answer from somewhere
-it shouldn't, or make it leak beyond the metrics it is meant to serve, that is
+it shouldn't, or make it leak beyond the readings it is meant to serve, that is
 a report worth filing.
 
 **The agent can read two other programs' sign-ins, and only where the host turned
@@ -51,7 +52,7 @@ URLs out of transport errors for exactly this reason: a SAS token is a URL
 query string, and error messages get pasted into issues. The one credential
 Solador reads that it did not store is another tool's own sign-in, for the
 AI Usage tile's plan limits: off until picked and finished in that source's
-steps, with the token used for one request per poll, never copied, written or
+steps, with the token used for one request per plan read, never copied, written or
 refreshed. For Claude Code and Codex, the account IDs in their files are read
 about once a minute and kept only as a one-way hash (`docs/SECRETS.md`,
 "Borrowed sign-ins"). A path that makes either credential leave that request,

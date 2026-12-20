@@ -270,9 +270,10 @@
   `aws-lc-sys` builds under that cross-compile at all is untested); and a
   post-quantum provider built on `ring` or pure Rust, because none was found
   (the BoringSSL- and OpenSSL-backed alternatives are C builds too). Accepted
-  cost: recorded traffic (host metrics, container lists, and the bearer token
+  cost: recorded traffic (host metrics, container lists, plan limits where the
+  host reports them, and the bearer token
   inside the pinned session) is exposed to harvest-now-decrypt-later. Nothing
-  mitigates the recorded metrics and container lists. The token is long-lived
+  mitigates the recorded readings. The token is long-lived
   until an operator rotates it by hand (`agent/README.md`, **Install**; nothing
   rotates it automatically), so rotating it limits only how long a harvested
   token stays usable. Revisit when: (1) rustls removes the

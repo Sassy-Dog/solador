@@ -1387,6 +1387,34 @@ test("each Sources host row ends with its agent-release line in Rust's colour, a
   await expect(page.locator('.connection-row:not([data-kind="host"]) .agent-release')).toHaveCount(0);
 });
 
+test("a host row says which plans it reports", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const reporting = settings.hosts.rows.filter((h) => h.plans);
+  expect(reporting, "the fixture has one host that reports plans").toHaveLength(1);
+  for (const host of settings.hosts.rows) {
+    await openConnection(page, `host:${host.id}`);
+    const row = page.locator(`.host-row[data-host="${host.id}"]`);
+    await expect(row).toBeVisible();
+    const line = row.locator(".plan-limits");
+    if (host.plans) {
+      // Rust's sentence and nothing added to it.
+      expect(host.plans).toMatch(/^Plan limits: Claude \(.+\), Codex$/);
+      await expect(line).toHaveText(host.plans);
+      await expect(line).toBeVisible();
+      // A long reason wraps inside the row.
+      await page.setViewportSize({ width: 480, height: 900 });
+      await expect.poll(() => line.evaluate((el) => {
+        const r = el.getBoundingClientRect(), box = el.closest(".host-row").getBoundingClientRect();
+        return r.left >= box.left && r.right <= box.right + 0.5;
+      }), { message: "the line stays inside its row at 480px" }).toBe(true);
+      await page.setViewportSize({ width: 1280, height: 900 });
+    } else {
+      // A host that reports none has no such line, not an empty one.
+      await expect(line).toHaveCount(0);
+    }
+  }
+});
+
 test("Add Host names the terminal route that pairs a host over ssh (#865)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   await addConnection(page, "host");

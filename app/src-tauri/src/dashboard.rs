@@ -339,8 +339,9 @@ pub(crate) const AI_ROW_IDS: [&str; 9] = [
 /// loading and setup sentence a tile carries. Derived from the scope and not
 /// from the rows that exist, because a row that is not there yet (a key still
 /// unread) is exactly what holds a tile loading. `attention` and `all` speak
-/// for every row; an unknown `item:` speaks for none.
-pub(crate) fn ai_scope_rows(scope: &str) -> Vec<&'static str> {
+/// for every row; an unknown `item:` speaks for none. One plan card
+/// (`item:claude-plan:…`) is not a row here: [`ai_line_in_scope`] knows it.
+fn ai_scope_rows(scope: &str) -> Vec<&'static str> {
     use crate::usage::{COPILOT_ORG_ID, COPILOT_PERSONAL_ID, COPILOT_PLAN_ID};
     let vendor = |v: &str| {
         AI_ROW_IDS
@@ -367,6 +368,23 @@ pub(crate) fn ai_scope_rows(scope: &str) -> Vec<&'static str> {
             Some(id) => AI_ROW_IDS.into_iter().filter(|row| *row == id).collect(),
             None => AI_ROW_IDS.to_vec(),
         },
+    }
+}
+
+/// Whether an AI Usage tile scoped to `scope` speaks for the line `line_id`. A
+/// plan card's line answers to every scope its provider's row does, and to its
+/// own `item:`.
+pub(crate) fn ai_line_in_scope(line_id: &str, scope: &str) -> bool {
+    let row = plan_row_id(line_id);
+    scope.strip_prefix("item:") == Some(line_id) || ai_scope_rows(scope).contains(&row)
+}
+
+/// The plan row a card belongs to (`claude-plan` for `claude-plan:…`). Any other
+/// id is its own row.
+fn plan_row_id(id: &str) -> &str {
+    match crate::plan_usage::from_section_id(id) {
+        Some(provider) => crate::plan_usage::section_id(provider),
+        None => id,
     }
 }
 
@@ -744,9 +762,11 @@ fn add_vendor_scope(r: &mut Value) {
     }
 }
 
-/// One row per plan, carrying the Machines tile's meters. Its id is the plan
+/// One row per plan card, carrying the Machines tile's meters. Its id is the plan
 /// section's, never built from its label, which carries a plan name that can
-/// change (Anthropic renamed Max 20x to Ultra). Only red asks for attention:
+/// change (Anthropic renamed Max 20x to Ultra). A card with an id of its own also
+/// answers to its provider's (`item:claude-plan`), so a tile saved for the one
+/// Claude plan keeps every Claude card. Only red asks for attention:
 /// amber is a pace, and a pace is a forecast. The plans are Claude's, Codex's
 /// and Copilot's (`copilot-plan`): the one Copilot card, whose seat meter and
 /// billing `halves` are one row. It answers to the `plans` scope *and* the
@@ -777,16 +797,91 @@ fn plan_rows(p: &Value) -> Vec<Value> {
                 r["halves"] = plan["halves"].clone();
             }
             // Rust's sentence on where the figures are from when they are not
-            // the plan read's (Claude Code's status line, while Anthropic
-            // refuses the read); absent on a plan with none (#808).
+            // this machine's own plan read (a host's agent, or Claude Code's
+            // status line); absent on a plan with none (#808).
             if !plan["source"].is_null() {
                 r["source"] = plan["source"].clone();
             }
             add_scope(&mut r, "plans");
             add_vendor_scope(&mut r);
+            let id = string(plan, "id");
+            if plan_row_id(id) != id {
+                add_scope(&mut r, &format!("item:{}", plan_row_id(id)));
+            }
             r
         })
         .collect()
+}
+
+fn choice(id: &str, label: &str) -> Value {
+    json!({"value":format!("item:{id}"),"label":label})
+}
+
+/// Offers the one row a saved tile keeps, when [`item_scopes`] does not: a plan
+/// card picked while its provider had several and now the only one left. Without
+/// it the tile would show the card and call it no longer available. The
+/// provider's own item, which had the lone card's name, is then named for what it
+/// keeps, as it is beside several.
+fn offer_saved_row(source: &mut Value, tile: &DashboardTile) {
+    let Some(id) = tile.scope.strip_prefix("item:") else {
+        return;
+    };
+    if list(source, "scopes")
+        .iter()
+        .any(|s| s["value"] == tile.scope)
+    {
+        return;
+    }
+    let saved = list(source, "rows")
+        .iter()
+        .find(|r| r["id"] == id)
+        .map(|r| choice(id, string(r, "label")));
+    if let (Some(saved), Some(scopes)) = (saved, source["scopes"].as_array_mut()) {
+        let plan = all_plans_choice(plan_row_id(id));
+        if let Some(own) = scopes.iter_mut().find(|s| s["value"] == plan["value"]) {
+            *own = plan;
+        }
+        scopes.push(saved);
+    }
+}
+
+/// The item that keeps every card of the provider whose plan row is `plan`, when
+/// a card of its own is offered beside it.
+fn all_plans_choice(plan: &str) -> Value {
+    let name = crate::usage::section_name(plan, crate::usage::NameOf::default());
+    choice(plan, &format!("All {name} plans"))
+}
+
+/// The single rows a tile can be scoped to: each row by its id.
+///
+/// A plan's cards are offered under their provider's own item, as they were when
+/// a provider had one: it survives an account switch, and a lone card needs no
+/// other. With more than one card that item keeps them all, so it is named for
+/// that, and each card with an id of its own is offered after it.
+fn item_scopes(rows: &[Value]) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut plans = BTreeSet::new();
+    for r in rows {
+        let (id, label) = (string(r, "id"), string(r, "label"));
+        let plan = plan_row_id(id);
+        let several = crate::plan_usage::from_section_id(id).is_some()
+            && rows
+                .iter()
+                .filter(|r| plan_row_id(string(r, "id")) == plan)
+                .count()
+                > 1;
+        if !several {
+            out.push(choice(plan, label));
+            continue;
+        }
+        if plans.insert(plan) {
+            out.push(all_plans_choice(plan));
+        }
+        if id != plan {
+            out.push(choice(id, label));
+        }
+    }
+    out
 }
 
 fn source_rows(id: &str, p: &Value) -> Vec<Value> {
@@ -1251,10 +1346,7 @@ fn source_view(id: &str, title: &str, payload: &Value) -> Value {
         .into_iter()
         .map(|(value, label)| json!({"value":value,"label":label}))
         .collect();
-    scopes.extend(
-        rows.iter()
-            .map(|r| json!({"value":format!("item:{}",string(r,"id")),"label":string(r,"label")})),
-    );
+    scopes.extend(item_scopes(&rows));
     let attention = rows.iter().filter(|r| r["attention"] == true).count();
     let severity = rows
         .iter()
@@ -2064,7 +2156,11 @@ pub fn view_for_width_bp(
                 .iter()
                 .find(|v| v["id"] == *id)
                 .unwrap_or(&Value::Null);
-            source_view(id, title, payload)
+            let mut source = source_view(id, title, payload);
+            for tile in layout.tiles.iter().filter(|t| t.source == *id) {
+                offer_saved_row(&mut source, tile);
+            }
+            source
         })
         .collect();
     let (hidden_tiles, tiles): (Vec<_>, Vec<_>) = layout

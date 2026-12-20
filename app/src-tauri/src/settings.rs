@@ -970,6 +970,10 @@ pub struct StoreSections<'a> {
     /// (#489). `NotChecked` until the first check settles — a state of its own,
     /// never a verdict.
     pub agent_release: &'a viewmodel::agent_release::Latest,
+    /// Each host's sentence about the plan limits its agent reports
+    /// ([`crate::plan_usage::host_line`]), for the hosts that report any. Live,
+    /// like the lists above, and shown on the host's own row alone.
+    pub plan_lines: &'a [(Uuid, String)],
     /// Each part's last read (see [`PartReads`]). Live, like the lists above,
     /// and only ever shown on a source's walk: a Sources row's status stays
     /// configuration alone, apart from OpenClaw's session state and a remote
@@ -1044,6 +1048,43 @@ impl PartRead {
 pub struct PartReads {
     pub now: u64,
     pub reads: Vec<(&'static str, &'static str, PartRead)>,
+    /// The Plan limits parts whose reads are left to a host's agent for now,
+    /// keyed the same way.
+    pub left_to: Vec<(&'static str, &'static str, LeftToHost)>,
+}
+
+/// A host's agent already has a current reading of the plan this machine's
+/// sign-in is on, so its limits are not requested from here meanwhile. Whose
+/// sign-in it is still is checked, which for Codex opens the sign-in's own file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftToHost {
+    /// Whose sign-in it is (`Claude Code`).
+    pub holder: &'static str,
+    /// The host's name, as Settings spells it.
+    pub host: String,
+}
+
+impl LeftToHost {
+    /// Until when, and why: true of a parked or waiting provider too, which the
+    /// end of the host's reading would not get read.
+    fn meanwhile(&self) -> String {
+        format!("while {} has a current reading of the same plan", self.host)
+    }
+
+    /// A Check's whole answer for the part.
+    fn note(&self) -> String {
+        format!("Not requested from here {}.", self.meanwhile())
+    }
+}
+
+impl PartReads {
+    /// The host a part's reads are left to, if one has them.
+    fn left(&self, kind: &str, part: &str) -> Option<&LeftToHost> {
+        self.left_to
+            .iter()
+            .find(|(k, p, _)| *k == kind && *p == part)
+            .map(|(_, _, left)| left)
+    }
 }
 
 /// The reads of the three panels that keep their own state rather than a
@@ -1104,7 +1145,8 @@ pub fn last_read_line(read: &PartRead, now: u64) -> Option<Value> {
     }
 }
 
-/// Puts each part's `lastRead` on the walk's parts. Only a part that is **on**
+/// Puts each part's `lastRead` on the walk's parts, and the true status on a
+/// Plan limits part whose reads are left to a host. Only a part that is **on**
 /// gets one: a part that is off has nothing read, and a Plan limits part stays
 /// behind its opt-in, because this builds from what the loop already recorded
 /// and never reads another program's sign-in.
@@ -1122,8 +1164,16 @@ fn attach_last_reads(kind: &str, walk: &mut Value, reads: &PartReads) {
             .iter()
             .find(|(k, p, _)| *k == kind && *p == id)
             .and_then(|(_, _, read)| last_read_line(read, reads.now));
+        let left = reads.left(kind, id);
         if let Some(line) = line {
             part["lastRead"] = line;
+        }
+        if let Some(left) = left {
+            part["status"] = json!(format!(
+                "On. Its limits aren't requested from here {}. {}'s account is still checked every minute.",
+                left.meanwhile(),
+                left.holder
+            ));
         }
     }
 }
@@ -1315,11 +1365,15 @@ pub fn check_reply(kind: &str, parts: &[CheckedPart], reads: &PartReads) -> Valu
                     read.unwrap_or_else(|| json!({"text": CHECK_NOTHING_READ, "attention": false}))
                 }
                 // Nothing recorded and nothing woken: nothing to say.
-                CheckOutcome::Scheduled => {
-                    let mut line = read?;
-                    line["note"] = json!(CHECK_SCHEDULED);
-                    line
-                }
+                CheckOutcome::Scheduled => match (read, reads.left(kind, &part.id)) {
+                    (None, None) => return None,
+                    (None, Some(left)) => json!({"text": left.note(), "attention": false}),
+                    (Some(mut line), left) => {
+                        line["note"] =
+                            left.map_or_else(|| json!(CHECK_SCHEDULED), |left| json!(left.note()));
+                        line
+                    }
+                },
             };
             Some(json!({"id": part.id, "title": part.title, "line": line}))
         })
@@ -1393,6 +1447,7 @@ pub fn view(
         plain_refused,
         agent_versions,
         agent_release,
+        plan_lines,
         part_reads: _,
     } = store;
     json!({
@@ -1416,6 +1471,7 @@ pub fn view(
                 versions: agent_versions,
                 latest: agent_release,
             },
+            plan_lines,
             &settings.machine_alerts,
         ),
         "services": services_tab(vendors),
@@ -1608,6 +1664,14 @@ pub fn none_added_message() -> String {
         "No AI usage yet \u{2014} add {names} in \
          {OPEN_LABEL} \u{2192} {SOURCES_LABEL} \u{2192} {ADD_SOURCE_LABEL}"
     )
+}
+
+/// What an AI Usage tile says in place of a setup instruction while a host that
+/// may have the plan has not answered: `No AI usage yet — studio-mac hasn’t
+/// answered`. `what` is `AI` for the whole tile, or the vendor's title.
+#[must_use]
+pub fn awaiting_hosts_message(what: &str, awaiting: &str) -> String {
+    format!("No {what} usage yet \u{2014} {awaiting}")
 }
 
 /// The one sentence a source with no part set up shows on its tile.
@@ -3121,7 +3185,7 @@ fn anthropic_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]
                     &plan_usage_section(s)["claude"],
                     s.claude_plan_usage_enabled,
                     "Your plan\u{2019}s limits",
-                    "Reads Claude Code\u{2019}s sign-in for one read-only request to Anthropic each poll, never storing, refreshing or changing it, and checks the account each minute, keeping only a one-way hash.",
+                    "Each plan read sends one read-only request to Anthropic with Claude Code\u{2019}s sign-in, never storing, refreshing or changing it; Solador checks the account each minute, keeping only a one-way hash.",
                     "Off by default. The sign-in is read from the keychain item \u{201c}Claude Code-credentials\u{201d} on a Mac, otherwise (or if the keychain has none) from ~/.claude/.credentials.json, and the token is dropped after the request. The plan\u{2019}s name comes from Claude Code\u{2019}s ~/.claude.json, and so do the account and organization IDs, which are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. Nothing else is kept from the file. On a Mac, macOS may ask once whether to allow the read; if it is refused, the AI Usage panel says so and nothing is asked again until you turn this off and on, or restart Solador. The endpoint is undocumented and may change.",
                 ),
                 walk_part(
@@ -3154,7 +3218,7 @@ fn openai_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
                     &plan_usage_section(s)["codex"],
                     s.codex_plan_usage_enabled,
                     "Your Codex plan\u{2019}s limits",
-                    "Reads Codex\u{2019}s ChatGPT sign-in for one read-only request to ChatGPT each poll, never storing, refreshing or changing it, and checks the account each minute, keeping only a one-way hash.",
+                    "Each plan read sends one read-only request to ChatGPT with Codex\u{2019}s ChatGPT sign-in, never storing, refreshing or changing it; Solador checks the account each minute, keeping only a one-way hash.",
                     "Off by default. The sign-in is read from $CODEX_HOME/auth.json, else ~/.codex/auth.json, and the token is dropped after the request. The account ID in that file (which goes with that request) and the user ID are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. Solador never starts Codex. A Codex set to keep its sign-in in the OS keyring has no file, and reads as not signed in. The endpoint is undocumented and may change.",
                 ),
             ],
@@ -3409,13 +3473,13 @@ fn plan_usage_section(settings: &Settings) -> Value {
             settings.claude_plan_usage_enabled,
             "Read Claude Code's sign-in",
             "Claude Code",
-            "Off by default. When on, Solador reads Claude Code's saved sign-in on each poll (on a Mac, the keychain item \u{201c}Claude Code-credentials\u{201d}; otherwise, or if the keychain has none, ~/.claude/.credentials.json), sends one read-only request for the plan's limits to Anthropic, and drops the token. It also reads the plan's name from Claude Code's ~/.claude.json, plus the account and organization IDs, which are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. Nothing else is kept from the file. It never stores, refreshes or changes the sign-in. On a Mac, macOS may ask once whether to allow the read; if it is refused, the AI Usage panel says so and nothing is asked again until you turn this off and on, or restart Solador. The endpoint is undocumented and may change.",
+            "Off by default. When on, each time it reads the plan Solador reads Claude Code's saved sign-in (on a Mac, the keychain item \u{201c}Claude Code-credentials\u{201d}; otherwise, or if the keychain has none, ~/.claude/.credentials.json), sends one read-only request for the plan's limits to Anthropic, and drops the token. It also reads the plan's name from Claude Code's ~/.claude.json, plus the account and organization IDs, which are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. Nothing else is kept from the file. It never stores, refreshes or changes the sign-in. On a Mac, macOS may ask once whether to allow the read; if it is refused, the AI Usage panel says so and nothing is asked again until you turn this off and on, or restart Solador. The endpoint is undocumented and may change.",
         ),
         "codex": entry(
             settings.codex_plan_usage_enabled,
             "Read Codex's sign-in",
             "Codex",
-            "Off by default. When on, Solador reads Codex's saved ChatGPT sign-in on each poll ($CODEX_HOME/auth.json, else ~/.codex/auth.json), sends one read-only request for the plan's limits to ChatGPT, and drops the token. It also reads the account ID in that file (which goes with that request) and the user ID; both are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. It never stores, refreshes or changes the sign-in, and never starts Codex. A Codex set to keep its sign-in in the OS keyring has no file, and reads as not signed in. The endpoint is undocumented and may change.",
+            "Off by default. When on, each time it reads the plan Solador reads Codex's saved ChatGPT sign-in ($CODEX_HOME/auth.json, else ~/.codex/auth.json), sends one read-only request for the plan's limits to ChatGPT, and drops the token. It also reads the account ID in that file (which goes with that request) and the user ID; both are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. It never stores, refreshes or changes the sign-in, and never starts Codex. A Codex set to keep its sign-in in the OS keyring has no file, and reads as not signed in. The endpoint is undocumented and may change.",
         ),
         "antigravity": json!({
             "label": "Run Antigravity CLI for plan limits",
@@ -3924,6 +3988,7 @@ fn hosts_tab(
     certificate_changed: &[Uuid],
     plain_refused: &[Uuid],
     agent: AgentRelease<'_>,
+    plan_lines: &[(Uuid, String)],
     alerts: &MachineAlerts,
 ) -> Value {
     json!({
@@ -3961,6 +4026,13 @@ fn hosts_tab(
                 // a line too, not an absence — so the frontend never decides
                 // what a missing key means.
                 "agentRelease": agent.line(host),
+                // Live: which plans this host's agent reports, or why it can't
+                // read one. `null` when it reports none, and then there is no
+                // line to paint.
+                "plans": plan_lines
+                    .iter()
+                    .find(|(id, _)| *id == host.id)
+                    .map(|(_, line)| line.as_str()),
             }))
             .collect::<Vec<_>>(),
         "add": {

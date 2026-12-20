@@ -82,6 +82,19 @@ const FAILURE_THRESHOLD: u32 = 2;
 /// glance, slow enough to be free.
 const HEALTH_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How often each host's agent is asked for its plan limits (`/v1/plans`).
+///
+/// The agent answers from memory and reads the vendors on its own 15-minute
+/// timer, so asking costs the host nothing and a minute bounds how long a fresh
+/// reading waits to be seen. Fixed, like [`HEALTH_POLL_INTERVAL`]: the cadence
+/// that spends anything is the agent's.
+const HOST_PLANS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The longest wall-clock round trip a `/v1/plans` answer is believed after:
+/// twice the client's whole timeout. An awake machine cannot take that long, so
+/// a longer one slept in the middle, and how old the answer is nobody can say.
+const HOST_PLANS_MAX_ROUND_TRIP_SECS: u64 = 2 * agentclient::REQUEST_TIMEOUT.as_secs();
+
 /// How long one panel's loop waits before its next pass, read from the store
 /// **now** rather than captured when the task was spawned.
 ///
@@ -100,10 +113,11 @@ const HEALTH_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs
 /// on read, so what comes back here is already the enforced value — callers
 /// must not clamp it again, and a hand-edited `store.json` gets no say in it.
 ///
-/// [`POLL_INTERVAL`] and [`HEALTH_POLL_INTERVAL`] are deliberately out of
-/// reach: there is no [`PanelInterval`] variant that names either, because the
-/// 1 Hz host poll is the time axis of the sparklines and agent health is
-/// liveness rather than a panel.
+/// [`POLL_INTERVAL`], [`HEALTH_POLL_INTERVAL`] and [`HOST_PLANS_INTERVAL`] are
+/// deliberately out of reach: there is no [`PanelInterval`] variant that names
+/// them, because the 1 Hz host poll is the time axis of the sparklines, agent
+/// health is liveness rather than a panel, and a host's plans are read on the
+/// agent's own timer.
 fn panel_interval(store: &Mutex<Store>, panel: PanelInterval) -> std::time::Duration {
     assert_store_not_held(store);
     let secs = {
@@ -180,6 +194,31 @@ struct HostState {
     /// than on every 1 Hz poll; cleared by anything else, so a host that
     /// recovers and is refused again is logged again.
     plain_refused: bool,
+    /// The host's last answer about its plan limits, from `/v1/plans` on
+    /// [`HOST_PLANS_INTERVAL`]. A failed read leaves it, and its readings go on
+    /// ageing by their own `read_at`. It goes with this state, so a host that
+    /// is removed, disabled or re-addressed takes its plans with it.
+    plans: HostPlans,
+    /// Whether the log has said that this host's `/v1/plans` fails. Cleared by
+    /// the next answer ([`record_host_plans`]).
+    plans_failure_logged: bool,
+}
+
+/// What a host's agent last said about the plan limits it reads.
+#[derive(Debug, Clone, Default, PartialEq)]
+enum HostPlans {
+    /// Asked, or about to be, and no answer yet. A host nobody can reach stays
+    /// here.
+    #[default]
+    Unknown,
+    /// Never asked: there is no token to ask with ([`poll_host_plans`]). Apart
+    /// from `Unknown` because no answer will ever come, so nothing may wait for
+    /// one.
+    NotAsked,
+    /// The agent is from before `/v1/plans`.
+    Unsupported,
+    /// What it reports. Empty when the host reads no plans.
+    Reported(Vec<subscription::report::Report>),
 }
 
 /// What identifies a poll task's *subject*: which host, on which endpoint.
@@ -297,6 +336,9 @@ struct App {
     /// because it runs on its own cadence and reads another program's sign-in,
     /// which nothing else on the usage loop does.
     plan_usage_wake: tokio::sync::Notify,
+    /// Has the hosts' plan limits asked for now: a resume from sleep, when
+    /// every held answer is as old as the sleep was long.
+    host_plans_wake: tokio::sync::Notify,
     /// The Sentry Crons panel's state, on the same default hourly cadence as the
     /// other Sentry read — not the Claude rollups' cadence.
     ///
@@ -934,6 +976,166 @@ async fn health_loop(app: Arc<App>) {
     }
 }
 
+/// The write side of the plans poll. Returns the line to log, if it earned one.
+///
+/// **A failure changes nothing the cockpit shows**, as with [`record_health`]:
+/// the last answer stays and ages, and neither the host's card nor its failure
+/// streak hears of it. A 404 is not a failure but an answer, and replaces an
+/// older one: the agent was rolled back to a build without the route.
+///
+/// `asked_at` and `received_at` are the wall clock when the request left and
+/// when its reply landed. Each reading's age is taken from `received_at`, so
+/// time the machine then spends asleep counts. An answer the machine slept
+/// through ([`slept_through`]) is dropped like a failed read, a 404 included,
+/// and is not logged: the host did nothing wrong, and the next pass asks again.
+///
+/// Only a failure the agent answered with is worth a line, once until it answers
+/// again. A host that refuses the token or the pairing, or that nothing can
+/// reach, says so on its own card. One that answers everything but this route
+/// says it nowhere: its plans stop arriving, and its last figures go stale on the
+/// AI Usage tile under its name.
+fn record_host_plans(
+    s: &mut HostState,
+    result: Result<Option<wire::Plans>, AgentError>,
+    asked_at: u64,
+    received_at: u64,
+) -> Option<String> {
+    let error = match result {
+        Ok(_) if slept_through(asked_at, received_at) => return None,
+        Ok(answer) => {
+            s.plans = match answer {
+                None => HostPlans::Unsupported,
+                Some(plans) => HostPlans::Reported(
+                    plans
+                        .plans
+                        .iter()
+                        .filter_map(|p| subscription::report::from_wire(p, received_at))
+                        .collect(),
+                ),
+            };
+            s.plans_failure_logged = false;
+            return None;
+        }
+        Err(error) => error,
+    };
+    match error {
+        AgentError::HttpStatus(_) | AgentError::DecodeFailed(_) => {
+            let entering = !std::mem::replace(&mut s.plans_failure_logged, true);
+            // The classified sentence: nothing the host sent is in it.
+            entering.then(|| {
+                format!(
+                    "host {:?}: could not read its plan limits: {}",
+                    s.name,
+                    error.user_message()
+                )
+            })
+        }
+        AgentError::Unreachable(_)
+        | AgentError::AuthFailed
+        | AgentError::CertificateChanged
+        | AgentError::NoTls
+        | AgentError::PlainHttpRefused(_) => None,
+    }
+}
+
+/// Whether the machine slept between a request and its reply, by the wall clock
+/// at each. The reply may have waited out the sleep in the socket, so dating it
+/// by when it was read would make an old reading look new.
+///
+/// A clock that stepped backwards meanwhile reads as no time at all.
+fn slept_through(asked_at: u64, received_at: u64) -> bool {
+    received_at.saturating_sub(asked_at) > HOST_PLANS_MAX_ROUND_TRIP_SECS
+}
+
+/// One pass of the plans poll: every host with a token, concurrently, through
+/// the client its other requests use.
+///
+/// A reply goes into the state captured with the client that asked. An edit to
+/// the host's address, token or pin replaces both ([`reload_hosts`],
+/// [`restart_host_task`]) and a removal drops them, so a reply that lands after
+/// one is written where nothing reads it.
+async fn poll_host_plans(app: &Arc<App>) {
+    let targets: Vec<(Arc<Mutex<HostState>>, Arc<AgentClient>)> = {
+        let hosts = app.hosts.lock().expect("poll set poisoned");
+        hosts
+            .iter()
+            .filter(|polled| polled.token_available)
+            .map(|polled| (Arc::clone(&polled.state), Arc::clone(&polled.client)))
+            .collect()
+    };
+
+    let mut requests = Vec::with_capacity(targets.len());
+    for (state, client) in targets {
+        requests.push(tokio::spawn(async move {
+            let asked_at = panel::now_unix();
+            let result = client.plans().await;
+            let received_at = panel::now_unix();
+            let line = record_host_plans(
+                &mut state.lock().expect("host state poisoned"),
+                result,
+                asked_at,
+                received_at,
+            );
+            // After the lock: `eprintln!` panics on a broken stderr, which
+            // under it would poison the host's state.
+            if let Some(line) = line {
+                eprintln!("{line}");
+            }
+        }));
+    }
+    for request in requests {
+        // As in `poll_health`: only a panicked task is reported here.
+        let _ = request.await;
+    }
+}
+
+/// The plans poll's loop: at launch, then every [`HOST_PLANS_INTERVAL`] and
+/// whenever it is woken. Its own loop, so a slow host delays no chart.
+async fn host_plans_loop(app: Arc<App>) {
+    let mut tick = tokio::time::interval(HOST_PLANS_INTERVAL);
+    // Same reason as every other loop here: `Burst` would fire every missed
+    // tick back-to-back after a suspend.
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            () = app.host_plans_wake.notified() => tick.reset(),
+        }
+        poll_host_plans(&app).await;
+    }
+}
+
+/// What each watched host last said about its plan limits, with its name, in
+/// Settings' host order (the store's; the cockpit sorts by name). A disabled
+/// host is not watched and is not here.
+///
+/// The store's lock is released before the poll set's is taken.
+fn host_plan_reports(app: &App) -> Vec<(Uuid, String, HostPlans)> {
+    assert_store_not_held(&app.store);
+    let order: Vec<Uuid> = {
+        let store = app.store.lock().expect("store poisoned");
+        store.hosts().iter().map(|host| host.id).collect()
+    };
+    let hosts = app.hosts.lock().expect("poll set poisoned");
+    order
+        .into_iter()
+        .filter_map(|id| {
+            let polled = hosts.iter().find(|polled| polled.key.id == id)?;
+            let s = polled.state.lock().expect("host state poisoned");
+            Some((id, s.name.clone(), s.plans.clone()))
+        })
+        .collect()
+}
+
+/// What each watched host says about the plan limits it reads, for its row in
+/// Settings ([`plan_usage::host_line`]). A host that reports none is not here.
+fn host_plan_lines(app: &App) -> Vec<(Uuid, String)> {
+    host_plan_reports(app)
+        .iter()
+        .filter_map(|(id, name, plans)| Some((*id, plan_usage::host_line(id, name, plans)?)))
+        .collect()
+}
+
 /// How often the newest verified agent release is looked up (#489), after the
 /// check made at startup.
 ///
@@ -1061,7 +1263,7 @@ async fn poll_loop(
 
 /// Notices the machine waking from sleep and refreshes everything at once.
 ///
-/// The remaining `tokio::time::interval` loops need no help: hosts and the
+/// The short `tokio::time::interval` loops need no help: hosts and the
 /// local card tick at 1s and health at 10s, and none of them is reachable from
 /// here anyway — `poll_loop` is spawned without an `Arc<App>`. What this exists
 /// for is the *slow* loops, which would otherwise show the previous night's
@@ -1126,6 +1328,8 @@ fn wake_after_resume(app: &App) {
     // wall clock, which kept running through the sleep, against each
     // provider's last attempt, and a provider that is off is never read.
     app.plan_usage_wake.notify_one();
+    // One request per host, answered from the agent's memory.
+    app.host_plans_wake.notify_one();
     wake_openclaw(app);
 }
 
@@ -1219,6 +1423,11 @@ fn reconcile(existing: &[HostKey], desired: &[HostKey]) -> Vec<Option<usize>> {
 /// Starts polling one host: fresh state, its token read from the credential
 /// store, its own task.
 fn spawn_host(app: &App, key: HostKey, name: String) -> PolledHost {
+    let (token, blocked) = match host_token(&*app.credentials, key.id) {
+        HostToken::Ready(token) => (token, None),
+        HostToken::Blocked(message) => (String::new(), Some(message)),
+    };
+    let token_available = blocked.is_none();
     let state = Arc::new(Mutex::new(HostState {
         id: key.id.to_string(),
         name: name.clone(),
@@ -1236,13 +1445,14 @@ fn spawn_host(app: &App, key: HostKey, name: String) -> PolledHost {
         // Unknown until the first health poll lands, for the same reason.
         version: None,
         plain_refused: false,
+        plans: if token_available {
+            HostPlans::Unknown
+        } else {
+            HostPlans::NotAsked
+        },
+        plans_failure_logged: false,
     }));
 
-    let (token, blocked) = match host_token(&*app.credentials, key.id) {
-        HostToken::Ready(token) => (token, None),
-        HostToken::Blocked(message) => (String::new(), Some(message)),
-    };
-    let token_available = blocked.is_none();
     // Immutable, so it is shared rather than guarded: the snapshot loop and
     // the containers loop both poll this host through this one client.
     let client = Arc::new(agent_client(&key, token));
@@ -2931,6 +3141,7 @@ fn settings_payload(app: &App) -> Value {
     let certificate_changed = certificate_changed_hosts(app);
     let plain_refused = plain_refused_hosts(app);
     let versions = agent_versions(app);
+    let plan_lines = host_plan_lines(app);
     // Each part's last read: four locks, one at a time and each released before
     // the next, and all of them before the store's, like the reads above.
     let part_reads = part_reads(app);
@@ -2948,6 +3159,7 @@ fn settings_payload(app: &App) -> Value {
         settings::StoreSections {
             agent_versions: &versions,
             agent_release: &agent_release,
+            plan_lines: &plan_lines,
             settings: store.settings(),
             hosts: store.hosts(),
             repos: store.repos(),
@@ -3041,6 +3253,8 @@ fn setup_rows(app: &App) -> Option<Vec<Value>> {
             plain_refused: &plain_refused,
             // Only a source's steps show a last read; a row's status never does.
             part_reads: &settings::PartReads::default(),
+            // A Sources row doesn't carry it: it is on the open host.
+            plan_lines: &[],
         },
         &stored,
         &facts,
@@ -3052,10 +3266,20 @@ fn setup_rows(app: &App) -> Option<Vec<Value>> {
 /// touches no other program's sign-in. The ages in the lines built from it are
 /// measured at `now`, frozen for this payload.
 ///
+/// The hosts' plans are in it because a plan that is left to one is not read
+/// here, and the line must not say it is ([`plan_usage::part_reads`]).
+///
 /// The locks are taken one at a time, each dropped before the next, and never
 /// while the store's is held (see [`settings_payload`]).
 fn part_reads(app: &App) -> settings::PartReads {
-    let mut reads = app.usage.lock().expect("usage state poisoned").part_reads();
+    let hosts = host_plan_reports(app);
+    let cadence_secs = panel_interval(&app.store, PanelInterval::PlanUsage).as_secs();
+    let mut reads = plan_usage::part_reads(
+        &app.usage.lock().expect("usage state poisoned"),
+        &hosts,
+        panel::now_unix(),
+        cadence_secs,
+    );
     let crons = app.crons.lock().expect("crons state poisoned").last_read();
     let azure = app.azure.lock().expect("azure state poisoned").last_read();
     let billing = app
@@ -3063,11 +3287,10 @@ fn part_reads(app: &App) -> settings::PartReads {
         .lock()
         .expect("actions billing state poisoned")
         .last_read();
-    reads.extend(settings::panel_reads(crons, azure, billing));
-    settings::PartReads {
-        now: panel::now_unix(),
-        reads,
-    }
+    reads
+        .reads
+        .extend(settings::panel_reads(crons, azure, billing));
+    reads
 }
 
 /// The live half of the crash-reporting section: the store holds the toggle,
@@ -4292,6 +4515,25 @@ fn data_dir(store: &Mutex<Store>) -> Option<std::path::PathBuf> {
         .map(std::path::Path::to_path_buf)
 }
 
+/// Whether a host's agent already has the reading this machine's `provider`
+/// sign-in would fetch, as the hosts' states stand now.
+///
+/// Takes the store's lock, then the poll set's, and each host's under it
+/// ([`host_plan_reports`]), so the caller holds none of them, nor the usage
+/// state's. The time is read after the answers, which are dated by this clock.
+fn plan_left_to_a_host(
+    app: &App,
+    provider: subscription::Provider,
+    identity: subscription::identity::Identity,
+) -> bool {
+    plan_usage::covered_by_a_host(
+        provider,
+        identity,
+        &host_plan_reports(app),
+        panel::now_unix(),
+    )
+}
+
 /// The plan rows' poll loop.
 ///
 /// Every pass lets [`plan_usage::poll`] decide per provider, and each
@@ -4307,6 +4549,9 @@ fn data_dir(store: &Mutex<Store>) -> Option<std::path::PathBuf> {
 ///
 /// While Claude or Codex is on, the loop wakes at least every minute to see
 /// whether its sign-in is another account's now ([`plan_usage::loop_sleep`]).
+/// That wake is also what reads a provider a host no longer has a current
+/// reading for; until then the read is left to the host ([`plan_left_to_a_host`]),
+/// asked at each provider's own turn too, after its opt-in.
 async fn plan_usage_loop(app: Arc<App>) {
     // The schedule outlives a relaunch: a launch inside a 429's wait waits.
     let (mut schedule, lines) = plan_usage::SchedulePersistence::open(
@@ -4320,6 +4565,7 @@ async fn plan_usage_loop(app: Arc<App>) {
     }
     let machine = Arc::new(subscription::machine::ThisMachine);
     let clients = subscription::machine::Clients::default();
+    let status_line_dir = data_dir(&app.store);
     loop {
         let cadence_secs = panel_interval(&app.store, PanelInterval::PlanUsage).as_secs();
         for provider in [
@@ -4331,7 +4577,9 @@ async fn plan_usage_loop(app: Arc<App>) {
                 &machine,
                 &clients,
                 provider,
+                status_line_dir.as_deref(),
                 || plan_inputs(&app.store).enabled(provider),
+                |identity| plan_left_to_a_host(&app, provider, identity),
                 github::now_utc(),
                 cadence_secs,
             )
@@ -4342,6 +4590,8 @@ async fn plan_usage_loop(app: Arc<App>) {
             &app.usage,
             subscription::Provider::Antigravity,
             || plan_inputs(&app.store).antigravity,
+            // Only this machine runs its CLI.
+            |_| false,
             panel::now_unix(),
             cadence_secs,
             || async {
@@ -4369,9 +4619,10 @@ async fn plan_usage_loop(app: Arc<App>) {
         }
 
         let inputs = plan_inputs(&app.store);
+        let hosts = host_plan_reports(&app);
         let wait = {
             let usage = app.usage.lock().expect("usage state poisoned");
-            plan_usage::loop_sleep(inputs, &usage, panel::now_unix())
+            plan_usage::loop_sleep(inputs, &usage, &hosts, panel::now_unix())
         };
         tokio::select! {
             () = tokio::time::sleep(wait) => {}
@@ -4827,18 +5078,20 @@ fn ai_usage_unscoped(state: &App) -> Value {
     // must hide its row on this frame, not after the next pass drops it.
     let plans = plan_inputs(&state.store);
     let now = panel::now_unix();
-    // Claude Code's status-line figures stand in for a plan read that Anthropic
-    // is refusing, so they are read as the panel is built, not as it was last
-    // polled: the status line writes them whenever it runs.
+    // Claude Code's status line is one of the Claude card's sources, so its file
+    // is read as the panel is built as well as at each look at the account: one
+    // that has gone is dropped on this frame, and with no account known a new one
+    // shows on it. Nothing is opened while Claude is off here.
     plan_usage::refresh_status_line(
         &state.usage,
         plans.claude,
         data_dir(&state.store).as_deref(),
         now,
     );
+    let hosts = host_plan_reports(state);
     let payload = {
         let panel = state.usage.lock().expect("usage state poisoned");
-        usage::ai_usage_view(&panel, plans, now)
+        usage::ai_usage_view(&panel, plans, &hosts, now)
     };
     FIRST_AI_USAGE_REQUEST.call_once(|| {
         let plans = payload["plans"].as_array().map_or(0, Vec::len);
@@ -7726,8 +7979,9 @@ fn dump_plan_inputs(kind: usage::Fixture) -> plan_usage::PlanInputs {
             claude_local_logs: true,
             ..plan_usage::PlanInputs::OFF
         }
-    } else if kind == usage::Fixture::StatusLine {
-        // Only Claude's row, on: the dump is about its status-line fallback.
+    } else if matches!(kind, usage::Fixture::StatusLine | usage::Fixture::PlanHosts) {
+        // Only Claude, on: the dumps are about its status-line fallback and its
+        // readings from other hosts.
         plan_usage::PlanInputs {
             claude: true,
             ..plan_usage::PlanInputs::OFF
@@ -7763,6 +8017,7 @@ fn dump_ai_usage(kind: usage::Fixture, stale: bool) -> Value {
     usage::ai_usage_view(
         &dump_usage_state(kind, stale),
         dump_plan_inputs(kind),
+        &usage::fixture_hosts(kind, USAGE_DUMP_NOW),
         USAGE_DUMP_NOW,
     )
 }
@@ -7876,6 +8131,16 @@ fn dump_settings_view() -> Value {
         (spare.id, "2026.11.1".to_owned()),
     ];
     let agent_release = viewmodel::agent_release::Latest::Published("2026.11.1".to_owned());
+    // One host that reports plans and cannot read one of them, and two that report
+    // none, so the line is covered present and absent.
+    let plan_lines: Vec<(Uuid, String)> = plan_usage::host_line(
+        &live.id,
+        &live.name,
+        &HostPlans::Reported(usage::fixture_settings_plans()),
+    )
+    .map(|line| (live.id, line))
+    .into_iter()
+    .collect();
 
     // Two accounts and, between them, every rendering the row has: one with a
     // token and two repos depending on it (so the removal prompt exists), one
@@ -7939,6 +8204,7 @@ fn dump_settings_view() -> Value {
             hosts: &[live, spare, silent],
             agent_versions: &agent_versions,
             agent_release: &agent_release,
+            plan_lines: &plan_lines,
             // The dumped fixture has read nothing, so no part carries a
             // `lastRead`; specs add one through the stub's `edit` hook.
             part_reads: &settings::PartReads::default(),
@@ -8235,6 +8501,25 @@ fn dump_statusline_dashboard() -> Value {
     )
 }
 
+/// The default overview plus one AI Usage tile saved for Claude's plan, over the
+/// AI Usage `--plan-hosts` reading (`--dump-dashboard --plan-hosts`): two hosts
+/// signed in to two Claude subscriptions, both kept by that one saved scope.
+fn dump_plan_hosts_dashboard() -> Value {
+    let mut layout = dashboard::default_layout();
+    layout.tiles.push(store::DashboardTile::new(
+        "overview-aiUsage",
+        "aiUsage",
+        "AI Usage",
+        "item:claude-plan",
+    ));
+    dump_dashboard_with(
+        &layout,
+        dump_github(false, false),
+        usage::Fixture::PlanHosts,
+        None,
+    )
+}
+
 /// The overview over the three-owner Repos fixture (`--dump-dashboard
 /// --owners`): one wide tile showing every repo, so Cards packs at full width,
 /// and one medium tile limited to 5 per owner.
@@ -8360,6 +8645,8 @@ fn run_dump(args: &[String]) -> bool {
             dump_owners_dashboard()
         } else if args.iter().any(|arg| arg == "--plan-statusline") {
             dump_statusline_dashboard()
+        } else if args.iter().any(|arg| arg == "--plan-hosts") {
+            dump_plan_hosts_dashboard()
         } else if args.iter().any(|arg| arg == "--missing-logs") {
             dump_missing_logs_dashboard()
         } else {
@@ -8492,6 +8779,8 @@ fn run_dump(args: &[String]) -> bool {
             usage::Fixture::PlanEdges
         } else if args.iter().any(|arg| arg == "--plan-statusline") {
             usage::Fixture::StatusLine
+        } else if args.iter().any(|arg| arg == "--plan-hosts") {
+            usage::Fixture::PlanHosts
         } else if showcase {
             usage::Fixture::Showcase
         } else {
@@ -8752,6 +9041,7 @@ fn new_app(
         usage_providers_due: std::sync::atomic::AtomicBool::new(false),
         usage_rollups_due: std::sync::atomic::AtomicBool::new(false),
         plan_usage_wake: tokio::sync::Notify::new(),
+        host_plans_wake: tokio::sync::Notify::new(),
         crons: Mutex::new(CronsState::new()),
         crons_wake: tokio::sync::Notify::new(),
         azure: Mutex::new(AzureState::new()),
@@ -8932,6 +9222,8 @@ fn main() {
     // numbers. It reads the poll set rather than owning one, so a host added in
     // Settings joins it on the next tick.
     rt.spawn(health_loop(Arc::clone(&app)));
+    // Each host's plan limits, once a minute over the same poll set.
+    rt.spawn(host_plans_loop(Arc::clone(&app)));
     // The newest verified agent release (#489): once now, then hourly. Settings
     // compares each host's health-reported version against it.
     rt.spawn(agent_release_loop(Arc::clone(&app)));

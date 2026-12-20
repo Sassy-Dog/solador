@@ -168,9 +168,10 @@ impl Source {
         }
     }
 
-    /// Holds `line` if it can be this account's ([`Account::accepts_status_line`]).
-    fn hold_status_line(&mut self, line: Option<StatusLine>) {
-        self.status_line = line.filter(|line| self.account.accepts_status_line(line));
+    /// Takes what the file holds now, if it can be this account's
+    /// ([`Account::status_line_to_hold`]).
+    fn hold_status_line(&mut self, read: Option<StatusLine>) {
+        self.status_line = self.account.status_line_to_hold(self.status_line, read);
     }
 
     fn report(&self, now: u64) -> Report {
@@ -337,7 +338,9 @@ fn forget(path: &Path) {
 /// The status line is read **first**. The file does not say whose figures it
 /// holds, so a switch that lands between the two must be seen by the second: the
 /// new account's first-seen time is then later than the file, and it is not used.
-/// The other way round it would be held as the old account's until the next look.
+/// The other way round it could be held as the old account's until the next look.
+/// `now` is from before both, so a line written by then is taken at once; one
+/// dated a moment later waits for the next look, and the line held stays.
 async fn look<M: Machine>(
     state: &PlansState,
     machine: &Arc<M>,
@@ -410,8 +413,7 @@ async fn read_if_due<M: Machine>(
             Err(error) => source.error = Some(error.kind),
         }
         // The read may have said whose the figures are for the first time.
-        let held = source.status_line.take();
-        source.hold_status_line(held);
+        source.hold_status_line(source.status_line);
         Some(lines)
     });
     for line in lines.flatten().unwrap_or_default() {

@@ -578,6 +578,9 @@ function hostsTab(t, options = {}) {
     // colour are all Rust's (`viewmodel::agent_release`); the colour goes on
     // through the CSSOM because a `style=""` attribute is blocked by the CSP.
     names.appendChild(agentReleaseLine(host.agentRelease));
+    // Which plans its agent reports, or why it can't. Rust's sentence
+    // (`plan_usage::host_line`), and no line at all for a host that reports none.
+    if (host.plans) names.appendChild(node("span", "dim plan-limits", host.plans));
     // The pin, in full, where the operator can compare it with the host.
     if (host.pinned) {
       const pinned = node("span", "dim pinned-line", t.pair.pinnedLabel + ": ");

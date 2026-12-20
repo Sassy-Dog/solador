@@ -35,6 +35,18 @@ pub use plain::{all_plain_http_permitted, plain_http_permitted, Refused};
 /// error slot, and the card already says which host it is.
 const AGENT: &str = "the agent";
 
+/// How long one request may take in all, its body included. Measured on the
+/// monotonic clock, which may not count time the machine spends asleep.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The largest `/v1/plans` body read. A full answer (two providers, each with 32
+/// windows in both readings) is about 20 KB.
+const PLANS_MAX_BYTES: usize = 256 * 1024;
+
+/// The most entries accepted from one `/v1/plans` answer. An agent sends one per
+/// provider, so two today.
+const PLANS_MAX_ENTRIES: usize = 16;
+
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
     #[error("unreachable: {0}")]
@@ -342,11 +354,11 @@ impl AgentClient {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             token: token.into(),
             http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(5))
+                .timeout(REQUEST_TIMEOUT)
                 // The guard's resolver is the ONLY resolution this client
                 // performs, so the addresses it connects to are the addresses
                 // that were vetted. An IP literal skips resolvers, and is
-                // vetted in `get_body`.
+                // vetted in `get`.
                 .dns_resolver(std::sync::Arc::new(plain::Vetted::new(lookup, policy)))
                 // A proxy would receive the token and resolve the name where
                 // this client cannot see it, so the guarantee could not be
@@ -392,7 +404,7 @@ impl AgentClient {
             base_url: format!("https://{host}"),
             token: token.into(),
             http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(5))
+                .timeout(REQUEST_TIMEOUT)
                 .https_only(true)
                 .redirect(reqwest::redirect::Policy::none())
                 .use_preconfigured_tls(pin::PinnedVerifier::config(fingerprint))
@@ -421,9 +433,34 @@ impl AgentClient {
         serde_json::from_str(&body).map_err(decode_failed)
     }
 
-    /// The one request path every endpoint goes through: bearer auth, status
-    /// classification, body read. Returns the raw body so each endpoint decodes
-    /// its own type — everything *above* the decode is shared, which is the
+    /// The Claude and Codex plan limits the host reports. `Ok(None)` is a 404: an
+    /// agent from before the route, which is not the same as one that reports
+    /// none (`Some` with an empty list).
+    ///
+    /// Bounded, because the cockpit keeps the answer: a body over
+    /// [`PLANS_MAX_BYTES`] is refused and at most [`PLANS_MAX_ENTRIES`] entries
+    /// are taken. Entries are decoded one at a time, so one this build cannot
+    /// read is skipped and the rest stand.
+    pub async fn plans(&self) -> Result<Option<wire::Plans>, AgentError> {
+        let response = match self.get("/v1/plans").await {
+            Err(AgentError::HttpStatus(404)) => return Ok(None),
+            other => other?,
+        };
+        decode_plans(&capped_body(response, PLANS_MAX_BYTES).await?).map(Some)
+    }
+
+    /// [`get`](Self::get), with the body read as text. Each endpoint decodes its
+    /// own type from it.
+    async fn get_body(&self, path: &str) -> Result<String, AgentError> {
+        self.get(path)
+            .await?
+            .text()
+            .await
+            .map_err(|e| AgentError::Unreachable(e.to_string()))
+    }
+
+    /// The one request path every endpoint goes through: bearer auth and status
+    /// classification. Everything *above* the body is shared, which is the
     /// point. An `AgentError` must not depend on which URL produced it: a 401
     /// on `/v1/health` has to read exactly like a 401 on `/v1/snapshot`, or the
     /// operator gets different guidance for the same broken token.
@@ -434,7 +471,7 @@ impl AgentClient {
     /// better surfaced than silently decoded as an empty body. Pinned by
     /// `a_204_is_not_treated_as_success` — loosening this is a contract change,
     /// so it should break that test rather than drift.
-    async fn get_body(&self, path: &str) -> Result<String, AgentError> {
+    async fn get(&self, path: &str) -> Result<reqwest::Response, AgentError> {
         let url = format!("{}{path}", self.base_url);
         self.vet_literal_host(&url)?;
         let resp = self
@@ -446,14 +483,10 @@ impl AgentClient {
             .map_err(|e| send_failed(&e))?;
 
         match resp.status().as_u16() {
-            200 => {}
-            401 | 403 => return Err(AgentError::AuthFailed),
-            other => return Err(AgentError::HttpStatus(other)),
+            200 => Ok(resp),
+            401 | 403 => Err(AgentError::AuthFailed),
+            other => Err(AgentError::HttpStatus(other)),
         }
-
-        resp.text()
-            .await
-            .map_err(|e| AgentError::Unreachable(e.to_string()))
     }
 }
 
@@ -487,10 +520,62 @@ impl AgentClient {
     }
 }
 
-/// One place that turns a deserialisation failure into `DecodeFailed`, so all
-/// three endpoints report agent/app skew identically.
+/// One place that turns a deserialisation failure into `DecodeFailed`, so the
+/// endpoints report agent/app skew identically. `/v1/plans` does not use it: a
+/// decoder's text can quote the value it refused ([`decode_plans`]).
 fn decode_failed(e: serde_json::Error) -> AgentError {
     AgentError::DecodeFailed(e.to_string())
+}
+
+/// Reads a body of at most `max` bytes, and stops at the first chunk past it.
+async fn capped_body(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, AgentError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| AgentError::Unreachable(e.to_string()))?
+    {
+        if chunk.len() > max - body.len() {
+            return Err(AgentError::DecodeFailed(format!("over {max} bytes")));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// A plans document, entry by entry. Only its `plans` list is required; without
+/// one this is some other document, never "reports none".
+fn decode_plans(body: &[u8]) -> Result<wire::Plans, AgentError> {
+    // Fixed words: the body names a subscription's fingerprint and plan.
+    let not_plans = || AgentError::DecodeFailed("not a plans document".to_owned());
+    let mut document: serde_json::Value = serde_json::from_slice(body).map_err(|_| not_plans())?;
+    let Some(serde_json::Value::Array(entries)) =
+        document.get_mut("plans").map(serde_json::Value::take)
+    else {
+        return Err(not_plans());
+    };
+    Ok(wire::Plans {
+        plans: entries
+            .into_iter()
+            .filter_map(decode_plan_entry)
+            .take(PLANS_MAX_ENTRIES)
+            .collect(),
+    })
+}
+
+/// One entry, without the windows this build cannot read, or `None` when the
+/// rest of it cannot be read either.
+fn decode_plan_entry(mut entry: serde_json::Value) -> Option<wire::PlanReport> {
+    use serde::Deserialize as _;
+    for key in ["reading", "statusLine"] {
+        if let Some(serde_json::Value::Array(windows)) = entry
+            .get_mut(key)
+            .and_then(|reading| reading.get_mut("windows"))
+        {
+            windows.retain(|window| wire::PlanWindow::deserialize(window).is_ok());
+        }
+    }
+    serde_json::from_value(entry).ok()
 }
 
 #[cfg(test)]
@@ -508,7 +593,7 @@ mod tests {
     const CONTAINERS_FIXTURE: &str = include_str!("../../wire/tests/fixtures/containers.json");
     const HEALTH_FIXTURE: &str = include_str!("../../wire/tests/fixtures/health.json");
 
-    /// The three endpoints, each erased to `Result<(), AgentError>` so one
+    /// The endpoints, each erased to `Result<(), AgentError>` so one
     /// table drives the classification tests for all of them. That is the
     /// acceptance criterion in issue #153: the error an operator sees must not
     /// depend on which endpoint failed. A new endpoint added without a row here
@@ -518,16 +603,23 @@ mod tests {
         Snapshot,
         Containers,
         Health,
+        Plans,
     }
 
     impl Endpoint {
-        const ALL: [Endpoint; 3] = [Endpoint::Snapshot, Endpoint::Containers, Endpoint::Health];
+        const ALL: [Endpoint; 4] = [
+            Endpoint::Snapshot,
+            Endpoint::Containers,
+            Endpoint::Health,
+            Endpoint::Plans,
+        ];
 
         fn path(self) -> &'static str {
             match self {
                 Endpoint::Snapshot => "/v1/snapshot",
                 Endpoint::Containers => "/v1/containers",
                 Endpoint::Health => "/v1/health",
+                Endpoint::Plans => "/v1/plans",
             }
         }
 
@@ -537,6 +629,7 @@ mod tests {
                 Endpoint::Snapshot => c.snapshot().await.map(|_| ()),
                 Endpoint::Containers => c.containers().await.map(|_| ()),
                 Endpoint::Health => c.health().await.map(|_| ()),
+                Endpoint::Plans => c.plans().await.map(|_| ()),
             }
         }
     }
@@ -692,7 +785,7 @@ mod tests {
         assert_ne!(message, Fault::NotFound.message(AGENT));
     }
 
-    /// Pins the exact-`200` success rule in `get_body()`. A 204 has no body to
+    /// Pins the exact-`200` success rule in `get()`. A 204 has no body to
     /// decode, so treating it as success would hand `serde_json` an empty
     /// string and report a decode failure — or, worse, silently succeed if a
     /// payload ever gained defaults (`Vec<Container>` is one `#[serde(default)]`
@@ -714,9 +807,9 @@ mod tests {
         }
     }
 
-    /// One body that is valid JSON but the wrong shape for all three: an object
-    /// missing every field `Snapshot`/`Health` require, and not an array at all
-    /// for `containers()`.
+    /// One body that is valid JSON but the wrong shape for all of them: an object
+    /// missing every field `Snapshot`/`Health`/`plans()` require, and not an
+    /// array at all for `containers()`.
     #[tokio::test]
     async fn malformed_json_is_decode_failed_so_skew_is_diagnosable() {
         for ep in Endpoint::ALL {
@@ -736,6 +829,142 @@ mod tests {
             );
             assert!(err.user_message().contains("version skew"));
         }
+    }
+
+    /// What a mock agent answering `/v1/plans` with `body` reads as.
+    async fn plans_from(body: impl Into<String>) -> Result<Option<wire::Plans>, AgentError> {
+        let server = agent_replying(
+            "/v1/plans",
+            ResponseTemplate::new(200).set_body_raw(body.into(), "application/json"),
+        )
+        .await;
+        AgentClient::new(server.uri(), "t").plans().await
+    }
+
+    fn providers(plans: &wire::Plans) -> Vec<&str> {
+        plans.plans.iter().map(|p| p.provider.as_str()).collect()
+    }
+
+    /// Too old to have the route is an answer, and not "reports none".
+    #[tokio::test]
+    async fn a_404_is_an_agent_that_does_not_report_plans() {
+        let server = agent_replying("/v1/plans", ResponseTemplate::new(404)).await;
+        let plans = AgentClient::new(server.uri(), "t").plans().await;
+        assert!(matches!(plans, Ok(None)));
+
+        let none = plans_from(r#"{"plans":[]}"#).await;
+        assert!(matches!(none, Ok(Some(plans)) if plans.plans.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn a_401_on_plans_reads_like_any_other_401() {
+        let server = agent_replying("/v1/plans", ResponseTemplate::new(401)).await;
+        let client = AgentClient::new(server.uri(), "wrong");
+        let err = client.plans().await.unwrap_err();
+        assert!(matches!(err, AgentError::AuthFailed));
+        assert_eq!(err.user_message(), Fault::CredentialRejected.message(AGENT));
+    }
+
+    /// The `header` matcher is the assertion that the token travels.
+    #[tokio::test]
+    async fn sends_a_bearer_token_and_decodes_the_plans() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/plans"))
+            .and(header("authorization", "Bearer s3cret"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"plans":[{"provider":"claude","intervalSeconds":900,
+                    "reading":{"ageSeconds":240,"plan":"Ultra",
+                    "windows":[{"spanMinutes":10080,"usedPercent":31.0}]}}]}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let plans = AgentClient::new(server.uri(), "s3cret").plans().await;
+        let plans = plans.expect("should decode").expect("has the route");
+        let reading = plans.plans[0].reading.as_ref().unwrap();
+        assert_eq!(reading.age_seconds, 240);
+        assert_eq!(reading.windows[0].span_minutes, Some(10_080));
+    }
+
+    #[tokio::test]
+    async fn an_oddly_shaped_plan_entry_is_skipped_alone() {
+        let plans = plans_from(
+            r#"{"plans":[
+                17,
+                {"provider":"claude","intervalSeconds":"often"},
+                {"provider":"gemini","shape":"of its own"},
+                {"provider":"claude","intervalSeconds":900,"reading":{"ageSeconds":-5}},
+                {"provider":"codex","intervalSeconds":900,"later":{"new":true}}
+            ],"alsoNew":1}"#,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(providers(&plans), ["codex"]);
+    }
+
+    /// The figures beside it are still true.
+    #[tokio::test]
+    async fn an_oddly_shaped_window_is_skipped_alone() {
+        let windows = r#""windows":[
+            {"spanMinutes":-300,"usedPercent":1.0},
+            {"spanMinutes":300.5,"usedPercent":2.0},
+            {"spanMinutes":300,"usedPercent":null},
+            {"spanMinutes":10080,"usedPercent":31.0}]"#;
+        let plans = plans_from(format!(
+            r#"{{"plans":[{{"provider":"claude","intervalSeconds":900,
+                "reading":{{"ageSeconds":1,{windows}}},
+                "statusLine":{{"ageSeconds":2,{windows}}}}}]}}"#
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+        let report = &plans.plans[0];
+        for reading in [&report.reading, &report.status_line] {
+            let windows = &reading.as_ref().unwrap().windows;
+            assert_eq!(windows.len(), 1);
+            assert_eq!(windows[0].span_minutes, Some(10_080));
+        }
+    }
+
+    #[tokio::test]
+    async fn at_most_16_plan_entries_are_accepted_from_a_host() {
+        let entry = r#"{"provider":"claude","intervalSeconds":900}"#;
+        let body = format!(r#"{{"plans":[{}]}}"#, vec![entry; 40].join(","));
+        let plans = plans_from(body).await.unwrap().unwrap();
+        assert_eq!(plans.plans.len(), 16);
+    }
+
+    /// Not a plans document is never "reports none", and what it did say stays
+    /// out of the error: the decoder quotes the value it could not take.
+    #[tokio::test]
+    async fn a_body_that_is_not_a_plans_document_is_an_error_that_quotes_nothing() {
+        for body in [
+            "{}",
+            "[]",
+            "not json",
+            r#"{"plans":null}"#,
+            r#"{"plans":"MARKER"}"#,
+            r#"{"plans":{"MARKER":1}}"#,
+        ] {
+            let Err(err) = plans_from(body).await else {
+                panic!("{body} was taken for a plans document");
+            };
+            assert!(matches!(err, AgentError::DecodeFailed(_)), "{body}");
+            assert!(!format!("{err} {err:?}").contains("MARKER"), "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_plans_body_over_the_cap_is_refused_and_one_at_it_is_read() {
+        let padded = |len: usize| {
+            let body = r#"{"plans":[]}"#;
+            format!("{body}{}", " ".repeat(len - body.len()))
+        };
+        assert!(plans_from(padded(PLANS_MAX_BYTES)).await.is_ok());
+        let over = plans_from(padded(PLANS_MAX_BYTES + 1)).await;
+        assert!(matches!(over, Err(AgentError::DecodeFailed(_))));
     }
 
     #[tokio::test]

@@ -45,10 +45,12 @@ the source's only typed key, kept while either part is ticked.
 
 The **plan limits** on the AI Usage tile are off until you pick
 **Plan limits** in that source's steps (Settings → Sources → Add source) and
-press Finish. While one is on, each poll
+press Finish. While one is on, each time Solador reads the plan it
 reads that tool's *own* saved sign-in, sends one read-only request, and drops
-the token. Nothing is copied into Solador's credential store, and the sign-in
-is never written, refreshed or rotated.
+the token. Once it has heard from a host whose agent has a current reading of the
+same subscription, it makes no such read until that one is out of date. Before the
+host has answered, as at launch, it may read once. Nothing is copied into
+Solador's credential store, and the sign-in is never written, refreshed or rotated.
 
 Solador also reads which account each sign-in belongs to, so one account's
 figures are not shown as another's, as far as the files can tell.
@@ -79,11 +81,14 @@ or logged.
 **A host's agent can read the same two sign-ins**, its own user's, and only where
 its env file says so: `SOLADOR_AGENT_PLAN_USAGE=claude,codex`, unset by default,
 is that host's opt-in and has nothing to do with the app's. It uses the same code
-(`crates/subscription`), files, endpoints and rules, every 15 minutes. What
+(`crates/subscription`), files, endpoints and rules: one read when it starts, one
+every 15 minutes after that, and one within a minute of another account signing
+in. A `429` puts an account's next read off, across a restart too. What
 differs is what leaves: the figures, the plan's name and the one-way hash are
 served at `GET /v1/plans` to whoever holds that agent's bearer token. The token,
 the IDs and the email are not. The hash and the read schedule are kept in
-`solador-agent.plan-schedule.json` beside the env file. Details:
+`solador-agent.plan-schedule.json` beside the env file. Turning one provider off
+clears its part at the agent's next start, and turning both off removes the file. Details:
 `agent/README.md`, "Plan limits".
 
 There is a test asserting the settings file holds no secret material, and the

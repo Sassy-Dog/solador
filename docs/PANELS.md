@@ -90,23 +90,54 @@
   (Claude's and Codex's alike): after the n-th in a row the next read waits
   `cadence × 2^n`, at most `8 × cadence` (30 min, 1 h, 2 h at the default), a
   longer `Retry-After` still wins, a success resets the count, and the wait
-  survives a relaunch (`plan-schedule.json`). **While Claude's latest read was a
-  429, its row shows Claude Code's status-line figures** (`5h` and `Week` only,
-  read from a file the operator's status line writes, `claude-statusline.json`):
-  a note line says the figures are from Claude Code's status line and how
+  survives a relaunch (`plan-schedule.json`). **Claude and Codex have one card per
+  subscription, from whichever machine has the most up-to-date reading**
+  (`viewmodel::plan_sources`). The sources are this machine's own read while its
+  Plan limits switch is on, and each host whose agent reports plans, whatever this
+  machine's switch says: turning it on at the host is the opt-in. Two readings are
+  one subscription only when their account fingerprints match; a reading with no
+  fingerprint keeps a card of its own, labelled with its machine (this machine's
+  says `from this machine · …` only while another card is beside it), and a machine
+  with neither a fingerprint nor figures adds no card beside another. The newest plan read wins while it is
+  within twice its own reader's interval; failing that, the newest of everything,
+  Claude Code's status line included. A reading dated more than a minute ahead of
+  this machine's clock counts for nothing: the clock was set back, and its age is
+  not known. Figures are never mixed or summed. A card
+  whose figures are not this machine's own read says so on a note line
+  (`from studio-mac · 4m ago`). **A card warns only when none of its sources is
+  current**, so an expired sign-in here, or a 429, is silent while another reading
+  stands in (a host's own failure is still named on its row in Settings).
+  It names the machine whose read failed, never the one whose figures
+  are shown: `Claude · Ultra (studio-mac)`, or plain `Claude · Ultra` for this
+  machine, which is named too (`Claude · Ultra (This machine)`) when two cards share
+  that title and this one shows another machine's figures. This machine's card comes first, then the hosts' in Settings' order.
+  **A plan a host has is not read here too.** While a host has a current plan
+  reading (not a status line's) of the subscription Claude Code or Codex is
+  signed in to here, this machine does not ask the vendor for it; once that
+  reading is out of date it does, within about a minute and on the schedule it
+  already had. Its card shows the host's figures meanwhile, never `reading…`.
+  Antigravity and Copilot are always read here (`docs/APP-INTERNALS.md`).
+  **Claude Code's status line** (`5h` and `Week` only, read from a file the
+  operator's status line writes, `claude-statusline.json`, whenever Claude is on
+  here) is one of those sources, and counts as current for 30 minutes:
+  its note line says the figures are from Claude Code's status line and how
   old they are (under the meters on the overview tile's card, in the tile's
   Detail list and table, and on the Full view: one Rust sentence,
-  `plan.source`, copied onto the overview row by `dashboard::plan_rows`), the
-  header keeps its rate-limit warning, a window whose reset has passed is not
+  `plan.source`, copied onto the overview row by `dashboard::plan_rows`), a
+  window whose reset has passed is not
   shown (nor one that states no reset, once the file is as old as the window: 5
-  hours for `5h`, 7 days for `Week`), a file older than a week, or written before
-  the signed-in account was first seen, is not used, and
-  the next successful read replaces them (`docs/APP-INTERNALS.md` has the snippet and the rules).
+  hours for `5h`, 7 days for `Week`), and a file older than a week, or written before
+  the signed-in account was first seen, is not used, and one written since the
+  account was last looked at (once a minute) is shown after the next look
+  (`docs/APP-INTERNALS.md` has the snippet and the rules).
   Turning Plan limits off and on again clears the count and the wait and reads at
   once (any toggle resets the provider); a relaunch does not. Signing Claude Code
   or Codex in to another account is noticed within a minute: the old account's
   figures and wait are dropped and the new one is read at once
   (`docs/APP-INTERNALS.md`).
+  The app asks each host's agent for the plan limits it reads once a minute
+  and not on an operator's cadence (the agent reads the vendors on its own
+  15-minute timer; `docs/APP-INTERNALS.md`, **Hosts & metrics**).
   A plan is one row named by its provider and plan (`Claude · Ultra`,
   `Codex · Plus`; the name is the one the tool itself displays, never mapped from
   a tier code) carrying one meter per limit: `5h`, `Week`, a per-model weekly
@@ -321,14 +352,22 @@
   that is on, and its personal token as a key): any key still unread keeps the
   tile loading, and otherwise a
   key that could not be read says why, first in body order, instead of the setup
-  sentence. Plans are their own block (`crates/subscription`,
+  sentence. While a host that is asked for its plans has not answered, the sentence
+  is `No AI usage yet — studio-mac hasn’t answered` (`2 hosts haven’t answered`)
+  instead, since that host may have one; a host with no token, or disabled, is never
+  asked and holds nothing back. Plans are their own block (`crates/subscription`,
   `app/src-tauri/src/plan_usage.rs`, `crates/viewmodel/src/plan_usage.rs`): a plan
   is not an account, and its figures never merge into the rollups.
   *Scopes.* Besides `all` and `attention`, a tile can be narrowed to `plans`
   (every plan limit: Claude's, Codex's, the Copilot card and Antigravity's), `claude` (the Claude
   Code row and its rollups), `anthropic` or `openai`
   (that vendor's plan, spend and, for Anthropic, the Claude Code row), `copilot`
-  (the one Copilot card), `antigravity` (the Antigravity plan card), or one row (`item:<id>`). The Anthropic and OpenAI row
+  (the one Copilot card), `antigravity` (the Antigravity plan card), or one row (`item:<id>`).
+  A Claude or Codex card whose account is known has an id of its own
+  (`claude-plan:` and 12 characters). `item:claude-plan` keeps every Claude card,
+  and is what Configure offers while there is one; with more, or while a tile is
+  saved for that one card, it reads `All Claude plans` and each card is offered
+  after it. The Anthropic and OpenAI row
   ids are unchanged from the two tiles this one replaced, so a saved `item:`
   scope keeps working. The Copilot card is the one row `copilot-plan`; a saved
   `item:copilot-org` or `item:copilot-personal` (each a row of its own before the
@@ -354,13 +393,15 @@
   scope), as every other source's are: it paints the source's whole `warnings`
   (every row's `⚠` lines and freshness clocks), whatever the tile's scope. So a
   narrowed tile whose card shows nothing can still be where the chip points, and
-  its Detail says why: an `anthropic` tile, with only the Codex plan's clock
+  its Detail says why: an `anthropic` tile, with only the Antigravity plan's clock
   late, has an empty card, the amber chip points at that tile, and its Detail
-  shows `Codex · <plan>: as of …` (`Codex: as of …` before a plan name is known).
+  shows `Antigravity: as of …`. (A Claude or Codex card's clock is never late
+  alone: it starts with that card's `⚠`, at twice its reader's interval.)
   Every scope but `all` and `attention` looks at its **relevant set**
   (`anthropic`: the Anthropic vendor, meaning its plan, key and logs; `claude`
   and `item:claude-today`: the logs; `item:claude-plan`, `item:codex-plan`,
-  `item:antigravity-plan`: that plan; `item:anthropic-api`, `item:openai-api`:
+  `item:antigravity-plan`: that provider's every card; `item:claude-plan:…`: that
+  one card; `item:anthropic-api`, `item:openai-api`:
   that key; `openai`: the OpenAI vendor; `antigravity`: the Google Antigravity
   vendor; `copilot`, and an `item:` naming any Copilot id: the card's three
   sources and the personal key; `plans`: all four plans (Copilot's included, so
@@ -376,7 +417,9 @@
   `OpenAI isn’t set up — …` / `GitHub Copilot isn’t set up — …` for each vendor
   with a relevant part off (every
   relevant key read and absent; `plans` with every plan part off names each
-  vendor, in body order), else (4) none. A key's failure is said once, as its `⚠` line,
+  vendor, in body order), or `No Anthropic usage yet — studio-mac hasn’t answered` /
+  `No OpenAI usage yet — …` while a host that may have that vendor's plan has not
+  answered, else (4) none. A key's failure is said once, as its `⚠` line,
   never also as a message, so a key the credential store would not read gives
   no message and no "isn’t set up" (only an `Absent` key may paint a setup
   sentence). The whole-tile "No AI usage yet" sentence is never used on a

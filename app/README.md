@@ -897,6 +897,15 @@ its budget read. A read that answered but measured nothing shares its explanatio
 with a failure (`ProviderState::succeeded`'s `error`), so it paints as that
 sentence beside the age of its last good read.
 
+**A Plan limits part that is left to a host says so.** While a host's agent has a
+current reading of the same plan, this machine does not read it
+([the plans' own limits](#the-plans-own-limits)), so the part's status reads `On.
+Its limits aren't requested from here while studio-mac has a current reading of
+the same plan. Claude Code's account is still checked every minute.` Its
+`lastRead` keeps the age of the last good read here, if there was one, and drops
+a failure: only a refused keychain's stays, and a 429's while its wait is running
+(`plan_usage::part_reads`).
+
 **Check** (`settings_check_source`) is the one thing that makes those loops read
 on request. A source that reads a vendor (Anthropic, OpenAI, GitHub Copilot,
 Google Antigravity, Neon, Sentry, Vercel, Actions billing, Azure Cost) shows a
@@ -915,7 +924,7 @@ second request path: the loops' own reads are the check, so every credential
 rule they follow applies. The two plan opt-ins (Anthropic and OpenAI
 Plan limits) are **not** woken, because they read another program's sign-in on
 their own rate-limit schedule; their line is whatever was last recorded, with a
-note saying so. A row's status stays configuration only, apart from OpenClaw's
+note saying so, or saying which host has the plan. A row's status stays configuration only, apart from OpenClaw's
 live session state and a remote host's `Re-pair needed` / `Not paired — not
 polled` (#857), which come from the polling state.
 
@@ -1011,10 +1020,10 @@ part's `help` (and each folded part's) sits in one collapsed **More about this
 step** details (`walkLabels.moreLabel`) after the fields. A part that asks for
 nothing and needs nothing (This machine, Service health, Anthropic Local usage,
 Azure's Monthly budget) has no `need` key and shows its whole help as before.
-The two plan opt-ins put what the operator consents to in `need` (the saved
-sign-in is read for one read-only request to the named vendor on each poll, it
-is never stored, refreshed or changed, and the account is checked each minute,
-keeping only a one-way hash), so the consent is never behind the details; the
+The two plan opt-ins put what the operator consents to in `need` (each
+time it reads the plan, the saved sign-in is used for one read-only request to
+the named vendor; it is never stored, refreshed or changed, and the account is
+checked each minute, keeping only a one-way hash), so the consent is never behind the details; the
 Settings plan toggle keeps its own help. A refusal from Finish (`saved: false`) is also drawn in the walk, wrapping
 and amber, directly above the action row, as well as in the top bar's status
 line; walking Back or Next clears it. **Advanced options** opens whenever an
@@ -1088,7 +1097,12 @@ Configuration badges describe the available evidence: **Configured** means setup
 exists, not that the last network request succeeded. OpenClaw uses its live
 session state. A remote host's row is the other live one: `Re-pair needed` or
 `Not paired — not polled` when the polling state says so (#857). Host **Test**
-reports the actual health probe. Stored credentials
+reports the actual health probe. An open host also says which plans its agent
+reports, and why one can't be read there: `Plan limits: Claude (Claude Code's
+sign-in has expired — run it to refresh on the host), Codex`
+(`plan_usage::host_line`, the `plans` of its `hosts_tab` row). The AI Usage tile
+stays quiet about such a failure while another machine's figures are current, so
+this is where to look for it. A host that reports no plan has no such line. Stored credentials
 are shown as presence badges; an input appears only after **Replace…** or
 **Add credential…**. Unsaved fields are protected when leaving an editor.
 
@@ -1259,7 +1273,7 @@ The shell sits at the top of the root Cargo workspace, alongside `agent/`:
 | crate | what it owns |
 |---|---|
 | [`wire`](../crates/wire) | the agent's JSON contract (package `solador-wire`, imported as `wire`) |
-| [`agentclient`](../crates/agentclient) | the HTTP client for `/v1/snapshot`, `/v1/containers`, `/v1/health` — plain HTTP (only to loopback or Tailscale addresses, #449), or HTTPS pinned to one certificate for a paired host — and the certificate probe pairing starts from |
+| [`agentclient`](../crates/agentclient) | the HTTP client for `/v1/snapshot`, `/v1/containers`, `/v1/health`, `/v1/plans` — plain HTTP (only to loopback or Tailscale addresses, #449), or HTTPS pinned to one certificate for a paired host — and the certificate probe pairing starts from |
 | [`agentrelease`](../crates/agentrelease) | the newest *verified* agent release (#489): fetches `agent-latest.json` + `.minisig` and verifies the exact bytes under the agent's compiled-in keys before decoding; app-only |
 | [`certpin`](../crates/certpin) | the certificate fingerprint format (package `solador-certpin`), shared with the agent's `tls-fingerprint`; no dependencies |
 | [`viewmodel`](../crates/viewmodel) | every string, colour and layout number the frontend paints |
@@ -2043,7 +2057,9 @@ vendor's failure from reading as the other's.
                                          //    with no part of any vendor set up and
                                          //    every key read and absent, "No AI usage
                                          //    yet — add Anthropic or OpenAI in Settings
-                                         //    → Sources → Add source". A key that could
+                                         //    → Sources → Add source", or "No AI usage
+                                         //    yet — studio-mac hasn’t answered" while a
+                                         //    host asked for its plans has not. A key that could
                                          //    not be read is never the message: it is
                                          //    the `footer`'s `⚠` line, said once. A
                                          //    narrowed tile has its own: the loading
@@ -2056,8 +2072,13 @@ vendor's failure from reading as the other's.
   //   ^ this machine's token counts; LAST 5H / LAST 7D, never 5H / WEEK, so
   //     they cannot be read as the plan meters' 5h / Week
   "projects": {"label": "TOP PROJECTS (7D)", "rows": [{"name": …, "value": …, "dotColor": …}]},
-  "plans": [        // each plan while it is ON, painted FIRST: Claude's, Codex's, Copilot's, then Antigravity's
-    {"id": "claude-plan",
+  "plans": [        // each plan while it is ON, painted FIRST: Claude's, Codex's, Copilot's, then Antigravity's.
+                    //   Claude and Codex have one card per subscription, from this machine
+                    //   (while it is on here) and from every host that reports it
+    {"id": "claude-plan:0123456789ab",   // the provider's id, then 12 characters of the
+                                         //   account's fingerprint; plain `claude-plan`
+                                         //   while this machine's account is unknown, and
+                                         //   `claude-plan:host-…` for a host's
      "label": "Claude · Ultra",          // the tool's own plan name, or "Claude"
      "value": "out in ~1d 1h",           // the tightest verdict: "limit reached"
      "valueColor": …,                    //   (red), the earliest run-out (amber), the
@@ -2083,7 +2104,9 @@ vendor's failure from reading as the other's.
       //     "span": "full", "pace": null, …}; beside windows it is "Extra usage".
     ]},
     //   ^ before any reading: "reading…" while it loads, "—" (muted) after a
-    //     failure, and `metrics: []`
+    //     failure, and `metrics: []`. `"source"` (absent on this machine's own
+    //     plan read) says where the figures are from: `from studio-mac · 4m ago`,
+    //     or Claude Code's status line and its age
     {"id": "codex-plan", "label": "Codex · Plus", …}, // the same shape
     {"id": "copilot-plan", "label": "Copilot · Business", …,
      "halves": [ … ]}   // see below
@@ -2151,13 +2174,16 @@ vendor's failure from reading as the other's.
   "loading": false,     // the OR of every enabled part's, and true while a key is
                         //   still unread (an unread key counts, though it has no
                         //   section yet)
-  "lines": [            // always the nine row ids in body order (claude-plan,
+  "lines": [            // the nine row ids in body order, with one line per card
+                        //   where Claude or Codex has cards (claude-plan,
                         //   codex-plan, copilot-plan, antigravity-plan, anthropic-api, openai-api,
                         //   copilot-org, copilot-personal, claude-today):
                         //   {"id", "on", "warning", "clock", "loading",
                         //   "undecided", "unreadable"}; `on`: the part is set up;
                         //   `undecided`/`unreadable`: how far a pass has got with
-                        //   the row's own key (the API rows and Copilot's). `footer`,
+                        //   the row's own key (the API rows and Copilot's). A
+                        //   Claude or Codex line with no card also has "awaiting":
+                        //   the hosts yet to answer, or null. `footer`,
                         //   `freshness` and `loading` above are these merged. A
                         //   tile narrowed by any scope but `all` and `attention`
                         //   rebuilds only `freshness`, `loading` and `message`
@@ -2231,7 +2257,7 @@ a walk of `~/.claude/projects` on `PanelInterval::ClaudeRollups`
 (`staleAfter` 2.5 cycles, 150s at the default 60s). Neon consumption and Sentry event stats are API reads
 inside the same loop on `PanelInterval::UsageProviders`, hourly by default (`staleAfter` 1.5 cycles of the providers' own cadence, 90m at the default, [#635](https://github.com/Sassy-Dog/solador/issues/635)). The loop runs each half only when its own cadence is due and sleeps until the next one is, so neither cadence is rounded to the other's; the log walk runs on its own setting, plus once when a resume from sleep forces it ([below](#waking-up-with-the-machine)). The providers also run once five minutes after the Copilot seat's period resets (`seat_rollover_in`), because a seat read last month is muted as `reset since read` until it is read again; the sleep is cut to that point, never stretched past the cadence, and a pass that started after it clears it whatever it returned. The Claude and Codex plan
 limits are a fifth, on a loop of their own (`plan_usage_loop`, every 15 minutes
-by default, longer after a 429, `staleAfter` twice the cadence, with a look each minute at whose the sign-in is) and only once the operator has opted in;
+by default, longer after a 429, not while a host has a current reading of the same plan, `staleAfter` twice the cadence, with a look each minute at whose the sign-in is) and only once the operator has opted in;
 see [the plans' own limits](#the-plans-own-limits). Azure cost is its own loop
 on 4h (`azurecost::POLL_INTERVAL`, its default since the cadence became the
 operator's in [#301](https://github.com/Sassy-Dog/solador/issues/301)), because
@@ -2429,19 +2455,29 @@ step that could change the other tool's state:
 **Read-only, and never kept.** Solador never writes, refreshes or rotates either
 sign-in, and never starts `claude` or `codex` (orca's Codex RPC path spawns the
 CLI, which may rewrite `auth.json`). The token is never copied into the OS
-credential store: it is read on each poll into a redacting type, sent once, and
-dropped. **Both endpoints are undocumented**, so a change on their side reads
-like `NEON LAST INVOICE` failing: the rows read `—` and the header names the
+credential store: each time the plan is read it goes into a redacting type, is
+sent once, and is dropped. **Both endpoints are undocumented**, so a change on
+their side reads like `NEON LAST INVOICE` failing: the rows read `—` and the header names the
 reason. An expired sign-in is its own sentence (`Claude Code's sign-in has
 expired — run it to refresh`), never *unreachable*. A 429 backs only that
 provider off: after the n-th in a row its next read waits `cadence × 2^n`, at most
 `8 × cadence` (30 minutes, 1 hour, 2 hours at the default), or its `Retry-After`
 (capped at a day) when that is longer; a success resets n, and the wait survives a
-relaunch (`plan-schedule.json`, beside `store.json`). While Claude's latest read
-was a 429 its card shows the 5-hour and weekly figures Claude Code's own status
+relaunch (`plan-schedule.json`, beside `store.json`). While no plan read of the
+subscription is current, on this machine or a host that reports it, its card shows
+the 5-hour and weekly figures Claude Code's own status
 line writes to `claude-statusline.json`, labelled as such with the file's age
 (`docs/APP-INTERNALS.md` has the snippet). A file written before the signed-in
-account was first seen is not used, because it may hold the previous account's.
+account was first seen is not used, because it may hold the previous account's,
+and one written since the last look at the account waits up to a minute for the
+next, because it may hold the next one's.
+
+**A plan a host is already reading is not read here too.** Two machines polling
+one account earn it 429s, so while a host's agent has a current plan reading of
+the same subscription (the same fingerprint), a due read here is put off. It is
+made once that reading is out of date, within about a minute, and no wait is
+lengthened or cleared meanwhile. The details are in `docs/APP-INTERNALS.md`,
+**Not reading twice**.
 
 **One account's figures, kept apart as far as the files can tell.** Claude
 Code's profile is one file and its sign-in is kept apart from it (on a Mac, in a
@@ -3002,7 +3038,7 @@ a portfolio fetch on a credential it has no use for.
 
 **A resume is the one caller allowed to wake every loop at once**, and it is not
 a mutation. Closing a laptop suspends every poll task, so the slow loops —
-GitHub, usage, Sentry Crons, Azure (4h), Actions billing, containers, OpenClaw, the plan limits — otherwise resume on their
+GitHub, usage, Sentry Crons, Azure (4h), Actions billing, containers, OpenClaw, the plan limits, the hosts' plan limits — otherwise resume on their
 own schedule and the cockpit paints last night's data for up to a full interval
 after the lid opens. The plan loop's wake reads only a provider that is on and
 due by the wall clock, so a short nap spends no request. The usage wake forces
@@ -3120,7 +3156,8 @@ Two things worth knowing about this surface:
   from the control being broken. Settings → Preferences only lists all nine
   cadences, read-only, with a link to each owning tile's Configure at its field
   ([#858](https://github.com/Sassy-Dog/solador/issues/858)). There is still no
-  control for the 1 Hz host poll or the 10s agent-health poll: neither has a
+  control for the 1 Hz host poll, the 10s agent-health poll or the once-a-minute
+  read of each host's plan limits: none has a
   `PanelInterval` to name it, deliberately. Since #647 the **core row span**, **row spacing**,
   **host overflow mode**, the Runners / Detail Table-or-List choices and a
   Repos tile's Cards-or-Sections **Layout** are per-tile fields (`coreRowSpan`,
@@ -3806,8 +3843,15 @@ cargo run -p solador-app -- --dump-ai-usage sample-ai-usage.json  # the AI Usage
 #   Codex that failed before any reading; `--plan-statusline` has Claude alone
 #   on, its plan read refused with a 429 after a reading 6h old, so the row
 #   shows Claude Code's status-line `5h` and `Week` with Rust's source line
+#   and no warning, since those figures are 4m old
 #   (`sample-ai-usage-statusline.json`; `--dump-dashboard … --plan-statusline`
 #   is the overview over that same reading, `sample-dashboard-statusline.json`);
+#   `--plan-hosts` has Claude alone on, its sign-in here expired after a reading 9h
+#   old, while two hosts report Claude plans: `studio-mac` the same subscription
+#   and `build-box` another with the same plan name, so there are two cards and no
+#   warning (`sample-ai-usage-plan-hosts.json`; `--dump-dashboard … --plan-hosts`
+#   is the overview with one AI Usage tile saved for Claude's plan,
+#   `sample-dashboard-plan-hosts.json`);
 #   `--dump-dashboard … --missing-logs` is the overview with local usage on and no
 #   `~/.claude/projects` (`sample-dashboard-missing-logs.json`): the Claude Code row reads `—`;
 #   `--unmeasured` and `--empty` have both
@@ -3859,7 +3903,7 @@ cargo run -p solador-app -- --dump-dashboard sample-showcase-dashboard.json --sh
 neither and a **pinned certificate that has changed**, so the pin line and the
 Re-pair button render, and a third that has reported no agent version — which,
 beside the first two (behind the newest verified release, and at it), gives every
-host row an `agentRelease` line in a different state; two credentials stored, two not) with hard-coded uuids, so it is
+host row an `agentRelease` line in a different state; the first also reports plan limits, with Claude's failing; two credentials stored, two not) with hard-coded uuids, so it is
 byte-stable across regenerations and covers both sides of every badge. (Its
 container group rules moved out with the editor, #613; see `--dump-containers`
 below.) The Containers fixture's rules (`ruleEditor`, which carries each row's `first` / `last` flags and the `moveUpLabel` / `moveDownLabel` words) are three written-out rules (seeding ships none) plus
@@ -4114,6 +4158,7 @@ and that immediacy is itself the check on the corresponding wake:
 | `settings_discover_repos` / `settings_search_repos` | open a GitHub account under Settings → Sources, wait for the line under **Add a repo** to change from *Reading what this token can access…*, then type part of a repo name, press **ArrowDown** and **Enter**, then **Escape** | the line says how many repos the token can read; matches appear as you type with the match in bold and "N of M match" under them; Enter ticks the highlighted repo, which joins **Watched repos** under its owner's heading while the box keeps its text; Escape empties the box. Typing a full `owner/name` the token can't list offers **Add … by name** |
 | `repoLayout` (`dashboard_save`) | **Edit dashboard** → a GitHub Repos tile watching repos from two owners → **Configure** → **Layout**: **Sections**, then back to **Cards**; open its **Full view** after each | Sections is one table with a header row per owner carrying its totals; Cards gives each owner its own box, small owners side by side. The Full view follows the tile each time, and the choice survives a relaunch |
 | `agentRelease` on each host row (`settings_payload` → `connections_section` and `hosts_tab`, `agent_release_loop`, #489, #865) | Settings → Sources: the seeded host's row, then open it. Then, against a real agent with `\|$TOKEN` on `SOLADOR_SEED_HOST` | the row in the Sources list ends with, and the open host's editor carries, the same persistent line with **no Test press**. With no token (the default smoke run) it reads `Agent version — · not compared with releases`, because no health read can land. With a live agent it reads `Agent v<version> · …` and, while no `agent-v*` release has been published (the feed 404s), `no agent release published yet` in a muted colour — **never** `up to date`, and never amber or red. Amber appears only as `<release> available` beside a host whose CalVer is lower than a verified release. Terminal: one `agent release: …` line at startup, then hourly (`newest verified is …`, `none published yet`, or `the check failed: …`). A line that stays `checking for a newer release…` for more than a few seconds with a network means `agent_release_loop` never ran |
+| `plans` on a host's row, and a host's plan cards (`host_plans_loop`, `settings_payload` → `hosts_tab`, `plan_usage::view`; **owed to the operator**: it needs a released agent that serves `/v1/plans`, on a host that opted in with `install.sh --plan-usage=claude,codex`, and no step here can be run without a sign-in there) | Record outcomes and wording only, never a figure: this repository is public. With an AI Usage tile on the overview and this machine's own **Plan limits** off: (1) add that host and wait up to a minute. (2) Open its row in Settings → Sources. (3) Turn **Plan limits** on here, signed in to the same subscription. (4) On the host, run the installer with `--plan-usage=off`, wait a minute, and reopen Settings | **Pass:** (1) the tile shows the host's plan with `from <host> · …m ago` under it and no warning, and no "isn't set up" line for that vendor. (2) The open host reads `Plan limits: Claude, Codex`, or the one that was turned on, with the reason in brackets after one that fails. (3) There is still one card for the subscription, and Settings says its limits aren't requested from here while the host has a current reading. (4) The line and the host's figures are gone, and this machine reads for itself. **Fail:** two cards for one subscription, an ID, a hash or an email anywhere on screen or in the terminal, or a line for a host that reports nothing |
 | The `Sources · N` chip (`dashboard_view` over the `App::stored_secrets` snapshot, `settings_view` with route `setup`, `settings_add_host` / `settings_remove_host`, #871) | on the checklist's scratch store, whose seeded host has no token: (1) on the overview, read the amber chip at the end of the Needs Attention row and press it. (2) On the page that opens, press **All sources**, then **Add source** → **Remote host**, give it a name and address `100.100.100.101`, leave **Agent token** empty and press **Add Host**; press **Done**; read the chip, then press it. (3) Open the second host's row and press **Remove**, then the confirm's **Remove**; press **Done** and read the chip. (4) Open **Settings** → **Sources** again, open the seeded host's row, type any made-up **Agent token**, press **Save changes**, then **Done**. *Note, not a step:* a token deleted in Keychain Access, outside the app, is not counted until Settings is next opened, which is the decided trade-off | **Pass:** (1) the chip reads `Sources · 1` and opens Settings → Sources on a page headed `Sources that need setup` that lists only the seeded host's row, with no group heading and an **All sources** button. (2) The full Sources page returns; after **Add Host** and **Done** the chip reads `Sources · 2`, and pressing it lists both host rows. (3) The chip reads `Sources · 1` again. (4) The chip leaves the Needs Attention row: it never reads `Sources · 0`. **Fail:** a chip that waits for a relaunch or for Settings to be opened again after a save or a removal; `Sources · 0`; a page that lists a row that does not need setup; a heading with nothing under it; no chip ever appears after launch while the seeded host has no token |
 | `settings_set_local_enabled` (#873) | on the checklist's scratch store (the seeded host from step 2, and This machine added as the checklist says): open Settings → Sources → **This machine**, untick **Monitor this source**, press **Done** and watch the Machines tile; relaunch with the same `SOLADOR_STORE_DIR` and open the row again; tick it, press **Done** and watch the tile; then open the row, untick it, press **Remove source**, read the last step (`Remove This machine?`) and press **Remove** | **Pass:** on the untick the editor's heading row reads **Paused**, and the local card leaves the Machines tile within a second while the seeded host's card stays; after the relaunch the row still reads **Paused**, its box is unticked and there is no local card; ticking brings the card back. The last step offers no tick: with the shipped overview's one Machines tile it reads `Its tile stays on the overview, because another source still feeds it.`, because the seeded host feeds that tile. **Remove** takes the This machine row out of Sources and leaves the Machines tile. The ticked `Also remove …` offer, and what it does ticked and unticked, are the *Remove source offers its tile* row's (#834). **Fail:** a card that keeps updating while paused; a paused row that disappears on relaunch; a row left after **Remove**; a tick offered, or the Machines tile gone, while the seeded host is still in Sources |
 | `settings_check_source` (#872) | on a scratch store, open Settings → Sources → **Add source** → Vercel, tick its part, type a made-up token and a team id, press **Finish**, reopen the row, then press **Check** in the step header | the button reads **Checking…** and is disabled while pending, then a summary line (**Checked just now.**) and one line for the Vercel part: the vendor's refusal sentence for the made-up token, in the amber problem colour, never **Read OK**; the same line shows on the part's own step. If nothing lands within 15 s the line reads Rust's sentence, **Still reading. The tile shows the answer when it lands.**, not OK. The row's status stays **Configured**. A source with every part off (remove Vercel, reopen it from **Add source**) shows no **Check** button |
@@ -4135,7 +4180,7 @@ and that immediacy is itself the check on the corresponding wake:
 | GitHub Copilot plan row (`poll_copilot_personal` → `read_copilot_seat`, `copilot-plan`, #797; **owed to the operator**: the endpoint, `GET /copilot_internal/user`, is undocumented. One live outcome is recorded, on 2026-11-30: a fine-grained token whose resource owner is the employer that assigns the seat, holding no permission named for Copilot or billing, read the seat, and the card showed `Copilot · <plan>` with its meter, which the operator reported correct; the steps below are still owed) | Record outcomes and strings only, never a figure: this repository is public. On a Copilot seat an **employer** assigns, with **Personal** ticked (a fine-grained token, which needs no permission for Copilot or billing, plus your username): (1) read the AI Usage tile: the `Copilot · <plan>` card shows dollars used of the limit and the reset, and agrees with Copilot CLI's own usage screen. (2) At the limit, the card is red and Needs Attention lists it. (3) Only with **Billed to you** ticked too, on a token your own account owns with Plan: Read: the personal half's `Additional usage` line has `billed to <username>` under it, so a `$0.00` there does not read as "used nothing". (4) Untick both personal parts (or Remove source) without a relaunch. (5) Run the whole session with the terminal open | **Pass:** (1) the card and its `resets in …` note appear and the two figures agree; (2) a red card and a Needs Attention entry for the Copilot card; (3) the owner line names the account; (4) the seat meter and the personal half are gone from the card on the same frame; (5) the terminal shows no token, no URL and no response body. **Fail:** a zero where the seat has a limit, another account's figure under your username, a row that vanishes with no `⚠ Copilot · <plan>:` line (`⚠ Copilot:` before a plan is known), or any secret in the terminal |
 | GitHub Copilot's **Billed to you** part (`settings_save_source` kind `copilot`, part `billed`, `copilot_personal_billing_enabled`; **owed to the operator**: the IPC boundary is not automated) | Record outcomes and strings only, never a figure: this repository is public. On a seat an **employer** assigns, read with a token whose resource owner is that employer, with **Personal** and **Billed to you** both ticked (as a store from before the two were split reads), so the header shows `⚠ Additional usage · billed to …: GitHub rejected the credential …`: (1) open **Settings → Sources → GitHub Copilot**. (2) Untick **Billed to you**, step through and **Finish**, without a relaunch. (3) Reopen the steps. (4) Quit and relaunch | **Pass:** (1) the pick step lists Organization, Personal and Billed to you, with both personal parts ticked; (2) the `⚠ Additional usage · billed to …:` line and the `billed to <username>` line are gone on the same frame, the `Copilot · <plan>` meter keeps its figure, the amber chip goes if that was the only warning, and the Sources row reads `Personal`; (3) only Personal is ticked, its step says a token is stored, and the username is kept; (4) the same after relaunch, and no `Additional usage · billed to …` warning comes back on a later pass. **Fail:** the seat meter blanks or reads loading, the token is asked for again or removed, or an `Additional usage · billed to …` warning after unticking |
 | `actions_billing_save_alerts` (**owed to the operator**: the IPC boundary is not automated, and a billing-token tile cannot be exercised without an org admin's PAT) | **Edit dashboard** → the Actions billing tile's **Configure** → **Billing alerts**. (1) In **Spike multiple** type `1` and press Tab. (2) In **Spike multiple** type `2` and press Tab; in **Spike floor** type `0` and press Tab. (3) In **Spike floor** type `500` and press Tab. (4) In **Self-hosted repos** type `owner/repo` and press Tab. (5) In **Self-hosted repos** type `repo-one, Repo-Two` and press Tab. (6) Quit and relaunch, and reopen the same Configure | **Pass:** steps 1, 2's floor, and 4 are each **refused** with their own sentence beside the section (multiple not above 1; floor not a whole number of minutes, at least 1; name without its owner), the typed text stays and nothing is saved; steps 2's multiple, 3 and 5 each save when you leave the field, before the tile's **Apply**, with no refusal; after relaunch the fields read `2`, `500` and `repo-one, Repo-Two`. **Fail:** any refusal missing or worded as another's, a value saved on a refusal, a save only after Apply, or a value lost on relaunch. The live re-flag (a red `SPIKE` or `MACOS ON SELF-HOSTED` row and Needs Attention in the same frame, with no poll) needs data: a repo whose newest or previous report day has at least the floor in hosted minutes and more than the multiple times its prior-7-day average, or hosted macOS minutes on a repo you listed. A quiet org shows no row and that is not a defect; the rendering half is covered by the `--spike` and `--macos-on-self-hosted` fixtures. No desktop notification is sent for either rule |
-| the Claude plan's status-line fallback (`plan_usage::refresh_status_line`, `claude-statusline.json`, #803; **owed to the operator**: the plan read can only be refused by Anthropic, and no step here can be run without a Claude Code sign-in) | Record outcomes and wording only, never a figure: this repository is public. With the Claude **Plan limits** part on and the status-line snippet from `docs/APP-INTERNALS.md` added to your own status-line command (a scratch `SOLADOR_STORE_DIR` is fine: set it for both), run a Claude Code session so the status line writes `claude-statusline.json`, then read the AI Usage tile while the plan read is being refused with a 429 (the header reads `⚠ Claude: Anthropic is rate-limiting this read` (`⚠ Claude · <plan>:` once a plan name is known)). Then wait out the backoff, or quit and relaunch to see the wait survive, and read it again once a read succeeds | **Pass:** while the header warns, the Claude row shows `5h` and `Week` meters and a note line naming Claude Code's status line and the file's age, on the overview tile's Claude card (under its meters), in the tile's Detail (list and table) and on the Full view; a window whose reset has passed is absent, not `0%`; with the file deleted the row is `—` under the same header. A relaunch inside the wait makes no request until it is over (`plan-schedule.json` holds the wait). After a successful read the line and the status-line figures are gone and the plan read's own meters show. **Fail:** a meter at `0%` for an absent window, a status-line figure that outlives a successful read, a request sent inside the wait, or anything but `rate_limits` and the write time in `claude-statusline.json`. Unticking **Plan limits** and ticking it again is not a relaunch: it clears the count and the wait, so it reads at once |
+| the Claude plan's status-line fallback (`plan_usage::refresh_status_line`, `claude-statusline.json`, #803; **owed to the operator**: the plan read can only be refused by Anthropic, and no step here can be run without a Claude Code sign-in) | Record outcomes and wording only, never a figure: this repository is public. With the Claude **Plan limits** part on and the status-line snippet from `docs/APP-INTERNALS.md` added to your own status-line command (a scratch `SOLADOR_STORE_DIR` is fine: set it for both), run a Claude Code session so the status line writes `claude-statusline.json`, then, a minute later (the figures wait for the next look at the account), read the AI Usage tile while the plan read is being refused with a 429 and the last successful one is over twice the cadence old. Delete the file and read it again (the header reads `⚠ Claude: Anthropic is rate-limiting this read` (`⚠ Claude · <plan>:` once a plan name is known)). Then wait out the backoff, or quit and relaunch to see the wait survive, and read it again once a read succeeds | **Pass:** with the file under 30 minutes old the header does not warn and the Claude row shows `5h` and `Week` meters and a note line naming Claude Code's status line and the file's age, on the overview tile's Claude card (under its meters), in the tile's Detail (list and table) and on the Full view; a window whose reset has passed is absent, not `0%`; with the file deleted the header warns, over the last plan read's figures or, with none, `—`. A relaunch inside the wait makes no request until it is over (`plan-schedule.json` holds the wait). After a successful read the line and the status-line figures are gone and the plan read's own meters show. **Fail:** a meter at `0%` for an absent window, a status-line figure that outlives a successful read, a request sent inside the wait, or anything but `rate_limits` and the write time in `claude-statusline.json`. Unticking **Plan limits** and ticking it again is not a relaunch: it clears the count and the wait, so it reads at once |
 | Azure Cost (`settings_save_source`, a source with no key) | Add source → **Azure Cost**, tick **Cost export** and **Monthly budget**. **Next** on the export step with the storage account empty, then with the container empty; **Next** on the budget step with the budget empty; then type `0` as the budget, **Next** and **Finish**; then fill all three (storage account, container, a budget above zero), **Next** and **Finish**. Open the row, untick **Monthly budget**, **Finish** | each empty field is refused at **Next**, under the field, with its own sentence (`Enter the storage account that holds the cost export.`, `Enter the container the cost export is written to.`, `Enter a monthly budget above zero.`), the step stays with what was typed, and nothing is saved. A budget of `0` is not blank, so it passes **Next** and is refused at **Finish** with `Enter a monthly budget above zero.`, drawn above the action row as well as in the top bar, and nothing is saved. Settings never asks for a key. With all three saved, the Azure Cost tile reads the export within seconds (not at the next four-hour pass) and draws the budget bar; and, only when Service health is itself added (`services::active_vendors` filters on it), Service health gains Azure. Unticking the budget removes the bar and leaves the export. Before Finish nothing is stored, and **Remove source** clears all three. A budget bar that needs a separate Apply, or an export that waits hours to be read after a save, is the defect this row exists to catch |
 | Remove source offers its tile (`settings_save_source`'s `removeTiles`, #834; a fresh seeded store is enough, and no credential is needed) | (1) **Settings → Sources → Add source → Service health**, **Next**, **Finish** (the overview already has a Service Health tile, so Ready offers none). (2) Open its row, **Remove source**, read the last step, leave the tick ticked, **Remove**, then **Done** and read the overview. (3) **Add source → Service health** again: Ready offers `Add a Service Health tile`, ticked; **Finish**. Open its row, **Remove source**, untick the tile's tick, **Remove**, **Done**, and read the overview | **Pass:** (2) the last step reads `Remove Service health?` with a ticked `Also remove the Service Health tile`; after **Remove** the status line is `Service health removed. Removed the Service Health tile.` and the overview has no Service Health tile. (3) the unticked removal says only `Service health removed.` and the Service Health tile is still on the overview. **Fail:** the tile survives a ticked removal, goes with an unticked one, a status line that names no tile for a removal that took one, or a tick offered for a tile another source still feeds (add a status page under Sources first: the step then says the tile stays, because another source still feeds it) |
 | usage providers | Add source → **Neon** (key, then organization ID), **Vercel**, and **Sentry** (pick **Usage** and/or **Scheduled jobs**, then the `org:read` token and slug once), **Finish** | sections appear in seconds, and Sentry Crons reads the same token. With only **Usage** picked, a Sentry Crons tile reads `Sentry's Scheduled jobs isn't set up — add it in Settings → Sources` (not a request for a token, which is stored); with only **Scheduled jobs** picked, the Usage tile has no Sentry section. To check the way back, open the Sentry row, tick **Scheduled jobs** and **Finish**: the tile reads `reading monitors…`, then the monitors (a silent keychain at that moment is covered by a unit test, not this row). Unticking one part later keeps the token for the other, and **Remove source** clears it. Unticking **Scheduled jobs** later offers, on Ready, a ticked **Also remove the Sentry Crons tile**: left ticked, the save takes the tile off the overview (it no longer reads `isn't set up`); unticked, the tile stays and reads that. A key with **no org id** renders `—` on both figures, never `0.0 CU-h`. Before Finish nothing is stored: **Cancel** from either step leaves no key and no ID, and **Remove source** on the row clears both |
@@ -4308,7 +4353,9 @@ and that immediacy is itself the check on the corresponding wake:
 
    A scratch store has no sources, so the AI Usage panel starts as the sentence
    `No AI usage yet — add Anthropic or OpenAI in Settings → Sources → Add source`,
-   which is also a pass. To read its rollups, open that path, pick **Anthropic**, leave only
+   which is also a pass. While a seeded host with a token has not answered it reads
+   `No AI usage yet — <host> hasn’t answered` instead, for good if that host does not
+   exist. To read its rollups, open that path, pick **Anthropic**, leave only
    **Local usage** ticked and press Finish. That part needs **no credential at
    all** to populate: it walks `~/.claude/projects` on this machine. On a machine that has
    run Claude Code, expect `LAST 5H` and `LAST 7D` token counts under `THIS

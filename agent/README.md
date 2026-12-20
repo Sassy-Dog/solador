@@ -231,6 +231,9 @@ answers `404`, which is how a reader tells "reports none" from "too old to ask".
   (`rate-limited`, `sign-in-expired`, `not-signed-in`, `keychain-refused`,
   `http-status 503`, …), gone at the next read that works.
 - `statusLine` is Claude's only: what Claude Code's own status line last said.
+- Either is omitted when it is dated more than a minute ahead of this host's clock,
+  which means the clock was set back since and its age is unknown. The agent reads
+  the plan again within a minute, unless a `429`'s wait is running (a day at most).
 - A request reads nothing. It gets what the agent's own timer last left, so
   polling this route costs no request to Anthropic or ChatGPT.
 
@@ -332,7 +335,9 @@ each provider was last read, any `429` wait (so a restart is not a way round it)
 and the fingerprint with when it was first seen. Readings are not kept, so an
 agent that owes no wait reads at once when it starts. Turning one provider off
 clears its part at the next start, and turning both off removes the file. If it
-cannot be written the reads go on and the log says so once.
+cannot be written the reads go on and the log says so once. Two agents that share
+a config directory share that file and would overwrite each other's part of it, so
+turn plan limits on for only one of them.
 
 **On a Mac, macOS may ask.** Reading the keychain item can raise a prompt **on
 that Mac's own screen**, where nobody may be looking. Choose **Always Allow**,

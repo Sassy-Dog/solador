@@ -604,9 +604,9 @@ test("a Codex-only scoped payload paints no Claude heading, window rows or Claud
 
 // The Claude card while Anthropic refuses the plan read. The payload is Rust's
 // own (`--dump-ai-usage … --plan-statusline`): Claude Code's status-line
-// figures as 5h and Week meters, the sentence that says so, and the header's
-// warning still in place. This file adds no words of its own.
-test("a rate-limited Claude plan row paints the status-line figures, says where they are from, and keeps the header warning", async ({
+// figures as 5h and Week meters, the sentence that says so, and no warning
+// while they are current. This file adds no words of its own.
+test("a rate-limited Claude plan row paints the status-line figures, says where they are from, and does not warn while they are current", async ({
   page,
   baseURL,
 }) => {
@@ -622,10 +622,10 @@ test("a rate-limited Claude plan row paints the status-line figures, says where 
   // The note sits between the header row and the meters.
   const order = await section.evaluate((el) => [...el.children].map((c) => c.className.split(" ")[0]));
   expect(order).toEqual(["pv-divider", "pv-row", "pv-note", "db-host-stats"]);
-  // The read is still being refused, and the header says so.
-  await expect(page.locator("#aiUsageStale")).toBeVisible();
-  await expect(page.locator("#aiUsageStale")).toHaveText(payload.footer.text);
-  expect(payload.footer.text).toMatch(/rate-limiting/);
+  // The read is still being refused, but the card has current figures.
+  expect(payload.footer).toBeNull();
+  expect(payload.freshness).toBeNull();
+  await expect(page.locator("#aiUsageStale")).toBeHidden();
 
   // A recovered read replaces them: no sentence, the plan read's own meters.
   const measured = await fixture(baseURL, "sample-ai-usage.json");
@@ -634,4 +634,43 @@ test("a rate-limited Claude plan row paints the status-line figures, says where 
   expect(recovered.source).toBeUndefined();
   await expectPlan(page, recovered);
   await expect(planSection(page, "claude-plan").locator(".pv-note")).toHaveCount(0);
+});
+
+// The Claude cards while two hosts report plans (`--dump-ai-usage …
+// --plan-hosts`). This machine's own sign-in has expired and its figures are old;
+// `studio-mac` has current ones for the same subscription, and `build-box` is
+// signed in to another with the same plan name.
+test("a host's reading names its machine and raises no warning", async ({ page, baseURL }) => {
+  const payload = await gotoAiUsage(page, baseURL, "sample-ai-usage-plan-hosts.json");
+  const [plan] = payload.plans;
+  expect(plan.source, "Rust's sentence").toBe("from studio-mac \u00b7 4m ago");
+  await expectPlan(page, plan);
+  const note = planSection(page, plan.id).locator(".pv-note");
+  await expect(note).toHaveCount(1);
+  await expect(note).toHaveText(plan.source);
+  await expect(note).toBeVisible();
+  // This machine's read is still failing, but the figures shown are current.
+  expect(payload.footer).toBeNull();
+  expect(payload.freshness).toBeNull();
+  await expect(page.locator("#aiUsageStale")).toBeHidden();
+  await expect(page.locator("#aiUsagePanel")).not.toContainText("expired");
+});
+
+test("two subscriptions with one plan name are told apart", async ({ page, baseURL }) => {
+  const payload = await gotoAiUsage(page, baseURL, "sample-ai-usage-plan-hosts.json");
+  expect(payload.plans).toHaveLength(2);
+  await expect(page.locator("#aiUsageBody .pv-section[data-plan]")).toHaveCount(2);
+  for (const [plan, host] of [[payload.plans[0], "studio-mac"], [payload.plans[1], "build-box"]]) {
+    expect(plan.label).toBe(`Claude \u00b7 Ultra \u00b7 ${host}`);
+    // Its own figures under its own name, never the other card's.
+    await expectPlan(page, plan);
+    await expect(planSection(page, plan.id).locator(".pv-note")).toContainText(`from ${host}`);
+  }
+  expect(payload.plans[0].metrics[0].value).not.toBe(payload.plans[1].metrics[0].value);
+  // A narrow window keeps each card's machine in view.
+  await page.setViewportSize({ width: 420, height: 900 });
+  for (const plan of payload.plans) {
+    const label = planSection(page, plan.id).locator(".pv-row.plan .lbl");
+    await expect.poll(() => label.evaluate((el) => el.scrollWidth <= el.clientWidth), { message: plan.label }).toBe(true);
+  }
 });

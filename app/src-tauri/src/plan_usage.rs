@@ -24,12 +24,16 @@
 //!    it. The schedule outlives a relaunch (`subscription::schedule`, written by
 //!    the poll loop beside `store.json`), so a launch inside a wait waits. A
 //!    refused keychain **parks** Claude until the toggle is flipped, so a
-//!    "Deny" is not asked again every 15 minutes.
-//! 3. **The rows.** Words, colours and pace come from `viewmodel::plan_usage`;
-//!    this module only assembles them into the panel's payload: one row per
-//!    plan (`Claude · Ultra`), carrying a meter per limit. While Claude's latest
-//!    read was a 429, its row shows Claude Code's status-line figures instead
-//!    (`subscription::statusline`), labelled as such, until a read succeeds.
+//!    "Deny" is not asked again every 15 minutes. A read that is due is still
+//!    **left to a host** that has a current reading of the same subscription
+//!    ([`covered_by_a_host`]), which changes nothing in the schedule.
+//! 3. **The cards.** Words, colours and pace come from `viewmodel::plan_usage`;
+//!    this module only assembles them into the panel's payload: one card per
+//!    Claude or Codex subscription (`Claude · Ultra`), carrying a meter per
+//!    limit. Its sources are this machine's own read, Claude Code's status line
+//!    (`subscription::statusline`) and each host's report, and
+//!    `viewmodel::plan_sources` alone chooses between them, names the card and
+//!    decides whether it warns.
 //!
 //! # Never the token
 //!
@@ -68,21 +72,24 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use subscription::account::{Account, Settled};
-use subscription::identity::Fingerprint;
+use subscription::identity::{Fingerprint, Identity};
 use subscription::machine::{self, Clients, Identified, Machine};
 pub use subscription::poller::Gate;
+use subscription::report::{Report, Timed};
 use subscription::schedule::{Found, Schedule, Schedules};
-use subscription::statusline::{Kind as StatusLineKind, StatusLine};
+use subscription::statusline::StatusLine;
 use subscription::{
     Money, PlanErrorKind, PlanUsage, PlanUsageError, PlanWindow, Provider, Slot, WindowSpan,
-    NO_WINDOWS_MESSAGE, SESSION_MINUTES, WEEK_MINUTES,
+    NO_WINDOWS_MESSAGE,
 };
 use viewmodel::color;
 use viewmodel::freshness::Freshness;
+use viewmodel::plan_sources::{self, Card, Figures, MachineRef, Source};
 use viewmodel::plan_usage as vm;
 
 use crate::panel::{attributed_freshness_payload, attributed_status_footer};
 use crate::usage::{ProviderState, UsageState};
+use crate::HostPlans;
 
 /// The Claude plan section's id. Also its attribution in the header line.
 pub const CLAUDE_ID: &str = "claude-plan";
@@ -150,10 +157,13 @@ pub const fn section_id(provider: Provider) -> &'static str {
     meta(provider).section_id
 }
 
-/// Looks up the [`Provider`] whose section id is `id`.
+/// Looks up the [`Provider`] whose section id is `id`, or whose card it is: a
+/// card's id is its provider's, then `:` and which subscription
+/// ([`plan_sources::Card::id`]).
 #[must_use]
 pub(crate) fn from_section_id(id: &str) -> Option<Provider> {
-    Provider::ALL.into_iter().find(|p| section_id(*p) == id)
+    let base = id.split_once(':').map_or(id, |(base, _)| base);
+    Provider::ALL.into_iter().find(|p| section_id(*p) == base)
 }
 
 /// The provider's name, in its plan row.
@@ -170,9 +180,10 @@ pub struct PlanSource {
     /// card belongs to: unknown while the provider is off, and always for
     /// Antigravity.
     pub(crate) account: Account,
-    /// Claude Code's status-line figures, held only while the latest read was a
-    /// 429 ([`refresh_status_line`]). A success, a reset or any other outcome
-    /// drops them.
+    /// Claude Code's status-line figures, as last read while Claude is on (at
+    /// each look at the account and by [`refresh_status_line`]) and taken
+    /// ([`hold_status_line`](Self::hold_status_line)). Whether they may stand for
+    /// the account signed in is asked again when they are used ([`own_source`]).
     pub(crate) status_line: Option<StatusLine>,
 }
 
@@ -191,7 +202,7 @@ impl PlanSource {
     /// is not theirs, drops its figures. It stays set up, which
     /// [`reset`](Self::reset) would deny, and keeps the sentence that still
     /// holds: a refused keychain's, or the returning account's 429.
-    fn note(&mut self, provider: Provider, seen: Option<Fingerprint>, now: u64) {
+    pub(crate) fn note(&mut self, provider: Provider, seen: Option<Fingerprint>, now: u64) {
         let holds_reading = self.state.summary.is_some();
         if !self.account.note(seen, holds_reading, now) {
             return;
@@ -205,6 +216,12 @@ impl PlanSource {
         self.state.clear_figures();
         self.state.last_error = refused;
         self.say_rate_limited(provider);
+    }
+
+    /// Takes what the status line's file holds now, if it can be this account's
+    /// ([`Account::status_line_to_hold`]).
+    fn hold_status_line(&mut self, read: Option<StatusLine>) {
+        self.status_line = self.account.status_line_to_hold(self.status_line, read);
     }
 
     /// Puts the 429 sentence on the card when the schedule just put back says the
@@ -292,8 +309,7 @@ impl PlanSource {
 }
 
 /// A read begun and settled in one step, for a source put into a state with no
-/// read behind it. Returns the log lines the outcome earns. Also drops the
-/// status-line figures unless it was a 429, as [`poll`] does.
+/// read behind it. Returns the log lines the outcome earns.
 pub(crate) fn record_outcome(
     source: &mut PlanSource,
     provider: Provider,
@@ -303,13 +319,9 @@ pub(crate) fn record_outcome(
 ) -> Vec<String> {
     let poller = source.account.poller_mut();
     let generation = poller.begin(now);
-    let lines = poller
+    poller
         .settle(generation, section_id(provider), failure, now, cadence_secs)
-        .expect("a generation begun a moment ago is current");
-    if !source.is_rate_limited() {
-        source.status_line = None;
-    }
-    lines
+        .expect("a generation begun a moment ago is current")
 }
 
 /// Whether `source` may be read at `now`. Pure: the whole opt-in and schedule
@@ -322,20 +334,27 @@ pub fn gate(enabled: bool, source: &PlanSource, now: u64, cadence_secs: u64) -> 
 /// One pass for a provider whose sign-in is borrowed (Claude, Codex): whose the
 /// sign-in is now, then [`poll`] with [`machine::read`].
 ///
+/// The account is looked at whether or not a host `covered` it, so a switch to
+/// one the host does not read is read on the same pass.
+///
 /// `enabled` is asked again by [`poll`] after the account is read, so a provider
-/// turned off during that has no sign-in read.
-pub async fn poll_signed_in<M: Machine, E: Fn() -> bool>(
+/// turned off during that has no sign-in read. `status_line_dir` is where Claude
+/// Code's status-line file is ([`note_identity`]).
+#[allow(clippy::too_many_arguments)]
+pub async fn poll_signed_in<M: Machine, E: Fn() -> bool, C: FnOnce(Identity) -> bool>(
     usage: &Mutex<UsageState>,
     machine: &Arc<M>,
     clients: &Clients,
     provider: Provider,
+    status_line_dir: Option<&Path>,
     enabled: E,
+    covered: C,
     now: DateTime<Utc>,
     cadence_secs: u64,
 ) -> Gate {
     let at = u64::try_from(now.timestamp()).unwrap_or(0);
-    note_identity(usage, machine, provider, &enabled, at).await;
-    poll(usage, provider, &enabled, at, cadence_secs, || {
+    note_identity(usage, machine, provider, status_line_dir, &enabled, at).await;
+    poll(usage, provider, &enabled, covered, at, cadence_secs, || {
         machine::read(Arc::clone(machine), clients, provider, now)
     })
     .await
@@ -348,10 +367,15 @@ pub async fn poll_signed_in<M: Machine, E: Fn() -> bool>(
 /// blocking pool with no lock held, and an answer that lands after the provider
 /// was reset (turned off, or off and on) is dropped. No answer, a reader that
 /// panicked included, changes nothing.
+///
+/// Claude's status line is read with it, and **first**, as the agent does: only a
+/// line from before a look can be taken ([`Account::accepts_status_line`]), and a
+/// file that is rewritten every few seconds is at any later moment too new.
 async fn note_identity<M: Machine>(
     usage: &Mutex<UsageState>,
     machine: &Arc<M>,
     provider: Provider,
+    status_line_dir: Option<&Path>,
     enabled: impl Fn() -> bool,
     now: u64,
 ) {
@@ -367,14 +391,24 @@ async fn note_identity<M: Machine>(
         .poller()
         .generation();
     let asked = Arc::clone(machine);
-    let seen: Option<Fingerprint> =
-        tokio::task::spawn_blocking(move || machine::identity_of(&*asked, provider))
-            .await
-            .unwrap_or(None);
+    let dir = status_line_dir
+        .filter(|_| provider == Provider::Claude)
+        .map(Path::to_path_buf);
+    // The outer `None` is a file nobody looked for, which leaves the line held.
+    let (line, seen): (Option<Option<StatusLine>>, Option<Fingerprint>) =
+        tokio::task::spawn_blocking(move || {
+            let line = dir.map(|dir| subscription::statusline::read(&dir, now));
+            (line, machine::identity_of(&*asked, provider))
+        })
+        .await
+        .unwrap_or((None, None));
     let mut state = usage.lock().expect("usage state poisoned");
     let source = state.plan_mut(provider);
     if source.account.poller().generation() == generation {
         source.note(provider, seen, now);
+        if let Some(line) = line {
+            source.hold_status_line(line);
+        }
     }
 }
 
@@ -386,6 +420,12 @@ async fn note_identity<M: Machine>(
 /// than the card's is [`PlanErrorKind::AccountChanged`] and is dropped; one that
 /// names no account is kept, and the card is nobody's from then on.
 ///
+/// `covered` says whether a host already has a current reading of the account it
+/// is given ([`covered_by_a_host`]). A provider that is due and covered is left
+/// alone, and the pass is [`Gate::Covered`]. It is asked only then, at this
+/// provider's turn like `enabled`, and never for a read the operator asked for
+/// ([`PlanSource::force_due`]).
+///
 /// `enabled` is asked **here, at this provider's turn**, not taken as a value
 /// the caller read earlier. The loop polls Claude before Codex, and Claude's
 /// reader can wait up to a minute on a keychain prompt: an opt-in read once for
@@ -393,32 +433,45 @@ async fn note_identity<M: Machine>(
 /// during that wait, which is the one thing the opt-in promises cannot happen.
 ///
 /// Returns the gate this pass acted on. The log lines go to stderr.
-pub async fn poll<E, R, RF>(
+pub async fn poll<E, C, R, RF>(
     usage: &Mutex<UsageState>,
     provider: Provider,
     enabled: E,
+    covered: C,
     now: u64,
     cadence_secs: u64,
     read: R,
 ) -> Gate
 where
     E: FnOnce() -> bool,
+    C: FnOnce(Identity) -> bool,
     R: FnOnce() -> RF,
     RF: Future<Output = Result<Identified, PlanUsageError>>,
 {
-    poll_logged(usage, provider, enabled, now, cadence_secs, read, |line| {
-        eprintln!("{line}");
-    })
+    poll_logged(
+        usage,
+        provider,
+        enabled,
+        covered,
+        now,
+        cadence_secs,
+        read,
+        |line| {
+            eprintln!("{line}");
+        },
+    )
     .await
 }
 
 /// [`poll`] with the log sink as a parameter, so a test can read the lines.
 /// `log` is called after the usage lock is released: `eprintln!` panics on a
 /// broken stderr pipe, and a panic under the lock would poison `UsageState`.
-pub async fn poll_logged<E, R, RF, L>(
+#[allow(clippy::too_many_arguments)]
+pub async fn poll_logged<E, C, R, RF, L>(
     usage: &Mutex<UsageState>,
     provider: Provider,
     enabled: E,
+    covered: C,
     now: u64,
     cadence_secs: u64,
     read: R,
@@ -427,6 +480,7 @@ pub async fn poll_logged<E, R, RF, L>(
 where
     L: FnMut(&str),
     E: FnOnce() -> bool,
+    C: FnOnce(Identity) -> bool,
     R: FnOnce() -> RF,
     RF: Future<Output = Result<Identified, PlanUsageError>>,
 {
@@ -434,6 +488,15 @@ where
     // and holding one lock while taking the other is how an ordering deadlock
     // starts.
     let enabled = enabled();
+    let asks = {
+        let state = usage.lock().expect("usage state poisoned");
+        let source = state.plan(provider);
+        let due = gate(enabled, source, now, cadence_secs) == Gate::Due;
+        (due && !source.account.poller().forced()).then(|| source.account.signed_in())
+    };
+    // Nor is this asked under it: the answer reads the hosts' states. A lock is
+    // always released before the other kind is taken, so they have no order.
+    let covered = asks.is_some_and(covered);
     let generation = {
         let mut state = usage.lock().expect("usage state poisoned");
         let source = state.plan_mut(provider);
@@ -444,6 +507,9 @@ where
                 source.reset();
                 return Gate::Off;
             }
+            // Nothing is touched, so it stays due and is read by the first pass
+            // that finds it uncovered.
+            Gate::Due if covered => return Gate::Covered,
             Gate::Due => {
                 // Before the request, like every metered provider, so the
                 // section says it is reading rather than waiting on the round
@@ -470,9 +536,6 @@ where
         // Turned off (or off and on) while this read was in flight.
         return Gate::Due;
     };
-    if !source.is_rate_limited() {
-        source.status_line = None;
-    }
     match result {
         Ok(reading) => {
             let note = reading.is_empty().then(|| NO_WINDOWS_MESSAGE.to_owned());
@@ -497,7 +560,7 @@ pub fn next_wake(sources: &[(bool, &PlanSource)], now: u64, cadence_secs: u64) -
             |&(enabled, source)| match gate(enabled, source, now, cadence_secs) {
                 Gate::Wait(secs) => Some(secs),
                 Gate::Due => Some(0),
-                Gate::Off | Gate::Parked => None,
+                Gate::Off | Gate::Parked | Gate::Covered => None,
             },
         )
         .min()
@@ -511,10 +574,19 @@ const SWITCH_CHECK: Duration = Duration::from_secs(60);
 /// How long the loop sleeps: until some [`Provider::ALL`] entry is due, and at
 /// most [`SWITCH_CHECK`] while a borrowed sign-in is on. An early wake only looks
 /// at whose the sign-in is; [`gate`] still decides whether anything is read.
+///
+/// A provider left to one of `hosts` sets no alarm: it is due all the while, and
+/// the look each minute is what finds it uncovered.
 #[must_use]
-pub fn loop_sleep(inputs: PlanInputs, usage: &UsageState, now: u64) -> Duration {
+pub fn loop_sleep(
+    inputs: PlanInputs,
+    usage: &UsageState,
+    hosts: &[(uuid::Uuid, String, HostPlans)],
+    now: u64,
+) -> Duration {
     let entries: Vec<(bool, &PlanSource)> = Provider::ALL
         .into_iter()
+        .filter(|p| left_to(*p, usage.plan(*p), hosts, now).is_none())
         .map(|p| (inputs.enabled(p), usage.plan(p)))
         .collect();
     let wake = next_wake(&entries, now, inputs.cadence_secs);
@@ -636,27 +708,22 @@ impl SchedulePersistence {
 }
 
 /// Brings Claude's held status-line figures up to date for a render at `now`:
-/// read from `dir` while the opt-in is on and the latest read was a 429, dropped
-/// otherwise. The file is read outside the usage lock. Called by whatever builds
-/// the panel, so the figures are as new as the status line's last write and not
-/// as old as the last poll.
-///
-/// A file that may be the previous account's is not used
-/// ([`Account::accepts_status_line`]). That is asked under the lock that stores
-/// the result, so a switch noticed while the file was being read counts.
+/// read from `dir` while the opt-in is on, dropped otherwise, and the file is not
+/// opened while it is off. The read is bounded (`statusline::read`) and made
+/// outside the usage lock. Called by whatever builds the panel, so a file that is
+/// gone or out of date is dropped at once, and with no account known the figures
+/// are as new as the status line's last write. With one known, a line written
+/// since the last look at it waits for the next ([`note_identity`]), a minute at
+/// most.
 pub fn refresh_status_line(usage: &Mutex<UsageState>, enabled: bool, dir: Option<&Path>, now: u64) {
-    let wanted = enabled
-        && usage
-            .lock()
-            .expect("usage state poisoned")
-            .plan(Provider::Claude)
-            .is_rate_limited();
     let line = dir
-        .filter(|_| wanted)
+        .filter(|_| enabled)
         .and_then(|dir| subscription::statusline::read(dir, now));
-    let mut state = usage.lock().expect("usage state poisoned");
-    let source = state.plan_mut(Provider::Claude);
-    source.status_line = line.filter(|line| source.account.accepts_status_line(line));
+    usage
+        .lock()
+        .expect("usage state poisoned")
+        .plan_mut(Provider::Claude)
+        .hold_status_line(line);
 }
 
 /// What the AI Usage panel reads at render time.
@@ -703,184 +770,205 @@ impl PlanInputs {
             Provider::Antigravity => self.antigravity,
         }
     }
-
-    #[must_use]
-    pub fn any_plan_enabled(self) -> bool {
-        Provider::ALL.into_iter().any(|p| self.enabled(p))
-    }
 }
 
 /// One provider's contribution to the AI Usage panel.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlanView {
-    /// The provider's section while it is on, or nothing.
+    /// Each card's id, in card order; the three lists below follow it. Empty
+    /// when nothing is on, here or at a host.
+    pub ids: Vec<String>,
+    /// Each card's section.
     pub sections: Vec<Value>,
-    /// The section's header warning, for `merged_footer`.
+    /// Each card's header warning, for `merged_footer`.
     pub warnings: Vec<Value>,
-    /// The section's clock, for `merged_freshness`.
+    /// Each card's clock, for `merged_freshness`.
     pub clocks: Vec<Value>,
-    /// The provider is on and has not answered yet.
+    /// No card has figures, and some source has not answered yet.
     pub loading: bool,
 }
 
-/// One provider's plan block, at render time `now`. The AI Usage panel puts
-/// both providers' blocks side by side, so nothing here may speak for the
-/// other: every line is attributed by the name its card shows (`usage::section_name`).
+/// One provider's plan cards, at render time `now`: one per subscription, from
+/// this machine while its own switch is on and from every host in `hosts` that
+/// reports the provider.
+///
+/// Which reading a card shows, what it is called and whether it warns are all
+/// [`plan_sources::cards`]'s. The AI Usage panel puts every provider's blocks
+/// side by side, so nothing here may speak for another: each line is attributed
+/// by the name its card shows.
 #[must_use]
-pub fn view(provider: Provider, source: &PlanSource, inputs: PlanInputs, now: u64) -> PlanView {
-    let mut plan = PlanView {
-        sections: Vec::new(),
-        warnings: Vec::new(),
-        clocks: Vec::new(),
-        loading: false,
-    };
+pub fn view(
+    provider: Provider,
+    source: &PlanSource,
+    hosts: &[(uuid::Uuid, String, HostPlans)],
+    inputs: PlanInputs,
+    now: u64,
+) -> PlanView {
     let enabled = inputs.enabled(provider);
-    if !enabled {
-        return plan;
+    if !meta(provider).borrows_sign_in {
+        return if enabled {
+            own_view(provider, source, inputs.cadence_secs, now)
+        } else {
+            PlanView::default()
+        };
     }
-    let id = section_id(provider);
-    plan.sections
-        .push(section(provider, source, enabled, now, inputs.cadence_secs));
-    let name = crate::usage::section_name(
-        id,
-        crate::usage::NameOf {
-            plan: source
-                .state
-                .summary
-                .as_ref()
-                .and_then(|reading| reading.plan.as_deref()),
-            login: "",
-        },
-    );
-    // Twice the cadence: one missed read is not yet a stuck poller.
-    plan.warnings.push(attributed_status_footer(
-        &name,
-        source.state.last_updated,
-        source.state.last_error.as_deref(),
-        now,
-        inputs.cadence_secs.saturating_mul(2),
-    ));
-    plan.clocks.push(attributed_freshness_payload(
-        &name,
-        Freshness::classify(
-            source.state.last_updated.map(|at| now.saturating_sub(at)),
-            inputs.cadence_secs,
-        ),
-    ));
-    plan.loading = source.is_loading(enabled)
-        && source
-            .waiting_secs(enabled, now, inputs.cadence_secs)
-            .is_none();
+
+    // Each source, with when its own last successful read was: an empty one
+    // included, which no figure of the card's would say.
+    let own = enabled.then(|| {
+        (
+            own_source(provider, source, inputs.cadence_secs, now),
+            source.state.last_updated,
+        )
+    });
+    let reported = hosts.iter().filter_map(|(id, name, plans)| {
+        let report = host_report(provider, plans)?;
+        let last_read = report.reading.as_ref().map(|r| r.read_at);
+        Some((host_source(id, name, report), last_read))
+    });
+    let (sources, last_reads): (Vec<Source>, Vec<Option<u64>>) =
+        own.into_iter().chain(reported).unzip();
+
+    let cards = plan_sources::cards(section_id(provider), plain_name(provider), &sources, now);
+    let wait = source.waiting_secs(enabled, now, inputs.cadence_secs);
+    let mut plan = PlanView::default();
+    for card in &cards {
+        let wait = wait.filter(|_| card.machine == MachineRef::This);
+        // Nothing read and nothing failed.
+        let unanswered = card.figures.is_none() && card.warning.is_none();
+        plan.loading |= unanswered && wait.is_none();
+        let last_ok = |machine: &MachineRef| {
+            let at = sources.iter().position(|s| s.machine == *machine)?;
+            last_reads[at].filter(|at| !plan_sources::dated_ahead(*at, now))
+        };
+        plan.ids.push(card.id.clone());
+        plan.sections.push(card_section(provider, card, wait, now));
+        plan.warnings.push(card_warning(card, last_ok, now));
+        plan.clocks.push(card_clock(card, now));
+    }
+    plan.loading &= cards.iter().all(|card| card.figures.is_none());
     plan
 }
 
-/// One provider's section: its plan row and that row's meters, or a single
-/// placeholder row with no meters while there is nothing to show.
-fn section(
-    provider: Provider,
-    source: &PlanSource,
-    enabled: bool,
-    now: u64,
-    cadence_secs: u64,
-) -> Value {
-    let id = section_id(provider);
-    let name = plain_name(provider);
-    if provider == Provider::Claude && source.is_rate_limited() {
-        if let Some(row) = status_line_section(source, now, cadence_secs) {
-            return row;
-        }
-    }
-    let reading = source
-        .state
-        .summary
-        .as_ref()
-        .filter(|reading| !reading.is_empty());
-    let Some(reading) = reading else {
-        // A plan name with no limits is not a reading, but it is still the
-        // plan: `Claude · Ultra  —` says more than `Claude  —`.
-        let plan = source
-            .state
-            .summary
-            .as_ref()
-            .and_then(|reading| reading.plan.as_deref());
-        let label = vm::provider_label(name, plan);
-        let row = match source.waiting_secs(enabled, now, cadence_secs) {
-            Some(secs) => vm::waiting_row(&label, secs),
-            None => vm::placeholder_row(&label, source.is_loading(enabled)),
+/// A card's section: its plan row and that row's meters, or a single
+/// placeholder row with no meters while there is nothing to show. `wait` is how
+/// long a read that has not been made yet is being put off.
+fn card_section(provider: Provider, card: &Card, wait: Option<u64>, now: u64) -> Value {
+    let Some((_, figures)) = &card.figures else {
+        let row = match (&card.warning, wait) {
+            (None, Some(secs)) => vm::waiting_row(&card.label, secs),
+            (warning, _) => vm::placeholder_row(&card.label, warning.is_none()),
         };
-        return row_json(id, &row);
+        return row_json(&card.id, &row);
     };
-    // Pace is judged at the reading's own time, and only while it is inside the
-    // same stale edge the header warns at. A reading with no time is not fresh.
-    let (read_at, fresh) = match source.state.last_updated {
-        Some(at) => (at, now.saturating_sub(at) <= cadence_secs.saturating_mul(2)),
-        None => (now, false),
-    };
-    let secs = |at: u64| i64::try_from(at).unwrap_or(i64::MAX);
-    let row = vm::plan_row(name, &mirror_plan(reading), secs(now), secs(read_at), fresh);
-    row_json(id, &row)
-}
-
-/// The Claude row while Anthropic is refusing the plan read: Claude Code's
-/// status-line figures (5h and Week only), the plan's name from the last reading
-/// that had one, and the sentence that says where the figures are from and how
-/// old they are. `None` when there is nothing to show, which leaves the card as
-/// it was: a dash under the header's warning, or the older reading kept.
-///
-/// The status line is used only when it is the newer of the two: a plan read
-/// that landed after the file was written is the fresher figure. Pace is judged
-/// at the file's write time, inside the same stale edge the header warns at.
-fn status_line_section(source: &PlanSource, now: u64, cadence_secs: u64) -> Option<Value> {
-    let line = source.status_line?;
-    if source
-        .state
-        .last_updated
-        .is_some_and(|read| read > line.written_at)
-    {
-        return None;
-    }
-    let windows: Vec<vm::Window> = line
-        .windows(now)
-        .into_iter()
-        .map(|(kind, window)| vm::Window {
-            span: vm::Span::Minutes(match kind {
-                StatusLineKind::FiveHour => SESSION_MINUTES,
-                StatusLineKind::SevenDay => WEEK_MINUTES,
-            }),
-            scope: None,
-            used_percent: window.used_percent,
-            resets_at: window.resets_at,
-        })
-        .collect();
-    if windows.is_empty() {
-        return None;
-    }
-    let plan = vm::Plan {
-        name: source
-            .state
-            .summary
-            .as_ref()
-            .and_then(|reading| reading.plan.clone()),
-        windows,
-        spend: None,
-    };
-    let age = line.age_secs(now);
-    let fresh = age <= cadence_secs.saturating_mul(2);
-    let secs = |at: u64| i64::try_from(at).unwrap_or(i64::MAX);
-    let read_at = line.written_at.min(now);
-    let row = vm::plan_row(
-        plain_name(Provider::Claude),
-        &plan,
+    // Pace is judged at the reading's own time. It is hidden exactly when the
+    // card warns: a figure is never dimmed with no reason given.
+    let mut row = vm::plan_row(
+        plain_name(provider),
+        &figures.plan,
         secs(now),
-        secs(read_at),
-        fresh,
+        secs(figures.read_at),
+        card.warning.is_none(),
     );
-    let note = vm::status_line_note(age);
-    let mut json = row_json(CLAUDE_ID, &row);
+    row.label.clone_from(&card.label);
+    let mut json = row_json(&card.id, &row);
     // The sentence is the row's `source` alone: every surface paints that one
     // field, so folding it into `detail` as well showed it twice (#808).
-    json["source"] = json!(note);
-    Some(json)
+    if let Some(note) = plan_sources::figures_note(card, now) {
+        json["source"] = json!(note);
+    }
+    json
+}
+
+/// A card's `⚠` line, or `Null` while some source of it is current.
+///
+/// `last ok` is a promise about the machine that failed, so it is that
+/// machine's own last read (`last_ok`) and not the age of the figures shown,
+/// which may be another's or the status line's. It is left out for a read dated
+/// ahead of the clock ([`plan_sources::dated_ahead`]), whose age is not known.
+fn card_warning(card: &Card, last_ok: impl Fn(&MachineRef) -> Option<u64>, now: u64) -> Value {
+    let Some(warning) = &card.warning else {
+        return Value::Null;
+    };
+    let last_updated = match warning.error {
+        Some(_) => last_ok(&warning.machine),
+        None => card.figures.as_ref().map(|(_, figures)| figures.read_at),
+    };
+    attributed_status_footer(
+        &plan_sources::warning_name(card),
+        last_updated,
+        warning.error.as_deref(),
+        now,
+        card.current_for_secs,
+    )
+}
+
+/// A card's clock. It fires past the edge its figures count as current to, and
+/// only on a card that warns: a full reading past its own edge may still be
+/// newer than a status line inside its.
+fn card_clock(card: &Card, now: u64) -> Value {
+    let age = card
+        .figures
+        .as_ref()
+        .map(|(_, figures)| now.saturating_sub(figures.read_at));
+    let edge = match card.warning {
+        Some(_) => card.current_for_secs,
+        None => u64::MAX,
+    };
+    attributed_freshness_payload(&card.label, Freshness::classify(age, edge))
+}
+
+/// The one card of a provider only this machine reads (Antigravity): a failure
+/// warns beside a reading that is still current, and its clock is dated against
+/// the cadence.
+fn own_view(provider: Provider, source: &PlanSource, cadence_secs: u64, now: u64) -> PlanView {
+    let id = section_id(provider);
+    let state = &source.state;
+    let name = vm::provider_label(
+        plain_name(provider),
+        state.summary.as_ref().and_then(|r| r.plan.as_deref()),
+    );
+    // Twice the cadence: one missed read is not yet a stuck poller.
+    let stale_after = cadence_secs.saturating_mul(2);
+    let wait = source.waiting_secs(true, now, cadence_secs);
+    let shown = state.summary.as_ref().zip(state.last_updated);
+    let row = match shown.and_then(|(reading, at)| figures(reading, at)) {
+        Some(figures) => vm::plan_row(
+            plain_name(provider),
+            &figures.plan,
+            secs(now),
+            secs(figures.read_at),
+            now.saturating_sub(figures.read_at) <= stale_after,
+        ),
+        None => match wait {
+            Some(secs) => vm::waiting_row(&name, secs),
+            None => vm::placeholder_row(&name, source.is_loading(true)),
+        },
+    };
+    PlanView {
+        ids: vec![id.to_owned()],
+        sections: vec![row_json(id, &row)],
+        warnings: vec![attributed_status_footer(
+            &name,
+            state.last_updated,
+            state.last_error.as_deref(),
+            now,
+            stale_after,
+        )],
+        clocks: vec![attributed_freshness_payload(
+            &name,
+            Freshness::classify(
+                state.last_updated.map(|at| now.saturating_sub(at)),
+                cadence_secs,
+            ),
+        )],
+        loading: source.is_loading(true) && wait.is_none(),
+    }
+}
+
+/// Unix seconds as the viewmodel's signed ones.
+fn secs(at: u64) -> i64 {
+    i64::try_from(at).unwrap_or(i64::MAX)
 }
 
 fn mirror_plan(reading: &PlanUsage) -> vm::Plan {
@@ -896,6 +984,221 @@ fn mirror_plan(reading: &PlanUsage) -> vm::Plan {
             reset_unreadable: false,
         }),
     }
+}
+
+/// What a host last said about `provider`, if anything. Its first report for it:
+/// one machine is one source, whatever its agent sends.
+fn host_report(provider: Provider, plans: &HostPlans) -> Option<&Report> {
+    let HostPlans::Reported(reports) = plans else {
+        return None;
+    };
+    reports.iter().find(|r| r.provider == provider)
+}
+
+/// One host's report as a source of its provider's cards.
+///
+/// The failure's words are the host's own
+/// ([`PlanUsageError::host_message`]), because the sign-in that failed is on
+/// that machine. A reading with no window and no spend is no figures: it would
+/// otherwise win as the newest and blank a card another machine can fill. It is
+/// [`NO_WINDOWS_MESSAGE`] instead, as this machine's own is ([`poll_logged`]).
+#[must_use]
+pub fn host_source(id: &uuid::Uuid, name: &str, report: &Report) -> Source {
+    let figures = |timed: &Timed| figures(&timed.usage, timed.read_at);
+    let reading = report.reading.as_ref().map(|timed| &timed.usage);
+    Source {
+        machine: MachineRef::Host {
+            id: id.to_string(),
+            name: name.to_owned(),
+        },
+        key: report.fingerprint.map(Fingerprint::to_hex),
+        plan_name: reading.and_then(|r| r.plan.clone()),
+        interval_secs: report.interval_secs,
+        full: report.reading.as_ref().and_then(figures),
+        status_line: report.status_line.as_ref().and_then(figures),
+        error: report
+            .error
+            .clone()
+            .map(|kind| PlanUsageError::new(report.provider, kind).host_message())
+            .or_else(|| no_windows(reading)),
+    }
+}
+
+/// The plans one host reports, as its row in Settings says them
+/// ([`plan_sources::host_line`]). Only a host that [`HostPlans::Reported`]
+/// something has a line. The failures are the ones its cards would give
+/// ([`host_source`]), a 429 included.
+#[must_use]
+pub fn host_line(id: &uuid::Uuid, name: &str, plans: &HostPlans) -> Option<String> {
+    let reports: Vec<(String, Option<String>)> = Provider::ALL
+        .into_iter()
+        .filter_map(|provider| {
+            let report = host_report(provider, plans)?;
+            let error = host_source(id, name, report).error;
+            Some((plain_name(provider).to_owned(), error))
+        })
+        .collect();
+    plan_sources::host_line(&reports)
+}
+
+/// The first of `hosts` with a current plan reading of the subscription
+/// `identity` names, or `None`.
+///
+/// Compared by the whole fingerprint, and current is [`plan_sources::is_current`]
+/// of the source its card is built from, so a read is put off only while that
+/// card has a plan reading to show. A status line or a reading that holds no
+/// limit is none, and nor is one dated ahead of the clock. Antigravity's is never
+/// a host's.
+fn covering_host(
+    provider: Provider,
+    identity: Identity,
+    hosts: &[(uuid::Uuid, String, HostPlans)],
+    now: u64,
+) -> Option<&str> {
+    if !meta(provider).borrows_sign_in {
+        return None;
+    }
+    let signed_in = identity.fingerprint?;
+    hosts.iter().find_map(|(id, name, plans)| {
+        let report = host_report(provider, plans)?;
+        (report.fingerprint == Some(signed_in)
+            && plan_sources::is_current(&host_source(id, name, report), now))
+        .then_some(name.as_str())
+    })
+}
+
+/// Whether this machine leaves `provider`'s next read to a host: one has a
+/// current plan reading of the subscription `identity` names. Anthropic answers
+/// even one reader with 429s, and a second asking for the same account adds to
+/// them.
+#[must_use]
+pub fn covered_by_a_host(
+    provider: Provider,
+    identity: Identity,
+    hosts: &[(uuid::Uuid, String, HostPlans)],
+    now: u64,
+) -> bool {
+    covering_host(provider, identity, hosts, now).is_some()
+}
+
+/// The host `source`'s reads are left to at `now`: as [`poll`] decides it,
+/// whether or not a read is due. None has them while one is out.
+fn left_to<'a>(
+    provider: Provider,
+    source: &PlanSource,
+    hosts: &'a [(uuid::Uuid, String, HostPlans)],
+    now: u64,
+) -> Option<&'a str> {
+    let poller = source.account.poller();
+    if poller.forced() || poller.in_flight() {
+        return None;
+    }
+    covering_host(provider, source.account.signed_in(), hosts, now)
+}
+
+/// Every usage part's last read, as Settings shows it, and which plans are left
+/// to a host.
+///
+/// A plan that is left to one loses its failure line: the figures are current
+/// and the read that failed is not being made. Two stay, because they outlast
+/// the host's reading: a refused keychain, which only the operator can undo, and
+/// a 429 whose wait is still running, as the gate judges it at `cadence_secs`
+/// ([`subscription::poller::Poller::rate_limited_until`]).
+#[must_use]
+pub fn part_reads(
+    usage: &UsageState,
+    hosts: &[(uuid::Uuid, String, HostPlans)],
+    now: u64,
+    cadence_secs: u64,
+) -> crate::settings::PartReads {
+    let mut reads = usage.part_reads();
+    let mut left = Vec::new();
+    for provider in Provider::ALL {
+        let source = usage.plan(provider);
+        let Some(host) = left_to(provider, source, hosts, now) else {
+            continue;
+        };
+        let part = (meta(provider).vendor_scope, "subscription");
+        left.push((
+            part.0,
+            part.1,
+            crate::settings::LeftToHost {
+                holder: provider.holder(),
+                host: host.to_owned(),
+            },
+        ));
+        let poller = source.account.poller();
+        if poller.is_parked() || poller.rate_limited_until(now, cadence_secs).is_some() {
+            continue;
+        }
+        reads.retain_mut(|(kind, id, read)| {
+            if (*kind, *id) == part {
+                read.last_error = None;
+            }
+            read.last_updated.is_some() || read.last_error.is_some()
+        });
+    }
+    crate::settings::PartReads {
+        now,
+        reads,
+        left_to: left,
+    }
+}
+
+/// Which hosts may yet turn out to have a plan, as the end of a sentence:
+/// `studio-mac hasn’t answered`, or `2 hosts haven’t answered`. `None` once every
+/// host that is asked has answered.
+#[must_use]
+pub fn awaiting_hosts(hosts: &[(uuid::Uuid, String, HostPlans)]) -> Option<String> {
+    let mut waiting = hosts
+        .iter()
+        .filter(|(_, _, plans)| *plans == HostPlans::Unknown)
+        .map(|(_, name, _)| name);
+    let first = waiting.next()?;
+    Some(match waiting.count() {
+        0 => format!("{first} hasn\u{2019}t answered"),
+        more => format!("{} hosts haven\u{2019}t answered", more + 1),
+    })
+}
+
+/// This machine as a source of its provider's cards.
+///
+/// The status line is Claude Code's, and counts only when it was written while
+/// the account signed in is known to have been ([`Account::accepts_status_line`]).
+fn own_source(provider: Provider, source: &PlanSource, cadence_secs: u64, now: u64) -> Source {
+    let reading = source.state.summary.as_ref();
+    let account = &source.account;
+    Source {
+        machine: MachineRef::This,
+        key: account.identity().fingerprint.map(Fingerprint::to_hex),
+        plan_name: reading.and_then(|r| r.plan.clone()),
+        interval_secs: cadence_secs,
+        full: reading
+            .zip(source.state.last_updated)
+            .and_then(|(reading, at)| figures(reading, at)),
+        status_line: source
+            .status_line
+            .filter(|line| provider == Provider::Claude && account.accepts_status_line(line))
+            .and_then(|line| figures(&line.usage(now, None)?, line.written_at)),
+        error: source
+            .state
+            .last_error
+            .clone()
+            .or_else(|| no_windows(reading)),
+    }
+}
+
+/// Why a reading that holds no limit gives a card no figures.
+fn no_windows(reading: Option<&PlanUsage>) -> Option<String> {
+    reading?.is_empty().then(|| NO_WINDOWS_MESSAGE.to_owned())
+}
+
+/// `reading` as a card's figures, or `None` for one that holds no limit.
+fn figures(reading: &PlanUsage, read_at: u64) -> Option<Figures> {
+    (!reading.is_empty()).then(|| Figures {
+        plan: mirror_plan(reading),
+        read_at,
+    })
 }
 
 /// The Copilot card's seat section: the token owner's own plan or employer

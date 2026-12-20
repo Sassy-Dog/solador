@@ -23,7 +23,7 @@
 //! write goes through [`field_mut`], and a key that is absent or `null` stays
 //! exactly as it was.
 
-use crate::dashboard::{scoped_empty, scoped_row_ids, CLAUDE_TODAY_ID};
+use crate::dashboard::{ai_line_in_scope, scoped_empty, scoped_row_ids, CLAUDE_TODAY_ID};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use store::{DashboardLayout, DashboardTile};
@@ -199,7 +199,6 @@ fn scope_ai_usage(payload: &mut Value, kept: &BTreeSet<String>, scope: &str) {
     // scope's rows' alone, and so is what the payload carries per row: `lines` is
     // cut to those rows and `rollupsMessage` is gone.
     let narrowed = if let Some(header) = ai_header(payload, scope) {
-        let rows = crate::dashboard::ai_scope_rows(scope);
         if let Some(map) = payload.as_object_mut() {
             map.insert("freshness".into(), header.freshness);
             map.insert("loading".into(), Value::Bool(header.loading));
@@ -207,7 +206,7 @@ fn scope_ai_usage(payload: &mut Value, kept: &BTreeSet<String>, scope: &str) {
             map.remove("rollupsMessage");
         }
         if let Some(lines) = array_mut(payload, "lines") {
-            lines.retain(|l| rows.contains(&str_of(l, "id")));
+            lines.retain(|l| ai_line_in_scope(str_of(l, "id"), scope));
         }
         true
     } else {
@@ -249,12 +248,11 @@ fn scope_ai_usage(payload: &mut Value, kept: &BTreeSet<String>, scope: &str) {
 /// no `lines` (a setup or error state).
 ///
 /// **A tile's scope picks only which figures it shows.** Every `\u{26a0}` warning
-/// from a configured AI source (the three plans, Claude's, Codex's and Copilot's
-/// `copilot-plan`; both Admin keys; both Copilot billing halves; the Claude Code logs,
+/// from a configured AI source (every plan card, a host's included; both Admin keys; both Copilot billing halves; the Claude Code logs,
 /// and a key the credential store would not read) shows on every AI Usage tile,
 /// named by `section_name` (the id only scopes it): the payload's `footer` and an overview card's `\u{26a0}`
 /// entry are the whole tile's, whatever the scope. Only three things follow
-/// the scope's **relevant rows** (`ai_scope_rows`), never another vendor's:
+/// the scope's **relevant rows** (`ai_line_in_scope`), never another vendor's:
 /// `freshness` (the kept rows' clocks, merged as the whole tile's are),
 /// `loading` (a relevant row loading, or a relevant key unread), and the body
 /// `message`, which is, in order: (1) the loading line if a relevant key is
@@ -262,7 +260,9 @@ fn scope_ai_usage(payload: &mut Value, kept: &BTreeSet<String>, scope: &str) {
 /// logs\u{2026}") when the Claude Code logs are relevant and on but have no data yet
 /// (both are said even beside a kept plan with content), else, only when no
 /// relevant part is on, (3) `settings::not_set_up_message` for each vendor with
-/// a relevant part off (every relevant key read and absent), else (4) none. A
+/// a relevant part off (every relevant key read and absent), or
+/// `settings::awaiting_hosts_message` for one whose plan a host may yet report
+/// (a relevant line's `awaiting`), else (4) none. A
 /// key's failure is never the message: it is said once, as its warning. The
 /// whole-tile "No AI usage yet" sentence is never used here. An overview card
 /// takes its clock entry from `freshness`, so the card and the Full view match.
@@ -277,10 +277,9 @@ pub(crate) fn ai_header(inputs: &Value, scope: &str) -> Option<AiHeader> {
         return None;
     }
     let lines = inputs["lines"].as_array()?;
-    let rows = crate::dashboard::ai_scope_rows(scope);
     let mine: Vec<&Value> = lines
         .iter()
-        .filter(|l| rows.contains(&str_of(l, "id")))
+        .filter(|l| ai_line_in_scope(str_of(l, "id"), scope))
         .collect();
     let segments = |key: &str| -> Vec<Value> { mine.iter().map(|l| l[key].clone()).collect() };
     let rollups_on = mine
@@ -302,17 +301,27 @@ pub(crate) fn ai_header(inputs: &Value, scope: &str) -> Option<AiHeader> {
     } else {
         // Every relevant part is off and its key, if it has one, was read and is
         // absent: name only the vendors of those parts, in body order.
-        let mut vendors: Vec<&'static str> = Vec::new();
+        // A vendor whose plan a host may yet report is not known to be absent.
+        let mut vendors: Vec<(&'static str, Option<&str>)> = Vec::new();
         for l in &mine {
-            if let Some(v) = crate::dashboard::vendor_of(str_of(l, "id")) {
-                if !vendors.contains(&v) {
-                    vendors.push(v);
-                }
+            let Some(vendor) = crate::dashboard::vendor_of(str_of(l, "id")) else {
+                continue;
+            };
+            let awaiting = l["awaiting"].as_str();
+            match vendors.iter_mut().find(|(v, _)| *v == vendor) {
+                Some((_, hosts)) => *hosts = hosts.or(awaiting),
+                None => vendors.push((vendor, awaiting)),
             }
         }
         let sentences: Vec<String> = vendors
             .iter()
-            .map(|v| crate::settings::not_set_up_message(crate::dashboard::vendor_title(v)))
+            .map(|(vendor, awaiting)| {
+                let title = crate::dashboard::vendor_title(vendor);
+                match awaiting {
+                    Some(hosts) => crate::settings::awaiting_hosts_message(title, hosts),
+                    None => crate::settings::not_set_up_message(title),
+                }
+            })
             .collect();
         crate::usage::state_message(&sentences.join(" "))
     };

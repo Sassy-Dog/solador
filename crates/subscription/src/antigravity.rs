@@ -271,11 +271,7 @@ pub fn parse_usage(body: &str) -> Result<PlanUsage, PlanErrorKind> {
 }
 
 fn group_name(raw: &str) -> Option<String> {
-    let name = raw.trim();
-    let ok = !name.is_empty()
-        && name.chars().count() <= GROUP_NAME_MAX_CHARS
-        && !name.chars().any(char::is_control);
-    ok.then(|| name.to_owned())
+    crate::bounded_name(raw, GROUP_NAME_MAX_CHARS)
 }
 
 fn parse_bucket(raw: &Value, scope: Option<&str>, index: usize) -> Option<PlanWindow> {

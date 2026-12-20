@@ -91,6 +91,8 @@ use crate::panel::{
 };
 use crate::plan_usage::{PlanInputs, PlanSource};
 use crate::settings::PartRead;
+use subscription::identity::Fingerprint;
+use subscription::report::Report;
 use subscription::Provider;
 
 // Re-exported so `main.rs` — where this module's name shadows the data crate's
@@ -1641,22 +1643,29 @@ fn copilot_seat_view(
 /// In order: any key still unread gives the loading line; any key that could not
 /// be read gives no message at all, because its failure is said once, as its own
 /// `⚠` line in the header (the Full view never says a sentence twice, #656);
-/// otherwise every key was read and is absent, and the setup sentence is true.
-pub(crate) fn nothing_added_message(reads: &[KeyRead]) -> Value {
+/// otherwise every key was read and is absent. The setup sentence is then true,
+/// unless a host that is asked for its plans has not answered (`awaiting`,
+/// `plan_usage::awaiting_hosts`): it may have one, so the tile names it instead.
+pub(crate) fn nothing_added_message(reads: &[KeyRead], awaiting: Option<&str>) -> Value {
     if reads.iter().any(|read| read.undecided) {
         return state_message(PROVIDERS_LOADING_MESSAGE);
     }
     if reads.iter().any(|read| read.error.is_some()) {
         return Value::Null;
     }
-    state_message(&crate::settings::none_added_message())
+    state_message(&match awaiting {
+        Some(hosts) => crate::settings::awaiting_hosts_message("AI", hosts),
+        None => crate::settings::none_added_message(),
+    })
 }
 
 /// The AI Usage panel's payload: Claude's, Codex's and Copilot's plan limits, the
 /// Anthropic and OpenAI API spend, and this machine's Claude Code rollups, each
-/// only if the operator added it.
+/// only if the operator added it, and the Claude and Codex plans `hosts` report
+/// whatever this machine's own switches say (turning it on at the host is the
+/// opt-in).
 ///
-/// The body reads plans (Claude, Codex, then the one Copilot card: its seat's
+/// The body reads plans (Claude, Codex, each a card per subscription, then the one Copilot card: its seat's
 /// limit, then its `halves`, the organization's then the person's additional
 /// usage, each when set up), API spend (`apis`, Anthropic then OpenAI, always
 /// present and empty when neither is on), then the rollups, and the header's
@@ -1665,12 +1674,18 @@ pub(crate) fn nothing_added_message(reads: &[KeyRead]) -> Value {
 /// `inputs` is read at render time rather than captured by the poller: taking a
 /// part off must hide it now, not after the next poll has dropped it.
 ///
-/// Each plan's clock is dated against `inputs.cadence_secs`, and API spend's and
+/// Each Claude and Codex card's clock is dated against its own source's interval
+/// (`viewmodel::plan_sources`), Antigravity's against `inputs.cadence_secs`, and API spend's and
 /// Copilot's against `inputs.spend_cadence_secs`. The rollups contribute no clock, only a
 /// warning: they are on the much faster `PanelInterval::ClaudeRollups` cadence,
 /// and the warning already measures it.
 #[must_use]
-pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value {
+pub fn ai_usage_view(
+    state: &UsageState,
+    inputs: PlanInputs,
+    hosts: &[(uuid::Uuid, String, crate::HostPlans)],
+    now: u64,
+) -> Value {
     let kind = PanelKind::AiUsage;
     let logs_on = inputs.claude_local_logs;
     let Rollups {
@@ -1686,7 +1701,10 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     let mut apis: Vec<Value> = Vec::new();
     let plan_views: Vec<(Provider, crate::plan_usage::PlanView)> = Provider::ALL
         .into_iter()
-        .map(|p| (p, crate::plan_usage::view(p, state.plan(p), inputs, now)))
+        .map(|p| {
+            let view = crate::plan_usage::view(p, state.plan(p), hosts, inputs, now);
+            (p, view)
+        })
         .collect();
     let anthropic = api_section(
         ANTHROPIC_API_ID,
@@ -1768,17 +1786,29 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     // `footer` is the merged all-rows warning line every AI Usage tile carries;
     // a tile scoped to one vendor rebuilds only `freshness`, `loading` and
     // `message` from its own rows (`tile_scope::ai_header`).
-    let first = |v: &[Value]| v.first().cloned().unwrap_or(Value::Null);
     let claude_loading = logs_on && state.claude_loading;
-    let plan_line = |provider: Provider, view: &crate::plan_usage::PlanView| {
-        ai_line(
-            crate::plan_usage::section_id(provider),
-            inputs.enabled(provider),
-            first(&view.warnings),
-            first(&view.clocks),
-            view.loading,
-            KeyRead::default(),
-        )
+    // One line per card. A provider with none, off here and at every host, keeps
+    // one under its own id, which is what says it isn't set up. It cannot say so
+    // while a host that may have the plan is yet to answer (`awaiting`).
+    let awaiting = crate::plan_usage::awaiting_hosts(hosts);
+    let plan_lines = |provider: Provider, view: &crate::plan_usage::PlanView| -> Vec<Value> {
+        if view.ids.is_empty() {
+            let id = crate::plan_usage::section_id(provider);
+            let off = KeyRead::default();
+            let mut line = ai_line(id, false, Value::Null, Value::Null, false, off);
+            if crate::plan_usage::meta(provider).borrows_sign_in {
+                line["awaiting"] = json!(awaiting);
+            }
+            return vec![line];
+        }
+        view.ids
+            .iter()
+            .zip(view.warnings.iter().zip(&view.clocks))
+            .map(|(id, (warning, clock))| {
+                let (warning, clock) = (warning.clone(), clock.clone());
+                ai_line(id, true, warning, clock, view.loading, KeyRead::default())
+            })
+            .collect()
     };
     let mut lines: Vec<Value> = Vec::new();
     // Copilot's seat sits between Codex and Antigravity in body order, matching
@@ -1819,7 +1849,7 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
                 lines.push(line);
             }
         }
-        lines.push(plan_line(*provider, view));
+        lines.extend(plan_lines(*provider, view));
     }
     if let Some(line) = copilot_line.take() {
         lines.push(line);
@@ -1920,6 +1950,7 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
 
     let mut copilot_card = crate::plan_usage::copilot_card(copilot_seat_section, halves);
     let mut plans: Vec<Value> = Vec::new();
+    let plan_views_any = plan_views.iter().any(|(_, view)| !view.ids.is_empty());
     for (provider, view) in plan_views {
         if provider == Provider::Antigravity {
             if let Some(card) = copilot_card.take() {
@@ -1934,7 +1965,7 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
     // The setup sentence is for no part at all; a rollups line or a plan or
     // spend figure is something to show instead.
     let any_part = logs_on
-        || inputs.any_plan_enabled()
+        || plan_views_any
         || inputs.copilot_org
         || plan_on
         || !apis.is_empty()
@@ -1953,7 +1984,7 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
         if personal.seat {
             reads.push(state.copilot_plan.read.key_read());
         }
-        nothing_added_message(&reads)
+        nothing_added_message(&reads, awaiting.as_deref())
     };
     json!({
         "id": kind.id(),
@@ -1977,11 +2008,14 @@ pub fn ai_usage_view(state: &UsageState, inputs: PlanInputs, now: u64) -> Value 
         "projects": projects,
         "footer": merged_footer(&warnings),
         "freshness": merged_freshness(&clocks),
-        // Per row, in body order, always all eight: `{id, on, warning, clock,
+        // Per row, in body order: one per plan card, or one under the
+        // provider's id when it has none, and always one for every other row.
+        // `{id, on, warning, clock,
         // loading, undecided, unreadable}`. `on`: the part is set up. `undecided`:
         // the row's key is not read yet. `unreadable`: the credential store would
         // not answer for it, so it has no section and its failure is its warning
-        // (both are `false` for a row with no key). `footer`, `freshness` and
+        // (both are `false` for a row with no key). A Claude or Codex line with no
+        // card also has `awaiting`: the hosts yet to answer for it, or null. `footer`, `freshness` and
         // `loading` are these merged; a narrowed tile rebuilds only `freshness`,
         // `loading` and `message` from its own rows, and keeps `footer` whole.
         "lines": lines,
@@ -2036,8 +2070,13 @@ pub enum Fixture {
     PlanEdges,
     /// Anthropic is refusing the Claude plan read (a 429 after a reading six
     /// hours ago), so the Claude row shows Claude Code's status-line figures,
-    /// labelled as such. Claude content; Codex and the metered providers off.
+    /// labelled as such and current, so nothing warns. Claude content; Codex and the metered providers off.
     StatusLine,
+    /// Claude's plans from two hosts ([`fixture_hosts`]). This machine's sign-in
+    /// has expired and its last reading is old; one host has a current reading of
+    /// the same subscription, the other of a second one whose plan has the same
+    /// name. Two cards, and nothing warns. Claude's plan alone is on.
+    PlanHosts,
 }
 
 /// A hand-made state for the offline fixtures.
@@ -2239,6 +2278,23 @@ pub fn fixture_state(kind: Fixture, claude_at: u64, providers_at: u64) -> UsageS
                 seven_day: window(47.0, 3 * 86_400 + 4 * 3_600),
             });
         }
+        Fixture::PlanHosts => {
+            let source = state.plan_mut(Provider::Claude);
+            source
+                .account
+                .note(Fingerprint::parse(FIXTURE_ACCOUNT), false, at - 7 * 86_400);
+            let read_at = at - 9 * 3_600;
+            source
+                .state
+                .succeeded(fixture_claude_plan(at, 12.0, 4.0, 310), read_at, None);
+            source.state.failed(
+                subscription::PlanUsageError::new(
+                    Provider::Claude,
+                    subscription::PlanErrorKind::SignInExpired,
+                )
+                .user_message(),
+            );
+        }
         Fixture::Unmeasured => {
             state.apply_claude(Some(fixture_summary()), claude_at, None);
             state.neon.succeeded(
@@ -2322,6 +2378,100 @@ fn plan_window(
             0,
         ),
     }
+}
+
+/// Two made-up accounts for the host fixtures: counting numbers, not hashes.
+const FIXTURE_ACCOUNT: &str = "0000000000000000000000000000000000000000000000000000000000000001";
+const FIXTURE_SECOND_ACCOUNT: &str =
+    "1111111111110000000000000000000000000000000000000000000000000002";
+
+/// A Claude Ultra plan whose resets are counted from `at`: its week, its Fable
+/// week and its extra usage, in US cents of $200.
+fn fixture_claude_plan(at: u64, week: f64, fable: f64, cents: i64) -> subscription::PlanUsage {
+    use subscription::{Money, PlanSpend, PlanUsage, WEEK_MINUTES};
+    let reset = 5 * 86_400 + 19 * 3_600;
+    let usd = |minor| Money {
+        minor,
+        exponent: 2,
+        currency: Some("USD".into()),
+    };
+    PlanUsage {
+        plan: Some("Ultra".into()),
+        windows: vec![
+            plan_window(at, WEEK_MINUTES, None, week, reset),
+            plan_window(at, WEEK_MINUTES, Some("Fable"), fable, reset),
+        ],
+        spend: Some(PlanSpend {
+            used: Some(usd(cents)),
+            limit: Some(usd(20_000)),
+            stated_percent: None,
+            enabled: Some(true),
+        }),
+    }
+}
+
+fn fixture_report(
+    provider: Provider,
+    account: &str,
+    reading: Option<subscription::report::Timed>,
+    error: Option<subscription::PlanErrorKind>,
+) -> Report {
+    Report {
+        provider,
+        fingerprint: Fingerprint::parse(account),
+        interval_secs: 15 * 60,
+        reading,
+        status_line: None,
+        error,
+    }
+}
+
+/// The hosts a fixture's plans are also read on, by invented names. Only
+/// [`Fixture::PlanHosts`] has any.
+#[must_use]
+pub fn fixture_hosts(kind: Fixture, now: u64) -> Vec<(uuid::Uuid, String, crate::HostPlans)> {
+    if kind != Fixture::PlanHosts {
+        return Vec::new();
+    }
+    [
+        ("studio-mac", FIXTURE_ACCOUNT, 4, (31.0, 18.0, 762)),
+        ("build-box", FIXTURE_SECOND_ACCOUNT, 11, (64.0, 7.0, 0)),
+    ]
+    .into_iter()
+    .zip(1..)
+    .map(|((name, account, minutes, (week, fable, cents)), n)| {
+        let read_at = now - minutes * 60;
+        let reading = subscription::report::Timed {
+            usage: fixture_claude_plan(now, week, fable, cents),
+            read_at,
+        };
+        (
+            uuid::Uuid::from_u128(n),
+            name.to_owned(),
+            crate::HostPlans::Reported(vec![fixture_report(
+                Provider::Claude,
+                account,
+                Some(reading),
+                None,
+            )]),
+        )
+    })
+    .collect()
+}
+
+/// What the Settings fixture's first host reports: a Claude sign-in that has
+/// expired there, and a Codex one that works.
+#[must_use]
+pub fn fixture_settings_plans() -> Vec<Report> {
+    vec![
+        fixture_report(
+            Provider::Claude,
+            FIXTURE_ACCOUNT,
+            None,
+            Some(subscription::PlanErrorKind::SignInExpired),
+        ),
+        fixture_report(Provider::Codex, FIXTURE_SECOND_ACCOUNT, None, None),
+    ]
 }
 
 /// The measured fixture's plans, every reset counted from `at`. Shown only

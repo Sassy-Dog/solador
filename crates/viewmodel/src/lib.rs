@@ -8,6 +8,7 @@ pub mod format;
 pub mod freshness;
 pub mod history;
 pub mod layout;
+pub mod plan_sources;
 pub mod plan_usage;
 pub mod repo_owners;
 pub mod update;

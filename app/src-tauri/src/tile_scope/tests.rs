@@ -421,7 +421,7 @@ fn every_line_firing() -> Value {
         .anthropic_api_mut()
         .failed("Anthropic key rejected".into());
     state.openai_api_mut().failed("OpenAI key rejected".into());
-    crate::usage::ai_usage_view(&state, crate::usage::FIXTURE_PLANS, AI_NOW)
+    crate::usage::ai_usage_view(&state, crate::usage::FIXTURE_PLANS, &[], AI_NOW)
 }
 
 fn header_text(v: &Value, key: &str) -> String {
@@ -491,7 +491,7 @@ fn a_failing_vendor_warns_on_every_tile_but_dates_only_its_own() {
     state
         .anthropic_api_mut()
         .failed("Anthropic key rejected".into());
-    let p = crate::usage::ai_usage_view(&state, crate::usage::FIXTURE_PLANS, AI_NOW);
+    let p = crate::usage::ai_usage_view(&state, crate::usage::FIXTURE_PLANS, &[], AI_NOW);
     for scope in ["openai", "item:codex-plan", "plans", "item:openai-api"] {
         let out = scoped(&p, scope);
         assert!(
@@ -509,7 +509,7 @@ fn a_failing_vendor_warns_on_every_tile_but_dates_only_its_own() {
 fn a_narrowed_tiles_freshness_names_the_kept_rows_that_are_stale() {
     use crate::usage::{fixture_state, Fixture};
     let state = fixture_state(Fixture::Measured, AI_NOW, AI_NOW - 7 * 3_600);
-    let p = crate::usage::ai_usage_view(&state, crate::usage::FIXTURE_PLANS, AI_NOW);
+    let p = crate::usage::ai_usage_view(&state, crate::usage::FIXTURE_PLANS, &[], AI_NOW);
     let all_ids = ["claude-plan", "codex-plan", "anthropic-api", "openai-api"];
     let cases: [(&str, &[&str]); 7] = [
         ("openai", &["codex-plan", "openai-api"]),
@@ -655,7 +655,7 @@ fn ai_state(claude: bool, codex: bool, logs: bool, anthropic: Key, openai: Key) 
         claude_local_logs: logs,
         ..PlanInputs::OFF
     };
-    crate::usage::ai_usage_view(&state, inputs, AI_NOW)
+    crate::usage::ai_usage_view(&state, inputs, &[], AI_NOW)
 }
 
 fn scoped(p: &Value, scope: &str) -> Value {
@@ -952,7 +952,7 @@ fn a_copilot_tile_is_held_by_its_own_key_only() {
         copilot_personal: crate::usage::CopilotPersonalReads::BOTH,
         ..crate::plan_usage::PlanInputs::OFF
     };
-    let p = crate::usage::ai_usage_view(&state, personal, AI_NOW);
+    let p = crate::usage::ai_usage_view(&state, personal, &[], AI_NOW);
     let out = scoped(&p, "copilot");
     assert_eq!(out["loading"], true);
     assert_eq!(text(&out), crate::usage::PROVIDERS_LOADING_MESSAGE);
@@ -960,7 +960,7 @@ fn a_copilot_tile_is_held_by_its_own_key_only() {
         assert_eq!(scoped(&p, scope)["loading"], false, "{scope}");
     }
     state.copilot_personal_unconfigure();
-    let p = crate::usage::ai_usage_view(&state, personal, AI_NOW);
+    let p = crate::usage::ai_usage_view(&state, personal, &[], AI_NOW);
     let out = scoped(&p, "copilot");
     assert_eq!(out["loading"], false);
     assert_eq!(
@@ -1110,7 +1110,7 @@ fn a_failed_read_of_a_stored_key_is_not_the_tiles_message() {
         .anthropic_api_mut()
         .failed("Anthropic rejected it".into());
     state.openai_api_mut().unconfigure();
-    let p = crate::usage::ai_usage_view(&state, PlanInputs::OFF, AI_NOW);
+    let p = crate::usage::ai_usage_view(&state, PlanInputs::OFF, &[], AI_NOW);
     let out = scoped(&p, "anthropic");
     assert!(out["message"].is_null());
     assert!(header_text(&out, "footer").contains(&crate::usage::fixture_name("anthropic-api")));
@@ -1675,4 +1675,331 @@ fn machines_are_named_by_their_card_id() {
 fn hosts_come_back_unchanged() {
     let p = json!({"hosts":[{"hostName":"a"}]});
     assert_eq!(scope_payload(&tile("hosts", "item:gone"), p.clone()), p);
+}
+
+// MARK: one card per subscription
+
+const ONE_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const TWO_HEX: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+/// An overview over `claudes` Claude subscriptions and one Codex, each on a
+/// host of its own.
+fn plans_on_hosts(claudes: &[(&str, &str)]) -> Value {
+    use subscription::report::{Report, Timed};
+    use subscription::{PlanUsage, PlanWindow, Provider, WindowSpan, WEEK_MINUTES};
+    let report = |provider, hex: &str, plan: &str| Report {
+        provider,
+        fingerprint: subscription::identity::Fingerprint::parse(hex),
+        interval_secs: 900,
+        reading: Some(Timed {
+            usage: PlanUsage {
+                plan: Some(plan.into()),
+                windows: vec![PlanWindow {
+                    span: WindowSpan::Minutes(WEEK_MINUTES),
+                    scope: None,
+                    used_percent: 31.0,
+                    resets_at: None,
+                }],
+                spend: None,
+            },
+            read_at: AI_NOW - 60,
+        }),
+        status_line: None,
+        error: None,
+    };
+    let mut hosts: Vec<(uuid::Uuid, String, crate::HostPlans)> = (1..)
+        .zip(claudes)
+        .map(|(n, (hex, plan))| {
+            (
+                uuid::Uuid::from_u128(n),
+                format!("studio-{n}"),
+                crate::HostPlans::Reported(vec![report(Provider::Claude, hex, plan)]),
+            )
+        })
+        .collect();
+    hosts.push((
+        uuid::Uuid::from_u128(99),
+        "studio-mac".into(),
+        crate::HostPlans::Reported(vec![report(Provider::Codex, ONE_HEX, "plus")]),
+    ));
+    crate::usage::ai_usage_view(
+        &crate::usage::UsageState::new(),
+        crate::plan_usage::PlanInputs::OFF,
+        &hosts,
+        AI_NOW,
+    )
+}
+
+fn plan_labels(p: &Value) -> Vec<&str> {
+    let plans = p["plans"].as_array().unwrap();
+    plans.iter().map(|v| v["label"].as_str().unwrap()).collect()
+}
+
+/// What the overview makes of one AI Usage tile over `p`.
+fn overview_tile(p: &Value, scope: &str) -> (Vec<String>, Value) {
+    let layout = DashboardLayout {
+        revision: 0,
+        legacy_detail_views: Default::default(),
+        tiles: vec![tile("aiUsage", scope)],
+    };
+    let view = crate::dashboard::view(&layout, std::slice::from_ref(p));
+    let shown = view["tiles"][0].clone();
+    let rows = shown["rows"].as_array().unwrap();
+    let labels = rows
+        .iter()
+        .map(|r| r["label"].as_str().unwrap().to_owned())
+        .collect();
+    (labels, shown)
+}
+
+/// A tile saved before a subscription had a card of its own keeps them all, on
+/// the overview and in its Full view, with their header lines.
+#[test]
+fn a_tile_saved_for_claudes_plan_keeps_every_claude_card() {
+    let p = plans_on_hosts(&[(ONE_HEX, "Ultra"), (TWO_HEX, "Pro")]);
+    let both = ["Claude · Ultra", "Claude · Pro"];
+    let full = scoped(&p, "item:claude-plan");
+    assert_eq!(plan_labels(&full), both);
+    assert_eq!(full["lines"].as_array().unwrap().len(), 2);
+    let (rows, shown) = overview_tile(&p, "item:claude-plan");
+    assert_eq!(rows, both);
+    assert_eq!(shown["scopeLabel"], "All Claude plans");
+    assert_eq!(
+        plan_labels(&scoped(&p, "item:codex-plan")),
+        ["Codex · Plus"]
+    );
+}
+
+/// With one Claude subscription the picker offers what it always did: the
+/// provider's own item, under the card's name.
+#[test]
+fn one_claude_card_is_offered_as_it_always_was() {
+    let p = plans_on_hosts(&[(ONE_HEX, "Ultra")]);
+    let (rows, shown) = overview_tile(&p, "item:claude-plan");
+    assert_eq!(rows, ["Claude · Ultra"]);
+    assert_eq!(shown["scopeLabel"], "Claude · Ultra");
+}
+
+#[test]
+fn a_tile_saved_for_one_card_keeps_only_it() {
+    let p = plans_on_hosts(&[(ONE_HEX, "Ultra"), (TWO_HEX, "Pro")]);
+    let pro = format!("item:claude-plan:{}", &TWO_HEX[..12]);
+    let full = scoped(&p, &pro);
+    assert_eq!(plan_labels(&full), ["Claude · Pro"]);
+    assert_eq!(full["lines"].as_array().unwrap().len(), 1);
+    let (rows, shown) = overview_tile(&p, &pro);
+    assert_eq!(rows, ["Claude · Pro"]);
+    assert_eq!(shown["scopeLabel"], "Claude · Pro");
+
+    // The other one went away: the tile still names what it shows.
+    let alone = plans_on_hosts(&[(TWO_HEX, "Pro")]);
+    let (rows, shown) = overview_tile(&alone, &pro);
+    assert_eq!(rows, ["Claude · Pro"]);
+    assert_eq!(shown["scopeLabel"], "Claude · Pro");
+}
+
+/// Its one card left is offered beside the provider's own item, which keeps
+/// whatever Claude cards there are: two choices, so two names. The tile's own
+/// choice stands.
+#[test]
+fn the_last_card_of_a_saved_tile_is_not_offered_under_the_providers_name() {
+    let alone = plans_on_hosts(&[(TWO_HEX, "Pro")]);
+    let saved = format!("item:claude-plan:{}", &TWO_HEX[..12]);
+    let offered = |scopes: &[&str]| -> Vec<(String, String)> {
+        let layout = DashboardLayout {
+            revision: 0,
+            legacy_detail_views: Default::default(),
+            tiles: scopes.iter().map(|s| tile("aiUsage", s)).collect(),
+        };
+        let view = crate::dashboard::view(&layout, std::slice::from_ref(&alone));
+        let sources = view["sources"].as_array().unwrap();
+        let source = sources.iter().find(|s| s["id"] == "aiUsage").unwrap();
+        let text = |v: &Value| v.as_str().unwrap().to_owned();
+        source["scopes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| (text(&s["value"]), text(&s["label"])))
+            .filter(|(value, _)| value.starts_with("item:claude-plan"))
+            .collect()
+    };
+    let one = ("item:claude-plan".to_owned(), "Claude · Pro".to_owned());
+    let both = [
+        ("item:claude-plan".to_owned(), "All Claude plans".to_owned()),
+        (saved.clone(), "Claude · Pro".to_owned()),
+    ];
+    assert_eq!(offered(&["item:claude-plan"]), [one]);
+    assert_eq!(offered(&[&saved]), both);
+    // Whichever tile comes first, and however many keep it.
+    assert_eq!(offered(&["item:claude-plan", &saved, &saved]), both);
+    let (_, shown) = overview_tile(&alone, &saved);
+    assert_eq!(shown["scopeLabel"], "Claude · Pro");
+}
+
+/// Its subscription is gone: what a missing selection says, with nothing of
+/// another subscription's.
+#[test]
+fn a_tile_saved_for_a_card_that_is_gone_says_so() {
+    let p = plans_on_hosts(&[(ONE_HEX, "Ultra")]);
+    let gone = format!("item:claude-plan:{}", &TWO_HEX[..12]);
+    let full = scoped(&p, &gone);
+    assert_eq!(full["plans"], json!([]));
+    assert_eq!(full["loading"], false);
+    let (rows, shown) = overview_tile(&p, &gone);
+    assert!(rows.is_empty());
+    let (_, missing) = overview_tile(&p, "item:gone");
+    for key in ["empty", "scopeLabel", "emptyAction"] {
+        assert_eq!(shown[key], missing[key], "{key}");
+    }
+    assert_eq!(full["tileEmpty"], shown["empty"]);
+}
+
+/// A saved scope reaches the source that owns it, whichever card it names.
+#[test]
+fn a_cards_row_belongs_to_its_providers_vendor() {
+    use crate::dashboard::{ai_line_in_scope, vendor_of};
+    assert_eq!(vendor_of("claude-plan:0123456789ab"), Some("anthropic"));
+    assert_eq!(vendor_of("codex-plan:host-x"), Some("openai"));
+    assert_eq!(vendor_of("claude-planner"), None);
+    for (line, scope, want) in [
+        ("claude-plan:0123456789ab", "item:claude-plan", true),
+        ("claude-plan:0123456789ab", "plans", true),
+        ("claude-plan:0123456789ab", "anthropic", true),
+        ("claude-plan:0123456789ab", "openai", false),
+        ("claude-plan:0123456789ab", "claude", false),
+        (
+            "claude-plan:0123456789ab",
+            "item:claude-plan:0123456789ab",
+            true,
+        ),
+        (
+            "claude-plan:0123456789ab",
+            "item:claude-plan:ba9876543210",
+            false,
+        ),
+        ("claude-plan", "item:claude-plan:0123456789ab", false),
+        ("copilot-org", "item:copilot-plan", true),
+        ("codex-plan", "item:gone", false),
+    ] {
+        assert_eq!(ai_line_in_scope(line, scope), want, "{line} in {scope}");
+    }
+}
+
+// MARK: hosts that have not answered
+
+const ONE_WAITING: &str = "studio-mac hasn\u{2019}t answered";
+
+/// Every key read and absent, every switch of this machine's off, and `hosts`.
+fn nothing_here(hosts: &[(&str, crate::HostPlans)]) -> Value {
+    let mut state = crate::usage::UsageState::new();
+    state.anthropic_api_mut().unconfigure();
+    state.openai_api_mut().unconfigure();
+    let hosts: Vec<(uuid::Uuid, String, crate::HostPlans)> = (1..)
+        .zip(hosts)
+        .map(|(n, (name, plans))| (uuid::Uuid::from_u128(n), (*name).into(), plans.clone()))
+        .collect();
+    crate::usage::ai_usage_view(&state, crate::plan_usage::PlanInputs::OFF, &hosts, AI_NOW)
+}
+
+/// Only a known absence may paint a setup instruction, and a host that has not
+/// answered may be the one with the plan. Negative control: drop `Unknown` with
+/// `Unsupported` and every sentence here is the setup one.
+#[test]
+fn a_host_yet_to_answer_holds_back_the_setup_sentences() {
+    use crate::HostPlans::{Reported, Unknown, Unsupported};
+    let p = nothing_here(&[
+        ("build-mac", Reported(vec![])),
+        ("studio-mac", Unknown),
+        ("den-mac", Unsupported),
+    ]);
+    let whole = format!("No AI usage yet \u{2014} {ONE_WAITING}");
+    assert_eq!(text(&scoped(&p, "all")), whole);
+    assert_eq!(overview_tile(&p, "all").1["empty"], whole);
+    assert_eq!(p["loading"], false);
+
+    let anthropic = format!("No Anthropic usage yet \u{2014} {ONE_WAITING}");
+    let openai = format!("No OpenAI usage yet \u{2014} {ONE_WAITING}");
+    for (scopes, want) in [
+        (&["anthropic", "item:claude-plan"][..], &anthropic),
+        (&["openai", "item:codex-plan"], &openai),
+    ] {
+        for scope in scopes {
+            assert_eq!(&text(&scoped(&p, scope)), want, "{scope}");
+            assert_eq!(overview_tile(&p, scope).1["empty"], **want, "{scope}");
+        }
+    }
+    // What no host can supply is still not set up.
+    assert_eq!(
+        text(&scoped(&p, "plans")),
+        format!("{anthropic} {openai} {COPILOT_OFF} {ANTIGRAVITY_OFF}")
+    );
+    for (scope, want) in [
+        ("antigravity", ANTIGRAVITY_OFF),
+        ("copilot", COPILOT_OFF),
+        ("claude", ANTHROPIC_OFF),
+        ("item:anthropic-api", ANTHROPIC_OFF),
+        ("item:openai-api", OPENAI_OFF),
+    ] {
+        assert_eq!(text(&scoped(&p, scope)), want, "{scope}");
+    }
+
+    let two = nothing_here(&[("studio-mac", Unknown), ("build-mac", Unknown)]);
+    assert_eq!(
+        text(&scoped(&two, "all")),
+        "No AI usage yet \u{2014} 2 hosts haven\u{2019}t answered"
+    );
+    assert_eq!(
+        text(&scoped(&two, "item:codex-plan")),
+        "No OpenAI usage yet \u{2014} 2 hosts haven\u{2019}t answered"
+    );
+}
+
+/// Once nobody is left to wait for, the absence is known. A host that is never
+/// asked is nobody to wait for.
+#[test]
+fn hosts_with_nothing_to_say_leave_the_setup_sentences() {
+    use crate::HostPlans::{NotAsked, Reported, Unsupported};
+    for hosts in [
+        &[][..],
+        &[("studio-mac", Unsupported)],
+        &[("studio-mac", Reported(vec![]))],
+        &[("studio-mac", NotAsked)],
+    ] {
+        let p = nothing_here(hosts);
+        let whole = crate::settings::none_added_message();
+        assert_eq!(text(&scoped(&p, "all")), whole, "{hosts:?}");
+        assert_eq!(text(&scoped(&p, "anthropic")), ANTHROPIC_OFF, "{hosts:?}");
+        assert_eq!(
+            text(&scoped(&p, "item:codex-plan")),
+            OPENAI_OFF,
+            "{hosts:?}"
+        );
+    }
+}
+
+/// Anything else on the tile, or still to be read, is said as it was.
+#[test]
+fn a_host_yet_to_answer_changes_nothing_that_is_already_said() {
+    let studio = [(
+        uuid::Uuid::from_u128(1),
+        "studio-mac".to_owned(),
+        crate::HostPlans::Unknown,
+    )];
+    let off = crate::plan_usage::PlanInputs::OFF;
+    let mut unread = crate::usage::UsageState::new();
+    unread.openai_api_mut().unconfigure();
+    let p = crate::usage::ai_usage_view(&unread, off, &studio, AI_NOW);
+    for scope in ["all", "anthropic"] {
+        assert_eq!(
+            text(&scoped(&p, scope)),
+            crate::usage::PROVIDERS_LOADING_MESSAGE,
+            "{scope}"
+        );
+    }
+
+    let state = crate::usage::fixture_state(crate::usage::Fixture::Measured, AI_NOW, AI_NOW);
+    let shown = |hosts: &[(uuid::Uuid, String, crate::HostPlans)]| {
+        crate::usage::ai_usage_view(&state, crate::usage::FIXTURE_PLANS, hosts, AI_NOW)
+    };
+    assert_eq!(shown(&studio), shown(&[]));
 }
