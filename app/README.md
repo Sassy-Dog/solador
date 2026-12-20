@@ -2480,8 +2480,8 @@ lengthened or cleared meanwhile. The details are in `docs/APP-INTERNALS.md`,
 **Not reading twice**.
 
 **One account's figures, kept apart as far as the files can tell.** Claude
-Code's profile is one file and its sign-in is kept apart from it (on a Mac, in a
-keychain item), so the account is the one the profile names. It is read before
+Code's profile is one file and its sign-in is kept apart from it (on a Mac, usually in
+a keychain item), so the account is the one the profile names. It is read before
 and after each request, and a reading that straddles a switch is dropped (`Claude Code's
 account could not be confirmed — will read it again`) and tried again on the next pass;
 a second in a row waits the cadence. Between reads the loop looks

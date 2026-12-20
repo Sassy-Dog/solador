@@ -55,7 +55,7 @@ Solador's credential store, and the sign-in is never written, refreshed or rotat
 Solador also reads which account each sign-in belongs to, so one account's
 figures are not shown as another's, as far as the files can tell.
 Claude Code keeps its sign-in apart from its profile, `~/.claude.json` (on a
-Mac, in a keychain item), so Solador can only go by the account that profile
+Mac, usually in a keychain item), so Solador can only go by the account that profile
 names. It looks before and after each request, and about once a minute in
 between while the provider is on; a look alone sends nothing and never opens the
 keychain. A file caught half-written is read again (up to three tries, 50 ms apart) before it

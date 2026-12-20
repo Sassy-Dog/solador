@@ -7,7 +7,7 @@
 //!    account `$USER` (or `$USERNAME`). An account name that fails
 //!    `^[a-zA-Z0-9._-]+$` becomes `claude-code-user`, as Claude Code itself
 //!    does (`main/claude-accounts/keychain.ts:7,24-36`).
-//! 2. **Every platform**, and the macOS fallback:
+//! 2. **Every platform**, macOS included:
 //!    `~/.claude/.credentials.json` (`main/rate-limits/claude-oauth-credentials.ts:95-119`).
 //!
 //! Both hold the same JSON, `{ claudeAiOauth: { accessToken, refreshToken,
@@ -174,9 +174,10 @@ fn from_file(path: &Path) -> Found {
 /// given). Reads only.
 ///
 /// A token anywhere wins. With one in each, the file's is used only when it is
-/// known to expire later: see the module docs. Otherwise the failure reported is the one that most
-/// needs the operator: a refused keychain, then an unreadable sign-in, then an
-/// expired one, then a login with no subscription, then no sign-in at all.
+/// known to expire later: see the module docs. With none, the failure reported
+/// is the one that most needs the operator: a refused keychain, then an
+/// unreadable sign-in, then an expired one, then a login with no subscription,
+/// then no sign-in at all.
 ///
 /// # Errors
 /// The [`PlanErrorKind`] for why no token was found.
