@@ -35,6 +35,10 @@ pub use plain::{all_plain_http_permitted, plain_http_permitted, Refused};
 /// error slot, and the card already says which host it is.
 const AGENT: &str = "the agent";
 
+/// How long one request may take in all, its body included. Measured on the
+/// monotonic clock, which may not count time the machine spends asleep.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The largest `/v1/plans` body read. A full answer (two providers, each with 32
 /// windows in both readings) is about 20 KB.
 const PLANS_MAX_BYTES: usize = 256 * 1024;
@@ -350,7 +354,7 @@ impl AgentClient {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             token: token.into(),
             http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(5))
+                .timeout(REQUEST_TIMEOUT)
                 // The guard's resolver is the ONLY resolution this client
                 // performs, so the addresses it connects to are the addresses
                 // that were vetted. An IP literal skips resolvers, and is
@@ -400,7 +404,7 @@ impl AgentClient {
             base_url: format!("https://{host}"),
             token: token.into(),
             http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(5))
+                .timeout(REQUEST_TIMEOUT)
                 .https_only(true)
                 .redirect(reqwest::redirect::Policy::none())
                 .use_preconfigured_tls(pin::PinnedVerifier::config(fingerprint))

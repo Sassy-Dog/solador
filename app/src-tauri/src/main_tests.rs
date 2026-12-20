@@ -5201,6 +5201,15 @@ fn claude_plans(age: u64) -> wire::Plans {
     .unwrap()
 }
 
+/// [`record_host_plans`] for a reply that lands in the second it was asked for.
+fn record_at(
+    s: &mut HostState,
+    result: Result<Option<wire::Plans>, AgentError>,
+    at: u64,
+) -> Option<String> {
+    record_host_plans(s, result, at, at)
+}
+
 /// When the one reading in `plans` was taken, on this machine's clock.
 fn read_at(plans: &HostPlans) -> Option<u64> {
     match plans {
@@ -5213,7 +5222,7 @@ fn read_at(plans: &HostPlans) -> Option<u64> {
 fn a_failed_plans_read_keeps_the_last_one_and_it_goes_on_ageing() {
     let mut s = live_state();
     assert_eq!(s.plans, HostPlans::Unknown, "nobody has told us yet");
-    record_host_plans(&mut s, Ok(Some(claude_plans(60))), 10_000);
+    record_at(&mut s, Ok(Some(claude_plans(60))), 10_000);
     assert_eq!(read_at(&s.plans), Some(9_940));
 
     for err in [
@@ -5222,7 +5231,7 @@ fn a_failed_plans_read_keeps_the_last_one_and_it_goes_on_ageing() {
         AgentError::HttpStatus(503),
         AgentError::DecodeFailed("skew".into()),
     ] {
-        record_host_plans(&mut s, Err(err), 12_000);
+        record_at(&mut s, Err(err), 12_000);
         assert_eq!(read_at(&s.plans), Some(9_940), "an error moved the reading");
     }
 }
@@ -5232,12 +5241,12 @@ fn a_failed_plans_read_keeps_the_last_one_and_it_goes_on_ageing() {
 #[test]
 fn an_older_agent_and_an_empty_list_each_replace_the_last_answer() {
     let mut s = live_state();
-    record_host_plans(&mut s, Ok(Some(claude_plans(60))), 10_000);
-    record_host_plans(&mut s, Ok(None), 10_060);
+    record_at(&mut s, Ok(Some(claude_plans(60))), 10_000);
+    record_at(&mut s, Ok(None), 10_060);
     assert_eq!(s.plans, HostPlans::Unsupported);
-    record_host_plans(&mut s, Err(AgentError::HttpStatus(500)), 10_120);
+    record_at(&mut s, Err(AgentError::HttpStatus(500)), 10_120);
     assert_eq!(s.plans, HostPlans::Unsupported);
-    record_host_plans(&mut s, Ok(Some(wire::Plans::default())), 10_180);
+    record_at(&mut s, Ok(Some(wire::Plans::default())), 10_180);
     assert_eq!(s.plans, HostPlans::Reported(vec![]));
 }
 
@@ -5247,7 +5256,7 @@ fn an_older_agent_and_an_empty_list_each_replace_the_last_answer() {
 fn a_reading_received_before_a_long_sleep_is_not_current() {
     const T: u64 = 1_792_843_200;
     let mut s = live_state();
-    record_host_plans(&mut s, Ok(Some(claude_plans(60))), T);
+    record_at(&mut s, Ok(Some(claude_plans(60))), T);
     let HostPlans::Reported(reports) = &s.plans else {
         panic!("the reply was not kept");
     };
@@ -5257,6 +5266,49 @@ fn a_reading_received_before_a_long_sleep_is_not_current() {
         &source,
         T + 8 * 60 * 60
     ));
+}
+
+#[test]
+fn only_a_round_trip_no_awake_machine_takes_was_slept_through() {
+    const T: u64 = 1_792_843_200;
+    let limit = HOST_PLANS_MAX_ROUND_TRIP_SECS;
+    assert_eq!(limit, 2 * agentclient::REQUEST_TIMEOUT.as_secs());
+    assert!(!slept_through(T, T));
+    assert!(!slept_through(
+        T,
+        T + agentclient::REQUEST_TIMEOUT.as_secs()
+    ));
+    assert!(!slept_through(T, T + limit));
+    assert!(slept_through(T, T + limit + 1));
+    assert!(slept_through(T, T + 8 * 60 * 60));
+    // A clock set back while the request was out.
+    assert!(!slept_through(T, T - 3_600));
+    assert!(!slept_through(u64::MAX, 0));
+}
+
+/// The reply was in the socket when the lid closed. Dated by the wake, an
+/// 8-hour-old reading would pass for a minute old.
+#[test]
+fn a_plans_reply_the_machine_slept_through_keeps_the_last_answer() {
+    const T: u64 = 1_792_843_200;
+    const WOKE: u64 = T + 8 * 60 * 60;
+    let mut s = live_state();
+    for late in [Some(claude_plans(60)), None] {
+        record_at(&mut s, Ok(Some(claude_plans(60))), T - 60);
+        assert_eq!(record_host_plans(&mut s, Ok(late), T, WOKE), None);
+        assert_eq!(
+            read_at(&s.plans),
+            Some(T - 120),
+            "the late reply was believed"
+        );
+    }
+    // With nothing held, nothing is known yet.
+    let mut s = live_state();
+    record_host_plans(&mut s, Ok(Some(claude_plans(60))), T, WOKE);
+    assert_eq!(s.plans, HostPlans::Unknown);
+    // The next pass, after the wake, is an ordinary one.
+    record_host_plans(&mut s, Ok(Some(claude_plans(60))), WOKE, WOKE + 1);
+    assert_eq!(read_at(&s.plans), Some(WOKE + 1 - 60));
 }
 
 /// A second request to a host whose data is arriving fine must not be able to
@@ -5272,7 +5324,7 @@ fn a_failed_plans_read_changes_nothing_else_about_the_host() {
             AgentError::CertificateChanged,
             AgentError::HttpStatus(503),
         ] {
-            record_host_plans(&mut s, Err(err), 10_000);
+            record_at(&mut s, Err(err), 10_000);
         }
     }
     assert_eq!(view_for(&s), before);
@@ -5291,32 +5343,26 @@ fn a_plans_route_that_fails_is_logged_once_until_it_answers() {
         AgentError::CertificateChanged,
         AgentError::NoTls,
     ] {
-        assert_eq!(record_host_plans(&mut s, Err(err), 1), None);
+        assert_eq!(record_at(&mut s, Err(err), 1), None);
     }
-    let line = record_host_plans(&mut s, Err(AgentError::DecodeFailed("MARKER".into())), 1)
+    let line = record_at(&mut s, Err(AgentError::DecodeFailed("MARKER".into())), 1)
         .expect("the first unreadable answer is logged");
     assert!(
         line.contains("test-host") && !line.contains("MARKER"),
         "{line}"
     );
+    assert_eq!(record_at(&mut s, Err(AgentError::HttpStatus(500)), 2), None);
     assert_eq!(
-        record_host_plans(&mut s, Err(AgentError::HttpStatus(500)), 2),
+        record_at(&mut s, Err(AgentError::Unreachable("x".into())), 3),
         None
     );
     assert_eq!(
-        record_host_plans(&mut s, Err(AgentError::Unreachable("x".into())), 3),
-        None
-    );
-    assert_eq!(
-        record_host_plans(&mut s, Err(AgentError::HttpStatus(500)), 4),
+        record_at(&mut s, Err(AgentError::HttpStatus(500)), 4),
         None,
         "still the same streak"
     );
-    assert_eq!(
-        record_host_plans(&mut s, Ok(Some(claude_plans(1))), 5),
-        None
-    );
-    assert!(record_host_plans(&mut s, Err(AgentError::HttpStatus(500)), 6).is_some());
+    assert_eq!(record_at(&mut s, Ok(Some(claude_plans(1))), 5), None);
+    assert!(record_at(&mut s, Err(AgentError::HttpStatus(500)), 6).is_some());
 }
 
 /// A stand-in agent whose `/v1/plans` answers `template`.
@@ -5456,7 +5502,9 @@ fn a_reply_to_a_host_that_changed_meanwhile_is_dropped() {
             async move { poll_host_plans(&app).await }
         });
         // The request has arrived, so it is in flight; its reply is not due yet.
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
         while plans_requests(&rt, &server) == 0 {
+            assert!(Instant::now() < deadline, "{what}: never asked");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         edit(&app, id);

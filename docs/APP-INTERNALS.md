@@ -244,7 +244,10 @@
   only this machine's own plan reads. A failed read changes nothing, the host's
   card and health included; the last answer stays and ages. Each reading is dated
   by the wall clock when the reply landed, less the age the host sent, so a sleep
-  counts. A reply is filed in the state of the host that was asked, so one that
+  counts. An answer the machine slept through, a 404 included, is dropped like a
+  failed read and not logged (`slept_through`: a wall-clock round trip over twice
+  the client's `REQUEST_TIMEOUT`), because nobody can say how long it waited in
+  the socket. A reply is filed in the state of the host that was asked, so one that
   lands after the host was removed, or its address, token or pin changed, is
   dropped; a removed or disabled host's plans go with it. Only a failure of this
   route alone (an HTTP status, an unreadable body) is logged, once until it

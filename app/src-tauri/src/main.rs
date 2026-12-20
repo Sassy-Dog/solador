@@ -90,6 +90,11 @@ const HEALTH_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs
 /// that spends anything is the agent's.
 const HOST_PLANS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The longest wall-clock round trip a `/v1/plans` answer is believed after:
+/// twice the client's whole timeout. An awake machine cannot take that long, so
+/// a longer one slept in the middle, and how old the answer is nobody can say.
+const HOST_PLANS_MAX_ROUND_TRIP_SECS: u64 = 2 * agentclient::REQUEST_TIMEOUT.as_secs();
+
 /// How long one panel's loop waits before its next pass, read from the store
 /// **now** rather than captured when the task was spawned.
 ///
@@ -973,8 +978,11 @@ async fn health_loop(app: Arc<App>) {
 /// streak hears of it. A 404 is not a failure but an answer, and replaces an
 /// older one: the agent was rolled back to a build without the route.
 ///
-/// `received_at` is the wall clock when the reply landed. Each reading's age is
-/// taken from it, so time the machine then spends asleep counts.
+/// `asked_at` and `received_at` are the wall clock when the request left and
+/// when its reply landed. Each reading's age is taken from `received_at`, so
+/// time the machine then spends asleep counts. An answer the machine slept
+/// through ([`slept_through`]) is dropped like a failed read, a 404 included,
+/// and is not logged: the host did nothing wrong, and the next pass asks again.
 ///
 /// Only a failure of this route alone is worth a line, once until it answers
 /// again. A host that cannot be reached, or that refuses the token or the
@@ -982,9 +990,11 @@ async fn health_loop(app: Arc<App>) {
 fn record_host_plans(
     s: &mut HostState,
     result: Result<Option<wire::Plans>, AgentError>,
+    asked_at: u64,
     received_at: u64,
 ) -> Option<String> {
     let error = match result {
+        Ok(_) if slept_through(asked_at, received_at) => return None,
         Ok(answer) => {
             s.plans = match answer {
                 None => HostPlans::Unsupported,
@@ -1021,6 +1031,15 @@ fn record_host_plans(
     }
 }
 
+/// Whether the machine slept between a request and its reply, by the wall clock
+/// at each. The reply may have waited out the sleep in the socket, so dating it
+/// by when it was read would make an old reading look new.
+///
+/// A clock that stepped backwards meanwhile reads as no time at all.
+fn slept_through(asked_at: u64, received_at: u64) -> bool {
+    received_at.saturating_sub(asked_at) > HOST_PLANS_MAX_ROUND_TRIP_SECS
+}
+
 /// One pass of the plans poll: every host with a token, concurrently, through
 /// the client its other requests use.
 ///
@@ -1041,11 +1060,13 @@ async fn poll_host_plans(app: &Arc<App>) {
     let mut requests = Vec::with_capacity(targets.len());
     for (state, client) in targets {
         requests.push(tokio::spawn(async move {
+            let asked_at = panel::now_unix();
             let result = client.plans().await;
             let received_at = panel::now_unix();
             let line = record_host_plans(
                 &mut state.lock().expect("host state poisoned"),
                 result,
+                asked_at,
                 received_at,
             );
             // After the lock: `eprintln!` panics on a broken stderr, which
