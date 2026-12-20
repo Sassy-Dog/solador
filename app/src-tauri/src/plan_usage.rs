@@ -943,6 +943,22 @@ pub fn host_source(id: &uuid::Uuid, name: &str, report: &Report) -> Source {
     }
 }
 
+/// Which hosts may yet turn out to have a plan, as the end of a sentence:
+/// `studio-mac hasn’t answered`, or `2 hosts haven’t answered`. `None` once every
+/// host that is asked has answered.
+#[must_use]
+pub fn awaiting_hosts(hosts: &[(uuid::Uuid, String, HostPlans)]) -> Option<String> {
+    let mut waiting = hosts
+        .iter()
+        .filter(|(_, _, plans)| *plans == HostPlans::Unknown)
+        .map(|(_, name, _)| name);
+    let first = waiting.next()?;
+    Some(match waiting.count() {
+        0 => format!("{first} hasn\u{2019}t answered"),
+        more => format!("{} hosts haven\u{2019}t answered", more + 1),
+    })
+}
+
 /// This machine as a source of its provider's cards.
 ///
 /// The status line is Claude Code's, and counts only when it was written since

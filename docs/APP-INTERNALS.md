@@ -238,7 +238,8 @@
   (`host_plans_loop`, `HOST_PLANS_INTERVAL`, fixed; a resume from sleep asks at
   once), on a loop of its own over the same client, pin and plain-HTTP rules as
   its other requests. The answer is kept in memory as `HostState.plans`:
-  `Unknown` (no answer yet), `Unsupported` (a 404: the agent is from before the
+  `Unknown` (no answer yet, a host nobody can reach included), `NotAsked` (no
+  token), `Unsupported` (a 404: the agent is from before the
   route, and it replaces an older answer) or `Reported`, empty when the host
   reads no plans. The AI Usage tile's Claude and Codex cards are built from these
   and this machine's own reads (`plan_usage::view`; `docs/PANELS.md`); Settings
@@ -491,7 +492,8 @@
   card, by the card's id, and one with none keeps its own with `on` false; each `{id, on, warning, clock, loading,
   undecided, unreadable}`: `on` is the part being set up; `warning` its `⚠`
   segment, merged into `footer`; `clock` its freshness segment; `undecided` and
-  `unreadable` its own key's read) and `rollupsMessage`. A tile narrowed by any
+  `unreadable` its own key's read; a Claude or Codex line with no card also has
+  `awaiting`, the hosts yet to answer (`studio-mac hasn’t answered`) or null) and `rollupsMessage`. A tile narrowed by any
   scope but `all` and `attention` rebuilds only `freshness`, `loading` and
   `message` from the rows its scope speaks for (`dashboard::ai_line_in_scope`,
   `tile_scope::ai_header`), with the same `merged_freshness`; its payload keeps
@@ -504,7 +506,9 @@
   else, only when no relevant part is on, (3) `Anthropic isn’t set up — …` /
   `OpenAI isn’t set up — …` / `GitHub Copilot isn’t set up — …` for each vendor
   with a relevant part off (every relevant key read and absent; `plans` with
-  every plan part off names each vendor with a part off, GitHub Copilot included, in body order), else (4) none. A key's failure
+  every plan part off names each vendor with a part off, GitHub Copilot included, in body order),
+  or `No Anthropic usage yet — studio-mac hasn’t answered` for a vendor with an
+  `awaiting` line among them, else (4) none. A key's failure
   is said once, as its `⚠` line, never also as a message. The overview's empty
   text (`ai_narrowed_source`, into `empty_state`) comes from the same function as
   the Full view's `message`, so the two cannot disagree; `all` and `attention`

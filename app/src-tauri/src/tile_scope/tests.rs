@@ -1846,3 +1846,122 @@ fn a_cards_row_belongs_to_its_providers_vendor() {
         assert_eq!(ai_line_in_scope(line, scope), want, "{line} in {scope}");
     }
 }
+
+// MARK: hosts that have not answered
+
+const ONE_WAITING: &str = "studio-mac hasn\u{2019}t answered";
+
+/// Every key read and absent, every switch of this machine's off, and `hosts`.
+fn nothing_here(hosts: &[(&str, crate::HostPlans)]) -> Value {
+    let mut state = crate::usage::UsageState::new();
+    state.anthropic_api_mut().unconfigure();
+    state.openai_api_mut().unconfigure();
+    let hosts: Vec<(uuid::Uuid, String, crate::HostPlans)> = (1..)
+        .zip(hosts)
+        .map(|(n, (name, plans))| (uuid::Uuid::from_u128(n), (*name).into(), plans.clone()))
+        .collect();
+    crate::usage::ai_usage_view(&state, crate::plan_usage::PlanInputs::OFF, &hosts, AI_NOW)
+}
+
+/// Only a known absence may paint a setup instruction, and a host that has not
+/// answered may be the one with the plan. Negative control: drop `Unknown` with
+/// `Unsupported` and every sentence here is the setup one.
+#[test]
+fn a_host_yet_to_answer_holds_back_the_setup_sentences() {
+    use crate::HostPlans::{Reported, Unknown, Unsupported};
+    let p = nothing_here(&[
+        ("build-mac", Reported(vec![])),
+        ("studio-mac", Unknown),
+        ("den-mac", Unsupported),
+    ]);
+    let whole = format!("No AI usage yet \u{2014} {ONE_WAITING}");
+    assert_eq!(text(&scoped(&p, "all")), whole);
+    assert_eq!(overview_tile(&p, "all").1["empty"], whole);
+    assert_eq!(p["loading"], false);
+
+    let anthropic = format!("No Anthropic usage yet \u{2014} {ONE_WAITING}");
+    let openai = format!("No OpenAI usage yet \u{2014} {ONE_WAITING}");
+    for (scopes, want) in [
+        (&["anthropic", "item:claude-plan"][..], &anthropic),
+        (&["openai", "item:codex-plan"], &openai),
+    ] {
+        for scope in scopes {
+            assert_eq!(&text(&scoped(&p, scope)), want, "{scope}");
+            assert_eq!(overview_tile(&p, scope).1["empty"], **want, "{scope}");
+        }
+    }
+    // What no host can supply is still not set up.
+    assert_eq!(
+        text(&scoped(&p, "plans")),
+        format!("{anthropic} {openai} {COPILOT_OFF} {ANTIGRAVITY_OFF}")
+    );
+    for (scope, want) in [
+        ("antigravity", ANTIGRAVITY_OFF),
+        ("copilot", COPILOT_OFF),
+        ("claude", ANTHROPIC_OFF),
+        ("item:anthropic-api", ANTHROPIC_OFF),
+        ("item:openai-api", OPENAI_OFF),
+    ] {
+        assert_eq!(text(&scoped(&p, scope)), want, "{scope}");
+    }
+
+    let two = nothing_here(&[("studio-mac", Unknown), ("build-mac", Unknown)]);
+    assert_eq!(
+        text(&scoped(&two, "all")),
+        "No AI usage yet \u{2014} 2 hosts haven\u{2019}t answered"
+    );
+    assert_eq!(
+        text(&scoped(&two, "item:codex-plan")),
+        "No OpenAI usage yet \u{2014} 2 hosts haven\u{2019}t answered"
+    );
+}
+
+/// Once nobody is left to wait for, the absence is known. A host that is never
+/// asked is nobody to wait for.
+#[test]
+fn hosts_with_nothing_to_say_leave_the_setup_sentences() {
+    use crate::HostPlans::{NotAsked, Reported, Unsupported};
+    for hosts in [
+        &[][..],
+        &[("studio-mac", Unsupported)],
+        &[("studio-mac", Reported(vec![]))],
+        &[("studio-mac", NotAsked)],
+    ] {
+        let p = nothing_here(hosts);
+        let whole = crate::settings::none_added_message();
+        assert_eq!(text(&scoped(&p, "all")), whole, "{hosts:?}");
+        assert_eq!(text(&scoped(&p, "anthropic")), ANTHROPIC_OFF, "{hosts:?}");
+        assert_eq!(
+            text(&scoped(&p, "item:codex-plan")),
+            OPENAI_OFF,
+            "{hosts:?}"
+        );
+    }
+}
+
+/// Anything else on the tile, or still to be read, is said as it was.
+#[test]
+fn a_host_yet_to_answer_changes_nothing_that_is_already_said() {
+    let studio = [(
+        uuid::Uuid::from_u128(1),
+        "studio-mac".to_owned(),
+        crate::HostPlans::Unknown,
+    )];
+    let off = crate::plan_usage::PlanInputs::OFF;
+    let mut unread = crate::usage::UsageState::new();
+    unread.openai_api_mut().unconfigure();
+    let p = crate::usage::ai_usage_view(&unread, off, &studio, AI_NOW);
+    for scope in ["all", "anthropic"] {
+        assert_eq!(
+            text(&scoped(&p, scope)),
+            crate::usage::PROVIDERS_LOADING_MESSAGE,
+            "{scope}"
+        );
+    }
+
+    let state = crate::usage::fixture_state(crate::usage::Fixture::Measured, AI_NOW, AI_NOW);
+    let shown = |hosts: &[(uuid::Uuid, String, crate::HostPlans)]| {
+        crate::usage::ai_usage_view(&state, crate::usage::FIXTURE_PLANS, hosts, AI_NOW)
+    };
+    assert_eq!(shown(&studio), shown(&[]));
+}

@@ -1610,6 +1610,14 @@ pub fn none_added_message() -> String {
     )
 }
 
+/// What an AI Usage tile says in place of a setup instruction while a host that
+/// may have the plan has not answered: `No AI usage yet — studio-mac hasn’t
+/// answered`. `what` is `AI` for the whole tile, or the vendor's title.
+#[must_use]
+pub fn awaiting_hosts_message(what: &str, awaiting: &str) -> String {
+    format!("No {what} usage yet \u{2014} {awaiting}")
+}
+
 /// The one sentence a source with no part set up shows on its tile.
 #[must_use]
 pub fn not_set_up_message(title: &str) -> String {

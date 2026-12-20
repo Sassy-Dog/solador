@@ -96,13 +96,18 @@
   Plan limits switch is on, and each host whose agent reports plans, whatever this
   machine's switch says: turning it on at the host is the opt-in. Two readings are
   one subscription only when their account fingerprints match; a reading with no
-  fingerprint keeps a card of its own. The newest plan read wins while it is
+  fingerprint keeps a card of its own, labelled with its machine (this machine's
+  says `from this machine · …` only while another card is beside it), and a machine
+  with neither a fingerprint nor figures adds no card beside another. The newest plan read wins while it is
   within twice its own reader's interval; failing that, the newest of everything,
   Claude Code's status line included. Figures are never mixed or summed. A card
   whose figures are not this machine's own read says so on a note line
   (`from studio-mac · 4m ago`). **A card warns only when none of its sources is
   current**, so an expired sign-in here, or a 429, is silent while another reading
-  stands in. This machine's card comes first, then the hosts' in Settings' order.
+  stands in. It names the machine whose read failed, never the one whose figures
+  are shown: `Claude · Ultra (studio-mac)`, or plain `Claude · Ultra` for this
+  machine, which is named too (`Claude · Ultra (This machine)`) when two cards share
+  that title and this one shows another machine's figures. This machine's card comes first, then the hosts' in Settings' order.
   **Claude Code's status line** (`5h` and `Week` only, read from a file the
   operator's status line writes, `claude-statusline.json`, whenever Claude is on
   here) is one of those sources, and counts as current for 30 minutes:
@@ -337,7 +342,10 @@
   that is on, and its personal token as a key): any key still unread keeps the
   tile loading, and otherwise a
   key that could not be read says why, first in body order, instead of the setup
-  sentence. Plans are their own block (`crates/subscription`,
+  sentence. While a host that is asked for its plans has not answered, the sentence
+  is `No AI usage yet — studio-mac hasn’t answered` (`2 hosts haven’t answered`)
+  instead, since that host may have one; a host with no token, or disabled, is never
+  asked and holds nothing back. Plans are their own block (`crates/subscription`,
   `app/src-tauri/src/plan_usage.rs`, `crates/viewmodel/src/plan_usage.rs`): a plan
   is not an account, and its figures never merge into the rollups.
   *Scopes.* Besides `all` and `attention`, a tile can be narrowed to `plans`
@@ -398,7 +406,9 @@
   `OpenAI isn’t set up — …` / `GitHub Copilot isn’t set up — …` for each vendor
   with a relevant part off (every
   relevant key read and absent; `plans` with every plan part off names each
-  vendor, in body order), else (4) none. A key's failure is said once, as its `⚠` line,
+  vendor, in body order), or `No Anthropic usage yet — studio-mac hasn’t answered` /
+  `No OpenAI usage yet — …` while a host that may have that vendor's plan has not
+  answered, else (4) none. A key's failure is said once, as its `⚠` line,
   never also as a message, so a key the credential store would not read gives
   no message and no "isn’t set up" (only an `Absent` key may paint a setup
   sentence). The whole-tile "No AI usage yet" sentence is never used on a

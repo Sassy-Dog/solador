@@ -98,9 +98,16 @@ pub struct Warning {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Card {
     pub id: String,
+    /// The card's title: `title`, and the machine whose reading it shows when
+    /// another card has the same one.
     pub label: String,
+    /// The provider and plan alone (`Claude · Ultra`).
+    pub title: String,
     /// The machine whose reading the card shows.
     pub machine: MachineRef,
+    /// This machine's reading names no account and stands beside other cards,
+    /// so its note says whose it is, as a host's always does.
+    pub unidentified_here: bool,
     pub figures: Option<(Kind, Figures)>,
     /// How long after `figures`' `read_at` they still count as current.
     pub current_for_secs: u64,
@@ -218,10 +225,13 @@ fn card(base_id: &str, provider: &str, group: &[&Source], now: u64) -> Card {
         })
     };
 
+    let title = provider_label(provider, name);
     Card {
         id: card_id(base_id, group),
-        label: provider_label(provider, name),
+        label: title.clone(),
+        title,
         machine,
+        unidentified_here: false,
         current_for_secs: winner.map_or(0, |w| match w.kind {
             Kind::Full => w.source.interval_secs.saturating_mul(2),
             Kind::StatusLine => STATUS_LINE_CURRENT_SECS,
@@ -260,11 +270,12 @@ pub fn cards(base_id: &str, provider: &str, sources: &[Source], now: u64) -> Vec
         .map(|(_, members)| card(base_id, provider, members, now))
         .collect();
 
-    let titles: Vec<String> = out.iter().map(|c| c.label.clone()).collect();
-    for card in &mut out {
-        if titles.iter().filter(|t| **t == card.label).count() > 1 {
-            card.label = format!("{} · {}", card.label, machine_name(&card.machine));
+    let titles: Vec<String> = out.iter().map(|c| c.title.clone()).collect();
+    for (card, (key, _)) in out.iter_mut().zip(&groups) {
+        if titles.iter().filter(|t| **t == card.title).count() > 1 {
+            card.label = format!("{} · {}", card.title, machine_name(&card.machine));
         }
+        card.unidentified_here = titles.len() > 1 && *key == GroupKey::Machine(&MachineRef::This);
     }
     out
 }
@@ -278,18 +289,21 @@ fn machine_name(machine: &MachineRef) -> &str {
 
 /// Where a card's figures come from and how old they are, or `None` when the
 /// card has none, or they are this machine's own full reading, which needs no
-/// note.
+/// note. A reading of this machine's that names no account is labelled as a
+/// host's is while it stands beside another card ([`Card::unidentified_here`]).
 #[must_use]
 pub fn figures_note(card: &Card, now: u64) -> Option<String> {
     let (kind, figures) = card.figures.as_ref()?;
     let age = age(figures, now);
-    match (&card.machine, kind) {
-        (MachineRef::This, Kind::Full) => None,
-        (MachineRef::This, Kind::StatusLine) => Some(status_line_note(age)),
-        (MachineRef::Host { name, .. }, Kind::Full) => {
-            Some(format!("from {name} · {} ago", countdown(age)))
-        }
-        (MachineRef::Host { name, .. }, Kind::StatusLine) => Some(format!(
+    let from = match &card.machine {
+        MachineRef::Host { name, .. } => Some(name.as_str()),
+        MachineRef::This => card.unidentified_here.then_some("this machine"),
+    };
+    match (from, kind) {
+        (None, Kind::Full) => None,
+        (None, Kind::StatusLine) => Some(status_line_note(age)),
+        (Some(name), Kind::Full) => Some(format!("from {name} · {} ago", countdown(age))),
+        (Some(name), Kind::StatusLine) => Some(format!(
             "from {name} · Claude Code's status line, {} ago",
             countdown(age)
         )),
@@ -297,15 +311,22 @@ pub fn figures_note(card: &Card, now: u64) -> Option<String> {
 }
 
 /// How a card is named in a warning: `Claude · Ultra`, or `Claude · Ultra
-/// (studio-mac)` when the failing read was a host's. A title that already
-/// carries the failing host's name is not given it twice.
+/// (studio-mac)` when the failing read was a host's.
+///
+/// Only the machine that failed is ever named. A label that carries a machine
+/// carries the one whose figures are shown: it is used as it is when that one
+/// failed, and otherwise the failing one is named in its place, this machine
+/// included (`Claude · Ultra (This machine)`).
 #[must_use]
 pub fn warning_name(card: &Card) -> String {
-    match card.warning.as_ref().map(|w| &w.machine) {
-        Some(MachineRef::Host { name, .. }) if !card.label.ends_with(&format!(" · {name}")) => {
-            format!("{} ({name})", card.label)
-        }
-        _ => card.label.clone(),
+    let Some(warning) = &card.warning else {
+        return card.label.clone();
+    };
+    let collided = card.label != card.title;
+    match &warning.machine {
+        failed if collided && *failed == card.machine => card.label.clone(),
+        MachineRef::This if !collided => card.title.clone(),
+        failed => format!("{} ({})", card.title, machine_name(failed)),
     }
 }
 
@@ -662,8 +683,6 @@ mod tests {
         assert_eq!(cards[1].id, "claude-plan:éééééééééééé");
     }
 
-    /// The warning does not repeat a host a collision has already put in the
-    /// title.
     /// A plan name with no limits is not a reading, but it is still the plan.
     #[test]
     fn a_reading_with_no_figures_still_names_the_plan() {
@@ -678,6 +697,96 @@ mod tests {
         assert_eq!(run(&[empty, named])[0].label, "Claude · Pro");
     }
 
+    /// A warning names the machine that failed and no other: a title may carry
+    /// the machine whose figures are shown, which is not the same question.
+    /// Negative control: build the name from `label` and the collided pair names
+    /// the wrong machine or two of them.
+    #[test]
+    fn a_warning_names_only_the_machine_that_failed() {
+        let stale = |machine| src(machine, Some(A), NOW - 5_000);
+        let failed = |machine| failing(machine, Some(A), "refused");
+        let itself = |machine| Source {
+            error: Some("refused".into()),
+            ..stale(machine)
+        };
+        let build = || host_named("h3", "build-mac");
+        let cases: [(&str, Vec<Source>, &str, &str); 6] = [
+            (
+                "this machine, its own figures",
+                vec![itself(this())],
+                "Claude · Ultra",
+                "Claude · Ultra · This machine",
+            ),
+            (
+                "a host, its own figures",
+                vec![itself(host())],
+                "Claude · Ultra (studio-mac)",
+                "Claude · Ultra · studio-mac",
+            ),
+            (
+                "this machine, a host's figures",
+                vec![failed(this()), stale(host())],
+                "Claude · Ultra",
+                "Claude · Ultra (This machine)",
+            ),
+            (
+                "a host, this machine's figures",
+                vec![stale(this()), failed(host())],
+                "Claude · Ultra (studio-mac)",
+                "Claude · Ultra (studio-mac)",
+            ),
+            (
+                "a host, another host's figures",
+                vec![failed(build()), stale(host())],
+                "Claude · Ultra (build-mac)",
+                "Claude · Ultra (build-mac)",
+            ),
+            (
+                "nothing failed, only old",
+                vec![stale(host())],
+                "Claude · Ultra (studio-mac)",
+                "Claude · Ultra · studio-mac",
+            ),
+        ];
+        for (what, mut sources, alone, collided) in cases {
+            assert_eq!(warning_name(&run(&sources)[0]), alone, "{what}");
+            sources.push(src(host_named("h4", "attic-mac"), Some(B), NOW - 10));
+            let cards = run(&sources);
+            assert_eq!(cards.len(), 2, "{what}");
+            assert_eq!(warning_name(&cards[0]), collided, "{what}, collided");
+        }
+    }
+
+    /// A reading that names no account is labelled with its machine, as a host's
+    /// always is, so it is not taken for the account beside it. Alone there is
+    /// nothing to tell it from.
+    #[test]
+    fn this_machines_unidentified_reading_says_so_beside_another() {
+        let mut line = with_status_line(src(this(), None, 0), NOW - 120);
+        line.full = None;
+        line.status_line.as_mut().unwrap().plan.name = None;
+        let note = |sources: &[Source]| figures_note(&run(sources)[0], NOW);
+        let other = src(host(), Some(A), NOW - 10);
+        assert_eq!(
+            note(&[line.clone(), other.clone()]).as_deref(),
+            Some("from this machine · Claude Code's status line, 2m ago")
+        );
+        assert_eq!(
+            note(&[line]).as_deref(),
+            Some("Figures from Claude Code's status line, written 2m ago.")
+        );
+        let full = src(this(), None, NOW - 240);
+        assert_eq!(
+            note(&[full.clone(), other.clone()]).as_deref(),
+            Some("from this machine · 4m ago")
+        );
+        assert_eq!(note(&[full]), None);
+        // A known account needs no such label.
+        assert_eq!(note(&[src(this(), Some(B), NOW - 240), other]), None);
+    }
+
+    /// The warning does not repeat a host a collision has already put in the
+    /// title.
     #[test]
     fn a_warning_does_not_name_the_host_twice() {
         let mut one = src(host(), Some(A), NOW - 5_000);

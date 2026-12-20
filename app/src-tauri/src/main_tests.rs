@@ -5218,7 +5218,7 @@ fn record_at(
 fn read_at(plans: &HostPlans) -> Option<u64> {
     match plans {
         HostPlans::Reported(reports) => Some(reports[0].reading.as_ref()?.read_at),
-        HostPlans::Unknown | HostPlans::Unsupported => None,
+        HostPlans::Unknown | HostPlans::NotAsked | HostPlans::Unsupported => None,
     }
 }
 
@@ -5439,7 +5439,7 @@ fn a_plans_pass_asks_every_host_and_reports_in_settings_order() {
     let read = read_at(&reports[0].2).expect("the answer was kept");
     assert!((before - 60..=after - 60).contains(&read));
     assert_eq!(reports[1].2, HostPlans::Unsupported);
-    assert_eq!(reports[2].2, HostPlans::Unknown);
+    assert_eq!(reports[2].2, HostPlans::NotAsked);
     assert_eq!(plans_requests(&rt, &server), 1, "no token, no request");
 }
 
@@ -5486,6 +5486,53 @@ fn a_hosts_plan_reaches_the_ai_usage_tile() {
         .as_array()
         .unwrap()
         .is_empty());
+}
+
+/// A host that cannot be read has not said it reads no plans, so the tile waits
+/// for it and says so, through a failed first request too; an answer ends that,
+/// and a host that is never asked never starts it.
+#[test]
+fn the_setup_sentence_waits_for_every_host_that_is_asked() {
+    let setup = settings::none_added_message();
+    let waiting = "No AI usage yet \u{2014} studio-mac hasn\u{2019}t answered";
+    let empty = wiremock::ResponseTemplate::new(200).set_body_json(wire::Plans { plans: vec![] });
+    for (what, reply, token, before, after) in [
+        (
+            "a 404",
+            wiremock::ResponseTemplate::new(404),
+            "t",
+            waiting,
+            setup.as_str(),
+        ),
+        ("an empty list", empty.clone(), "t", waiting, setup.as_str()),
+        (
+            "a failed first request",
+            wiremock::ResponseTemplate::new(500),
+            "t",
+            waiting,
+            waiting,
+        ),
+        ("no token", empty, "", setup.as_str(), setup.as_str()),
+    ] {
+        let (_dir, rt, app) = test_app();
+        let app = Arc::new(app);
+        {
+            let mut usage = app.usage.lock().unwrap();
+            usage.anthropic_api_mut().unconfigure();
+            usage.openai_api_mut().unconfigure();
+        }
+        let server = plans_agent(&rt, reply);
+        let id = watch_host(&app, "studio-mac", &server, token);
+        let says = || ai_usage_unscoped(&app)["message"]["text"].clone();
+        assert_eq!(says(), before, "{what}, before");
+        rt.block_on(poll_host_plans(&app));
+        assert_eq!(says(), after, "{what}, after");
+
+        // Disabled, it is not asked either.
+        app.store.lock().unwrap().host_mut(id).unwrap().enabled = false;
+        reload_hosts(&app);
+        assert_eq!(says(), setup, "{what}, disabled");
+    }
 }
 
 /// A reply belongs to the host as it was when it was asked. Each edit lands

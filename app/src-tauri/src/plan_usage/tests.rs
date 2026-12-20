@@ -2761,3 +2761,68 @@ fn a_held_status_line_from_before_the_account_is_not_shown() {
     let shown = view(Provider::Claude, &source, CLAUDE_ON, NOW);
     assert_eq!(labels(&shown.sections[0]), Vec::<String>::new());
 }
+
+/// This machine with Plan limits on and no sign-in anyone ever read.
+fn never_signed_in() -> PlanSource {
+    let mut local = PlanSource::default();
+    local
+        .state
+        .failed(failure(PlanErrorKind::NotSignedIn).user_message());
+    local
+}
+
+/// Nothing is known of this machine but that it has no sign-in, which is
+/// Settings' business while a host has the plan.
+#[test]
+fn a_machine_never_signed_in_adds_no_card_beside_a_hosts() {
+    let hosts = hosts([(
+        "studio-mac",
+        vec![week_report(Provider::Claude, HOST_HEX, "Ultra", 31.0, 240)],
+    )]);
+    let shown = super::view(
+        Provider::Claude,
+        &never_signed_in(),
+        &hosts,
+        on(true, false),
+        NOW,
+    );
+    assert_eq!(shown.sections.len(), 1);
+    assert_eq!(shown.sections[0]["label"], "Claude · Ultra");
+    assert_eq!(shown.sections[0]["source"], "from studio-mac · 4m ago");
+    assert_eq!(texts(&shown.warnings), [None]);
+    assert!(!shown.loading);
+}
+
+/// Its status line is a reading of nobody in particular: a card of its own,
+/// which says it is this machine's.
+#[test]
+fn a_machine_never_signed_in_shows_its_status_line_as_its_own() {
+    let mut local = never_signed_in();
+    local.status_line = Some(status_line(120));
+    let hosts = hosts([(
+        "studio-mac",
+        vec![week_report(Provider::Claude, HOST_HEX, "Ultra", 31.0, 240)],
+    )]);
+    let shown = super::view(Provider::Claude, &local, &hosts, on(true, false), NOW);
+    assert_eq!(shown.ids[0], CLAUDE_ID);
+    let notes: Vec<&str> = shown
+        .sections
+        .iter()
+        .map(|s| s["source"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "from this machine · Claude Code's status line, 2m ago",
+            "from studio-mac · 4m ago"
+        ]
+    );
+    assert_eq!(texts(&shown.warnings), [None, None]);
+    // Alone, it is worded as it always was.
+    let alone = view(Provider::Claude, &local, on(true, false), NOW);
+    let note = alone.sections[0]["source"].as_str().unwrap();
+    assert_eq!(
+        note,
+        "Figures from Claude Code's status line, written 2m ago."
+    );
+}

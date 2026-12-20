@@ -207,9 +207,14 @@ struct HostState {
 /// What a host's agent last said about the plan limits it reads.
 #[derive(Debug, Clone, Default, PartialEq)]
 enum HostPlans {
-    /// No answer yet.
+    /// Asked, or about to be, and no answer yet. A host nobody can reach stays
+    /// here.
     #[default]
     Unknown,
+    /// Never asked: there is no token to ask with ([`poll_host_plans`]). Apart
+    /// from `Unknown` because no answer will ever come, so nothing may wait for
+    /// one.
+    NotAsked,
     /// The agent is from before `/v1/plans`.
     Unsupported,
     /// What it reports. Empty when the host reads no plans.
@@ -1409,6 +1414,11 @@ fn reconcile(existing: &[HostKey], desired: &[HostKey]) -> Vec<Option<usize>> {
 /// Starts polling one host: fresh state, its token read from the credential
 /// store, its own task.
 fn spawn_host(app: &App, key: HostKey, name: String) -> PolledHost {
+    let (token, blocked) = match host_token(&*app.credentials, key.id) {
+        HostToken::Ready(token) => (token, None),
+        HostToken::Blocked(message) => (String::new(), Some(message)),
+    };
+    let token_available = blocked.is_none();
     let state = Arc::new(Mutex::new(HostState {
         id: key.id.to_string(),
         name: name.clone(),
@@ -1426,15 +1436,14 @@ fn spawn_host(app: &App, key: HostKey, name: String) -> PolledHost {
         // Unknown until the first health poll lands, for the same reason.
         version: None,
         plain_refused: false,
-        plans: HostPlans::default(),
+        plans: if token_available {
+            HostPlans::Unknown
+        } else {
+            HostPlans::NotAsked
+        },
         plans_failure_logged: false,
     }));
 
-    let (token, blocked) = match host_token(&*app.credentials, key.id) {
-        HostToken::Ready(token) => (token, None),
-        HostToken::Blocked(message) => (String::new(), Some(message)),
-    };
-    let token_available = blocked.is_none();
     // Immutable, so it is shared rather than guarded: the snapshot loop and
     // the containers loop both poll this host through this one client.
     let client = Arc::new(agent_client(&key, token));

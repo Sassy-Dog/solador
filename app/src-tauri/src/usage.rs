@@ -1641,15 +1641,20 @@ fn copilot_seat_view(
 /// In order: any key still unread gives the loading line; any key that could not
 /// be read gives no message at all, because its failure is said once, as its own
 /// `⚠` line in the header (the Full view never says a sentence twice, #656);
-/// otherwise every key was read and is absent, and the setup sentence is true.
-pub(crate) fn nothing_added_message(reads: &[KeyRead]) -> Value {
+/// otherwise every key was read and is absent. The setup sentence is then true,
+/// unless a host that is asked for its plans has not answered (`awaiting`,
+/// `plan_usage::awaiting_hosts`): it may have one, so the tile names it instead.
+pub(crate) fn nothing_added_message(reads: &[KeyRead], awaiting: Option<&str>) -> Value {
     if reads.iter().any(|read| read.undecided) {
         return state_message(PROVIDERS_LOADING_MESSAGE);
     }
     if reads.iter().any(|read| read.error.is_some()) {
         return Value::Null;
     }
-    state_message(&crate::settings::none_added_message())
+    state_message(&match awaiting {
+        Some(hosts) => crate::settings::awaiting_hosts_message("AI", hosts),
+        None => crate::settings::none_added_message(),
+    })
 }
 
 /// The AI Usage panel's payload: Claude's, Codex's and Copilot's plan limits, the
@@ -1781,12 +1786,18 @@ pub fn ai_usage_view(
     // `message` from its own rows (`tile_scope::ai_header`).
     let claude_loading = logs_on && state.claude_loading;
     // One line per card. A provider with none, off here and at every host, keeps
-    // one under its own id, which is what says it isn't set up.
+    // one under its own id, which is what says it isn't set up. It cannot say so
+    // while a host that may have the plan is yet to answer (`awaiting`).
+    let awaiting = crate::plan_usage::awaiting_hosts(hosts);
     let plan_lines = |provider: Provider, view: &crate::plan_usage::PlanView| -> Vec<Value> {
         if view.ids.is_empty() {
             let id = crate::plan_usage::section_id(provider);
             let off = KeyRead::default();
-            return vec![ai_line(id, false, Value::Null, Value::Null, false, off)];
+            let mut line = ai_line(id, false, Value::Null, Value::Null, false, off);
+            if crate::plan_usage::meta(provider).borrows_sign_in {
+                line["awaiting"] = json!(awaiting);
+            }
+            return vec![line];
         }
         view.ids
             .iter()
@@ -1971,7 +1982,7 @@ pub fn ai_usage_view(
         if personal.seat {
             reads.push(state.copilot_plan.read.key_read());
         }
-        nothing_added_message(&reads)
+        nothing_added_message(&reads, awaiting.as_deref())
     };
     json!({
         "id": kind.id(),
@@ -2001,7 +2012,8 @@ pub fn ai_usage_view(
         // loading, undecided, unreadable}`. `on`: the part is set up. `undecided`:
         // the row's key is not read yet. `unreadable`: the credential store would
         // not answer for it, so it has no section and its failure is its warning
-        // (both are `false` for a row with no key). `footer`, `freshness` and
+        // (both are `false` for a row with no key). A Claude or Codex line with no
+        // card also has `awaiting`: the hosts yet to answer for it, or null. `footer`, `freshness` and
         // `loading` are these merged; a narrowed tile rebuilds only `freshness`,
         // `loading` and `message` from its own rows, and keeps `footer` whole.
         "lines": lines,

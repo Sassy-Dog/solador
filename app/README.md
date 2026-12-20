@@ -2043,7 +2043,9 @@ vendor's failure from reading as the other's.
                                          //    with no part of any vendor set up and
                                          //    every key read and absent, "No AI usage
                                          //    yet — add Anthropic or OpenAI in Settings
-                                         //    → Sources → Add source". A key that could
+                                         //    → Sources → Add source", or "No AI usage
+                                         //    yet — studio-mac hasn’t answered" while a
+                                         //    host asked for its plans has not. A key that could
                                          //    not be read is never the message: it is
                                          //    the `footer`'s `⚠` line, said once. A
                                          //    narrowed tile has its own: the loading
@@ -2165,7 +2167,9 @@ vendor's failure from reading as the other's.
                         //   {"id", "on", "warning", "clock", "loading",
                         //   "undecided", "unreadable"}; `on`: the part is set up;
                         //   `undecided`/`unreadable`: how far a pass has got with
-                        //   the row's own key (the API rows and Copilot's). `footer`,
+                        //   the row's own key (the API rows and Copilot's). A
+                        //   Claude or Codex line with no card also has "awaiting":
+                        //   the hosts yet to answer, or null. `footer`,
                         //   `freshness` and `loading` above are these merged. A
                         //   tile narrowed by any scope but `all` and `attention`
                         //   rebuilds only `freshness`, `loading` and `message`
@@ -4319,7 +4323,9 @@ and that immediacy is itself the check on the corresponding wake:
 
    A scratch store has no sources, so the AI Usage panel starts as the sentence
    `No AI usage yet — add Anthropic or OpenAI in Settings → Sources → Add source`,
-   which is also a pass. To read its rollups, open that path, pick **Anthropic**, leave only
+   which is also a pass. While a seeded host with a token has not answered it reads
+   `No AI usage yet — <host> hasn’t answered` instead, for good if that host does not
+   exist. To read its rollups, open that path, pick **Anthropic**, leave only
    **Local usage** ticked and press Finish. That part needs **no credential at
    all** to populate: it walks `~/.claude/projects` on this machine. On a machine that has
    run Claude Code, expect `LAST 5H` and `LAST 7D` token counts under `THIS

@@ -260,7 +260,9 @@ fn scope_ai_usage(payload: &mut Value, kept: &BTreeSet<String>, scope: &str) {
 /// logs\u{2026}") when the Claude Code logs are relevant and on but have no data yet
 /// (both are said even beside a kept plan with content), else, only when no
 /// relevant part is on, (3) `settings::not_set_up_message` for each vendor with
-/// a relevant part off (every relevant key read and absent), else (4) none. A
+/// a relevant part off (every relevant key read and absent), or
+/// `settings::awaiting_hosts_message` for one whose plan a host may yet report
+/// (a relevant line's `awaiting`), else (4) none. A
 /// key's failure is never the message: it is said once, as its warning. The
 /// whole-tile "No AI usage yet" sentence is never used here. An overview card
 /// takes its clock entry from `freshness`, so the card and the Full view match.
@@ -299,17 +301,27 @@ pub(crate) fn ai_header(inputs: &Value, scope: &str) -> Option<AiHeader> {
     } else {
         // Every relevant part is off and its key, if it has one, was read and is
         // absent: name only the vendors of those parts, in body order.
-        let mut vendors: Vec<&'static str> = Vec::new();
+        // A vendor whose plan a host may yet report is not known to be absent.
+        let mut vendors: Vec<(&'static str, Option<&str>)> = Vec::new();
         for l in &mine {
-            if let Some(v) = crate::dashboard::vendor_of(str_of(l, "id")) {
-                if !vendors.contains(&v) {
-                    vendors.push(v);
-                }
+            let Some(vendor) = crate::dashboard::vendor_of(str_of(l, "id")) else {
+                continue;
+            };
+            let awaiting = l["awaiting"].as_str();
+            match vendors.iter_mut().find(|(v, _)| *v == vendor) {
+                Some((_, hosts)) => *hosts = hosts.or(awaiting),
+                None => vendors.push((vendor, awaiting)),
             }
         }
         let sentences: Vec<String> = vendors
             .iter()
-            .map(|v| crate::settings::not_set_up_message(crate::dashboard::vendor_title(v)))
+            .map(|(vendor, awaiting)| {
+                let title = crate::dashboard::vendor_title(vendor);
+                match awaiting {
+                    Some(hosts) => crate::settings::awaiting_hosts_message(title, hosts),
+                    None => crate::settings::not_set_up_message(title),
+                }
+            })
             .collect();
         crate::usage::state_message(&sentences.join(" "))
     };
