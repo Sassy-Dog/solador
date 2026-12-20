@@ -55,7 +55,7 @@ Solador's credential store, and the sign-in is never written, refreshed or rotat
 Solador also reads which account each sign-in belongs to, so one account's
 figures are not shown as another's, as far as the files can tell.
 Claude Code keeps its sign-in apart from its profile, `~/.claude.json` (on a
-Mac, in a keychain item), so Solador can only go by the account that profile
+Mac, usually in a keychain item), so Solador can only go by the account that profile
 names. It looks before and after each request, and about once a minute in
 between while the provider is on; a look alone sends nothing and never opens the
 keychain. A file caught half-written is read again (up to three tries, 50 ms apart) before it
@@ -75,7 +75,7 @@ or logged.
 
 | Sign-in read | Where | Sent to |
 |---|---|---|
-| Claude Code | macOS keychain item `Claude Code-credentials`, else `~/.claude/.credentials.json` | `api.anthropic.com/api/oauth/usage` |
+| Claude Code | macOS keychain item `Claude Code-credentials` or `~/.claude/.credentials.json`, whichever sign-in expires later | `api.anthropic.com/api/oauth/usage` |
 | Codex | `$CODEX_HOME/auth.json`, else `~/.codex/auth.json` | `chatgpt.com/backend-api/wham/usage` |
 
 **A host's agent can read the same two sign-ins**, its own user's, and only where

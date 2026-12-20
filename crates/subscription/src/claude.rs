@@ -1,23 +1,30 @@
 //! Claude plan usage: Claude Code's saved sign-in, read only, and one `GET`
 //! of `api.anthropic.com/api/oauth/usage`.
 //!
-//! # Where the sign-in is (orca's order)
+//! # Where the sign-in is
 //!
 //! 1. **macOS only:** the keychain generic password `Claude Code-credentials`,
 //!    account `$USER` (or `$USERNAME`). An account name that fails
 //!    `^[a-zA-Z0-9._-]+$` becomes `claude-code-user`, as Claude Code itself
 //!    does (`main/claude-accounts/keychain.ts:7,24-36`).
-//! 2. **Every platform**, and the macOS fallback:
+//! 2. **Every platform**, macOS included:
 //!    `~/.claude/.credentials.json` (`main/rate-limits/claude-oauth-credentials.ts:95-119`).
 //!
-//! Both hold the same JSON, `{ claudeAiOauth: { accessToken, refreshToken } }`
-//! (`claude-oauth-credentials.ts:29-36`). Only `accessToken` is used. The
-//! refresh token is looked at only to tell an expired login from no login, and
-//! it is never sent anywhere. `expiresAt` is ignored, as orca ignores it: "let
-//! the server decide" (`:43`).
+//! Both hold the same JSON, `{ claudeAiOauth: { accessToken, refreshToken,
+//! expiresAt } }` (`claude-oauth-credentials.ts:29-36`). Only `accessToken` is
+//! used. The refresh token is looked at only to tell an expired login from no
+//! login, and it is never sent anywhere.
+//!
+//! **A Mac can hold both.** When the keychain refuses a write, Claude Code saves
+//! the renewed sign-in to the file, and the old one can stay in the keychain.
+//! Of two sign-ins, the one whose `expiresAt` is later is used, and the
+//! keychain's when that does not decide it. `expiresAt` settles nothing else: a
+//! sign-in that looks expired is still sent, because the server decides.
 //!
 //! # Where this parts from orca
 //!
+//! - **A file that expires later beats the keychain.** orca takes the keychain's
+//!   sign-in whenever there is one, which is the stale one on such a Mac.
 //! - **The `User-Agent` is `Solador`**, not orca's `claude-code/2.1.0`.
 //! - **Model-scoped weeklies are read for any model name**, not only Fable.
 //! - **A percentage above 100 is kept**, and a negative one is unknown. orca
@@ -96,9 +103,24 @@ pub fn credentials_file(home: &Path) -> PathBuf {
     home.join(".claude").join(".credentials.json")
 }
 
+/// An access token and when its sign-in says it expires.
+struct SavedToken {
+    token: AccessToken,
+    /// `expiresAt`, in milliseconds since the epoch. Only ever compared with
+    /// the other location's.
+    expires_at: Option<f64>,
+}
+
+impl SavedToken {
+    /// Whether this is known to expire after `other`.
+    fn outlasts(&self, other: &Self) -> bool {
+        matches!((self.expires_at, other.expires_at), (Some(a), Some(b)) if a > b)
+    }
+}
+
 /// What one location held.
 enum Found {
-    Token(AccessToken),
+    Token(SavedToken),
     /// A login with a refresh token and no access token. Claude Code renews it
     /// on its next run.
     RefreshOnly,
@@ -120,7 +142,10 @@ fn classify_document(raw: &str) -> Found {
     let oauth = doc.get("claudeAiOauth");
     let field = |name: &str| oauth.and_then(|o| o.get(name)).and_then(Value::as_str);
     if let Some(token) = field("accessToken").and_then(AccessToken::new) {
-        return Found::Token(token);
+        let expires_at = oauth
+            .and_then(|o| o.get("expiresAt"))
+            .and_then(Value::as_f64);
+        return Found::Token(SavedToken { token, expires_at });
     }
     if field("refreshToken").is_some_and(|t| !t.trim().is_empty()) {
         return Found::RefreshOnly;
@@ -145,12 +170,14 @@ fn from_file(path: &Path) -> Found {
     }
 }
 
-/// Claude Code's access token, from the keychain (when given) and then the
-/// file (when given). Reads only.
+/// Claude Code's access token, from the keychain (when given) or the file (when
+/// given). Reads only.
 ///
-/// A token anywhere wins. Otherwise the failure reported is the one that most
-/// needs the operator: a refused keychain, then an unreadable sign-in, then an
-/// expired one, then a login with no subscription, then no sign-in at all.
+/// A token anywhere wins. With one in each, the file's is used only when it is
+/// known to expire later: see the module docs. With none, the failure reported
+/// is the one that most needs the operator: a refused keychain, then an
+/// unreadable sign-in, then an expired one, then a login with no subscription,
+/// then no sign-in at all.
 ///
 /// # Errors
 /// The [`PlanErrorKind`] for why no token was found.
@@ -158,18 +185,24 @@ pub fn read_token(
     keychain: Option<(&dyn KeychainReader, &str)>,
     file: Option<&Path>,
 ) -> Result<AccessToken, PlanErrorKind> {
+    let in_keychain = keychain.map(|(reader, account)| from_keychain(reader, account));
+    let in_file = file.map(from_file);
+    let mut saved: Option<SavedToken> = None;
     let mut found = Vec::with_capacity(2);
-    if let Some((reader, account)) = keychain {
-        match from_keychain(reader, account) {
-            Found::Token(token) => return Ok(token),
+    // The keychain's first, so it is the one kept when neither is known to last
+    // longer.
+    for place in [in_keychain, in_file].into_iter().flatten() {
+        match place {
+            Found::Token(token) => {
+                if saved.as_ref().is_none_or(|held| token.outlasts(held)) {
+                    saved = Some(token);
+                }
+            }
             other => found.push(other),
         }
     }
-    if let Some(path) = file {
-        match from_file(path) {
-            Found::Token(token) => return Ok(token),
-            other => found.push(other),
-        }
+    if let Some(saved) = saved {
+        return Ok(saved.token);
     }
     let any = |pred: fn(&Found) -> bool| found.iter().any(pred);
     Err(if any(|f| matches!(f, Found::Refused)) {
@@ -1003,6 +1036,19 @@ mod tests {
         }
     }
 
+    /// A keychain that always holds this document.
+    struct FixedKeychain(String);
+
+    impl KeychainReader for FixedKeychain {
+        fn generic_password(
+            &self,
+            _service: &str,
+            _account: Option<&str>,
+        ) -> Result<Option<SecretText>, KeychainError> {
+            doc(&self.0)
+        }
+    }
+
     fn doc(raw: &str) -> Result<Option<SecretText>, KeychainError> {
         Ok(Some(SecretText::new(raw.to_owned())))
     }
@@ -1027,7 +1073,7 @@ mod tests {
     }
 
     #[test]
-    fn the_keychain_is_asked_for_claude_codes_item_and_wins_over_the_file() {
+    fn the_keychain_is_asked_for_claude_codes_item_and_wins_when_no_expiry_is_known() {
         let dir = tempfile::tempdir().unwrap();
         let file = write(dir.path(), FILE_LOGIN);
         let keychain = FakeKeychain::new(|| doc(KEYCHAIN_LOGIN));
@@ -1037,6 +1083,54 @@ mod tests {
             keychain.asked.borrow().as_slice(),
             [(KEYCHAIN_SERVICE.to_owned(), Some("alice".to_owned()))]
         );
+    }
+
+    /// A Mac whose keychain refused a write has both: Claude Code saved the
+    /// renewed sign-in to the file and the old one stays in the keychain.
+    /// Negative control: take the keychain's whenever it has one and the first
+    /// case reads `from-keychain`.
+    #[test]
+    fn of_two_sign_ins_the_one_that_expires_later_is_used() {
+        fn login(token: &str, expires: &str) -> String {
+            format!(r#"{{"claudeAiOauth":{{"accessToken":"{token}"{expires}}}}}"#)
+        }
+        const AT_1: &str = r#","expiresAt":1797500000000"#;
+        const AT_2: &str = r#","expiresAt":1797600000000"#;
+        for (case, keychain_expires, file_expires, expected) in [
+            ("the file's is later", AT_1, AT_2, "from-file"),
+            ("the keychain's is later", AT_2, AT_1, "from-keychain"),
+            ("they are the same", AT_1, AT_1, "from-keychain"),
+            ("the file's is unknown", AT_1, "", "from-keychain"),
+            ("the keychain's is unknown", "", AT_2, "from-keychain"),
+            (
+                "the file's is not a number",
+                AT_1,
+                r#","expiresAt":"later""#,
+                "from-keychain",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = write(dir.path(), &login("from-file", file_expires));
+            let keychain = FixedKeychain(login("from-keychain", keychain_expires));
+            let token = read_token(Some((&keychain, "alice")), Some(&file)).expect(case);
+            assert!(token.expose() == expected, "{case}");
+        }
+    }
+
+    /// A file that holds no sign-in takes nothing from the keychain's.
+    #[test]
+    fn a_keychain_sign_in_survives_a_file_without_one() {
+        let dir = tempfile::tempdir().unwrap();
+        for raw in [
+            "{",
+            r#"{"mcpOAuth":{}}"#,
+            r#"{"claudeAiOauth":{"refreshToken":"rt"}}"#,
+        ] {
+            let file = write(dir.path(), raw);
+            let keychain = FakeKeychain::new(|| doc(KEYCHAIN_LOGIN));
+            let token = read_token(Some((&keychain, "alice")), Some(&file)).expect("token");
+            assert!(token.expose() == "from-keychain");
+        }
     }
 
     /// A refused keychain still lets a file login through, as orca does.

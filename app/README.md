@@ -2445,7 +2445,7 @@ step that could change the other tool's state:
 
 | | Claude | Codex |
 |---|---|---|
-| sign-in read | macOS keychain item `Claude Code-credentials` (account `$USER`, via `/usr/bin/security`), else `~/.claude/.credentials.json` | `$CODEX_HOME/auth.json`, else `~/.codex/auth.json` |
+| sign-in read | macOS keychain item `Claude Code-credentials` (account `$USER`, via `/usr/bin/security`) or `~/.claude/.credentials.json`, whichever sign-in expires later | `$CODEX_HOME/auth.json`, else `~/.codex/auth.json` |
 | request | `GET https://api.anthropic.com/api/oauth/usage` (`anthropic-beta: oauth-2025-04-20`) | `GET https://chatgpt.com/backend-api/wham/usage` (`OpenAI-Beta: codex-1`, `ChatGPT-Account-Id`) |
 | windows | `five_hour`, `seven_day`, and any per-model weekly in `limits[]`; each only when the reply carries it (a verified Ultra account has no `five_hour`) | `rate_limit.primary_window` / `secondary_window`, named by their length |
 | spend | an Enterprise seat's cap: `spend` (`used`, `limit` or `cap.money`, `percent`, `enabled`), else `extra_usage` (`used_credits`, `monthly_limit`, `currency`, `decimal_places`; never its ambiguous `utilization`) | none |
@@ -2480,8 +2480,8 @@ lengthened or cleared meanwhile. The details are in `docs/APP-INTERNALS.md`,
 **Not reading twice**.
 
 **One account's figures, kept apart as far as the files can tell.** Claude
-Code's profile is one file and its sign-in is kept apart from it (on a Mac, in a
-keychain item), so the account is the one the profile names. It is read before
+Code's profile is one file and its sign-in is kept apart from it (on a Mac, usually in
+a keychain item), so the account is the one the profile names. It is read before
 and after each request, and a reading that straddles a switch is dropped (`Claude Code's
 account could not be confirmed — will read it again`) and tried again on the next pass;
 a second in a row waits the cadence. Between reads the loop looks
