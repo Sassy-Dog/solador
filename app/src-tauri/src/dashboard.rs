@@ -819,7 +819,9 @@ fn choice(id: &str, label: &str) -> Value {
 
 /// Offers the one row a saved tile keeps, when [`item_scopes`] does not: a plan
 /// card picked while its provider had several and now the only one left. Without
-/// it the tile would show the card and call it no longer available.
+/// it the tile would show the card and call it no longer available. The
+/// provider's own item, which had the lone card's name, is then named for what it
+/// keeps, as it is beside several.
 fn offer_saved_row(source: &mut Value, tile: &DashboardTile) {
     let Some(id) = tile.scope.strip_prefix("item:") else {
         return;
@@ -835,8 +837,19 @@ fn offer_saved_row(source: &mut Value, tile: &DashboardTile) {
         .find(|r| r["id"] == id)
         .map(|r| choice(id, string(r, "label")));
     if let (Some(saved), Some(scopes)) = (saved, source["scopes"].as_array_mut()) {
+        let plan = all_plans_choice(plan_row_id(id));
+        if let Some(own) = scopes.iter_mut().find(|s| s["value"] == plan["value"]) {
+            *own = plan;
+        }
         scopes.push(saved);
     }
+}
+
+/// The item that keeps every card of the provider whose plan row is `plan`, when
+/// a card of its own is offered beside it.
+fn all_plans_choice(plan: &str) -> Value {
+    let name = crate::usage::section_name(plan, crate::usage::NameOf::default());
+    choice(plan, &format!("All {name} plans"))
 }
 
 /// The single rows a tile can be scoped to: each row by its id.
@@ -862,8 +875,7 @@ fn item_scopes(rows: &[Value]) -> Vec<Value> {
             continue;
         }
         if plans.insert(plan) {
-            let name = crate::usage::section_name(plan, crate::usage::NameOf::default());
-            out.push(choice(plan, &format!("All {name} plans")));
+            out.push(all_plans_choice(plan));
         }
         if id != plan {
             out.push(choice(id, label));

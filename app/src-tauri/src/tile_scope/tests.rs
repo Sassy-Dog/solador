@@ -1798,6 +1798,44 @@ fn a_tile_saved_for_one_card_keeps_only_it() {
     assert_eq!(shown["scopeLabel"], "Claude · Pro");
 }
 
+/// Its one card left is offered beside the provider's own item, which keeps
+/// whatever Claude cards there are: two choices, so two names. The tile's own
+/// choice stands.
+#[test]
+fn the_last_card_of_a_saved_tile_is_not_offered_under_the_providers_name() {
+    let alone = plans_on_hosts(&[(TWO_HEX, "Pro")]);
+    let saved = format!("item:claude-plan:{}", &TWO_HEX[..12]);
+    let offered = |scopes: &[&str]| -> Vec<(String, String)> {
+        let layout = DashboardLayout {
+            revision: 0,
+            legacy_detail_views: Default::default(),
+            tiles: scopes.iter().map(|s| tile("aiUsage", s)).collect(),
+        };
+        let view = crate::dashboard::view(&layout, std::slice::from_ref(&alone));
+        let sources = view["sources"].as_array().unwrap();
+        let source = sources.iter().find(|s| s["id"] == "aiUsage").unwrap();
+        let text = |v: &Value| v.as_str().unwrap().to_owned();
+        source["scopes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| (text(&s["value"]), text(&s["label"])))
+            .filter(|(value, _)| value.starts_with("item:claude-plan"))
+            .collect()
+    };
+    let one = ("item:claude-plan".to_owned(), "Claude · Pro".to_owned());
+    let both = [
+        ("item:claude-plan".to_owned(), "All Claude plans".to_owned()),
+        (saved.clone(), "Claude · Pro".to_owned()),
+    ];
+    assert_eq!(offered(&["item:claude-plan"]), [one]);
+    assert_eq!(offered(&[&saved]), both);
+    // Whichever tile comes first, and however many keep it.
+    assert_eq!(offered(&["item:claude-plan", &saved, &saved]), both);
+    let (_, shown) = overview_tile(&alone, &saved);
+    assert_eq!(shown["scopeLabel"], "Claude · Pro");
+}
+
 /// Its subscription is gone: what a missing selection says, with nothing of
 /// another subscription's.
 #[test]
