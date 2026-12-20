@@ -34,8 +34,8 @@
 //! - At most [`MAX_WINDOWS`] windows are accepted from one reading.
 //! - Money is absent when negative, over [`MAX_MINOR`], or at an exponent past
 //!   6 (the viewmodel multiplies by `10^exponent`); a currency that is not
-//!   three ASCII letters is none; a percentage that is negative or not finite
-//!   is absent.
+//!   three ASCII letters is none; a percentage that is negative, not finite or
+//!   over [`MAX_PERCENT`] is absent.
 //! - A status line carries windows only, so a plan name or spend arriving in
 //!   one is dropped.
 //! - Only Claude and Codex are ever reported by a host.

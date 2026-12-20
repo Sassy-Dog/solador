@@ -1,8 +1,9 @@
 //! Solador per-host metrics agent.
 //!
-//! An axum HTTP server exposing host metrics and a container list as JSON,
-//! guarded by a bearer token. Solador polls it over whatever network path reaches
-//! the host (Tailscale is optional).
+//! An axum HTTP server exposing host metrics, a container list and, on a host that
+//! opts in, its user's Claude and Codex plan limits (`plans`) as JSON, guarded by a
+//! bearer token. Solador polls it over whatever network path reaches the host
+//! (Tailscale is optional).
 
 mod containers;
 mod gpu;
@@ -296,8 +297,9 @@ async fn main() {
 }
 
 /// Starts the plan-limits reader for the providers `SOLADOR_AGENT_PLAN_USAGE`
-/// names. With none, it starts and opens nothing (`plans::spawn`). Only for an
-/// agent that is already listening: see `app` in `main`.
+/// names. With none, it starts and opens nothing, and removes what an earlier
+/// opt-in saved (`plans::spawn`). Only for an agent that is already listening: see
+/// `app` in `main`.
 fn start_plans() -> plans::PlansState {
     // Lossy, so a value that is not UTF-8 is an unknown word the log can name
     // rather than a key that looks unset.

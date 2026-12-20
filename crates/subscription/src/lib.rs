@@ -87,6 +87,9 @@ pub mod schedule;
 mod secret;
 pub mod statusline;
 
+use std::io::Read as _;
+use std::path::Path;
+
 use chrono::{DateTime, Utc};
 use fault::Fault;
 
@@ -266,6 +269,20 @@ pub(crate) fn plan_name(raw: &str) -> Option<String> {
         && name.chars().count() <= PLAN_NAME_MAX_CHARS
         && !name.chars().any(char::is_control);
     ok.then(|| name.to_owned())
+}
+
+/// Opens a file another program writes, to read at most `max` bytes of it.
+/// `None` when it is absent, over `max`, cannot be opened, or is not a regular
+/// file: opening a FIFO would wait for a writer that may never come.
+///
+/// A file that grew past `max` since it was measured is cut short there, so it
+/// fails to parse rather than being read whole.
+pub(crate) fn open_capped(path: &Path, max: u64) -> Option<std::io::Take<std::fs::File>> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > max {
+        return None;
+    }
+    Some(std::fs::File::open(path).ok()?.take(max))
 }
 
 /// The 5-hour session window, in minutes.

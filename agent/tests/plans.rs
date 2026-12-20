@@ -27,6 +27,7 @@ use solador_agent::plans::{
 };
 use subscription::identity::{fingerprint, Fingerprint};
 use subscription::machine::{Clients, FilesUnder, Machine};
+use subscription::schedule::{self, Found, Schedule, Schedules};
 use subscription::{claude, codex, AccessToken, PlanErrorKind, Provider};
 use wiremock::{matchers, Mock, MockServer, Request, ResponseTemplate};
 
@@ -304,8 +305,8 @@ fn an_unknown_word_is_logged_short_and_without_control_characters() {
 #[tokio::test]
 async fn with_nothing_enabled_no_sign_in_is_ever_opened() {
     let host = Host::new().await;
-    // A schedule left by an earlier opt-in, and a status line, are not opened
-    // or rewritten either.
+    // A status line, and whatever is where the schedule goes, are not opened by a
+    // pass either. Removing the schedule is `spawn`'s, once.
     write(&host.dirs().schedule, "left alone");
     host.status_line_written_at(900);
     let (logs, _guard) = Captured::here();
@@ -632,6 +633,192 @@ async fn a_provider_turned_off_leaves_the_schedule_file() {
     assert!(host.schedule_text().contains(&print));
     host.tick(&PlansState::new(&[Provider::Codex]), 1_060).await;
     assert!(!host.schedule_text().contains(&print));
+}
+
+/// The files of a home, noting whether `schedule` still named `print` when the
+/// first question came.
+struct Watching {
+    files: FilesUnder,
+    schedule: PathBuf,
+    print: String,
+    still_there: Mutex<Option<bool>>,
+}
+
+impl Watching {
+    fn look(&self) {
+        let text = std::fs::read_to_string(&self.schedule).unwrap();
+        let mut still_there = self.still_there.lock().unwrap();
+        still_there.get_or_insert(text.contains(&self.print));
+    }
+}
+
+impl Machine for Watching {
+    fn claude_token(&self) -> Result<AccessToken, PlanErrorKind> {
+        self.look();
+        self.files.claude_token()
+    }
+    fn claude_profile(&self) -> Option<claude::Profile> {
+        self.look();
+        self.files.claude_profile()
+    }
+    fn codex_login(&self) -> Result<codex::Login, PlanErrorKind> {
+        panic!("Codex is off")
+    }
+    fn codex_fingerprint(&self) -> Option<Fingerprint> {
+        panic!("Codex is off")
+    }
+}
+
+/// A saved wait until 9 000, for an account first seen at 500.
+fn saved_wait(identity: Fingerprint) -> Schedule {
+    Schedule {
+        last_attempt: Some(900),
+        rate_limited: 1,
+        not_before: Some(9_000),
+        last_was_rate_limited: true,
+        identity: Some(identity),
+        identity_since: Some(500),
+    }
+}
+
+/// A read can take minutes (a keychain prompt nobody answers), and a restart
+/// inside it must not find the other provider's account again.
+#[tokio::test]
+async fn one_provider_on_forgets_the_other_before_it_asks_anything_and_keeps_its_own() {
+    let host = Host::new().await;
+    host.claude_signed_in_as("acct-1");
+    host.answers(ok()).await;
+    let codex = fingerprint(Provider::Codex, ["acct-9", "user-9"]).unwrap();
+    let mut saved = Schedules::default();
+    saved.set(Provider::Claude, saved_wait(fp("acct-1")));
+    saved.set(Provider::Codex, saved_wait(codex));
+    let path = host.dirs().schedule;
+    schedule::save_file(&path, &saved).unwrap();
+
+    let machine = Arc::new(Watching {
+        files: FilesUnder(host.path().to_path_buf()),
+        schedule: path.clone(),
+        print: codex.to_hex(),
+        still_there: Mutex::new(None),
+    });
+    let state = PlansState::new(&[Provider::Claude]);
+    tick(&state, &machine, &host.clients(), &host.dirs(), 1_000).await;
+    let still_there = *machine.still_there.lock().unwrap();
+    assert_eq!(still_there, Some(false), "gone before the first question");
+
+    let (kept, found) = schedule::load_file(&path);
+    assert_eq!(found, Found::Usable);
+    assert!(kept.get(Provider::Codex) == Schedule::default());
+    let claude = kept.get(Provider::Claude);
+    assert!(claude.identity == Some(fp("acct-1")), "the account is kept");
+    assert_eq!(claude.identity_since, Some(500));
+    assert_eq!(claude.not_before, Some(9_000));
+    assert_eq!(host.requests().await, 0, "and so is its wait");
+}
+
+/// Off, then on again. Who was signed in may have changed twice in between, so
+/// neither the account nor its wait comes back: the status line written while
+/// plan limits were off is nobody's, and the first read is made at once.
+///
+/// Not a `#[tokio::test]`, so `spawn` is called with no runtime to start a task on.
+#[test]
+fn turned_off_and_on_again_restores_neither_the_account_nor_its_wait() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let host = runtime.block_on(Host::new());
+    host.claude_signed_in_as("acct-1");
+    runtime.block_on(async {
+        host.answers(throttled(7_200)).await;
+        host.tick(&PlansState::new(&[Provider::Claude]), 1_000)
+            .await;
+    });
+    // Control: both are in the file, and would come back.
+    let saved = schedule::load_file(&host.dirs().schedule).0;
+    let saved = saved.get(Provider::Claude);
+    assert!(saved.identity.is_some() && saved.not_before > Some(8_000));
+
+    assert_eq!(spawn(vec![], host.dirs()).report(1_030).plans, []);
+
+    host.status_line_written_at(1_030);
+    runtime.block_on(async {
+        host.answers(ok()).await;
+        let state = PlansState::new(&[Provider::Claude]);
+        host.tick(&state, 1_060).await;
+        assert_eq!(host.requests().await, 1, "no wait is owed");
+        let plan = only(&state, 1_060);
+        assert_eq!(plan.error, None);
+        assert!(plan.status_line.is_none(), "whose it was is not known");
+    });
+}
+
+#[test]
+fn nothing_enabled_removes_the_schedule_and_leaves_its_neighbours() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("config");
+    let dirs = || Dirs {
+        schedule: config.join(SCHEDULE_FILE),
+        status_line: Some(home.path().join("statusline")),
+    };
+    let (logs, _guard) = Captured::here();
+    // No directory, then no file: normal, and nothing is made.
+    let _ = spawn(vec![], dirs());
+    assert!(!config.exists());
+    write(&config.join("solador-agent.env"), "kept");
+    write(&config.join("plan-schedule.json"), "kept");
+    write(
+        &home.path().join("statusline/claude-statusline.json"),
+        "kept",
+    );
+    let _ = spawn(vec![], dirs());
+
+    schedule::save_file(&dirs().schedule, &Schedules::default()).unwrap();
+    // Antigravity is never read here, so naming it alone is nothing enabled.
+    let _ = spawn(vec![Provider::Antigravity], dirs());
+    let mut left: Vec<_> = std::fs::read_dir(&config)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["plan-schedule.json", "solador-agent.env"]);
+    assert!(home
+        .path()
+        .join("statusline/claude-statusline.json")
+        .exists());
+    assert_eq!(logs.text(), "", "none of this is worth a line");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_schedule_that_is_a_link_loses_the_link_and_not_its_target() {
+    let home = tempfile::tempdir().unwrap();
+    let target = home.path().join("elsewhere.json");
+    write(&target, "kept");
+    let schedule = home.path().join(SCHEDULE_FILE);
+    std::os::unix::fs::symlink(&target, &schedule).unwrap();
+    let dirs = Dirs {
+        schedule: schedule.clone(),
+        status_line: None,
+    };
+    let _ = spawn(vec![], dirs);
+    assert!(std::fs::symlink_metadata(&schedule).is_err());
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept");
+}
+
+/// A directory, which no unlink takes, stands in for one that may not be changed.
+#[test]
+fn a_schedule_that_cannot_be_removed_is_logged_once_and_stops_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let schedule = home.path().join(SCHEDULE_FILE);
+    write(&schedule.join("inside"), "kept");
+    let (logs, _guard) = Captured::here();
+    let dirs = Dirs {
+        schedule: schedule.clone(),
+        status_line: None,
+    };
+    assert_eq!(spawn(vec![], dirs).report(1_000).plans, []);
+    assert!(schedule.join("inside").exists());
+    let text = logs.text();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains("could not remove"), "{text}");
 }
 
 #[tokio::test]
@@ -1091,5 +1278,10 @@ mod binary {
         assert_eq!(without, 401);
         assert!(log.contains("'antigravity'"), "{log}");
         assert!(schedule.exists(), "it is kept beside the env file");
+
+        let (body, _, log) = plans_of(home.path(), None).await;
+        assert_eq!(body, json!({ "plans": [] }));
+        assert!(!schedule.exists(), "and goes at the next start without it");
+        assert!(!log.contains("plan usage"), "{log}");
     }
 }

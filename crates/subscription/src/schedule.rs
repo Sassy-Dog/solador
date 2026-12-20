@@ -179,7 +179,8 @@ pub fn save(dir: &Path, schedules: &Schedules) -> std::io::Result<()> {
 }
 
 /// Writes `schedules` to `path`: a temporary file in the same directory, then a
-/// rename over `path`, so a reader never sees a half-written file.
+/// rename over `path`, so a reader never sees a half-written file. Its owner's
+/// alone on Unix, whatever the mode of the file it replaces.
 ///
 /// # Errors
 /// A `path` that names no file, or whatever creating its directory, writing the
@@ -198,7 +199,7 @@ pub fn save_file(path: &Path, schedules: &Schedules) -> std::io::Result<()> {
         std::process::id()
     ));
     let written = (|| {
-        let mut file = std::fs::File::create(&temp)?;
+        let mut file = create_private(&temp)?;
         file.write_all(json.as_bytes())?;
         file.sync_all()?;
         std::fs::rename(&temp, path)
@@ -208,6 +209,17 @@ pub fn save_file(path: &Path, schedules: &Schedules) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&temp);
     }
     written
+}
+
+/// Creates `path` readable and writable by its owner alone (mode 0600 on Unix):
+/// the file names a subscription, if only by a one-way hash. The mode is given at
+/// creation, so there is no moment at which the file is open to others.
+fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
 }
 
 #[cfg(test)]
@@ -395,6 +407,27 @@ mod tests {
         assert_eq!(load_file(&path), (saved, Found::Usable));
         assert_eq!(load_checked(dir.path()).1, Found::Absent);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// Under the usual 022 umask a plain create gives 0644, so this fails without
+    /// the mode. A file an earlier version left readable is replaced, not kept.
+    #[cfg(unix)]
+    #[test]
+    fn the_file_is_its_owners_alone() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+        let temp = dir.path().join("as-created");
+        drop(create_private(&temp).unwrap());
+        assert_eq!(mode(&temp), 0o600, "before a byte is written");
+
+        save_file(&path, &Schedules::default()).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        save_file(&path, &Schedules::default()).unwrap();
+        assert_eq!(mode(&path), 0o600, "over a wider one");
     }
 
     #[test]

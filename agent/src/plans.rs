@@ -6,7 +6,11 @@
 //!
 //! - **Off unless the host opts in.** `SOLADOR_AGENT_PLAN_USAGE` ([`ENV_KEY`])
 //!   names the providers. With none named, [`spawn`] starts no task, builds no
-//!   HTTP client and opens no file.
+//!   HTTP client and opens no file. It only removes the agent's own schedule file.
+//! - **Turning a provider off forgets it**, as it does in the app: whose it was
+//!   and any wait leave the schedule file at the next start. Accounts may change
+//!   while it is off, and an account remembered from before would let an old
+//!   status line pass for the one signed in now.
 //! - **The network never causes a read.** [`PlansState::report`] copies what the
 //!   last [`tick`] left. Holding the bearer token buys the figures, not a
 //!   request to the vendor, a keychain prompt or a file access.
@@ -286,13 +290,15 @@ pub async fn tick<M: Machine>(
     }
 }
 
-/// Loads the schedule file, once per process.
+/// Loads the schedule file, once per process, and at once writes it back without
+/// the providers that are off. The save after the first read would drop them too,
+/// but a read can take minutes, and a restart inside it must not find them again.
 async fn restore(state: &PlansState, path: &Path, now: u64) {
     if state.lock().saved.is_some() {
         return;
     }
-    let path = path.to_path_buf();
-    let (schedules, found) = tokio::task::spawn_blocking(move || schedule::load_file(&path))
+    let file = path.to_path_buf();
+    let (schedules, found) = tokio::task::spawn_blocking(move || schedule::load_file(&file))
         .await
         .unwrap_or((Schedules::default(), Found::Unusable));
     let mut dropped = Vec::new();
@@ -310,6 +316,19 @@ async fn restore(state: &PlansState, path: &Path, now: u64) {
     }
     for id in dropped {
         tracing::warn!("plan usage: {id} saved wait was dated past any possible wait, dropped");
+    }
+    persist(state, path).await;
+}
+
+/// Removes the schedule file, when nothing is on. That one name and nothing else:
+/// a link goes and its target stays, and no file is the usual case.
+fn forget(path: &Path) {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => tracing::warn!(
+            "plan usage: off, but could not remove the read schedule ({})",
+            error.kind()
+        ),
+        _ => {}
     }
 }
 
@@ -448,11 +467,13 @@ pub fn unix_now() -> u64 {
 
 /// Starts reading `enabled` with the sign-ins of the user this process runs as,
 /// and returns the state the route answers from. With none enabled nothing is
-/// started, and no runtime is needed.
+/// started, no runtime is needed, and what an earlier opt-in saved is removed.
 #[must_use]
 pub fn spawn(enabled: Vec<Provider>, dirs: Dirs) -> PlansState {
     let state = PlansState::new(&enabled);
-    if !state.providers().is_empty() {
+    if state.providers().is_empty() {
+        forget(&dirs.schedule);
+    } else {
         tokio::spawn(run(
             state.clone(),
             Arc::new(ThisMachine),

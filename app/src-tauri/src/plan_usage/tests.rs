@@ -628,6 +628,15 @@ fn write_status_line(dir: &Path, written_at: u64) {
     std::fs::write(dir.join(subscription::statusline::FILE_NAME), text).unwrap();
 }
 
+/// `subscription` cannot depend on `store`, so it spells the data directory's
+/// name itself. The app looks where `store` says and an agent where
+/// `subscription` does: were the two to differ, an agent would miss the file the
+/// documented snippet writes, without an error.
+#[test]
+fn the_status_lines_directory_is_the_stores() {
+    assert_eq!(subscription::statusline::APP_DIR_NAME, store::APP_DIR_NAME);
+}
+
 /// The file is read only while the opt-in is on and the latest read was a
 /// 429, and what was held is dropped otherwise.
 #[test]

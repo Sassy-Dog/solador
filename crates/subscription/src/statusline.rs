@@ -39,6 +39,7 @@
 //!
 //! No wall clock: `now` is an argument.
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
@@ -46,7 +47,7 @@ use chrono::DateTime;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
-use crate::{PlanUsage, PlanWindow, WindowSpan, SESSION_MINUTES, WEEK_MINUTES};
+use crate::{open_capped, PlanUsage, PlanWindow, WindowSpan, SESSION_MINUTES, WEEK_MINUTES};
 
 /// The file's name, in the directory `store.json` lives in.
 pub const FILE_NAME: &str = "claude-statusline.json";
@@ -64,10 +65,17 @@ pub const MAX_AGE_SECS: u64 = 7 * 24 * 60 * 60;
 /// status line run a moment after the caller took `now` is not in the future.
 pub const FUTURE_SKEW_SECS: u64 = 60;
 
+/// The largest file [`read`] will read. The documented snippet writes one line:
+/// the time, and `rate_limits` as Claude Code handed it over, which is under 200
+/// bytes for the two windows and about 100 more for each other limit in it. 64 KiB
+/// is hundreds of those, and still holds the whole status-line input (a few KB)
+/// from a script that saves all of it.
+pub const MAX_BYTES: u64 = 64 * 1024;
+
 /// The data directory's name. `crates/store` owns the same string
-/// (`store::APP_DIR_NAME`), which this crate cannot depend on; a test pins
-/// the shape of the path.
-const APP_DIR_NAME: &str = "app.solador.desktop";
+/// (`store::APP_DIR_NAME`), which this crate cannot depend on; a test in the app,
+/// which has both, holds them equal.
+pub const APP_DIR_NAME: &str = "app.solador.desktop";
 
 /// One window as the status line reported it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -246,11 +254,14 @@ pub fn default_dir() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join(APP_DIR_NAME))
 }
 
-/// Reads [`FILE_NAME`] in `dir`. `None` when it is absent, unreadable or not
-/// usable ([`parse`]).
+/// Reads [`FILE_NAME`] in `dir`. `None` when it is absent, unreadable, over
+/// [`MAX_BYTES`], not a regular file or not usable ([`parse`]).
 #[must_use]
 pub fn read(dir: &Path, now: u64) -> Option<StatusLine> {
-    let text = std::fs::read_to_string(dir.join(FILE_NAME)).ok()?;
+    let mut text = String::new();
+    open_capped(&dir.join(FILE_NAME), MAX_BYTES)?
+        .read_to_string(&mut text)
+        .ok()?;
     parse(&text, now)
 }
 
@@ -434,6 +445,46 @@ mod tests {
         assert_eq!(read(dir.path(), NOW), None);
         std::fs::write(dir.path().join(FILE_NAME), file(NOW - 60, BOTH)).unwrap();
         assert_eq!(read(dir.path(), NOW).unwrap().written_at, NOW - 60);
+    }
+
+    /// Padded with spaces, so the only thing wrong with the longer one is its size.
+    #[test]
+    fn a_file_past_the_size_cap_is_not_read_and_one_at_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let mut text = file(NOW - 60, BOTH);
+        text.push_str(&" ".repeat(usize::try_from(MAX_BYTES).unwrap() - text.len()));
+        std::fs::write(&path, &text).unwrap();
+        assert!(read(dir.path(), NOW).is_some());
+        text.push(' ');
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(read(dir.path(), NOW), None);
+    }
+
+    #[test]
+    fn a_directory_in_the_files_place_is_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(FILE_NAME)).unwrap();
+        assert_eq!(read(dir.path(), NOW), None);
+    }
+
+    /// Opening a FIFO nobody writes to never returns, and would hold up every
+    /// later look. Read on a thread of its own, so that a regression is a failure
+    /// here and not a suite that hangs.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_the_files_place_is_answered_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.path().join(FILE_NAME))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (send, answer) = std::sync::mpsc::channel();
+        let at = dir.path().to_path_buf();
+        std::thread::spawn(move || send.send(read(&at, NOW)));
+        let answer = answer.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(answer, Ok(None), "it waited for a writer");
     }
 
     #[test]
