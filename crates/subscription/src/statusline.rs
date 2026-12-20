@@ -63,6 +63,10 @@ pub const MAX_AGE_SECS: u64 = 7 * 24 * 60 * 60;
 
 /// How far ahead of `now` a write time may be before the file is distrusted. A
 /// status line run a moment after the caller took `now` is not in the future.
+///
+/// The crate's one tolerance for a time ahead of the clock: the read schedule
+/// ([`crate::poller::Poller::gate`]) and a reading's age ([`crate::report`]) use
+/// it too, so a clock nudged by a few seconds disturbs none of them.
 pub const FUTURE_SKEW_SECS: u64 = 60;
 
 /// The largest file [`read`] will read. The documented snippet writes one line:

@@ -408,7 +408,14 @@
   restored time no wait could honestly have is dropped with one log line (a
   `not_before` further ahead than the longer of `8 × cadence` and a
   `Retry-After`'s day), so a clock set ahead and corrected cannot park a
-  provider. On relaunch only an active `not_before` backoff defers the first
+  provider. The gate keeps the same rule while running (`Poller::gate`, the app's
+  and the agent's): a last read dated more than a minute ahead of the clock
+  (`statusline::FUTURE_SKEW_SECS`) is no last read, so a clock set back costs one
+  read and the cadence runs from there, and an impossible `not_before` is no wait.
+  One that could be honest is waited out. For the same reason an agent sends no
+  reading or status line dated that far ahead (`subscription::report::to_wire`):
+  as age 0 it would look new here every minute while neither machine read.
+  On relaunch only an active `not_before` backoff defers the first
   read — a healthy `last_attempt` is not restored because readings are not
   persisted across restarts, so healthy providers populate immediately on launch
   instead of sitting blank for up to a full cadence. When a provider has no
@@ -446,8 +453,9 @@
   reading of the same subscription (`plan_usage::covered_by_a_host`: the whole
   fingerprint must match, and current is the card's own rule,
   `plan_sources::is_current`). A host's status line, failure or empty reading
-  puts off nothing, and neither does a reading dated ahead of this machine's clock,
-  nor any when this machine's last look named no account. The opt-in is asked first, then the schedule, then this,
+  puts off nothing, and neither does a reading dated more than a
+  minute ahead of this machine's clock, nor any when this machine's last look
+  named no account. The opt-in is asked first, then the schedule, then this,
   at each provider's own turn and with no lock held. A covered pass is
   `Gate::Covered`: it logs nothing and changes nothing, so a park, a 429's wait
   and the cadence all stand, and the first pass to find the provider uncovered

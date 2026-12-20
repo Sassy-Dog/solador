@@ -2469,7 +2469,7 @@ fn plan_limit_help_names_the_source_and_what_is_never_done_with_it() {
         // The consent leads the step, so it is in `need`, never behind the details.
         let need = part["need"].as_str().unwrap();
         for needle in [
-            "each poll",
+            "Each plan read sends",
             "one read-only request to",
             "never storing, refreshing or changing",
             "checks the account each minute",
@@ -5524,7 +5524,7 @@ fn a_plan_left_to_a_host_says_so_instead_of_claiming_a_read() {
         let part = walk_part_of(&vm, kind, "subscription");
         assert_eq!(
             part["status"],
-            format!("On. {holder}'s sign-in isn't read here while studio-mac has a current reading of the same plan. Its account is still checked every minute.")
+            format!("On. Its limits aren't requested from here while studio-mac has a current reading of the same plan. {holder}'s account is still checked every minute.")
         );
         assert!(part.get("lastRead").is_none(), "{kind}: nothing was read");
     }
@@ -5544,7 +5544,7 @@ fn a_check_says_a_host_has_the_plan() {
         let part = [checked("subscription", CheckOutcome::Scheduled)];
         check_reply("openai", &part, reads)["parts"][0]["line"].clone()
     };
-    let note = "Not read here while studio-mac has a current reading of the same plan.";
+    let note = "Not requested from here while studio-mac has a current reading of the same plan.";
     assert_eq!(
         line(&left_to_studio(Vec::new())),
         json!({"text": note, "attention": false})

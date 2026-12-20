@@ -77,7 +77,7 @@ use subscription::machine::{self, Clients, Identified, Machine};
 pub use subscription::poller::Gate;
 use subscription::report::{Report, Timed};
 use subscription::schedule::{Found, Schedule, Schedules};
-use subscription::statusline::StatusLine;
+use subscription::statusline::{StatusLine, FUTURE_SKEW_SECS};
 use subscription::{
     Money, PlanErrorKind, PlanUsage, PlanUsageError, PlanWindow, Provider, Slot, WindowSpan,
     NO_WINDOWS_MESSAGE,
@@ -1019,9 +1019,9 @@ pub fn host_line(id: &uuid::Uuid, name: &str, plans: &HostPlans) -> Option<Strin
 /// Compared by the whole fingerprint, and current is [`plan_sources::is_current`]
 /// of the source its card is built from, so a read is put off only while that
 /// card has a plan reading to show. A status line or a reading that holds no
-/// limit is none. Nor is one dated after `now`: the clock was set back since it
-/// came, and if its host has gone quiet it would put the read off until the clock
-/// caught up. Antigravity's is never a host's.
+/// limit is none. Nor is one dated after `now` by more than [`FUTURE_SKEW_SECS`]:
+/// the clock was set back since it came, and if its host has gone quiet it would
+/// put the read off until the clock caught up. Antigravity's is never a host's.
 fn covering_host(
     provider: Provider,
     identity: Identity,
@@ -1032,9 +1032,10 @@ fn covering_host(
         return None;
     }
     let signed_in = identity.fingerprint?;
+    let newest = now.saturating_add(FUTURE_SKEW_SECS);
     hosts.iter().find_map(|(id, name, plans)| {
         let report = host_report(provider, plans)?;
-        let dated = report.reading.as_ref().is_some_and(|r| r.read_at <= now);
+        let dated = report.reading.as_ref().is_some_and(|r| r.read_at <= newest);
         (dated
             && report.fingerprint == Some(signed_in)
             && plan_sources::is_current(&host_source(id, name, report), now))
@@ -1057,14 +1058,15 @@ pub fn covered_by_a_host(
 }
 
 /// The host `source`'s reads are left to at `now`: as [`poll`] decides it,
-/// whether or not a read is due.
+/// whether or not a read is due. None has them while one is out.
 fn left_to<'a>(
     provider: Provider,
     source: &PlanSource,
     hosts: &'a [(uuid::Uuid, String, HostPlans)],
     now: u64,
 ) -> Option<&'a str> {
-    if source.account.poller().forced() {
+    let poller = source.account.poller();
+    if poller.forced() || poller.in_flight() {
         return None;
     }
     covering_host(provider, source.account.signed_in(), hosts, now)

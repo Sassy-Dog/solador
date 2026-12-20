@@ -16,7 +16,8 @@
 //! A reading's moment is sent as an **age** ([`wire::PlanReading::age_seconds`]),
 //! and [`from_wire`] subtracts it from the receiver's own clock, so a host whose
 //! clock is an hour out still has its figures dated right. A reset instant is
-//! left as the host stated it.
+//! left as the host stated it. A reading whose age the host no longer knows,
+//! because its own clock was set back since, is not sent ([`to_wire`]).
 //!
 //! # A host is not trusted
 //!
@@ -50,6 +51,7 @@
 use chrono::DateTime;
 
 use crate::identity::Fingerprint;
+use crate::statusline::FUTURE_SKEW_SECS;
 use crate::{
     bounded_name, plan_name, Money, PlanErrorKind, PlanSpend, PlanUsage, PlanWindow, Provider,
     Slot, WindowSpan,
@@ -100,20 +102,27 @@ pub struct Report {
 
 /// The wire form of `report`, with each reading's age taken at `now`. Writes
 /// only what the report holds: an unknown is an omitted key.
+///
+/// One dated further ahead of `now` than [`FUTURE_SKEW_SECS`] is omitted too: the
+/// clock was set back since, so its age is unknown. Sent as 0 it would look new
+/// to every reader at every request until the clock caught up.
 #[must_use]
 pub fn to_wire(report: &Report, now: u64) -> wire::PlanReport {
-    let timed = |t: &Timed| wire::PlanReading {
-        age_seconds: now.saturating_sub(t.read_at),
-        plan: t.usage.plan.clone(),
-        windows: t.usage.windows.iter().map(window_to_wire).collect(),
-        spend: t.usage.spend.as_ref().map(spend_to_wire),
+    let timed = |t: &Timed| {
+        let dated = t.read_at <= now.saturating_add(FUTURE_SKEW_SECS);
+        dated.then(|| wire::PlanReading {
+            age_seconds: now.saturating_sub(t.read_at),
+            plan: t.usage.plan.clone(),
+            windows: t.usage.windows.iter().map(window_to_wire).collect(),
+            spend: t.usage.spend.as_ref().map(spend_to_wire),
+        })
     };
     wire::PlanReport {
         provider: report.provider.id().to_owned(),
         fingerprint: report.fingerprint.map(Fingerprint::to_hex),
         interval_seconds: report.interval_secs,
-        reading: report.reading.as_ref().map(timed),
-        status_line: report.status_line.as_ref().map(timed),
+        reading: report.reading.as_ref().and_then(timed),
+        status_line: report.status_line.as_ref().and_then(timed),
         error: report.error.as_ref().map(PlanErrorKind::code),
     }
 }
@@ -542,8 +551,17 @@ mod tests {
 
     #[test]
     fn a_future_read_time_is_zero_seconds_old() {
-        let wire = to_wire(&report_read_at(2_000), 1_000);
+        let now = 1_000;
+        let mut report = report_read_at(now + FUTURE_SKEW_SECS);
+        report.status_line = report.reading.clone();
+        let wire = to_wire(&report, now);
         assert_eq!(wire.reading.unwrap().age_seconds, 0);
+        assert_eq!(wire.status_line.unwrap().age_seconds, 0);
+        // Further ahead, the clock was set back since and nobody knows its age.
+        // Sent as 0, it would look new to the reader at every request.
+        let wire = to_wire(&report, now - 1);
+        assert_eq!((wire.reading, wire.status_line), (None, None));
+        assert!(wire.fingerprint.is_some(), "whose it is is still known");
     }
 
     #[test]

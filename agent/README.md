@@ -231,6 +231,9 @@ answers `404`, which is how a reader tells "reports none" from "too old to ask".
   (`rate-limited`, `sign-in-expired`, `not-signed-in`, `keychain-refused`,
   `http-status 503`, …), gone at the next read that works.
 - `statusLine` is Claude's only: what Claude Code's own status line last said.
+- Either is omitted when it is dated more than a minute ahead of this host's clock,
+  which means the clock was set back since and its age is unknown. The agent reads
+  the plan again within a minute, unless a `429`'s wait is running (a day at most).
 - A request reads nothing. It gets what the agent's own timer last left, so
   polling this route costs no request to Anthropic or ChatGPT.
 

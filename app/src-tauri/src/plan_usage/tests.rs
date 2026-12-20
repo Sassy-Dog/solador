@@ -3008,14 +3008,60 @@ async fn the_read_resumes_once_the_hosts_reading_is_out_of_date() {
 
 /// The clock was set back and the host then stopped answering. Its reading would
 /// count as current until the clock caught up, so the read here may not wait for
-/// that. A host that still answers is dated afresh within a minute.
+/// that. A host that still answers is dated afresh within a minute. A clock
+/// nudged by a few seconds is not worth a request.
 #[tokio::test]
 async fn a_reading_dated_ahead_of_the_clock_puts_off_nothing() {
     let usage = seen_as(HOST_HEX);
     assert_eq!(
-        pass_beside(&usage, Provider::Claude, &studio(HOST_HEX, 0), NOW - 1).await,
+        pass_beside(&usage, Provider::Claude, &studio(HOST_HEX, 0), NOW - 60).await,
+        (Gate::Covered, false)
+    );
+    assert_eq!(
+        pass_beside(&usage, Provider::Claude, &studio(HOST_HEX, 0), NOW - 61).await,
         (Gate::Due, true)
     );
+}
+
+/// This machine's own clock was an hour fast at the last read: it reads once by
+/// the corrected one, and not again on the next passes.
+#[tokio::test]
+async fn a_clock_set_back_here_is_one_read_and_not_one_a_pass() {
+    let usage = seen_as(HOST_HEX);
+    let nobody = Hosts::new();
+    assert!(
+        pass_beside(&usage, Provider::Claude, &nobody, NOW + 3_600)
+            .await
+            .1
+    );
+    assert!(pass_beside(&usage, Provider::Claude, &nobody, NOW).await.1);
+    for later in [1, 60, 120] {
+        assert_eq!(
+            pass_beside(&usage, Provider::Claude, &nobody, NOW + later).await,
+            (Gate::Wait(CADENCE - later), false)
+        );
+    }
+}
+
+/// A host's answer that lands while a read is out does not unmake the read:
+/// Settings may not say none is requested until it has settled.
+#[test]
+fn a_read_that_is_out_is_not_left_to_a_host() {
+    let usage = seen_as(HOST_HEX);
+    let mut usage = usage.into_inner().unwrap();
+    let hosts = studio(HOST_HEX, 60);
+    let poller = |usage: &mut UsageState| -> u64 {
+        let claude = usage.plan_mut(Provider::Claude);
+        claude.account.poller_mut().begin(NOW)
+    };
+    let generation = poller(&mut usage);
+    assert_eq!(part_reads(&usage, &hosts, NOW).left_to, []);
+    usage
+        .plan_mut(Provider::Claude)
+        .account
+        .poller_mut()
+        .settle(generation, CLAUDE_ID, None, NOW, CADENCE);
+    assert_eq!(part_reads(&usage, &hosts, NOW).left_to.len(), 1);
 }
 
 /// Uncovered, it goes on with the schedule it had, and brings no other provider

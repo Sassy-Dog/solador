@@ -1054,7 +1054,8 @@ pub struct PartReads {
 }
 
 /// A host's agent already has a current reading of the plan this machine's
-/// sign-in is on, so the sign-in is not read here meanwhile.
+/// sign-in is on, so its limits are not requested from here meanwhile. Whose
+/// sign-in it is still is checked, which for Codex opens the sign-in's own file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftToHost {
     /// Whose sign-in it is (`Claude Code`).
@@ -1072,7 +1073,7 @@ impl LeftToHost {
 
     /// A Check's whole answer for the part.
     fn note(&self) -> String {
-        format!("Not read here {}.", self.meanwhile())
+        format!("Not requested from here {}.", self.meanwhile())
     }
 }
 
@@ -1169,9 +1170,9 @@ fn attach_last_reads(kind: &str, walk: &mut Value, reads: &PartReads) {
         }
         if let Some(left) = left {
             part["status"] = json!(format!(
-                "On. {}'s sign-in isn't read here {}. Its account is still checked every minute.",
-                left.holder,
-                left.meanwhile()
+                "On. Its limits aren't requested from here {}. {}'s account is still checked every minute.",
+                left.meanwhile(),
+                left.holder
             ));
         }
     }
@@ -3184,7 +3185,7 @@ fn anthropic_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]
                     &plan_usage_section(s)["claude"],
                     s.claude_plan_usage_enabled,
                     "Your plan\u{2019}s limits",
-                    "Reads Claude Code\u{2019}s sign-in for one read-only request to Anthropic each poll, never storing, refreshing or changing it, and checks the account each minute, keeping only a one-way hash.",
+                    "Each plan read sends one read-only request to Anthropic with Claude Code\u{2019}s sign-in, never storing, refreshing or changing it; Solador checks the account each minute, keeping only a one-way hash.",
                     "Off by default. The sign-in is read from the keychain item \u{201c}Claude Code-credentials\u{201d} on a Mac, otherwise (or if the keychain has none) from ~/.claude/.credentials.json, and the token is dropped after the request. The plan\u{2019}s name comes from Claude Code\u{2019}s ~/.claude.json, and so do the account and organization IDs, which are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. Nothing else is kept from the file. On a Mac, macOS may ask once whether to allow the read; if it is refused, the AI Usage panel says so and nothing is asked again until you turn this off and on, or restart Solador. The endpoint is undocumented and may change.",
                 ),
                 walk_part(
@@ -3217,7 +3218,7 @@ fn openai_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
                     &plan_usage_section(s)["codex"],
                     s.codex_plan_usage_enabled,
                     "Your Codex plan\u{2019}s limits",
-                    "Reads Codex\u{2019}s ChatGPT sign-in for one read-only request to ChatGPT each poll, never storing, refreshing or changing it, and checks the account each minute, keeping only a one-way hash.",
+                    "Each plan read sends one read-only request to ChatGPT with Codex\u{2019}s ChatGPT sign-in, never storing, refreshing or changing it; Solador checks the account each minute, keeping only a one-way hash.",
                     "Off by default. The sign-in is read from $CODEX_HOME/auth.json, else ~/.codex/auth.json, and the token is dropped after the request. The account ID in that file (which goes with that request) and the user ID are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. Solador never starts Codex. A Codex set to keep its sign-in in the OS keyring has no file, and reads as not signed in. The endpoint is undocumented and may change.",
                 ),
             ],
@@ -3472,13 +3473,13 @@ fn plan_usage_section(settings: &Settings) -> Value {
             settings.claude_plan_usage_enabled,
             "Read Claude Code's sign-in",
             "Claude Code",
-            "Off by default. When on, Solador reads Claude Code's saved sign-in on each poll (on a Mac, the keychain item \u{201c}Claude Code-credentials\u{201d}; otherwise, or if the keychain has none, ~/.claude/.credentials.json), sends one read-only request for the plan's limits to Anthropic, and drops the token. It also reads the plan's name from Claude Code's ~/.claude.json, plus the account and organization IDs, which are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. Nothing else is kept from the file. It never stores, refreshes or changes the sign-in. On a Mac, macOS may ask once whether to allow the read; if it is refused, the AI Usage panel says so and nothing is asked again until you turn this off and on, or restart Solador. The endpoint is undocumented and may change.",
+            "Off by default. When on, each time it reads the plan Solador reads Claude Code's saved sign-in (on a Mac, the keychain item \u{201c}Claude Code-credentials\u{201d}; otherwise, or if the keychain has none, ~/.claude/.credentials.json), sends one read-only request for the plan's limits to Anthropic, and drops the token. It also reads the plan's name from Claude Code's ~/.claude.json, plus the account and organization IDs, which are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. Nothing else is kept from the file. It never stores, refreshes or changes the sign-in. On a Mac, macOS may ask once whether to allow the read; if it is refused, the AI Usage panel says so and nothing is asked again until you turn this off and on, or restart Solador. The endpoint is undocumented and may change.",
         ),
         "codex": entry(
             settings.codex_plan_usage_enabled,
             "Read Codex's sign-in",
             "Codex",
-            "Off by default. When on, Solador reads Codex's saved ChatGPT sign-in on each poll ($CODEX_HOME/auth.json, else ~/.codex/auth.json), sends one read-only request for the plan's limits to ChatGPT, and drops the token. It also reads the account ID in that file (which goes with that request) and the user ID; both are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. It never stores, refreshes or changes the sign-in, and never starts Codex. A Codex set to keep its sign-in in the OS keyring has no file, and reads as not signed in. The endpoint is undocumented and may change.",
+            "Off by default. When on, each time it reads the plan Solador reads Codex's saved ChatGPT sign-in ($CODEX_HOME/auth.json, else ~/.codex/auth.json), sends one read-only request for the plan's limits to ChatGPT, and drops the token. It also reads the account ID in that file (which goes with that request) and the user ID; both are hashed on this machine and dropped: only the one-way hash is kept, to notice when you switch accounts, and it is not sent anywhere. While this is on, that file is also opened about once a minute to check whose account it is. It never stores, refreshes or changes the sign-in, and never starts Codex. A Codex set to keep its sign-in in the OS keyring has no file, and reads as not signed in. The endpoint is undocumented and may change.",
         ),
         "antigravity": json!({
             "label": "Run Antigravity CLI for plan limits",

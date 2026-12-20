@@ -259,8 +259,8 @@ the security design.
 - **Another program's credential is read, never kept** (`crates/subscription`).
   Nothing reads Claude Code's or Codex's sign-in until that provider's opt-in is
   on (the app's in Settings, an agent's in its env file, below); the reader runs
-  on each poll, the token is used for one request and dropped, and no error
-  message, `Debug` output or test assertion may carry it
+  each time the plan is read, the token is used for one request and dropped, and
+  no error message, `Debug` output or test assertion may carry it
   (`secret.rs`'s redaction is tested). The plan's name comes from Claude
   Code's `~/.claude.json` behind the same gate; that file can hold an API key,
   so it is a typed parse that keeps `oauthAccount.planDisplayName`, plus

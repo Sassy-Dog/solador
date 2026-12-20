@@ -455,6 +455,63 @@ async fn a_failed_read_keeps_the_last_reading_at_its_true_age() {
     assert_eq!(only(&state, 2_800).error, None, "a success clears it");
 }
 
+/// The agent read while its clock was a day fast, and the clock was then put
+/// right. Sent as 0 seconds old, that reading would look new to a cockpit every
+/// minute for a day while nobody read the plan. Negative controls: send a future
+/// reading as age 0 and the first report has one; let the gate wait for the old
+/// time and no second request is made.
+#[tokio::test]
+async fn a_clock_set_back_sends_no_frozen_reading_and_reads_again_once() {
+    const FAST: u64 = 100_000 + 86_400;
+    let host = Host::new().await;
+    host.claude_signed_in_as("acct-1");
+    host.status_line_written_at(FAST);
+    host.answers(ok()).await;
+    let state = PlansState::new(&[Provider::Claude]);
+    host.tick(&state, FAST).await;
+    let plan = only(&state, FAST);
+    assert_eq!(plan.reading.expect("read").age_seconds, 0);
+    assert!(plan.status_line.is_some());
+
+    let plan = only(&state, 100_000);
+    assert!(plan.reading.is_none(), "its age is not known");
+    assert!(plan.status_line.is_none(), "nor the status line's");
+    assert!(plan.fingerprint.is_some());
+
+    host.tick(&state, 100_060).await;
+    assert_eq!(host.requests().await, 2, "read again on the next look");
+    assert_eq!(only(&state, 100_100).reading.expect("read").age_seconds, 40);
+    for later in [120, 180, 60 + INTERVAL_SECS - 1] {
+        host.tick(&state, 100_000 + later).await;
+    }
+    assert_eq!(host.requests().await, 2, "once, then the cadence");
+    host.tick(&state, 100_060 + INTERVAL_SECS).await;
+    assert_eq!(host.requests().await, 3);
+}
+
+/// A 429 told to a clock a year fast is not waited out for a year, and while its
+/// wait does run no old reading is sent as new.
+#[tokio::test]
+async fn a_429_before_the_clock_was_set_back_neither_freezes_nor_lasts() {
+    let host = Host::new().await;
+    host.claude_signed_in_as("acct-1");
+    for (ahead, requests) in [(3_600, 0), (365 * 86_400, 1)] {
+        let fast = 100_000 + ahead;
+        host.answers(ok()).await;
+        let state = PlansState::new(&[Provider::Claude]);
+        host.tick(&state, fast).await;
+        host.answers(throttled(7_200)).await;
+        host.tick(&state, fast + INTERVAL_SECS).await;
+        host.answers(ok()).await;
+        let plan = only(&state, 100_000);
+        assert!(plan.reading.is_none(), "{ahead}: sent as new");
+        assert_eq!(plan.error.as_deref(), Some("rate-limited"));
+        host.tick(&state, 100_000).await;
+        assert_eq!(host.requests().await, requests, "{ahead}");
+        std::fs::remove_file(host.dirs().schedule).unwrap();
+    }
+}
+
 /// The agent's config directory can be missing, read-only or (here) not a
 /// directory at all. The reads go on, and the log says so once.
 #[tokio::test]
@@ -465,15 +522,16 @@ async fn a_schedule_that_cannot_be_saved_stops_nothing_and_is_logged_once() {
     write(&host.path().join("not-a-directory"), "");
     let state = PlansState::new(&[Provider::Claude]);
     let (logs, _guard) = Captured::here();
-    for schedule in [
-        host.path().join("not-a-directory").join(SCHEDULE_FILE),
-        PathBuf::new(),
+    let in_a_file = host.path().join("not-a-directory").join(SCHEDULE_FILE);
+    for (schedule, passes) in [
+        (in_a_file, vec![1_000, 1_060, 1_900, 2_800]),
+        (PathBuf::new(), vec![2_860, 2_920]),
     ] {
         let dirs = Dirs {
             schedule,
             status_line: None,
         };
-        for now in [1_000, 1_060, 1_900, 2_800] {
+        for now in passes {
             tick(&state, &host.files(), &host.clients(), &dirs, now).await;
         }
     }
