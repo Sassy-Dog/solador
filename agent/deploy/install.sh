@@ -1788,12 +1788,15 @@ REQUIRE_TAILNET_RAW="${REQUIRE_TAILNET_RAW%"${REQUIRE_TAILNET_RAW##*[![:space:]]
 # into a file systemd parses, where a CR starts another setting and an open quote
 # or a trailing backslash swallows the next one: a value with any character a
 # plain list has no use for is dropped, which is off, and named without being
-# printed.
-plan_usage_is_plain() {
+# printed. In a UTF-8 locale bash 3.2 sorts accented letters between A and Z, so
+# the check is made in the C locale, in a subshell, which leaves the script's own
+# locale alone.
+plan_usage_is_plain() (
+    LC_ALL=C
     case "$1" in
-        *[!A-Za-z0-9,._' '$'\t'-]*) return 1 ;;
+        *[!A-Za-z0-9,._' '$'\t'-]*) exit 1 ;;
     esac
-}
+)
 PLAN_USAGE="$PLAN_USAGE_GIVEN"
 if [ "$PLAN_USAGE" = off ]; then
     PLAN_USAGE=""
@@ -1801,19 +1804,23 @@ elif [ -z "$PLAN_USAGE" ]; then
     PLAN_USAGE="$(env_value "$ENV_FILE" SOLADOR_AGENT_PLAN_USAGE)"
     PLAN_USAGE_SOURCE="kept from the existing env file"
     if ! plan_usage_is_plain "$PLAN_USAGE"; then
-        echo "WARNING: dropped SOLADOR_AGENT_PLAN_USAGE from $ENV_FILE: it is not a plain list, so plan limits are off (turn them on with --plan-usage=claude,codex)" >&2
+        echo "WARNING: SOLADOR_AGENT_PLAN_USAGE in $ENV_FILE is not a plain list, so it will be dropped and plan limits will be off (turn them on with --plan-usage=claude,codex)" >&2
         PLAN_USAGE=""
     fi
-    if [ -n "$PLAN_USAGE" ] && [ "$SYSTEM_DAEMON" = true ]; then
-        echo "WARNING: kept SOLADOR_AGENT_PLAN_USAGE from $ENV_FILE, but a service user has no Claude Code or Codex sign-in to read (remove it with --plan-usage=off)" >&2
-    fi
 fi
-# The providers that value turns on, for the summary, read as the agent reads it
-# (agent/src/plans.rs's parse_enabled): any case, spaces around a comma allowed.
+# The providers that value turns on, read as the agent reads it
+# (agent/src/plans.rs's parse_enabled): any case, spaces around a word allowed.
 PLAN_USAGE_NAMES=""
-PLAN_USAGE_WORDS=",$(printf '%s' "$PLAN_USAGE" | tr 'A-Z' 'a-z' | sed 's/[[:space:]]*,[[:space:]]*/,/g'),"
+PLAN_USAGE_WORDS="$(printf ',%s,' "$PLAN_USAGE" | tr 'A-Z' 'a-z' | sed 's/[[:space:]]*,[[:space:]]*/,/g')"
 case "$PLAN_USAGE_WORDS" in *,claude,*) PLAN_USAGE_NAMES="claude" ;; esac
 case "$PLAN_USAGE_WORDS" in *,codex,*) PLAN_USAGE_NAMES="${PLAN_USAGE_NAMES:+$PLAN_USAGE_NAMES, }codex" ;; esac
+# Only a kept value can name none, or meet a service user: both are refused above
+# when this run asks for them.
+if [ -n "$PLAN_USAGE" ] && [ -z "$PLAN_USAGE_NAMES" ]; then
+    echo "WARNING: kept SOLADOR_AGENT_PLAN_USAGE in $ENV_FILE, but it names no known provider, so it does nothing (--plan-usage takes claude and codex, or off to remove it)" >&2
+elif [ -n "$PLAN_USAGE" ] && [ "$SYSTEM_DAEMON" = true ]; then
+    echo "WARNING: kept SOLADOR_AGENT_PLAN_USAGE from $ENV_FILE, but a service user has no Claude Code or Codex sign-in to read (remove it with --plan-usage=off)" >&2
+fi
 
 # The core sentence of the refusal. It is the agent's own
 # (agent/src/update.rs's `TAILNET_REFUSAL_CORE`, its start-time FATAL), and
@@ -2150,11 +2157,12 @@ fi
 # that it keeps doing so), and an older one ignores the key. Asking for them from
 # such a release is refused. A value kept from the env file stays, with a warning:
 # unlike a TLS setting, an ignored key exposes nothing, and the next release that
-# knows it picks it up. Captured, then searched: a grep that stops at its match
+# knows it picks it up. A value that names no provider is not asked about: no
+# release will use it. Captured, then searched: a grep that stops at its match
 # can close the pipe on a --help still being written, which pipefail reports as
 # a failure.
 STAGED_BIN_SUPPORTS_PLANS=true
-if [ -n "$PLAN_USAGE" ]; then
+if [ -n "$PLAN_USAGE_NAMES" ]; then
     STAGED_HELP="$("$STAGED_BIN" --help 2>/dev/null || true)"
     case "$STAGED_HELP" in
     *SOLADOR_AGENT_PLAN_USAGE*) ;;

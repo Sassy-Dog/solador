@@ -2486,7 +2486,10 @@ if [ "\$1" = "tls-fingerprint" ]; then
 fi
 if [ "\$1" = "--help" ]; then
     printf '  SOLADOR_AGENT_PLAN_USAGE\n'
-    printf '%0400000d\n' 0
+    # A write nobody reads any more kills this stub, unless it was started with
+    # SIGPIPE ignored, as some CI runners start a step. Then printf only reports the
+    # failure, and going on to exit 0 would hide it.
+    printf '%0400000d\n' 0 || exit 1
     exit 0
 fi
 exit 0
@@ -8755,6 +8758,12 @@ PY
         "$(grep -c "^WARNING: .*$no_signin" "$INSTALL_OUT")"
     INSTALL_STDIN="" run_install "$ctl_home" --system-daemon --plan-usage=off
     assert_empty "--system-daemon --plan-usage=off removes a kept key" "$(plan_line "$ctl_env")"
+    # One that names no provider is told that alone: a sign-in would not help it.
+    printf 'SOLADOR_AGENT_PLAN_USAGE=gemini\n' >> "$ctl_env"
+    INSTALL_STDIN="" run_install "$ctl_home" --system-daemon
+    assert_eq "a kept value that names no provider gets one warning there, its own" "1:1" \
+        "$(grep -c '^WARNING: .*SOLADOR_AGENT_PLAN_USAGE' "$INSTALL_OUT"):$(grep -c 'names no known provider' "$INSTALL_OUT")"
+    INSTALL_STDIN="" run_install "$ctl_home" --system-daemon --plan-usage=off
     rm -rf "$ctl_home"
     mkdir -p "$ctl_home"
 
@@ -10175,6 +10184,18 @@ test_install_plan_usage() {
         *"Plan limits"*) fail "the summary claims no provider for it" "it did" ;;
         *) pass "the summary claims no provider for it" ;;
     esac
+    assert_eq "one line says it names no known provider and does nothing" "1" \
+        "$(grep -c '^WARNING: .*SOLADOR_AGENT_PLAN_USAGE.*names no known provider, so it does nothing' "$INSTALL_OUT")"
+    # Quotes keep a leading space, and the agent trims it: that names Claude.
+    cp "$before" "$env_file"
+    printf 'SOLADOR_AGENT_PLAN_USAGE=" claude , gemini"\n' >> "$env_file"
+    INSTALL_STDIN="" run_install "$home"
+    assert_output_has "a value with a space before its first word is read as the agent reads it" \
+        "$(cat "$INSTALL_OUT")" "Plan limits: claude ("
+    case "$(cat "$INSTALL_OUT")" in
+        *"names no known provider"*) fail "negative control: a value that names one provider gets no such line" "it did" ;;
+        *) pass "negative control: a value that names one provider gets no such line" ;;
+    esac
 
     # ...unless it holds something systemd reads as more than a value: a CR ends
     # a line there, an open quote or a trailing backslash swallows the next one.
@@ -10190,7 +10211,7 @@ test_install_plan_usage() {
         else
             fail "an unsafe kept value leaves no trace in the env file [$(printf '%q' "$bad")]" "$(diff "$before" "$env_file")"
         fi
-        assert_output_has "dropping it is said, by key" "$out" "WARNING: dropped SOLADOR_AGENT_PLAN_USAGE from"
+        assert_output_has "dropping it is said, by key" "$out" "WARNING: SOLADOR_AGENT_PLAN_USAGE in $env_file is not a plain list, so it will be dropped"
         case "$out" in
             *SECRETVALUE*) fail "the dropped value is not printed" "it was" ;;
             *) pass "the dropped value is not printed" ;;
@@ -10207,6 +10228,62 @@ test_install_plan_usage() {
             pass "negative control: without the check a second setting rides in behind a carriage return"
         else
             fail "negative control: without the check a second setting rides in behind a carriage return" "$(cat "$env_file")"
+        fi
+    fi
+
+    # The warning comes before the download, so a run that then fails has dropped
+    # nothing: it may say what will happen, never that it has.
+    cp "$before" "$env_file"
+    printf 'SOLADOR_AGENT_PLAN_USAGE=claude;SECRETVALUE\n' >> "$env_file"
+    cp "$env_file" "$before.unsafe"
+    SOLADOR_AGENT_RELEASE=v2026.9.1 INSTALL_STDIN="" run_install "$home"
+    out="$(cat "$INSTALL_OUT")"
+    if [ "$INSTALL_STATUS" -ne 0 ] && cmp -s "$before.unsafe" "$env_file"; then
+        pass "a run that fails at the download leaves the unsafe value where it was"
+    else
+        fail "a run that fails at the download leaves the unsafe value where it was" "exit $INSTALL_STATUS, or the env file changed"
+    fi
+    assert_output_has "that run had said the value will be dropped" "$out" "it will be dropped and plan limits will be off"
+    case "$out" in
+        *"dropped SOLADOR_AGENT_PLAN_USAGE"* | *"limits are off"*) fail "...and not that it was" "it did" ;;
+        *) pass "...and not that it was" ;;
+    esac
+
+    # "Plain" is ASCII whatever the operator's locale: in en_US.UTF-8 macOS's bash
+    # 3.2 sorts an accented letter between A and Z.
+    cp "$before" "$env_file"
+    printf 'SOLADOR_AGENT_PLAN_USAGE=claude,\303\251t\303\251\n' >> "$env_file"
+    cp "$env_file" "$before.unsafe"
+    (
+        export LC_ALL=en_US.UTF-8
+        INSTALL_STDIN="" run_install "$home"
+    ) || true
+    if cmp -s "$before" "$env_file"; then
+        pass "an accented letter is not plain in a UTF-8 locale either"
+    else
+        fail "an accented letter is not plain in a UTF-8 locale either" "the value was kept"
+    fi
+    if ! (
+        export LC_ALL=en_US.UTF-8
+        case "$(printf '\303\251')" in [A-Za-z]) exit 0 ;; esac
+        exit 1
+    ) 2>/dev/null; then
+        skip "negative control: the kept-value check without LC_ALL=C" "this bash reads A-Z as ASCII in en_US.UTF-8 too"
+    else
+        mut="$(plan_mutant '/^plan_usage_is_plain() ($/,/^)$/s/^    LC_ALL=C$/    :/')"
+        if [ -z "$mut" ]; then
+            fail "negative control: the kept-value check's locale was found" "the sed did not match install.sh"
+        else
+            cp "$before.unsafe" "$env_file"
+            (
+                export LC_ALL=en_US.UTF-8
+                INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home"
+            ) || true
+            if cmp -s "$before" "$env_file"; then
+                fail "negative control: without LC_ALL=C the accented letter is kept" "it was dropped"
+            else
+                pass "negative control: without LC_ALL=C the accented letter is kept"
+            fi
         fi
     fi
     cp "$before" "$env_file"
@@ -10373,6 +10450,25 @@ test_install_plan_usage_capability_gate() {
             "$(cat "$INSTALL_OUT")" "Plan limits: claude, codex"
         INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home" --plan-usage=claude
         assert_eq "negative control: and the refusal is gone" "0" "$INSTALL_STATUS"
+    fi
+    # A kept value that names no provider is not one a later release will use.
+    INSTALL_STDIN="" run_install "$home" --plan-usage=off
+    printf 'SOLADOR_AGENT_PLAN_USAGE=gemini\n' >> "$env_file"
+    INSTALL_STDIN="" run_install "$home"
+    assert_eq "an older release installs over a value that names no provider" "0" "$INSTALL_STATUS"
+    assert_eq "...and keeps it" "SOLADOR_AGENT_PLAN_USAGE=gemini" "$(plan_line "$env_file")"
+    assert_eq "...with one warning, that it names no known provider" "1:1" \
+        "$(grep -c '^WARNING: .*SOLADOR_AGENT_PLAN_USAGE' "$INSTALL_OUT"):$(grep -c 'names no known provider, so it does nothing' "$INSTALL_OUT")"
+    case "$(cat "$INSTALL_OUT")" in
+        *"$no_report"* | *"will use it"*) fail "...and no promise that a later release will use it" "it made one" ;;
+        *) pass "...and no promise that a later release will use it" ;;
+    esac
+    mut="$(plan_mutant 's/^if \[ -n "\$PLAN_USAGE_NAMES" \]; then$/if [ -n "$PLAN_USAGE" ]; then/')"
+    if [ -z "$mut" ]; then
+        fail "negative control: the question's condition was found" "the sed did not match install.sh"
+    else
+        INSTALL_SCRIPT="$mut" INSTALL_STDIN="" run_install "$home"
+        assert_output_has "negative control: asking for any value at all makes that promise" "$(cat "$INSTALL_OUT")" "will use it"
     fi
     # Back on a release that has it, the kept line is live again.
     INSTALL_STDIN="" run_install "$home" --plan-usage=off
