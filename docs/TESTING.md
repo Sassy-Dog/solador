@@ -82,7 +82,8 @@
 > (one-time) wires it to a pre-push hook so lint failures never reach CI.
 >
 > `agent/` is a workspace member, so `./dev test` and `./dev lint` cover it.
-> Its CI job (`agent-tests`) runs on Linux and is scoped `-p solador-agent`:
+> Its CI job (`agent-tests`) runs on Linux and is scoped `-p solador-agent`,
+> plus the tests of `-p solador-subscription`, which the Linux agent carries:
 > a bare `cargo build` there would resolve the whole workspace, including
 > `app/src-tauri`, which needs webkit2gtk libraries the runner does not have.
 

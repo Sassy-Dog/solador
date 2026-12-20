@@ -1,7 +1,8 @@
 # Solador Agent
 
-A small per-host metrics agent. It exposes host metrics and a container/VM list
-as JSON, guarded by a bearer token. The [Solador](../) app polls it to render
+A small per-host metrics agent. It exposes host metrics, a container/VM list and,
+only where the host opts in, its user's Claude and Codex plan limits as JSON,
+guarded by a bearer token. The [Solador](../) app polls it to render
 a dashboard, over any network path that reaches the host: **Tailscale is
 optional**, not required.
 
@@ -195,7 +196,7 @@ answers `404`, which is how a reader tells "reports none" from "too old to ask".
   "plans": [
     {
       "provider": "claude",
-      "fingerprint": "a4d2adf8d112787fe9d936621bcfb1cfc5d8341a93dd5b0b34b3d5355dd6a211",
+      "fingerprint": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "intervalSeconds": 900,
       "reading": {
         "ageSeconds": 240,
@@ -304,7 +305,7 @@ the key:
 
 | | Claude | Codex |
 |---|---|---|
-| Sign-in, every 15 minutes | macOS keychain item `Claude Code-credentials` (through `/usr/bin/security`), else `~/.claude/.credentials.json` | `$CODEX_HOME/auth.json` if the agent's own environment sets `CODEX_HOME`, else `~/.codex/auth.json` |
+| Sign-in, at each request | macOS keychain item `Claude Code-credentials` (through `/usr/bin/security`), else `~/.claude/.credentials.json` | `$CODEX_HOME/auth.json` if the agent's own environment sets `CODEX_HOME`, else `~/.codex/auth.json` |
 | Whose it is, every minute | the plan's name and two IDs in `~/.claude.json` | two IDs in the same `auth.json` |
 | Status line, every minute | `claude-statusline.json` (below) | none |
 
@@ -312,10 +313,11 @@ It only reads. The agent never writes, refreshes or rotates a sign-in and never
 starts `claude` or `codex`, so an expired one reads `sign-in-expired` until that
 tool is run again.
 
-**What is sent.** One read-only request per provider every 15 minutes, carrying
-that provider's own token: to `api.anthropic.com/api/oauth/usage` for Claude, and
-to `chatgpt.com/backend-api/wham/usage` for Codex, whose account ID goes with it
-as Codex sends it itself. Neither endpoint is documented, so either may change.
+**What is sent.** One read-only request per provider when the agent starts, every
+15 minutes after that, and within a minute of another account signing in. Each
+carries that provider's own token: to `api.anthropic.com/api/oauth/usage` for
+Claude, and to `chatgpt.com/backend-api/wham/usage` for Codex, whose account ID
+goes with it as Codex sends it itself. Neither endpoint is documented, so either may change.
 After a `429` the next read waits 30 minutes, then 1 hour, then 2, or as long as
 the service asks if that is longer. The token is dropped after the request. The
 IDs are hashed into the `fingerprint` and dropped. None of them is logged or
@@ -329,9 +331,8 @@ cap, and the fingerprint. They cannot make the agent read anything.
 each provider was last read, any `429` wait (so a restart is not a way round it),
 and the fingerprint with when it was first seen. Readings are not kept, so an
 agent that owes no wait reads at once when it starts. Turning one provider off
-clears its part at the next start; after turning both off, nothing opens the file
-again and it can be deleted. If it cannot be written the reads go on and the log
-says so once.
+clears its part at the next start, and turning both off removes the file. If it
+cannot be written the reads go on and the log says so once.
 
 **On a Mac, macOS may ask.** Reading the keychain item can raise a prompt **on
 that Mac's own screen**, where nobody may be looking. Choose **Always Allow**,
@@ -947,9 +948,10 @@ toolchain pin. Run `cargo` from anywhere in the repo, and the repo's `./dev test
 and `./dev lint` cover the agent too.
 
 It keeps its own CI job (`agent-tests`) because it is the only piece that builds
-and deploys to Linux. That job is scoped `-p solador-agent` deliberately — a
-bare `cargo build` on the Linux runner would resolve the whole workspace,
-including `app/src-tauri` and its webkit2gtk system dependencies.
+and deploys to Linux. That job is scoped `-p solador-agent` deliberately (plus the
+tests of `crates/subscription`, which the Linux agent carries) — a bare
+`cargo build` on the Linux runner would resolve the whole workspace, including
+`app/src-tauri` and its webkit2gtk system dependencies.
 Change-based selection retains agent tests on Linux/macOS/Windows for agent
 changes and skips unrelated app builds; see [CI selection](../docs/CI.md).
 

@@ -12,8 +12,9 @@ It has three parts:
 - **App** (`app/`) — Tauri v2 shell plus a bundler-free HTML/CSS/JS frontend.
 - **Crates** (`crates/*`) — all the logic: polling, view models, storage,
   vendor clients. The shell is thin on purpose; panels are testable without a UI.
-- **Agent** (`agent/`) — Rust (axum) HTTP service exposing host metrics +
-  container list as JSON behind a bearer token, reached over any network path
+- **Agent** (`agent/`) — Rust (axum) HTTP service exposing host metrics, a
+  container list and, where the host opts in, its user's Claude and Codex plan
+  limits as JSON behind a bearer token, reached over any network path
   (Tailscale is optional). It is a
   member of the root workspace and has its own CI job (`agent-tests`, on Linux).
   See `agent/README.md`.
@@ -75,8 +76,8 @@ remain full validation.
   run a signed or notarized build casually.
 
 `agent/` is a workspace member (covered by `./dev test` / `./dev lint`); its
-CI job runs `-p solador-agent` on Linux, because a bare `cargo build` there
-would resolve `app/src-tauri` and need webkit2gtk.
+CI job runs `-p solador-agent` (and `crates/subscription`'s tests) on Linux,
+because a bare `cargo build` there would resolve `app/src-tauri` and need webkit2gtk.
 
 ### Releasing (summary; detail in `docs/RELEASING.md`)
 

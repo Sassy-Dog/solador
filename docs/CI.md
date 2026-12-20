@@ -13,7 +13,7 @@ changed-files API or workflow-level path filters.
 | --- | --- |
 | Documentation only: Markdown anywhere outside `app/` and `site/` except the root `README.md` (`.claude/sassy-dog/*.md` included), `docs/` images and PDFs, `.github/dependabot.yml`, and the dependency-automation workflows | Selection tests and security/dependency guards; no compilation |
 | `app/ui/`, `tests/frontend/`, the root `README.md` (`site.spec.js` holds the setup page's coding-agent prompt to it) | Rust view-model parity tests, frontend server tests and Playwright (Chromium) on macOS, including the Rust fixture generator; plus the non-required WebKit job below |
-| `agent/` outside `deploy/`, agent build script | Agent Rust on Linux, macOS and Windows; Linux static musl build; build script changes also select helpers |
+| `agent/` outside `deploy/`, agent build script | Agent Rust on Linux, macOS and Windows, with `crates/subscription`'s tests on Linux; Linux static musl build; build script changes also select helpers |
 | `agent/deploy/`, explicit agent signing/feed helpers | Shell lint, deploy/versioning/feed/signing helper suites on Linux/macOS; versioning on Windows |
 | `app/src-tauri/`, app build/run/icon helpers | Workspace Rust on macOS/Windows, frontend tests, unsigned universal macOS bundle; helper script changes also select helpers |
 | `crates/` | Workspace Rust, frontend and macOS bundle; also Linux agent/musl when the crate is in the agent's local dependency graph; `crates/hostsetup/remote/` (shell the crate embeds) also selects helpers |
