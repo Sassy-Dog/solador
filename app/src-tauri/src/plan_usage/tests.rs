@@ -70,6 +70,7 @@ async fn pass(
         usage,
         provider,
         || enabled,
+        |_| false,
         now,
         CADENCE,
         || async {
@@ -246,6 +247,7 @@ async fn logged_pass(
         usage,
         Provider::Claude,
         || true,
+        |_| false,
         now,
         CADENCE,
         || async { identified(Provider::Claude, fetched, None) },
@@ -292,6 +294,7 @@ async fn a_failure_that_lands_after_a_reset_logs_nothing_and_leaves_the_schedule
         &usage,
         Provider::Claude,
         || true,
+        |_| false,
         NOW,
         CADENCE,
         || async {
@@ -908,6 +911,7 @@ async fn a_result_that_lands_after_the_provider_was_turned_off_is_dropped() {
         &usage,
         Provider::Claude,
         || true,
+        |_| false,
         NOW,
         CADENCE,
         || async {
@@ -934,6 +938,7 @@ async fn a_provider_turned_off_during_the_other_ones_read_is_not_read() {
         &usage,
         Provider::Claude,
         || true,
+        |_| false,
         NOW,
         CADENCE,
         || async {
@@ -947,6 +952,7 @@ async fn a_provider_turned_off_during_the_other_ones_read_is_not_read() {
         &usage,
         Provider::Codex,
         || codex_on.load(Ordering::SeqCst),
+        |_| false,
         NOW,
         CADENCE,
         || async {
@@ -995,7 +1001,7 @@ fn the_loop_wakes_every_minute_only_while_a_borrowed_sign_in_is_on() {
             .poller_mut()
             .begin(NOW - 100);
     }
-    let secs = |inputs: PlanInputs, now: u64| loop_sleep(inputs, &usage, now).as_secs();
+    let secs = |inputs: PlanInputs, now: u64| loop_sleep(inputs, &usage, &[], now).as_secs();
     assert_eq!(secs(on(true, false), NOW), 60);
     assert_eq!(secs(on(false, true), NOW), 60);
     // Sooner than a minute stays sooner.
@@ -1465,6 +1471,7 @@ async fn claude_pass<M: Machine>(
         clients,
         Provider::Claude,
         || true,
+        |_| false,
         at(now),
         CADENCE,
     )
@@ -1574,6 +1581,7 @@ async fn a_codex_account_switch_drops_the_old_reading_and_reads_again() {
             &clients,
             Provider::Codex,
             || true,
+            |_| false,
             at(now),
             CADENCE,
         )
@@ -1741,6 +1749,7 @@ async fn a_provider_that_is_off_never_asks_for_an_identity() {
             &Clients::default(),
             provider,
             || false,
+            |_| false,
             at(NOW),
             CADENCE,
         )
@@ -1825,6 +1834,7 @@ async fn an_identity_read_while_the_provider_is_turned_off_is_dropped() {
         &Clients::default(),
         Provider::Claude,
         || on.load(Ordering::SeqCst),
+        |_| false,
         at(NOW),
         CADENCE,
     )
@@ -2176,6 +2186,7 @@ async fn a_reading_for_another_account_is_refused_and_the_first_one_is_adopted()
             &usage,
             Provider::Claude,
             || true,
+            |_| false,
             now,
             CADENCE,
             move || async move { identified(Provider::Claude, Ok(reading()), whose) },
@@ -2825,4 +2836,496 @@ fn a_machine_never_signed_in_shows_its_status_line_as_its_own() {
         note,
         "Figures from Claude Code's status line, written 2m ago."
     );
+}
+
+// MARK: leaving a read to a host
+
+/// Another subscription whose fingerprint starts with [`HOST_HEX`]'s first 12
+/// characters, which is all a card's ID carries of it.
+const SAME_START_HEX: &str = "0123456789ab0000000000000000000000000000000000000000000000000000";
+
+/// This machine's Claude sign-in seen as `hex` at `NOW`, with nothing read.
+fn seen_as(hex: &str) -> Mutex<UsageState> {
+    let usage = Mutex::new(UsageState::new());
+    usage.lock().unwrap().plan_mut(Provider::Claude).note(
+        Provider::Claude,
+        Fingerprint::parse(hex),
+        NOW,
+    );
+    usage
+}
+
+/// studio-mac with a reading of Claude's `hex` taken `age` before `NOW`.
+fn studio(hex: &str, age: u64) -> Hosts {
+    hosts([(
+        "studio-mac",
+        vec![week_report(Provider::Claude, hex, "Ultra", 31.0, age)],
+    )])
+}
+
+/// One pass for `provider` beside `hosts`, as the loop makes it once the account
+/// is known, and whether it asked the vendor.
+async fn pass_beside(
+    usage: &Mutex<UsageState>,
+    provider: Provider,
+    hosts: &Hosts,
+    now: u64,
+) -> (Gate, bool) {
+    let asked = AtomicBool::new(false);
+    let gate = poll(
+        usage,
+        provider,
+        || true,
+        |identity| covered_by_a_host(provider, identity, hosts, now),
+        now,
+        CADENCE,
+        || async {
+            asked.store(true, Ordering::SeqCst);
+            identified(provider, Ok(reading()), None)
+        },
+    )
+    .await;
+    (gate, asked.load(Ordering::SeqCst))
+}
+
+/// Two machines polling one account is what gets it a 429. Negative control:
+/// drop the covered arm in `poll_logged` and the read panics.
+#[tokio::test]
+async fn a_host_with_a_current_reading_puts_off_this_machines_read() {
+    let usage = seen_as(HOST_HEX);
+    let hosts = studio(HOST_HEX, 240);
+    let before = usage.lock().unwrap().plan(Provider::Claude).schedule();
+    for pass in 0..3 {
+        let now = NOW + 60 * pass;
+        let gate = poll_logged(
+            &usage,
+            Provider::Claude,
+            || true,
+            |identity| {
+                assert!(usage.try_lock().is_ok(), "asked under the usage lock");
+                covered_by_a_host(Provider::Claude, identity, &hosts, now)
+            },
+            now,
+            CADENCE,
+            || async { panic!("the vendor was asked") },
+            |line| panic!("a skipped pass logged: {line}"),
+        )
+        .await;
+        assert_eq!(gate, Gate::Covered);
+    }
+    let state = usage.lock().unwrap();
+    let claude = state.plan(Provider::Claude);
+    assert!(claude.schedule() == before, "its schedule moved");
+    assert!(!claude.account.poller().in_flight());
+
+    // Never read here, and nothing about it is loading.
+    let shown = super::view(Provider::Claude, claude, &hosts, on(true, false), NOW);
+    assert_eq!(shown.sections.len(), 1);
+    assert_eq!(shown.sections[0]["source"], "from studio-mac · 4m ago");
+    assert_eq!(texts(&shown.warnings), [None]);
+    assert!(!shown.loading);
+}
+
+#[tokio::test]
+async fn the_read_resumes_once_the_hosts_reading_is_out_of_date() {
+    let usage = seen_as(HOST_HEX);
+    let hosts = studio(HOST_HEX, 0);
+    // Current to twice the host's own interval, that second included.
+    let edge = NOW + 2 * 900;
+    assert_eq!(
+        pass_beside(&usage, Provider::Claude, &hosts, edge).await,
+        (Gate::Covered, false)
+    );
+    assert_eq!(
+        pass_beside(&usage, Provider::Claude, &hosts, edge + 1).await,
+        (Gate::Due, true)
+    );
+    // A host that is removed or disabled is not in the list at all.
+    let usage = seen_as(HOST_HEX);
+    assert_eq!(
+        pass_beside(&usage, Provider::Claude, &Hosts::new(), NOW).await,
+        (Gate::Due, true)
+    );
+}
+
+/// The clock was set back and the host then stopped answering. Its reading would
+/// count as current until the clock caught up, so the read here may not wait for
+/// that. A host that still answers is dated afresh within a minute.
+#[tokio::test]
+async fn a_reading_dated_ahead_of_the_clock_puts_off_nothing() {
+    let usage = seen_as(HOST_HEX);
+    assert_eq!(
+        pass_beside(&usage, Provider::Claude, &studio(HOST_HEX, 0), NOW - 1).await,
+        (Gate::Due, true)
+    );
+}
+
+/// Uncovered, it goes on with the schedule it had, and brings no other provider
+/// with it.
+#[tokio::test]
+async fn an_uncovered_provider_keeps_the_schedule_it_had() {
+    let usage = seen_as(HOST_HEX);
+    let edge = NOW + 2 * 900;
+    {
+        let mut state = usage.lock().unwrap();
+        for (provider, read_at) in [
+            (Provider::Claude, edge - 300),
+            (Provider::Codex, edge - 100),
+        ] {
+            state.plan_mut(provider).account.poller_mut().begin(read_at);
+        }
+    }
+    let hosts = studio(HOST_HEX, 0);
+    let now = edge + 1;
+    assert_eq!(
+        pass_beside(&usage, Provider::Claude, &hosts, now).await,
+        (Gate::Wait(CADENCE - 301), false)
+    );
+    let due = edge - 300 + CADENCE;
+    assert_eq!(
+        pass_beside(&usage, Provider::Claude, &hosts, due).await,
+        (Gate::Due, true)
+    );
+    assert_eq!(
+        pass_beside(&usage, Provider::Codex, &hosts, due).await,
+        (Gate::Wait(200), false)
+    );
+}
+
+/// Told apart by the whole fingerprint, not by the part a card's ID shows, and
+/// never across providers.
+#[tokio::test]
+async fn a_different_subscription_on_a_host_puts_off_nothing() {
+    for other in [OTHER_HEX, SAME_START_HEX] {
+        let usage = seen_as(HOST_HEX);
+        assert_eq!(
+            pass_beside(&usage, Provider::Claude, &studio(other, 60), NOW).await,
+            (Gate::Due, true)
+        );
+    }
+    let usage = seen_as(HOST_HEX);
+    let codex = hosts([(
+        "studio-mac",
+        vec![week_report(Provider::Codex, HOST_HEX, "plus", 5.0, 60)],
+    )]);
+    assert_eq!(
+        pass_beside(&usage, Provider::Claude, &codex, NOW).await,
+        (Gate::Due, true)
+    );
+}
+
+/// Nobody named here, or at the host, is nobody's subscription.
+#[tokio::test]
+async fn an_unknown_identity_puts_off_nothing() {
+    let mut unnamed = week_report(Provider::Claude, HOST_HEX, "Ultra", 31.0, 60);
+    unnamed.fingerprint = None;
+    let unnamed = hosts([("studio-mac", vec![unnamed])]);
+    for hosts in [studio(HOST_HEX, 60), unnamed] {
+        let usage = Mutex::new(UsageState::new());
+        assert_eq!(
+            pass_beside(&usage, Provider::Claude, &hosts, NOW).await,
+            (Gate::Due, true)
+        );
+    }
+}
+
+/// The sign-in may by now be somebody the profile does not name. Held to the
+/// last account it did name, it would be put off for as long as a host reads
+/// that one, and its own figures never read. Negative control: hand `poll` the
+/// held identity and no request is made.
+#[tokio::test]
+async fn a_sign_in_no_longer_named_is_not_put_off_by_its_last_known_account() {
+    let home = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-1");
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let (server, clients) = anthropic(|| {}).await;
+    let usage = Mutex::new(UsageState::new());
+    let hosts = studio(&print("acct-1").to_hex(), 60);
+    let pass = |now| {
+        poll_signed_in(
+            &usage,
+            &machine,
+            &clients,
+            Provider::Claude,
+            || true,
+            |identity| covered_by_a_host(Provider::Claude, identity, &hosts, NOW),
+            at(now),
+            CADENCE,
+        )
+    };
+    assert_eq!(pass(NOW).await, Gate::Covered);
+    unname(home.path());
+    assert_eq!(pass(NOW + 60).await, Gate::Due);
+    assert_eq!(requests(&server).await, 1);
+}
+
+/// It carries two windows and no spend, so it stands in for no read. Neither
+/// does a reading that holds no limit, or a failure.
+#[tokio::test]
+async fn a_hosts_status_line_puts_off_nothing() {
+    let report = || week_report(Provider::Claude, HOST_HEX, "Ultra", 31.0, 60);
+    let mut line_only = report();
+    line_only.status_line = line_only.reading.take();
+    let mut failed = report();
+    failed.reading = None;
+    failed.error = Some(PlanErrorKind::SignInExpired);
+    for said in [line_only, failed, report().emptied()] {
+        let usage = seen_as(HOST_HEX);
+        assert_eq!(
+            pass_beside(
+                &usage,
+                Provider::Claude,
+                &hosts([("studio-mac", vec![said])]),
+                NOW
+            )
+            .await,
+            (Gate::Due, true)
+        );
+    }
+}
+
+/// What a Check does: it reads, whoever else has the plan, and once.
+#[tokio::test]
+async fn an_operators_own_check_still_reads() {
+    let usage = seen_as(HOST_HEX);
+    let hosts = studio(HOST_HEX, 60);
+    assert_eq!(
+        pass_beside(&usage, Provider::Claude, &hosts, NOW).await,
+        (Gate::Covered, false)
+    );
+    usage.lock().unwrap().plan_mut(Provider::Claude).force_due();
+    assert_eq!(
+        loop_sleep(on(true, false), &usage.lock().unwrap(), &hosts, NOW).as_secs(),
+        1,
+        "the check waits for the next wake"
+    );
+    let reads = AtomicUsize::new(0);
+    let gate = poll(
+        &usage,
+        Provider::Claude,
+        || true,
+        |_| panic!("a check asked whether a host has the plan"),
+        NOW,
+        CADENCE,
+        || async {
+            reads.fetch_add(1, Ordering::SeqCst);
+            identified(
+                Provider::Claude,
+                Ok(reading()),
+                Fingerprint::parse(HOST_HEX),
+            )
+        },
+    )
+    .await;
+    assert_eq!((gate, reads.load(Ordering::SeqCst)), (Gate::Due, 1));
+    assert_eq!(
+        pass_beside(&usage, Provider::Claude, &hosts, NOW + CADENCE).await,
+        (Gate::Covered, false),
+        "one check is one read"
+    );
+}
+
+/// Off is asked first: with the opt-in off nothing else is.
+#[tokio::test]
+async fn a_provider_that_is_off_is_not_asked_whether_a_host_has_it() {
+    let usage = seen_as(HOST_HEX);
+    let gate = poll(
+        &usage,
+        Provider::Claude,
+        || false,
+        |_| panic!("asked while off"),
+        NOW,
+        CADENCE,
+        || async { panic!("read while off") },
+    )
+    .await;
+    assert_eq!(gate, Gate::Off);
+}
+
+/// A switch here is seen at the next look, and the new account is nobody the
+/// host reads.
+#[tokio::test]
+async fn an_account_switch_uncovers_the_provider_at_once() {
+    let home = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-1");
+    let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let (server, clients) = anthropic(|| {}).await;
+    let usage = Mutex::new(UsageState::new());
+    let hosts = studio(&print("acct-1").to_hex(), 60);
+    let pass = |now| {
+        poll_signed_in(
+            &usage,
+            &machine,
+            &clients,
+            Provider::Claude,
+            || true,
+            |identity| covered_by_a_host(Provider::Claude, identity, &hosts, NOW),
+            at(now),
+            CADENCE,
+        )
+    };
+    assert_eq!(pass(NOW).await, Gate::Covered);
+    sign_in(home.path(), "acct-2");
+    assert_eq!(pass(NOW + 60).await, Gate::Due);
+    assert_eq!(requests(&server).await, 1);
+    // And back: the host has that one.
+    sign_in(home.path(), "acct-1");
+    assert_eq!(pass(NOW + 120).await, Gate::Covered);
+    assert_eq!(requests(&server).await, 1);
+}
+
+/// A refusal and a 429's wait are neither lengthened nor forgotten.
+#[tokio::test]
+async fn being_covered_leaves_a_park_and_a_429s_wait_as_they_are() {
+    let hosts = studio(HOST_HEX, 0);
+    for (kind, then) in [
+        (PlanErrorKind::KeychainRefused, Gate::Parked),
+        (
+            PlanErrorKind::RateLimited {
+                retry_after_secs: None,
+            },
+            Gate::Wait(2 * CADENCE - 60),
+        ),
+    ] {
+        let usage = seen_as(HOST_HEX);
+        record_outcome(
+            usage.lock().unwrap().plan_mut(Provider::Claude),
+            Provider::Claude,
+            Some(&failure(kind)),
+            NOW,
+            CADENCE,
+        );
+        let before = usage.lock().unwrap().plan(Provider::Claude).schedule();
+        assert_eq!(
+            pass_beside(&usage, Provider::Claude, &hosts, NOW + 60).await,
+            (then, false)
+        );
+        let after = usage.lock().unwrap().plan(Provider::Claude).schedule();
+        assert!(after == before, "the schedule moved");
+    }
+}
+
+/// A covered provider is due all the while, which must not wake the loop every
+/// second. Negative control: count it in `loop_sleep` and this is 1.
+#[test]
+fn a_covered_provider_is_looked_at_once_a_minute() {
+    let usage = seen_as(HOST_HEX);
+    let mut usage = usage.into_inner().unwrap();
+    let secs = |usage: &UsageState, hosts: &Hosts, codex| {
+        loop_sleep(on(true, codex), usage, hosts, NOW).as_secs()
+    };
+    assert_eq!(secs(&usage, &studio(HOST_HEX, 60), false), 60);
+    assert_eq!(secs(&usage, &studio(OTHER_HEX, 60), false), 1);
+    // Another provider's own wait still sets the alarm.
+    usage
+        .plan_mut(Provider::Codex)
+        .account
+        .poller_mut()
+        .begin(NOW + 30 - CADENCE);
+    assert_eq!(secs(&usage, &studio(HOST_HEX, 60), true), 30);
+}
+
+/// Only this machine runs its CLI, and nothing names its account.
+#[test]
+fn antigravity_is_never_left_to_a_host() {
+    let hosts = hosts([(
+        "studio-mac",
+        vec![week_report(Provider::Antigravity, HOST_HEX, "Pro", 1.0, 1)],
+    )]);
+    let identity = Identity {
+        fingerprint: Fingerprint::parse(HOST_HEX),
+        since: Some(NOW),
+    };
+    assert!(!covered_by_a_host(
+        Provider::Antigravity,
+        identity,
+        &hosts,
+        NOW
+    ));
+}
+
+/// What Settings is told: who has the plan, and no failure that a covered read
+/// has made moot. The last good read happened, so it stays.
+#[test]
+fn settings_hears_who_has_the_plan_and_not_a_failure_that_no_longer_matters() {
+    let part = ("anthropic", "subscription");
+    let read = |reads: &crate::settings::PartReads| {
+        reads
+            .reads
+            .iter()
+            .find(|(kind, id, _)| (*kind, *id) == part)
+            .map(|(_, _, read)| (read.last_updated, read.last_error.clone()))
+    };
+    let left = |reads: &crate::settings::PartReads| reads.left_to.clone();
+    let studio_has_it = vec![(
+        part.0,
+        part.1,
+        crate::settings::LeftToHost {
+            holder: "Claude Code",
+            host: "studio-mac".into(),
+        },
+    )];
+
+    // Never read here.
+    let usage = seen_as(HOST_HEX).into_inner().unwrap();
+    let covered = part_reads(&usage, &studio(HOST_HEX, 60), NOW);
+    assert_eq!(
+        (left(&covered), read(&covered)),
+        (studio_has_it.clone(), None)
+    );
+    let alone = part_reads(&usage, &studio(OTHER_HEX, 60), NOW);
+    assert_eq!(left(&alone), []);
+
+    // An expired sign-in matters again once no host has the plan.
+    let mut local = signed_in(HOST_HEX, 80.0, 3_600);
+    local.note(Provider::Claude, Fingerprint::parse(HOST_HEX), NOW);
+    local.state.failed(EXPIRED.into());
+    let usage = with_claude(local);
+    let covered = part_reads(&usage, &studio(HOST_HEX, 60), NOW);
+    assert_eq!(left(&covered), studio_has_it);
+    assert_eq!(read(&covered), Some((Some(NOW - 3_600), None)));
+    let alone = part_reads(&usage, &Hosts::new(), NOW);
+    assert_eq!(
+        read(&alone),
+        Some((Some(NOW - 3_600), Some(EXPIRED.to_owned())))
+    );
+}
+
+/// A refused keychain needs the operator whoever has the plan, and a 429's wait
+/// is still being waited out.
+#[test]
+fn settings_keeps_a_park_and_a_running_429_while_a_host_has_the_plan() {
+    for (kind, kept_at, gone_at) in [
+        (PlanErrorKind::KeychainRefused, NOW + 10 * CADENCE, None),
+        (
+            PlanErrorKind::RateLimited {
+                retry_after_secs: None,
+            },
+            NOW + 2 * CADENCE - 1,
+            Some(NOW + 2 * CADENCE),
+        ),
+    ] {
+        let mut local = PlanSource::default();
+        local.note(Provider::Claude, Fingerprint::parse(HOST_HEX), NOW);
+        let refused = failure(kind);
+        record_outcome(&mut local, Provider::Claude, Some(&refused), NOW, CADENCE);
+        local.state.failed(refused.user_message());
+        let usage = with_claude(local);
+        let error = |now: u64| {
+            let mut hosts = studio(HOST_HEX, 0);
+            if let HostPlans::Reported(reports) = &mut hosts[0].2 {
+                reports[0].reading.as_mut().unwrap().read_at = now;
+            }
+            let reads = part_reads(&usage, &hosts, now);
+            assert_eq!(reads.left_to.len(), 1);
+            reads
+                .reads
+                .into_iter()
+                .find_map(|(_, _, read)| read.last_error)
+        };
+        assert_eq!(error(kept_at), Some(refused.user_message()));
+        if let Some(at) = gone_at {
+            assert_eq!(error(at), None);
+        }
+    }
 }

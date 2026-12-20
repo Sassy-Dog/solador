@@ -825,6 +825,7 @@ fn sections<'a>(
 static NO_READS: PartReads = PartReads {
     now: 0,
     reads: Vec::new(),
+    left_to: Vec::new(),
 };
 
 /// [`rules_section`] over one container-rule list -- every rules test's
@@ -5000,6 +5001,7 @@ fn every_read_part_carries_its_recorded_error_on_the_walk() {
             .iter()
             .map(|(kind, id)| (*kind, *id, failed(&format!("error for {kind}/{id}"))))
             .collect(),
+        ..PartReads::default()
     };
     let vm = view_with_reads(&settings, &stored, &reads);
     for (kind, id) in READ_PARTS {
@@ -5033,6 +5035,7 @@ fn a_last_read_never_changes_a_sources_row() {
             .iter()
             .map(|(kind, id)| (*kind, *id, failed("failed")))
             .collect(),
+        ..PartReads::default()
     };
     let without = view_with_reads(&settings, &stored, &PartReads::default());
     let with = view_with_reads(&settings, &stored, &reads);
@@ -5052,6 +5055,7 @@ fn no_line_is_built_for_a_part_that_is_off_or_not_read() {
             .iter()
             .map(|(kind, id)| (*kind, *id, failed("stale")))
             .collect(),
+        ..PartReads::default()
     };
     let vm = view_with_reads(&Settings::default(), &StoredSecrets::default(), &reads);
     for (kind, id) in READ_PARTS {
@@ -5268,6 +5272,7 @@ fn a_check_that_ran_out_says_still_reading_never_an_earlier_ok() {
                 last_error: None,
             },
         )],
+        ..PartReads::default()
     };
     let reply = check_reply(
         "vercel",
@@ -5297,6 +5302,7 @@ fn a_settled_check_carries_the_stored_sentence_or_the_fresh_ok() {
                 },
             ),
         ],
+        ..PartReads::default()
     };
     let reply = check_reply("neon", &[checked("neon", CheckOutcome::Settled)], &reads);
     assert_eq!(reply["pending"], false);
@@ -5325,6 +5331,7 @@ fn a_settled_part_with_nothing_recorded_says_so_and_a_scheduled_one_stays_quiet(
     let reads = PartReads {
         now: 10,
         reads: vec![("openai", "subscription", failed("Codex refused."))],
+        ..PartReads::default()
     };
     let reply = check_reply(
         "openai",
@@ -5389,6 +5396,7 @@ fn a_settled_part_with_no_record_is_not_a_checked_summary() {
     let reads = PartReads {
         now: 10,
         reads: vec![("neon", "neon", failed("Neon refused the key."))],
+        ..PartReads::default()
     };
     let reply = check_reply(
         "neon",
@@ -5417,6 +5425,7 @@ fn a_plan_opt_in_alone_has_no_loop_and_a_reply_of_scheduled_parts_is_not_done() 
     let reads = PartReads {
         now: 10,
         reads: vec![("openai", "subscription", failed("Codex refused."))],
+        ..PartReads::default()
     };
     let reply = check_reply(
         "openai",
@@ -5455,4 +5464,68 @@ fn only_a_source_with_a_part_on_offers_a_check() {
     let labels = &vm["connections"]["walkLabels"];
     assert_eq!(labels["checkLabel"], "Check");
     assert_eq!(labels["checkingLabel"], "Checking\u{2026}");
+}
+
+/// Anthropic's and OpenAI's plan reads both left to studio-mac.
+fn left_to_studio(reads: Vec<(&'static str, &'static str, PartRead)>) -> PartReads {
+    let left = |kind, holder| {
+        let host = "studio-mac".to_owned();
+        (kind, "subscription", LeftToHost { holder, host })
+    };
+    PartReads {
+        now: 1_000,
+        reads,
+        left_to: vec![left("anthropic", "Claude Code"), left("openai", "Codex")],
+    }
+}
+
+/// The status line may not claim a read that is not being made.
+#[test]
+fn a_plan_left_to_a_host_says_so_instead_of_claiming_a_read() {
+    let settings = Settings {
+        claude_plan_usage_enabled: true,
+        codex_plan_usage_enabled: true,
+        ..Settings::default()
+    };
+    let stored = StoredSecrets::default();
+    let vm = view_with_reads(&settings, &stored, &left_to_studio(Vec::new()));
+    for (kind, holder) in [("anthropic", "Claude Code"), ("openai", "Codex")] {
+        let part = walk_part_of(&vm, kind, "subscription");
+        assert_eq!(
+            part["status"],
+            format!("On. {holder}'s sign-in isn't read here while studio-mac has a current reading of the same plan. Its account is still checked every minute.")
+        );
+        assert!(part.get("lastRead").is_none(), "{kind}: nothing was read");
+    }
+    // Off is off, whoever has the plan.
+    let vm = view_with_reads(&Settings::default(), &stored, &left_to_studio(Vec::new()));
+    for kind in ["anthropic", "openai"] {
+        let part = walk_part_of(&vm, kind, "subscription");
+        assert_eq!(part["status"], "Off. Nothing is read.", "{kind}");
+    }
+}
+
+/// A Check does not force a plan read, and "on its own schedule" is not why a
+/// covered one is not made.
+#[test]
+fn a_check_says_a_host_has_the_plan() {
+    let line = |reads: &PartReads| {
+        let part = [checked("subscription", CheckOutcome::Scheduled)];
+        check_reply("openai", &part, reads)["parts"][0]["line"].clone()
+    };
+    let note = "Not read here while studio-mac has a current reading of the same plan.";
+    assert_eq!(
+        line(&left_to_studio(Vec::new())),
+        json!({"text": note, "attention": false})
+    );
+    let read = PartRead {
+        last_updated: Some(900),
+        last_error: None,
+    };
+    let reads = left_to_studio(vec![("openai", "subscription", read)]);
+    assert_eq!(line(&reads)["note"], note);
+    assert!(line(&reads)["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("Read OK"));
 }

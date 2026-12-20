@@ -5610,6 +5610,38 @@ fn a_renamed_host_keeps_its_plans() {
     assert!(read_at(&reports[0].2).is_some());
 }
 
+/// The plan loop's question, from the agent's reply to Settings' sentence.
+#[test]
+fn a_hosts_reading_leaves_this_machines_to_it() {
+    let (_dir, rt, app) = test_app();
+    let app = Arc::new(app);
+    let server = plans_agent(&rt, plans_reply(60));
+    let id = watch_host(&app, "studio-mac", &server, "t");
+    let claude = subscription::Provider::Claude;
+    let identity = subscription::identity::Identity {
+        fingerprint: subscription::identity::Fingerprint::parse(PLANS_HEX),
+        since: Some(0),
+    };
+    assert!(!plan_left_to_a_host(&app, claude, identity), "not answered");
+    rt.block_on(poll_host_plans(&app));
+    assert!(plan_left_to_a_host(&app, claude, identity));
+    assert!(!plan_left_to_a_host(
+        &app,
+        subscription::Provider::Codex,
+        identity
+    ));
+    app.usage
+        .lock()
+        .unwrap()
+        .plan_mut(claude)
+        .note(claude, identity.fingerprint, 0);
+    assert_eq!(part_reads(&app).left_to[0].2.host, "studio-mac");
+
+    remove_host_response(&app, &id.to_string());
+    assert!(!plan_left_to_a_host(&app, claude, identity));
+    assert!(part_reads(&app).left_to.is_empty());
+}
+
 /// The loop asks once at launch and again as soon as it is woken, not a minute
 /// later.
 #[test]

@@ -42,6 +42,10 @@ pub enum Gate {
     Wait(u64),
     /// Read now.
     Due,
+    /// Due, and left alone: another machine already has a current reading of the
+    /// subscription. [`Poller::gate`] never answers it. Whether one has is the
+    /// caller's to know, like the opt-in, and it is no part of the schedule.
+    Covered,
 }
 
 /// One provider's schedule. Holds no reading and no token.
@@ -66,6 +70,9 @@ pub struct Poller {
     /// `last_attempt` so a restored cadence wait does not masquerade as an
     /// active read, and an active read does not flip to "next read in …".
     in_flight: bool,
+    /// The operator asked for a read ([`force_due`](Self::force_due)) and none
+    /// has begun since.
+    forced: bool,
 }
 
 impl Poller {
@@ -97,6 +104,7 @@ impl Poller {
     pub fn begin(&mut self, now: u64) -> u64 {
         self.last_attempt = Some(now);
         self.in_flight = true;
+        self.forced = false;
         self.generation
     }
 
@@ -200,6 +208,15 @@ impl Poller {
         self.last_attempt = None;
         self.not_before = None;
         self.parked = false;
+        self.forced = true;
+    }
+
+    /// [`reset`](Self::reset) for another account's sign-in: a check the
+    /// operator asked for is still owed, whoever is signed in by now.
+    pub(crate) fn restart(&mut self) {
+        let forced = self.forced;
+        self.reset();
+        self.forced = forced;
     }
 
     /// Which run of this schedule it is: [`reset`](Self::reset) starts another.
@@ -208,6 +225,13 @@ impl Poller {
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Whether a read the operator asked for ([`force_due`](Self::force_due)) has
+    /// yet to begin. Such a read is made whoever else has the figures.
+    #[must_use]
+    pub fn forced(&self) -> bool {
+        self.forced
     }
 
     /// Whether a refused keychain has parked the provider.
@@ -633,5 +657,22 @@ mod tests {
         poller.parked = true;
         assert_eq!(poller.gate(true, NOW + 7_200, CADENCE), Gate::Parked);
         assert_eq!(poller.gate(false, NOW + 7_200, CADENCE), Gate::Off);
+    }
+
+    /// An operator's check is owed one read, and starting it pays it.
+    #[test]
+    fn a_check_is_forced_until_its_read_starts() {
+        let mut poller = Poller::default();
+        assert!(!poller.forced(), "due is not asked for");
+        record(&mut poller, "claude-plan", None, NOW);
+        poller.force_due();
+        assert!(poller.forced());
+        poller.begin(NOW);
+        assert!(!poller.forced());
+        // Asked again while that read is out: it is owed another.
+        poller.force_due();
+        assert!(poller.forced());
+        poller.reset();
+        assert!(!poller.forced(), "turned off, nothing is owed");
     }
 }

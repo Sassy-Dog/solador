@@ -3253,10 +3253,18 @@ fn setup_rows(app: &App) -> Option<Vec<Value>> {
 /// touches no other program's sign-in. The ages in the lines built from it are
 /// measured at `now`, frozen for this payload.
 ///
+/// The hosts' plans are in it because a plan that is left to one is not read
+/// here, and the line must not say it is ([`plan_usage::part_reads`]).
+///
 /// The locks are taken one at a time, each dropped before the next, and never
 /// while the store's is held (see [`settings_payload`]).
 fn part_reads(app: &App) -> settings::PartReads {
-    let mut reads = app.usage.lock().expect("usage state poisoned").part_reads();
+    let hosts = host_plan_reports(app);
+    let mut reads = plan_usage::part_reads(
+        &app.usage.lock().expect("usage state poisoned"),
+        &hosts,
+        panel::now_unix(),
+    );
     let crons = app.crons.lock().expect("crons state poisoned").last_read();
     let azure = app.azure.lock().expect("azure state poisoned").last_read();
     let billing = app
@@ -3264,11 +3272,10 @@ fn part_reads(app: &App) -> settings::PartReads {
         .lock()
         .expect("actions billing state poisoned")
         .last_read();
-    reads.extend(settings::panel_reads(crons, azure, billing));
-    settings::PartReads {
-        now: panel::now_unix(),
-        reads,
-    }
+    reads
+        .reads
+        .extend(settings::panel_reads(crons, azure, billing));
+    reads
 }
 
 /// The live half of the crash-reporting section: the store holds the toggle,
@@ -4493,6 +4500,25 @@ fn data_dir(store: &Mutex<Store>) -> Option<std::path::PathBuf> {
         .map(std::path::Path::to_path_buf)
 }
 
+/// Whether a host's agent already has the reading this machine's `provider`
+/// sign-in would fetch, as the hosts' states stand now.
+///
+/// Takes the store's lock, then the poll set's, and each host's under it
+/// ([`host_plan_reports`]), so the caller holds none of them, nor the usage
+/// state's. The time is read after the answers, which are dated by this clock.
+fn plan_left_to_a_host(
+    app: &App,
+    provider: subscription::Provider,
+    identity: subscription::identity::Identity,
+) -> bool {
+    plan_usage::covered_by_a_host(
+        provider,
+        identity,
+        &host_plan_reports(app),
+        panel::now_unix(),
+    )
+}
+
 /// The plan rows' poll loop.
 ///
 /// Every pass lets [`plan_usage::poll`] decide per provider, and each
@@ -4508,6 +4534,9 @@ fn data_dir(store: &Mutex<Store>) -> Option<std::path::PathBuf> {
 ///
 /// While Claude or Codex is on, the loop wakes at least every minute to see
 /// whether its sign-in is another account's now ([`plan_usage::loop_sleep`]).
+/// That wake is also what reads a provider a host no longer has a current
+/// reading for; until then the read is left to the host ([`plan_left_to_a_host`]),
+/// asked at each provider's own turn too, after its opt-in.
 async fn plan_usage_loop(app: Arc<App>) {
     // The schedule outlives a relaunch: a launch inside a 429's wait waits.
     let (mut schedule, lines) = plan_usage::SchedulePersistence::open(
@@ -4533,6 +4562,7 @@ async fn plan_usage_loop(app: Arc<App>) {
                 &clients,
                 provider,
                 || plan_inputs(&app.store).enabled(provider),
+                |identity| plan_left_to_a_host(&app, provider, identity),
                 github::now_utc(),
                 cadence_secs,
             )
@@ -4543,6 +4573,8 @@ async fn plan_usage_loop(app: Arc<App>) {
             &app.usage,
             subscription::Provider::Antigravity,
             || plan_inputs(&app.store).antigravity,
+            // Only this machine runs its CLI.
+            |_| false,
             panel::now_unix(),
             cadence_secs,
             || async {
@@ -4570,9 +4602,10 @@ async fn plan_usage_loop(app: Arc<App>) {
         }
 
         let inputs = plan_inputs(&app.store);
+        let hosts = host_plan_reports(&app);
         let wait = {
             let usage = app.usage.lock().expect("usage state poisoned");
-            plan_usage::loop_sleep(inputs, &usage, panel::now_unix())
+            plan_usage::loop_sleep(inputs, &usage, &hosts, panel::now_unix())
         };
         tokio::select! {
             () = tokio::time::sleep(wait) => {}

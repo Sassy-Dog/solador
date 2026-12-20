@@ -242,8 +242,9 @@
   token), `Unsupported` (a 404: the agent is from before the
   route, and it replaces an older answer) or `Reported`, empty when the host
   reads no plans. The AI Usage tile's Claude and Codex cards are built from these
-  and this machine's own reads (`plan_usage::view`; `docs/PANELS.md`); Settings
-  shows none of it. A failed read changes nothing, the host's
+  and this machine's own reads (`plan_usage::view`; `docs/PANELS.md`), and
+  they can put this machine's own read off (**Not reading twice**, under the plan
+  limits below), which its Settings line then says. A failed read changes nothing, the host's
   card and health included; the last answer stays and ages. Each reading is dated
   by the wall clock when the reply landed, less the age the host sent, so a sleep
   counts. An answer the machine slept through, a 404 included, is dropped like a
@@ -437,6 +438,25 @@
   restored from a file that names no account is kept. A look between reads that
   finds nobody changes nothing. Turning the
   provider off forgets the account. Antigravity names none.
+  **Not reading twice.** Two machines polling one account earn it 429s, so a
+  Claude or Codex read that is due is not made while a host has a current plan
+  reading of the same subscription (`plan_usage::covered_by_a_host`: the whole
+  fingerprint must match, and current is the card's own rule,
+  `plan_sources::is_current`). A host's status line, failure or empty reading
+  puts off nothing, and neither does a reading dated ahead of this machine's clock,
+  nor any when this machine's last look named no account. The opt-in is asked first, then the schedule, then this,
+  at each provider's own turn and with no lock held. A covered pass is
+  `Gate::Covered`: it logs nothing and changes nothing, so a park, a 429's wait
+  and the cadence all stand, and the first pass to find the provider uncovered
+  reads it if it is due. The look at the account goes on each minute, and a switch
+  to an account the host does not read is read on that pass. `PlanSource::force_due`,
+  an operator's own check, always reads (`Poller::forced`; today only Antigravity's
+  Check calls it). What a host has is known only once it has answered, so a launch,
+  or a wake from a sleep longer than its reading stays current, can read once
+  beside it. Two hosts on one subscription do not know of each other, and both
+  read. In Settings the part's status names the host instead of claiming a read,
+  and its last-read line drops a failure, except a refused keychain's and a 429's
+  whose wait is still running (`plan_usage::part_reads`).
   **Claude Code's status line is one of the Claude card's sources** (below).
 - **AI Usage is one tile over four sources.** The Anthropic, OpenAI, GitHub
   Copilot and Google Antigravity sources (Settings → Sources) all set `tile_source: "aiUsage"`, so

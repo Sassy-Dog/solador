@@ -108,6 +108,12 @@
   are shown: `Claude · Ultra (studio-mac)`, or plain `Claude · Ultra` for this
   machine, which is named too (`Claude · Ultra (This machine)`) when two cards share
   that title and this one shows another machine's figures. This machine's card comes first, then the hosts' in Settings' order.
+  **A plan a host has is not read here too.** While a host has a current plan
+  reading (not a status line's) of the subscription Claude Code or Codex is
+  signed in to here, this machine does not ask the vendor for it; once that
+  reading is out of date it does, within about a minute and on the schedule it
+  already had. Its card shows the host's figures meanwhile, never `reading…`.
+  Antigravity and Copilot are always read here (`docs/APP-INTERNALS.md`).
   **Claude Code's status line** (`5h` and `Week` only, read from a file the
   operator's status line writes, `claude-statusline.json`, whenever Claude is on
   here) is one of those sources, and counts as current for 30 minutes:

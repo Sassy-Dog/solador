@@ -897,6 +897,15 @@ its budget read. A read that answered but measured nothing shares its explanatio
 with a failure (`ProviderState::succeeded`'s `error`), so it paints as that
 sentence beside the age of its last good read.
 
+**A Plan limits part that is left to a host says so.** While a host's agent has a
+current reading of the same plan, this machine does not read it
+([the plans' own limits](#the-plans-own-limits)), so the part's status reads `On.
+Claude Code's sign-in isn't read here while studio-mac has a current reading of
+the same plan. Its account is still checked every minute.` Its `lastRead` keeps
+the age of the last good read here, if there was one, and drops a failure: only a
+refused keychain's stays, and a 429's while its wait is running
+(`plan_usage::part_reads`).
+
 **Check** (`settings_check_source`) is the one thing that makes those loops read
 on request. A source that reads a vendor (Anthropic, OpenAI, GitHub Copilot,
 Google Antigravity, Neon, Sentry, Vercel, Actions billing, Azure Cost) shows a
@@ -915,7 +924,7 @@ second request path: the loops' own reads are the check, so every credential
 rule they follow applies. The two plan opt-ins (Anthropic and OpenAI
 Plan limits) are **not** woken, because they read another program's sign-in on
 their own rate-limit schedule; their line is whatever was last recorded, with a
-note saying so. A row's status stays configuration only, apart from OpenClaw's
+note saying so, or saying which host has the plan. A row's status stays configuration only, apart from OpenClaw's
 live session state and a remote host's `Re-pair needed` / `Not paired — not
 polled` (#857), which come from the polling state.
 
@@ -2243,7 +2252,7 @@ a walk of `~/.claude/projects` on `PanelInterval::ClaudeRollups`
 (`staleAfter` 2.5 cycles, 150s at the default 60s). Neon consumption and Sentry event stats are API reads
 inside the same loop on `PanelInterval::UsageProviders`, hourly by default (`staleAfter` 1.5 cycles of the providers' own cadence, 90m at the default, [#635](https://github.com/Sassy-Dog/solador/issues/635)). The loop runs each half only when its own cadence is due and sleeps until the next one is, so neither cadence is rounded to the other's; the log walk runs on its own setting, plus once when a resume from sleep forces it ([below](#waking-up-with-the-machine)). The providers also run once five minutes after the Copilot seat's period resets (`seat_rollover_in`), because a seat read last month is muted as `reset since read` until it is read again; the sleep is cut to that point, never stretched past the cadence, and a pass that started after it clears it whatever it returned. The Claude and Codex plan
 limits are a fifth, on a loop of their own (`plan_usage_loop`, every 15 minutes
-by default, longer after a 429, `staleAfter` twice the cadence, with a look each minute at whose the sign-in is) and only once the operator has opted in;
+by default, longer after a 429, not while a host has a current reading of the same plan, `staleAfter` twice the cadence, with a look each minute at whose the sign-in is) and only once the operator has opted in;
 see [the plans' own limits](#the-plans-own-limits). Azure cost is its own loop
 on 4h (`azurecost::POLL_INTERVAL`, its default since the cadence became the
 operator's in [#301](https://github.com/Sassy-Dog/solador/issues/301)), because
@@ -2455,6 +2464,13 @@ the 5-hour and weekly figures Claude Code's own status
 line writes to `claude-statusline.json`, labelled as such with the file's age
 (`docs/APP-INTERNALS.md` has the snippet). A file written before the signed-in
 account was first seen is not used, because it may hold the previous account's.
+
+**A plan a host is already reading is not read here too.** Two machines polling
+one account earn it 429s, so while a host's agent has a current plan reading of
+the same subscription (the same fingerprint), a due read here is put off. It is
+made once that reading is out of date, within about a minute, and no wait is
+lengthened or cleared meanwhile. The details are in `docs/APP-INTERNALS.md`,
+**Not reading twice**.
 
 **One account's figures, kept apart as far as the files can tell.** Claude
 Code's profile is one file and its sign-in is kept apart from it (on a Mac, in a

@@ -47,8 +47,9 @@ The **plan limits** on the AI Usage tile are off until you pick
 **Plan limits** in that source's steps (Settings → Sources → Add source) and
 press Finish. While one is on, each poll
 reads that tool's *own* saved sign-in, sends one read-only request, and drops
-the token. Nothing is copied into Solador's credential store, and the sign-in
-is never written, refreshed or rotated.
+the token. No such read is made while a host's agent already has a current one of
+the same subscription. Nothing is copied into Solador's credential store, and the
+sign-in is never written, refreshed or rotated.
 
 Solador also reads which account each sign-in belongs to, so one account's
 figures are not shown as another's, as far as the files can tell.

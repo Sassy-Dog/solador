@@ -1044,6 +1044,42 @@ impl PartRead {
 pub struct PartReads {
     pub now: u64,
     pub reads: Vec<(&'static str, &'static str, PartRead)>,
+    /// The Plan limits parts whose reads are left to a host's agent for now,
+    /// keyed the same way.
+    pub left_to: Vec<(&'static str, &'static str, LeftToHost)>,
+}
+
+/// A host's agent already has a current reading of the plan this machine's
+/// sign-in is on, so the sign-in is not read here meanwhile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftToHost {
+    /// Whose sign-in it is (`Claude Code`).
+    pub holder: &'static str,
+    /// The host's name, as Settings spells it.
+    pub host: String,
+}
+
+impl LeftToHost {
+    /// Until when, and why: true of a parked or waiting provider too, which the
+    /// end of the host's reading would not get read.
+    fn meanwhile(&self) -> String {
+        format!("while {} has a current reading of the same plan", self.host)
+    }
+
+    /// A Check's whole answer for the part.
+    fn note(&self) -> String {
+        format!("Not read here {}.", self.meanwhile())
+    }
+}
+
+impl PartReads {
+    /// The host a part's reads are left to, if one has them.
+    fn left(&self, kind: &str, part: &str) -> Option<&LeftToHost> {
+        self.left_to
+            .iter()
+            .find(|(k, p, _)| *k == kind && *p == part)
+            .map(|(_, _, left)| left)
+    }
 }
 
 /// The reads of the three panels that keep their own state rather than a
@@ -1104,7 +1140,8 @@ pub fn last_read_line(read: &PartRead, now: u64) -> Option<Value> {
     }
 }
 
-/// Puts each part's `lastRead` on the walk's parts. Only a part that is **on**
+/// Puts each part's `lastRead` on the walk's parts, and the true status on a
+/// Plan limits part whose reads are left to a host. Only a part that is **on**
 /// gets one: a part that is off has nothing read, and a Plan limits part stays
 /// behind its opt-in, because this builds from what the loop already recorded
 /// and never reads another program's sign-in.
@@ -1122,8 +1159,16 @@ fn attach_last_reads(kind: &str, walk: &mut Value, reads: &PartReads) {
             .iter()
             .find(|(k, p, _)| *k == kind && *p == id)
             .and_then(|(_, _, read)| last_read_line(read, reads.now));
+        let left = reads.left(kind, id);
         if let Some(line) = line {
             part["lastRead"] = line;
+        }
+        if let Some(left) = left {
+            part["status"] = json!(format!(
+                "On. {}'s sign-in isn't read here {}. Its account is still checked every minute.",
+                left.holder,
+                left.meanwhile()
+            ));
         }
     }
 }
@@ -1315,11 +1360,15 @@ pub fn check_reply(kind: &str, parts: &[CheckedPart], reads: &PartReads) -> Valu
                     read.unwrap_or_else(|| json!({"text": CHECK_NOTHING_READ, "attention": false}))
                 }
                 // Nothing recorded and nothing woken: nothing to say.
-                CheckOutcome::Scheduled => {
-                    let mut line = read?;
-                    line["note"] = json!(CHECK_SCHEDULED);
-                    line
-                }
+                CheckOutcome::Scheduled => match (read, reads.left(kind, &part.id)) {
+                    (None, None) => return None,
+                    (None, Some(left)) => json!({"text": left.note(), "attention": false}),
+                    (Some(mut line), left) => {
+                        line["note"] =
+                            left.map_or_else(|| json!(CHECK_SCHEDULED), |left| json!(left.note()));
+                        line
+                    }
+                },
             };
             Some(json!({"id": part.id, "title": part.title, "line": line}))
         })

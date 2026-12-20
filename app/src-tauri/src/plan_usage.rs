@@ -24,7 +24,9 @@
 //!    it. The schedule outlives a relaunch (`subscription::schedule`, written by
 //!    the poll loop beside `store.json`), so a launch inside a wait waits. A
 //!    refused keychain **parks** Claude until the toggle is flipped, so a
-//!    "Deny" is not asked again every 15 minutes.
+//!    "Deny" is not asked again every 15 minutes. A read that is due is still
+//!    **left to a host** that has a current reading of the same subscription
+//!    ([`covered_by_a_host`]), which changes nothing in the schedule.
 //! 3. **The cards.** Words, colours and pace come from `viewmodel::plan_usage`;
 //!    this module only assembles them into the panel's payload: one card per
 //!    Claude or Codex subscription (`Claude · Ultra`), carrying a meter per
@@ -70,7 +72,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use subscription::account::{Account, Settled};
-use subscription::identity::Fingerprint;
+use subscription::identity::{Fingerprint, Identity};
 use subscription::machine::{self, Clients, Identified, Machine};
 pub use subscription::poller::Gate;
 use subscription::report::{Report, Timed};
@@ -199,7 +201,7 @@ impl PlanSource {
     /// is not theirs, drops its figures. It stays set up, which
     /// [`reset`](Self::reset) would deny, and keeps the sentence that still
     /// holds: a refused keychain's, or the returning account's 429.
-    fn note(&mut self, provider: Provider, seen: Option<Fingerprint>, now: u64) {
+    pub(crate) fn note(&mut self, provider: Provider, seen: Option<Fingerprint>, now: u64) {
         let holds_reading = self.state.summary.is_some();
         if !self.account.note(seen, holds_reading, now) {
             return;
@@ -325,20 +327,25 @@ pub fn gate(enabled: bool, source: &PlanSource, now: u64, cadence_secs: u64) -> 
 /// One pass for a provider whose sign-in is borrowed (Claude, Codex): whose the
 /// sign-in is now, then [`poll`] with [`machine::read`].
 ///
+/// The account is looked at whether or not a host `covered` it, so a switch to
+/// one the host does not read is read on the same pass.
+///
 /// `enabled` is asked again by [`poll`] after the account is read, so a provider
 /// turned off during that has no sign-in read.
-pub async fn poll_signed_in<M: Machine, E: Fn() -> bool>(
+#[allow(clippy::too_many_arguments)]
+pub async fn poll_signed_in<M: Machine, E: Fn() -> bool, C: FnOnce(Identity) -> bool>(
     usage: &Mutex<UsageState>,
     machine: &Arc<M>,
     clients: &Clients,
     provider: Provider,
     enabled: E,
+    covered: C,
     now: DateTime<Utc>,
     cadence_secs: u64,
 ) -> Gate {
     let at = u64::try_from(now.timestamp()).unwrap_or(0);
     note_identity(usage, machine, provider, &enabled, at).await;
-    poll(usage, provider, &enabled, at, cadence_secs, || {
+    poll(usage, provider, &enabled, covered, at, cadence_secs, || {
         machine::read(Arc::clone(machine), clients, provider, now)
     })
     .await
@@ -389,6 +396,12 @@ async fn note_identity<M: Machine>(
 /// than the card's is [`PlanErrorKind::AccountChanged`] and is dropped; one that
 /// names no account is kept, and the card is nobody's from then on.
 ///
+/// `covered` says whether a host already has a current reading of the account it
+/// is given ([`covered_by_a_host`]). A provider that is due and covered is left
+/// alone, and the pass is [`Gate::Covered`]. It is asked only then, at this
+/// provider's turn like `enabled`, and never for a read the operator asked for
+/// ([`PlanSource::force_due`]).
+///
 /// `enabled` is asked **here, at this provider's turn**, not taken as a value
 /// the caller read earlier. The loop polls Claude before Codex, and Claude's
 /// reader can wait up to a minute on a keychain prompt: an opt-in read once for
@@ -396,32 +409,45 @@ async fn note_identity<M: Machine>(
 /// during that wait, which is the one thing the opt-in promises cannot happen.
 ///
 /// Returns the gate this pass acted on. The log lines go to stderr.
-pub async fn poll<E, R, RF>(
+pub async fn poll<E, C, R, RF>(
     usage: &Mutex<UsageState>,
     provider: Provider,
     enabled: E,
+    covered: C,
     now: u64,
     cadence_secs: u64,
     read: R,
 ) -> Gate
 where
     E: FnOnce() -> bool,
+    C: FnOnce(Identity) -> bool,
     R: FnOnce() -> RF,
     RF: Future<Output = Result<Identified, PlanUsageError>>,
 {
-    poll_logged(usage, provider, enabled, now, cadence_secs, read, |line| {
-        eprintln!("{line}");
-    })
+    poll_logged(
+        usage,
+        provider,
+        enabled,
+        covered,
+        now,
+        cadence_secs,
+        read,
+        |line| {
+            eprintln!("{line}");
+        },
+    )
     .await
 }
 
 /// [`poll`] with the log sink as a parameter, so a test can read the lines.
 /// `log` is called after the usage lock is released: `eprintln!` panics on a
 /// broken stderr pipe, and a panic under the lock would poison `UsageState`.
-pub async fn poll_logged<E, R, RF, L>(
+#[allow(clippy::too_many_arguments)]
+pub async fn poll_logged<E, C, R, RF, L>(
     usage: &Mutex<UsageState>,
     provider: Provider,
     enabled: E,
+    covered: C,
     now: u64,
     cadence_secs: u64,
     read: R,
@@ -430,6 +456,7 @@ pub async fn poll_logged<E, R, RF, L>(
 where
     L: FnMut(&str),
     E: FnOnce() -> bool,
+    C: FnOnce(Identity) -> bool,
     R: FnOnce() -> RF,
     RF: Future<Output = Result<Identified, PlanUsageError>>,
 {
@@ -437,6 +464,15 @@ where
     // and holding one lock while taking the other is how an ordering deadlock
     // starts.
     let enabled = enabled();
+    let asks = {
+        let state = usage.lock().expect("usage state poisoned");
+        let source = state.plan(provider);
+        let due = gate(enabled, source, now, cadence_secs) == Gate::Due;
+        (due && !source.account.poller().forced()).then(|| source.account.signed_in())
+    };
+    // Nor is this asked under it: the answer reads the hosts' states. A lock is
+    // always released before the other kind is taken, so they have no order.
+    let covered = asks.is_some_and(covered);
     let generation = {
         let mut state = usage.lock().expect("usage state poisoned");
         let source = state.plan_mut(provider);
@@ -447,6 +483,9 @@ where
                 source.reset();
                 return Gate::Off;
             }
+            // Nothing is touched, so it stays due and is read by the first pass
+            // that finds it uncovered.
+            Gate::Due if covered => return Gate::Covered,
             Gate::Due => {
                 // Before the request, like every metered provider, so the
                 // section says it is reading rather than waiting on the round
@@ -497,7 +536,7 @@ pub fn next_wake(sources: &[(bool, &PlanSource)], now: u64, cadence_secs: u64) -
             |&(enabled, source)| match gate(enabled, source, now, cadence_secs) {
                 Gate::Wait(secs) => Some(secs),
                 Gate::Due => Some(0),
-                Gate::Off | Gate::Parked => None,
+                Gate::Off | Gate::Parked | Gate::Covered => None,
             },
         )
         .min()
@@ -511,10 +550,19 @@ const SWITCH_CHECK: Duration = Duration::from_secs(60);
 /// How long the loop sleeps: until some [`Provider::ALL`] entry is due, and at
 /// most [`SWITCH_CHECK`] while a borrowed sign-in is on. An early wake only looks
 /// at whose the sign-in is; [`gate`] still decides whether anything is read.
+///
+/// A provider left to one of `hosts` sets no alarm: it is due all the while, and
+/// the look each minute is what finds it uncovered.
 #[must_use]
-pub fn loop_sleep(inputs: PlanInputs, usage: &UsageState, now: u64) -> Duration {
+pub fn loop_sleep(
+    inputs: PlanInputs,
+    usage: &UsageState,
+    hosts: &[(uuid::Uuid, String, HostPlans)],
+    now: u64,
+) -> Duration {
     let entries: Vec<(bool, &PlanSource)> = Provider::ALL
         .into_iter()
+        .filter(|p| left_to(*p, usage.plan(*p), hosts, now).is_none())
         .map(|p| (inputs.enabled(p), usage.plan(p)))
         .collect();
     let wake = next_wake(&entries, now, inputs.cadence_secs);
@@ -747,11 +795,7 @@ pub fn view(
         )
     });
     let reported = hosts.iter().filter_map(|(id, name, plans)| {
-        let HostPlans::Reported(reports) = plans else {
-            return None;
-        };
-        // One machine is one source, whatever its agent sends.
-        let report = reports.iter().find(|r| r.provider == provider)?;
+        let report = host_report(provider, plans)?;
         let last_read = report.reading.as_ref().map(|r| r.read_at);
         Some((host_source(id, name, report), last_read))
     });
@@ -914,6 +958,15 @@ fn mirror_plan(reading: &PlanUsage) -> vm::Plan {
     }
 }
 
+/// What a host last said about `provider`, if anything. Its first report for it:
+/// one machine is one source, whatever its agent sends.
+fn host_report(provider: Provider, plans: &HostPlans) -> Option<&Report> {
+    let HostPlans::Reported(reports) = plans else {
+        return None;
+    };
+    reports.iter().find(|r| r.provider == provider)
+}
+
 /// One host's report as a source of its provider's cards.
 ///
 /// The failure's words are the host's own
@@ -940,6 +993,110 @@ pub fn host_source(id: &uuid::Uuid, name: &str, report: &Report) -> Source {
             .clone()
             .map(|kind| PlanUsageError::new(report.provider, kind).host_message())
             .or_else(|| no_windows(reading)),
+    }
+}
+
+/// The first of `hosts` with a current plan reading of the subscription
+/// `identity` names, or `None`.
+///
+/// Compared by the whole fingerprint, and current is [`plan_sources::is_current`]
+/// of the source its card is built from, so a read is put off only while that
+/// card has a plan reading to show. A status line or a reading that holds no
+/// limit is none. Nor is one dated after `now`: the clock was set back since it
+/// came, and if its host has gone quiet it would put the read off until the clock
+/// caught up. Antigravity's is never a host's.
+fn covering_host(
+    provider: Provider,
+    identity: Identity,
+    hosts: &[(uuid::Uuid, String, HostPlans)],
+    now: u64,
+) -> Option<&str> {
+    if !meta(provider).borrows_sign_in {
+        return None;
+    }
+    let signed_in = identity.fingerprint?;
+    hosts.iter().find_map(|(id, name, plans)| {
+        let report = host_report(provider, plans)?;
+        let dated = report.reading.as_ref().is_some_and(|r| r.read_at <= now);
+        (dated
+            && report.fingerprint == Some(signed_in)
+            && plan_sources::is_current(&host_source(id, name, report), now))
+        .then_some(name.as_str())
+    })
+}
+
+/// Whether this machine leaves `provider`'s next read to a host: one has a
+/// current plan reading of the subscription `identity` names. Anthropic answers
+/// even one reader with 429s, and a second asking for the same account adds to
+/// them.
+#[must_use]
+pub fn covered_by_a_host(
+    provider: Provider,
+    identity: Identity,
+    hosts: &[(uuid::Uuid, String, HostPlans)],
+    now: u64,
+) -> bool {
+    covering_host(provider, identity, hosts, now).is_some()
+}
+
+/// The host `source`'s reads are left to at `now`: as [`poll`] decides it,
+/// whether or not a read is due.
+fn left_to<'a>(
+    provider: Provider,
+    source: &PlanSource,
+    hosts: &'a [(uuid::Uuid, String, HostPlans)],
+    now: u64,
+) -> Option<&'a str> {
+    if source.account.poller().forced() {
+        return None;
+    }
+    covering_host(provider, source.account.signed_in(), hosts, now)
+}
+
+/// Every usage part's last read, as Settings shows it, and which plans are left
+/// to a host.
+///
+/// A plan that is left to one loses its failure line: the figures are current
+/// and the read that failed is not being made. Two stay, because they outlast
+/// the host's reading: a refused keychain, which only the operator can undo, and
+/// a 429 whose wait is still running.
+#[must_use]
+pub fn part_reads(
+    usage: &UsageState,
+    hosts: &[(uuid::Uuid, String, HostPlans)],
+    now: u64,
+) -> crate::settings::PartReads {
+    let mut reads = usage.part_reads();
+    let mut left = Vec::new();
+    for provider in Provider::ALL {
+        let source = usage.plan(provider);
+        let Some(host) = left_to(provider, source, hosts, now) else {
+            continue;
+        };
+        let part = (meta(provider).vendor_scope, "subscription");
+        left.push((
+            part.0,
+            part.1,
+            crate::settings::LeftToHost {
+                holder: provider.holder(),
+                host: host.to_owned(),
+            },
+        ));
+        let waiting = source.schedule().not_before.is_some_and(|at| at > now);
+        if source.account.poller().is_parked() || waiting {
+            continue;
+        }
+        reads.retain_mut(|(kind, id, read)| {
+            if (*kind, *id) == part {
+                read.last_error = None;
+            }
+            read.last_updated.is_some() || read.last_error.is_some()
+        });
+    }
+    crate::settings::PartReads {
+        now,
+        reads,
+        left_to: left,
     }
 }
 

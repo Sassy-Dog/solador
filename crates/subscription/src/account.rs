@@ -21,6 +21,9 @@ pub struct Account {
     /// The account the figures belong to, and since when. Unknown while the
     /// provider is off, and always for one that names no account.
     identity: Identity,
+    /// Whether the latest look named an account. `identity` outlives a look that
+    /// named nobody, which is no proof the same account is still signed in.
+    named: bool,
     /// The last account that was switched away from inside a 429's wait, and the
     /// schedule that wait is in. In memory only, and one account at most.
     departed: Option<(Fingerprint, Schedule)>,
@@ -52,6 +55,18 @@ impl Account {
         self.identity
     }
 
+    /// The account the latest look found signed in, unknown when it named nobody.
+    /// What to ask by before leaving a read to another machine: held to an
+    /// account that is no longer named, the sign-in here might never be read.
+    #[must_use]
+    pub fn signed_in(&self) -> Identity {
+        if self.named {
+            self.identity
+        } else {
+            Identity::default()
+        }
+    }
+
     /// Takes one look at who is signed in. `holds_reading` is whether the caller
     /// holds figures. True: they are not this account's, and the caller must
     /// drop them and any status line it holds.
@@ -71,6 +86,7 @@ impl Account {
     /// from a file that names no account may well be its own. Seeing nobody
     /// changes nothing.
     pub fn note(&mut self, seen: Option<Fingerprint>, holds_reading: bool, now: u64) -> bool {
+        self.named = seen.is_some();
         let before = self.identity.fingerprint;
         let replaced = self.identity.note(seen, now);
         let unattributed = before.is_none() && holds_reading;
@@ -90,7 +106,7 @@ impl Account {
             if let Some(before) = before.filter(|_| waiting(&left)) {
                 self.departed = Some((before, left));
             }
-            self.poller.reset();
+            self.poller.restart();
             if let Some(schedule) = returning {
                 self.poller.resume(schedule);
             }
@@ -151,6 +167,7 @@ impl Account {
     pub fn reset(&mut self) {
         self.poller.reset();
         self.identity = Identity::default();
+        self.named = false;
         self.departed = None;
     }
 
@@ -465,5 +482,19 @@ mod tests {
             assert!(!account.accepts_status_line(&written(NOW - 1)));
             assert!(account.accepts_status_line(&written(NOW + 30)));
         }
+    }
+
+    /// Signing in to another account and pressing Check is one thing to do, so
+    /// the switch may not lose the check.
+    #[test]
+    fn a_switch_keeps_the_check_the_operator_asked_for() {
+        let mut account = Account::default();
+        account.note(print("acct-1"), false, NOW);
+        account.poller_mut().force_due();
+        assert!(account.note(print("acct-2"), false, NOW + 60));
+        assert!(account.poller().forced());
+        assert_eq!(gate(&account, NOW + 60), Gate::Due);
+        account.reset();
+        assert!(!account.poller().forced());
     }
 }
