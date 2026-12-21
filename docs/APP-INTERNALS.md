@@ -1208,7 +1208,11 @@
   authored in `dashboard.rs`'s `TILE_VIEWS` plus `CONFIGURE_ACTION`, which is not a Configure page) whose menu opens Detail, Full
   view or the tile's Configure (`VIEW_ACTIONS.configure` enters editing and
   opens the inspector exactly as the Configure button does, #820); the frontend paints only the view ids its `VIEW_ACTIONS` can open, and
-  an open menu is rebuilt with the footer on each repaint. The menu follows
+  an open menu is rebuilt with the footer on each repaint. The overview's
+  unforced 1s repaint waits while one of its buttons is held (`button:active`,
+  `refresh()` in `dashboard.js`): a button replaced between press and release
+  never gets its click (#957). The reading is still stored, and the next tick
+  paints it. The menu follows
   the WAI-ARIA menu button pattern: the button carries `aria-controls` (only
   while the menu exists) and the menu `aria-labelledby`, items hold a roving
   `tabindex="-1"`, and Arrow keys wrap while Home and End go to the first and

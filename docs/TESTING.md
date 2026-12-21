@@ -474,7 +474,10 @@ ONE `evaluate` too: `locator.evaluate` and `locator.evaluateAll` query in one
 round trip and measure in another, and `render()` rebuilds the attention chips
 and every tile's `.db-item`s on each tick (`replaceChildren()` in
 `dashboard.js`), so a tick between the two read the overview baseline as 0×0
-boxes at 0,0 in the merge queue. Shrinking the 1 s tick
+boxes at 0,0 in the merge queue. The repaint waits only while a button is held
+(#957), so this still applies to every read; AI Usage's long-reason spec failed
+this way on WebKit (`scrollWidth > clientWidth` false) and now measures in one
+`evaluate` on its card. Shrinking the 1 s tick
 to 5 ms in an init script reproduces it (8 of 12 failed with the locator read,
 12 of 12 passed with one `evaluate`). Reads left as they were: `.db-tile-content` in
 `status-layout.spec.js` is never replaced by a render, and the Settings specs

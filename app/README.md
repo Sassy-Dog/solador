@@ -44,7 +44,8 @@ Summary rows use automatic caps, with an `N more` link for remaining
 resources; omitted problems are named in that count. Each tile's footer ends in
 a **View** button, which opens a small menu of the views Rust names for that tile
 (`views` in the tile's JSON: **Detail**, **Full view**, **Configure**; Configure turns on editing and opens that tile's Configure, as its button does, so it is one pick from the overview). The frontend paints only
-the ids it can open, the menu survives the 1s repaint, ArrowDown/ArrowUp move
+the ids it can open, the menu survives the 1s repaint (which waits while any
+overview button is held, so a press is never lost to it), ArrowDown/ArrowUp move
 (wrapping), **Escape** closes it with focus back on **View**, Tab closes it and
 moves on past **View** exactly as Tab from **View** would, and a click outside or
 choosing an item closes it. A resource scope that

@@ -1148,7 +1148,11 @@
       // The operator's spacing, from the first model on: a tile's Full view
       // has its row gap whether or not `cockpit` has answered.
       applySpacing(Number(next.spacing), spacingTile(next)?.rowGapPx);
-      render(force || configChanged);
+      // The unforced 1s repaint replaces the overview's buttons, and one
+      // replaced between press and release never gets its click (#957). It
+      // waits for the release; the next tick paints what this one held.
+      if (force || configChanged || !root.querySelector("button:active"))
+        render(force || configChanged);
       if (loadFailed) {
         status("");
         loadFailed = false;

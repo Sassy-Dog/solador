@@ -996,14 +996,22 @@ test('a long reason is truncated on one line without growing the row or the card
     rows.find(x => x.id === 'claude-today').reason = long;
   });
   const card = tile(page, 'aiUsage');
-  const reasoned = card.locator('.db-item-reasoned');
-  await expect(reasoned).toHaveCount(1);
-  const plain = card.locator('.db-item:not(.db-item-reasoned)').first();
-  const height = (loc) => loc.evaluate(el => el.getBoundingClientRect().height);
-  expect(Math.abs(await height(reasoned) - await height(plain)), 'same height as a row with no reason').toBeLessThanOrEqual(1);
-  const reason = reasoned.locator('.db-value-reason');
-  expect(await reason.evaluate(el => el.scrollWidth > el.clientWidth), 'the ellipsis runs').toBe(true);
-  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth), 'no sideways overflow').toBe(true);
+  await expect(card.locator('.db-item-reasoned')).toHaveCount(1);
+  // One `evaluate` on the card, which the 1s repaint keeps: the rows in it are
+  // replaced, and one resolved in an earlier step measures 0 once detached (#957).
+  const measured = await card.evaluate(el => {
+    const height = row => row.getBoundingClientRect().height;
+    const reasoned = el.querySelector('.db-item-reasoned');
+    const reason = reasoned.querySelector('.db-value-reason');
+    return {
+      heightDifference: Math.abs(height(reasoned) - height(el.querySelector('.db-item:not(.db-item-reasoned)'))),
+      truncated: reason.scrollWidth > reason.clientWidth,
+      fits: el.scrollWidth <= el.clientWidth,
+    };
+  });
+  expect(measured.heightDifference, 'same height as a row with no reason').toBeLessThanOrEqual(1);
+  expect(measured.truncated, 'the ellipsis runs').toBe(true);
+  expect(measured.fits, 'no sideways overflow').toBe(true);
 });
 
 // #925: `detail` is not always a reason. A Usage row's is its provider id, so a
@@ -4468,6 +4476,26 @@ test("the View menu survives a live repaint", { tag: "@webkit" }, async ({ page,
   await page.waitForTimeout(1200);
   await expect(viewItems(page, "ghWorkflows")).toHaveCount(3);
   await expect(page.evaluate(() => document.activeElement.textContent)).resolves.toBe("Full view");
+});
+
+// #957: the 1s repaint replaces the overview's buttons, so it waits while one is
+// held; a button replaced between press and release never gets its click.
+test("a press held across the 1s repaint still clicks, and the repaint resumes on release (#957)", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, false, healthyRepos);
+  const button = viewButton(page, "ghWorkflows");
+  const reads = () => page.evaluate(() => window.dashboardReadsDone);
+  const nextRead = async () => {
+    const before = await reads();
+    await expect.poll(reads).toBeGreaterThan(before);
+  };
+  await button.hover();
+  await page.mouse.down();
+  const held = await button.elementHandle();
+  await nextRead();
+  expect(await held.evaluate(el => el.isConnected), "the pressed button is not replaced").toBe(true);
+  await page.mouse.up();
+  await expect(viewItems(page, "ghWorkflows")).toHaveCount(3);
+  await expect.poll(() => held.evaluate(el => el.isConnected), { message: "the repaint resumes" }).toBe(false);
 });
 
 test("the View menu is keyboard operable: arrows wrap, Escape returns to View, Tab and outside clicks close it", async ({ page, baseURL }) => {
