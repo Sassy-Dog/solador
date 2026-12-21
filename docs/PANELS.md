@@ -123,7 +123,9 @@
   its note line says the figures are from Claude Code's status line and how
   old they are (under the meters on the overview tile's card, in the tile's
   Detail list and table, and on the Full view: one Rust sentence,
-  `plan.source`, copied onto the overview row by `dashboard::plan_rows`), a
+  `plan.source`, copied onto the overview row by `dashboard::plan_rows`; the
+  same line says when the keychain refused and this machine is reading Claude
+  Code's saved file instead), a
   window whose reset has passed is not
   shown (nor one that states no reset, once the file is as old as the window: 5
   hours for `5h`, 7 days for `Week`), and a file older than a week, or written before

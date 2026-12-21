@@ -73,7 +73,7 @@ async fn pass(
         |_| false,
         now,
         CADENCE,
-        || async {
+        |_| async {
             reads.fetch_add(1, Ordering::SeqCst);
             identified(provider, outcome, None)
         },
@@ -250,7 +250,7 @@ async fn logged_pass(
         |_| false,
         now,
         CADENCE,
-        || async { identified(Provider::Claude, fetched, None) },
+        |_| async { identified(Provider::Claude, fetched, None) },
         |line| {
             free.push(usage.try_lock().is_ok());
             lines.push(line.to_owned());
@@ -297,7 +297,7 @@ async fn a_failure_that_lands_after_a_reset_logs_nothing_and_leaves_the_schedule
         |_| false,
         NOW,
         CADENCE,
-        || async {
+        |_| async {
             usage.lock().unwrap().plan_mut(Provider::Claude).reset();
             Err(PlanUsageError::new(
                 Provider::Claude,
@@ -914,7 +914,7 @@ async fn a_result_that_lands_after_the_provider_was_turned_off_is_dropped() {
         |_| false,
         NOW,
         CADENCE,
-        || async {
+        |_| async {
             usage.lock().unwrap().plan_mut(Provider::Claude).reset();
             identified(Provider::Claude, Ok(reading()), None)
         },
@@ -941,7 +941,7 @@ async fn a_provider_turned_off_during_the_other_ones_read_is_not_read() {
         |_| false,
         NOW,
         CADENCE,
-        || async {
+        |_| async {
             codex_on.store(false, Ordering::SeqCst);
             identified(Provider::Claude, Ok(reading()), None)
         },
@@ -955,7 +955,7 @@ async fn a_provider_turned_off_during_the_other_ones_read_is_not_read() {
         |_| false,
         NOW,
         CADENCE,
-        || async {
+        |_| async {
             reads.fetch_add(1, Ordering::SeqCst);
             identified(Provider::Codex, Ok(reading()), None)
         },
@@ -1809,7 +1809,10 @@ impl Untouchable {
 }
 
 impl Machine for Untouchable {
-    fn claude_token(&self) -> Result<subscription::AccessToken, PlanErrorKind> {
+    fn claude_token(
+        &self,
+        _: &subscription::keychain::KeychainRefusal,
+    ) -> Result<subscription::AccessToken, PlanErrorKind> {
         self.touched()
     }
     fn claude_profile(&self) -> Option<subscription::claude::Profile> {
@@ -1857,7 +1860,10 @@ struct TurnedOffMeanwhile {
 }
 
 impl Machine for TurnedOffMeanwhile {
-    fn claude_token(&self) -> Result<subscription::AccessToken, PlanErrorKind> {
+    fn claude_token(
+        &self,
+        _: &subscription::keychain::KeychainRefusal,
+    ) -> Result<subscription::AccessToken, PlanErrorKind> {
         self.signed_in_reads.fetch_add(1, Ordering::SeqCst);
         Err(PlanErrorKind::NotSignedIn)
     }
@@ -2279,7 +2285,7 @@ async fn a_reading_for_another_account_is_refused_and_the_first_one_is_adopted()
             |_| false,
             now,
             CADENCE,
-            move || async move { identified(Provider::Claude, Ok(reading()), whose) },
+            move |_| async move { identified(Provider::Claude, Ok(reading()), whose) },
         )
     };
     // No identity was known, so the reading's own is the card's from here on.
@@ -3028,7 +3034,7 @@ async fn pass_beside(
         |identity| covered_by_a_host(provider, identity, hosts, now),
         now,
         CADENCE,
-        || async {
+        |_| async {
             asked.store(true, Ordering::SeqCst);
             identified(provider, Ok(reading()), None)
         },
@@ -3056,7 +3062,7 @@ async fn a_host_with_a_current_reading_puts_off_this_machines_read() {
             },
             now,
             CADENCE,
-            || async { panic!("the vendor was asked") },
+            |_| async { panic!("the vendor was asked") },
             |line| panic!("a skipped pass logged: {line}"),
         )
         .await;
@@ -3352,7 +3358,7 @@ async fn an_operators_own_check_still_reads() {
         |_| panic!("a check asked whether a host has the plan"),
         NOW,
         CADENCE,
-        || async {
+        |_| async {
             reads.fetch_add(1, Ordering::SeqCst);
             identified(
                 Provider::Claude,
@@ -3381,7 +3387,7 @@ async fn a_provider_that_is_off_is_not_asked_whether_a_host_has_it() {
         |_| panic!("asked while off"),
         NOW,
         CADENCE,
-        || async { panic!("read while off") },
+        |_| async { panic!("read while off") },
     )
     .await;
     assert_eq!(gate, Gate::Off);
@@ -3601,4 +3607,99 @@ fn settings_drops_a_429_whose_wait_the_gate_ignores() {
         .reads
         .iter()
         .all(|(_, _, read)| read.last_error.is_none()));
+}
+
+/// A refused keychain beside a sign-in in the file is no failure: the card keeps
+/// its figures, warns of nothing and says the keychain refused (#953). Negative
+/// control: give `own_source` no note and the card says nothing.
+#[test]
+fn a_card_read_from_the_file_after_a_refusal_says_so_and_keeps_its_figures() {
+    let mut source = PlanSource::default();
+    source.state.succeeded(reading(), NOW, None);
+    let before = view(Provider::Claude, &source, CLAUDE_ON, NOW);
+    assert_eq!(before.sections[0].get("source"), None);
+
+    source.account.poller().keychain_refusal().record();
+    let after = view(Provider::Claude, &source, CLAUDE_ON, NOW);
+    assert_eq!(
+        after.sections[0]["source"],
+        "keychain didn't share Claude Code's sign-in — reading its saved file; \
+         re-enable to retry"
+    );
+    assert_eq!(after.sections[0]["metrics"], before.sections[0]["metrics"]);
+    assert_eq!(after.warnings, before.warnings);
+
+    // A parked card's warning already says it.
+    source.park_for_test();
+    let parked = view(Provider::Claude, &source, CLAUDE_ON, NOW);
+    assert_eq!(parked.sections[0].get("source"), None);
+}
+
+/// A home whose file holds a sign-in, behind a keychain that refuses and counts.
+struct RefusingBesideAFile {
+    files: FilesUnder,
+    asked: AtomicUsize,
+}
+
+struct Refuses<'a>(&'a AtomicUsize);
+
+impl subscription::keychain::KeychainReader for Refuses<'_> {
+    fn generic_password(
+        &self,
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<Option<subscription::SecretText>, subscription::keychain::KeychainError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(subscription::keychain::KeychainError::TimedOut)
+    }
+}
+
+impl Machine for RefusingBesideAFile {
+    fn claude_token(
+        &self,
+        refusal: &subscription::keychain::KeychainRefusal,
+    ) -> Result<subscription::AccessToken, PlanErrorKind> {
+        subscription::claude::read_token_remembering(
+            Some((&Refuses(&self.asked), "me")),
+            Some(&subscription::claude::credentials_file(&self.files.0)),
+            refusal,
+        )
+    }
+    fn claude_profile(&self) -> Option<subscription::claude::Profile> {
+        self.files.claude_profile()
+    }
+    fn codex_login(&self) -> Result<subscription::codex::Login, PlanErrorKind> {
+        self.files.codex_login()
+    }
+    fn codex_fingerprint(&self) -> Option<Fingerprint> {
+        self.files.codex_fingerprint()
+    }
+}
+
+/// The loop's passes hand each read the schedule's memory (#953): one prompt
+/// however many reads, and another after the part is turned off and on.
+/// Negative control: hand each read a new `KeychainRefusal`.
+#[tokio::test]
+async fn the_loop_asks_a_refusing_keychain_once_until_the_part_is_reset() {
+    let home = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-1");
+    let machine = Arc::new(RefusingBesideAFile {
+        files: FilesUnder(home.path().to_path_buf()),
+        asked: AtomicUsize::new(0),
+    });
+    let (server, clients) = anthropic(|| {}).await;
+    let usage = Mutex::new(UsageState::new());
+
+    for now in [NOW, NOW + CADENCE] {
+        assert_eq!(
+            claude_pass(&usage, &machine, &clients, now).await,
+            Gate::Due
+        );
+    }
+    assert_eq!(requests(&server).await, 2);
+    assert_eq!(machine.asked.load(Ordering::SeqCst), 1);
+
+    usage.lock().unwrap().plan_mut(Provider::Claude).reset();
+    claude_pass(&usage, &machine, &clients, NOW + 2 * CADENCE).await;
+    assert_eq!(machine.asked.load(Ordering::SeqCst), 2);
 }

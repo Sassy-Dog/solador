@@ -1,5 +1,5 @@
 //! One provider's plan-limits read schedule: when it may next be read, how a
-//! run of 429s backs it off, when a refused keychain parks it, and which
+//! run of 429s backs it off, what a refused keychain stops, and which
 //! outcomes are worth a log line. No I/O and no clock: `now` is an argument,
 //! and the caller does the reading.
 //!
@@ -7,6 +7,7 @@
 //! schedule instead of two that drift. What it does not decide is *whether* to
 //! read: the opt-in is the caller's, passed to [`Poller::gate`] as `enabled`.
 
+use crate::keychain::KeychainRefusal;
 use crate::schedule::Schedule;
 use crate::statusline::FUTURE_SKEW_SECS;
 use crate::{PlanErrorKind, PlanUsageError, MAX_RETRY_AFTER_SECS, RATE_LIMITED_CODE};
@@ -37,7 +38,8 @@ pub fn longest_wait_secs(cadence_secs: u64) -> u64 {
 pub enum Gate {
     /// The operator has not turned it on. Nothing is read.
     Off,
-    /// The keychain refused; nothing is read until the toggle is flipped.
+    /// The keychain refused and there is no sign-in anywhere else; nothing is
+    /// read until the toggle is flipped.
     Parked,
     /// Not due for this many seconds.
     Wait(u64),
@@ -52,8 +54,12 @@ pub enum Gate {
 /// One provider's schedule. Holds no reading and no token.
 #[derive(Debug, Default)]
 pub struct Poller {
-    /// The keychain refused. No read is attempted until [`reset`](Self::reset).
+    /// The keychain refused and the file gave nothing. No read is attempted
+    /// until [`reset`](Self::reset).
     parked: bool,
+    /// Whether the keychain has refused since the last [`reset`](Self::reset).
+    /// Not a park: a sign-in in the file is still read.
+    keychain: KeychainRefusal,
     /// When the last read was started, for the cadence.
     last_attempt: Option<u64>,
     /// No read before this instant: the backoff after a 429, or the service's
@@ -208,6 +214,13 @@ impl Poller {
             self.not_before = None;
             self.rate_limited = 0;
         }
+        // Said once, and not beside the park's own line.
+        if self.keychain.take_unreported() && !self.parked {
+            lines.push(format!(
+                "plan usage: {id} the keychain refused, reading the saved file; the keychain \
+                 will not be asked again on its own"
+            ));
+        }
         Some(lines)
     }
 
@@ -232,11 +245,21 @@ impl Poller {
     }
 
     /// [`reset`](Self::reset) for another account's sign-in: a check the
-    /// operator asked for is still owed, whoever is signed in by now.
+    /// operator asked for is still owed, whoever is signed in by now, and a
+    /// keychain that refused is still not to be asked.
     pub(crate) fn restart(&mut self) {
         let forced = self.forced;
+        let keychain = self.keychain.clone();
         self.reset();
         self.forced = forced;
+        self.keychain = keychain;
+    }
+
+    /// What a read is given, so that it can record a refusal and see an earlier
+    /// one. Take it where [`begin`](Self::begin) is called, under the same lock.
+    #[must_use]
+    pub fn keychain_refusal(&self) -> KeychainRefusal {
+        self.keychain.clone()
     }
 
     /// Which run of this schedule it is: [`reset`](Self::reset) starts another.

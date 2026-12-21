@@ -382,16 +382,17 @@ async fn read_if_due<M: Machine>(
 ) {
     let begun = state.source(provider, |source| {
         let poller = source.account.poller_mut();
-        (poller.gate(true, now, INTERVAL_SECS) == Gate::Due).then(|| poller.begin(now))
+        (poller.gate(true, now, INTERVAL_SECS) == Gate::Due)
+            .then(|| (poller.begin(now), poller.keychain_refusal()))
     });
-    let Some(generation) = begun.flatten() else {
+    let Some((generation, refusal)) = begun.flatten() else {
         return;
     };
     let at = i64::try_from(now)
         .ok()
         .and_then(|secs| DateTime::from_timestamp(secs, 0))
         .unwrap_or_default();
-    let outcome = machine::read(Arc::clone(machine), clients, provider, at).await;
+    let outcome = machine::read(Arc::clone(machine), clients, provider, refusal, at).await;
 
     let lines = state.source(provider, |source| {
         let Settled { result, lines } = source.account.settle(

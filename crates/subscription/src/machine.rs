@@ -19,6 +19,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 
 use crate::identity::Fingerprint;
+use crate::keychain::KeychainRefusal;
 use crate::{claude, codex, AccessToken, PlanErrorKind, PlanUsage, PlanUsageError, Provider};
 
 /// How many times a profile that does not parse is read before it counts as
@@ -42,11 +43,13 @@ pub struct Identified {
 /// on a prompt, so an async caller makes them on the blocking pool, as [`read`]
 /// does.
 pub trait Machine: Send + Sync + 'static {
-    /// Claude Code's access token.
+    /// Claude Code's access token. A keychain refusal is recorded in
+    /// `refusal`, and one already there leaves the keychain unasked
+    /// ([`claude::read_token_remembering`]).
     ///
     /// # Errors
     /// See [`claude::read_token`].
-    fn claude_token(&self) -> Result<AccessToken, PlanErrorKind>;
+    fn claude_token(&self, refusal: &KeychainRefusal) -> Result<AccessToken, PlanErrorKind>;
     /// The plan's name and fingerprint from Claude Code's profile.
     fn claude_profile(&self) -> Option<claude::Profile>;
     /// Codex's ChatGPT login.
@@ -136,8 +139,8 @@ fn settled<T, E>(
 pub struct ThisMachine;
 
 impl Machine for ThisMachine {
-    fn claude_token(&self) -> Result<AccessToken, PlanErrorKind> {
-        claude::read_this_machine()
+    fn claude_token(&self, refusal: &KeychainRefusal) -> Result<AccessToken, PlanErrorKind> {
+        claude::read_this_machine(refusal)
     }
     fn claude_profile(&self) -> Option<claude::Profile> {
         Files::this_machine().claude_profile()
@@ -155,7 +158,7 @@ impl Machine for ThisMachine {
 pub struct FilesUnder(pub PathBuf);
 
 impl Machine for FilesUnder {
-    fn claude_token(&self) -> Result<AccessToken, PlanErrorKind> {
+    fn claude_token(&self, _: &KeychainRefusal) -> Result<AccessToken, PlanErrorKind> {
         claude::read_token(None, Some(&claude::credentials_file(&self.0)))
     }
     fn claude_profile(&self) -> Option<claude::Profile> {
@@ -227,6 +230,7 @@ pub async fn read<M: Machine>(
     machine: Arc<M>,
     clients: &Clients,
     provider: Provider,
+    refusal: KeychainRefusal,
     now: DateTime<Utc>,
 ) -> Result<Identified, PlanUsageError> {
     let fail = |kind| PlanUsageError::new(provider, kind);
@@ -235,7 +239,7 @@ pub async fn read<M: Machine>(
             let before = ask(&machine, |m| identity_of(m, Provider::Claude))
                 .await
                 .map_err(fail)?;
-            let token = ask(&machine, M::claude_token)
+            let token = ask(&machine, move |m| m.claude_token(&refusal))
                 .await
                 .and_then(|token| token)
                 .map_err(fail)?;
@@ -273,6 +277,7 @@ mod tests {
     use wiremock::{matchers, Mock, MockServer, ResponseTemplate};
 
     use super::*;
+    use crate::account::Account;
 
     const CLAUDE_USAGE: &str = include_str!("../tests/fixtures/claude_usage.json");
     const CODEX_USAGE: &str = include_str!("../tests/fixtures/codex_usage.json");
@@ -326,7 +331,7 @@ mod tests {
     }
 
     impl Machine for Scripted {
-        fn claude_token(&self) -> Result<AccessToken, PlanErrorKind> {
+        fn claude_token(&self, _: &KeychainRefusal) -> Result<AccessToken, PlanErrorKind> {
             if self.signed_out {
                 return Err(PlanErrorKind::NotSignedIn);
             }
@@ -351,7 +356,7 @@ mod tests {
     struct Untouchable;
 
     impl Machine for Untouchable {
-        fn claude_token(&self) -> Result<AccessToken, PlanErrorKind> {
+        fn claude_token(&self, _: &KeychainRefusal) -> Result<AccessToken, PlanErrorKind> {
             panic!("the sign-in was read")
         }
         fn claude_profile(&self) -> Option<claude::Profile> {
@@ -442,9 +447,15 @@ mod tests {
                 (Scripted::claude(accounts), Provider::Claude),
                 (Scripted::codex(accounts), Provider::Codex),
             ] {
-                let error = read(machine, &clients_at(&server), provider, now())
-                    .await
-                    .unwrap_err();
+                let error = read(
+                    machine,
+                    &clients_at(&server),
+                    provider,
+                    KeychainRefusal::default(),
+                    now(),
+                )
+                .await
+                .unwrap_err();
                 assert_eq!(error.provider, provider);
                 assert_eq!(error.kind, PlanErrorKind::AccountChanged, "{case}");
             }
@@ -462,9 +473,15 @@ mod tests {
         let machine = Arc::new(FilesUnder(home.path().to_path_buf()));
         let clients = clients_at(&server);
 
-        let claude = read(Arc::clone(&machine), &clients, Provider::Claude, now())
-            .await
-            .unwrap();
+        let claude = read(
+            Arc::clone(&machine),
+            &clients,
+            Provider::Claude,
+            KeychainRefusal::default(),
+            now(),
+        )
+        .await
+        .unwrap();
         assert_eq!(claude.usage.plan.as_deref(), Some("Ultra"));
         assert_eq!(claude.usage.windows.len(), 3);
         assert_eq!(
@@ -478,9 +495,15 @@ mod tests {
             "asked alone, it is the same one"
         );
 
-        let codex = read(Arc::clone(&machine), &clients, Provider::Codex, now())
-            .await
-            .unwrap();
+        let codex = read(
+            Arc::clone(&machine),
+            &clients,
+            Provider::Codex,
+            KeychainRefusal::default(),
+            now(),
+        )
+        .await
+        .unwrap();
         assert_eq!(codex.usage.plan.as_deref(), Some("plus"));
         assert_eq!(
             codex.fingerprint,
@@ -498,9 +521,15 @@ mod tests {
             (Scripted::claude([None, None]), Provider::Claude),
             (Scripted::codex([None, None]), Provider::Codex),
         ] {
-            let reading = read(machine, &clients_at(&server), provider, now())
-                .await
-                .unwrap();
+            let reading = read(
+                machine,
+                &clients_at(&server),
+                provider,
+                KeychainRefusal::default(),
+                now(),
+            )
+            .await
+            .unwrap();
             assert_eq!(reading.fingerprint, None);
             assert!(!reading.usage.is_empty());
         }
@@ -514,9 +543,15 @@ mod tests {
             signed_out: true,
             ..Scripted::default()
         });
-        let error = read(machine, &clients_at(&server), Provider::Claude, now())
-            .await
-            .unwrap_err();
+        let error = read(
+            machine,
+            &clients_at(&server),
+            Provider::Claude,
+            KeychainRefusal::default(),
+            now(),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.kind, PlanErrorKind::NotSignedIn);
         assert_eq!(requests(&server).await, 0);
     }
@@ -527,9 +562,15 @@ mod tests {
     async fn a_reader_that_panics_is_an_unreadable_sign_in() {
         let server = service().await;
         for provider in [Provider::Claude, Provider::Codex] {
-            let error = read(Arc::new(Untouchable), &clients_at(&server), provider, now())
-                .await
-                .unwrap_err();
+            let error = read(
+                Arc::new(Untouchable),
+                &clients_at(&server),
+                provider,
+                KeychainRefusal::default(),
+                now(),
+            )
+            .await
+            .unwrap_err();
             assert_eq!(error.kind, PlanErrorKind::CredentialUnreadable);
         }
         assert_eq!(requests(&server).await, 0);
@@ -543,6 +584,7 @@ mod tests {
             Arc::new(Untouchable),
             &clients_at(&server),
             Provider::Antigravity,
+            KeychainRefusal::default(),
             now(),
         )
         .await
@@ -632,5 +674,186 @@ mod tests {
         let started = Instant::now();
         assert_eq!(FilesUnder(home.path().to_path_buf()).claude_profile(), None);
         assert!(started.elapsed() >= Duration::from_millis(100));
+    }
+
+    // ---- a refused keychain beside a sign-in in the file (#953) -----------
+
+    /// A keychain that refuses every read, and counts them.
+    #[derive(Default)]
+    struct Refuses(AtomicUsize);
+
+    impl crate::keychain::KeychainReader for Refuses {
+        fn generic_password(
+            &self,
+            _: &str,
+            _: Option<&str>,
+        ) -> Result<Option<crate::secret::SecretText>, crate::keychain::KeychainError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(crate::keychain::KeychainError::TimedOut)
+        }
+    }
+
+    /// A Mac: the refusing keychain beside the files of a temp home, read by
+    /// the function [`claude::read_this_machine`] uses.
+    struct Mac {
+        files: FilesUnder,
+        keychain: Refuses,
+    }
+
+    impl Mac {
+        fn over(home: &Path) -> Arc<Self> {
+            Arc::new(Mac {
+                files: FilesUnder(home.to_path_buf()),
+                keychain: Refuses::default(),
+            })
+        }
+
+        fn asked(&self) -> usize {
+            self.keychain.0.load(Ordering::SeqCst)
+        }
+    }
+
+    impl Machine for Mac {
+        fn claude_token(&self, refusal: &KeychainRefusal) -> Result<AccessToken, PlanErrorKind> {
+            claude::read_token_remembering(
+                Some((&self.keychain, "me")),
+                Some(&claude::credentials_file(&self.files.0)),
+                refusal,
+            )
+        }
+        fn claude_profile(&self) -> Option<claude::Profile> {
+            self.files.claude_profile()
+        }
+        fn codex_login(&self) -> Result<codex::Login, PlanErrorKind> {
+            self.files.codex_login()
+        }
+        fn codex_fingerprint(&self) -> Option<Fingerprint> {
+            self.files.codex_fingerprint()
+        }
+    }
+
+    /// One whole pass, as the app and the agent make it.
+    async fn pass(
+        account: &mut Account,
+        mac: &Arc<Mac>,
+        server: &MockServer,
+    ) -> (Result<PlanUsage, PlanUsageError>, Vec<String>) {
+        let poller = account.poller_mut();
+        let (generation, refusal) = (poller.begin(0), poller.keychain_refusal());
+        let outcome = read(
+            Arc::clone(mac),
+            &clients_at(server),
+            Provider::Claude,
+            refusal,
+            now(),
+        )
+        .await;
+        let settled = account
+            .settle(generation, Provider::Claude, "claude-plan", outcome, 0, 900)
+            .expect("the generation is current");
+        (settled.result, settled.lines)
+    }
+
+    /// Negative control: make `KeychainRefusal::record` do nothing and the
+    /// keychain is asked twice.
+    #[tokio::test]
+    async fn a_refused_keychain_is_not_asked_again_while_the_file_is_read() {
+        let server = service().await;
+        let home = tempfile::tempdir().unwrap();
+        write_claude(home.path(), "acct-1");
+        let mac = Mac::over(home.path());
+        let mut account = Account::default();
+
+        let (first, lines) = pass(&mut account, &mac, &server).await;
+        assert!(first.is_ok(), "the file's sign-in is used");
+        assert_eq!(mac.asked(), 1);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("keychain refused"), "{lines:?}");
+
+        let (second, lines) = pass(&mut account, &mac, &server).await;
+        assert!(second.is_ok());
+        assert_eq!(mac.asked(), 1, "asked again");
+        assert!(lines.is_empty(), "{lines:?}");
+        assert!(!account.poller().is_parked(), "the card keeps its figures");
+        assert!(account.poller().keychain_refusal().is_set());
+    }
+
+    #[tokio::test]
+    async fn turning_the_part_off_and_on_asks_the_keychain_again() {
+        let server = service().await;
+        let home = tempfile::tempdir().unwrap();
+        write_claude(home.path(), "acct-1");
+        let mac = Mac::over(home.path());
+        let mut account = Account::default();
+
+        let _ = pass(&mut account, &mac, &server).await;
+        account.reset();
+        assert!(!account.poller().keychain_refusal().is_set());
+        let _ = pass(&mut account, &mac, &server).await;
+        assert_eq!(mac.asked(), 2);
+    }
+
+    /// Another account signing in is not the operator asking again.
+    #[tokio::test]
+    async fn an_account_switch_does_not_ask_the_keychain_again() {
+        let server = service().await;
+        let home = tempfile::tempdir().unwrap();
+        write_claude(home.path(), "acct-1");
+        let mac = Mac::over(home.path());
+        let mut account = Account::default();
+
+        let _ = pass(&mut account, &mac, &server).await;
+        write_claude(home.path(), "acct-2");
+        assert!(account.note(Some(print(Provider::Claude, "acct-2")), true, 1));
+        let (read, _) = pass(&mut account, &mac, &server).await;
+        assert!(read.is_ok());
+        assert_eq!(mac.asked(), 1);
+    }
+
+    /// The refusal is remembered even when the request after it fails.
+    #[tokio::test]
+    async fn a_read_that_fails_after_a_refusal_still_remembers_it() {
+        let server = MockServer::start().await;
+        Mock::given(matchers::any())
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&server)
+            .await;
+        let home = tempfile::tempdir().unwrap();
+        write_claude(home.path(), "acct-1");
+        let mac = Mac::over(home.path());
+        let mut account = Account::default();
+
+        for _ in 0..2 {
+            let (result, _) = pass(&mut account, &mac, &server).await;
+            assert!(matches!(
+                result.unwrap_err().kind,
+                PlanErrorKind::RateLimited { .. }
+            ));
+        }
+        assert_eq!(mac.asked(), 1);
+    }
+
+    /// With nothing usable in the file it parks, as before, on the first read
+    /// and also when the file's sign-in goes away later.
+    #[tokio::test]
+    async fn a_refusal_with_no_sign_in_in_the_file_parks() {
+        let server = service().await;
+        let home = tempfile::tempdir().unwrap();
+        let mac = Mac::over(home.path());
+        let mut account = Account::default();
+        let (result, lines) = pass(&mut account, &mac, &server).await;
+        assert_eq!(result.unwrap_err().kind, PlanErrorKind::KeychainRefused);
+        assert!(account.poller().is_parked());
+        assert_eq!(lines.len(), 2, "{lines:?}");
+
+        account.reset();
+        write_claude(home.path(), "acct-1");
+        let (result, _) = pass(&mut account, &mac, &server).await;
+        assert!(result.is_ok());
+        std::fs::remove_file(claude::credentials_file(home.path())).unwrap();
+        let (result, _) = pass(&mut account, &mac, &server).await;
+        assert_eq!(result.unwrap_err().kind, PlanErrorKind::KeychainRefused);
+        assert!(account.poller().is_parked());
+        assert_eq!(mac.asked(), 2, "once before the reset and once after");
     }
 }

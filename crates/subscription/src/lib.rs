@@ -147,6 +147,18 @@ impl Provider {
         }
     }
 
+    /// What a card says while its sign-in is read from the file because the
+    /// keychain refused. Not a failure, so no [`PlanErrorKind`]: the read
+    /// works, and this says which of the two sign-ins it is made with and how
+    /// to have the keychain asked again.
+    #[must_use]
+    pub fn keychain_fallback_note(self) -> String {
+        format!(
+            "keychain didn't share {}'s sign-in — reading its saved file; re-enable to retry",
+            self.holder()
+        )
+    }
+
     /// The service the request goes to. Transport states name it, because
     /// "couldn't reach Claude Code" would send the operator looking at a local
     /// program that was never asked anything.

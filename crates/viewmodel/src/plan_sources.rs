@@ -87,6 +87,9 @@ pub struct Source {
     pub full: Option<Figures>,
     pub status_line: Option<Figures>,
     pub error: Option<String>,
+    /// Something to say about how this source is read, while its read works:
+    /// no failure, so it never warns and hides nothing.
+    pub note: Option<String>,
 }
 
 /// Which kind of reading a card shows.
@@ -122,6 +125,9 @@ pub struct Card {
     /// How long after `figures`' `read_at` they still count as current.
     pub current_for_secs: u64,
     pub warning: Option<Warning>,
+    /// The first of its sources' [`Source::note`]s, whichever source's figures
+    /// it shows.
+    pub note: Option<String>,
 }
 
 /// Whether a reading taken at `read_at` is dated so far after `now` that its age
@@ -258,6 +264,7 @@ fn card(base_id: &str, provider: &str, group: &[&Source], now: u64) -> Card {
         }),
         figures: winner.map(|w| (w.kind, w.figures.clone())),
         warning,
+        note: group.iter().find_map(|s| s.note.clone()),
     }
 }
 
@@ -327,6 +334,17 @@ pub fn figures_note(card: &Card, now: u64) -> Option<String> {
             "from {name} · Claude Code's status line, {} ago",
             countdown(age)
         )),
+    }
+}
+
+/// What a card says under its title: where its figures come from
+/// ([`figures_note`]), then its sources' [`Source::note`], which is said with or
+/// without figures.
+#[must_use]
+pub fn card_note(card: &Card, now: u64) -> Option<String> {
+    match (figures_note(card, now), card.note.clone()) {
+        (Some(from), Some(note)) => Some(format!("{from} · {note}")),
+        (from, note) => from.or(note),
     }
 }
 
@@ -411,6 +429,7 @@ mod tests {
             full: Some(figures(read_at)),
             status_line: None,
             error: None,
+            note: None,
         }
     }
 
@@ -951,5 +970,42 @@ mod tests {
         let cards = run(&[one, src(this(), Some(B), NOW - 10)]);
         assert_eq!(cards[0].label, "Claude · Ultra · studio-mac");
         assert_eq!(warning_name(&cards[0]), "Claude · Ultra · studio-mac");
+    }
+
+    /// A note is not a failure: the card keeps its figures and warns of nothing,
+    /// and says it after where the figures come from.
+    #[test]
+    fn a_sources_note_is_said_on_its_card_and_warns_of_nothing() {
+        let noted = |mut s: Source| {
+            s.note = Some("reading the file".into());
+            s
+        };
+        let alone = run(&[noted(src(this(), Some(A), NOW))]);
+        assert_eq!(
+            card_note(&alone[0], NOW).as_deref(),
+            Some("reading the file")
+        );
+        assert_eq!(alone[0].warning, None);
+        assert!(alone[0].figures.is_some());
+
+        // Still said when another machine's figures are the ones shown.
+        let beside = run(&[
+            noted(src(this(), Some(A), NOW - 240)),
+            src(host(), Some(A), NOW - 60),
+        ]);
+        assert_eq!(
+            card_note(&beside[0], NOW).as_deref(),
+            Some("from studio-mac · 1m ago · reading the file")
+        );
+
+        // And with nothing to show.
+        let unread = run(&[noted(failing(this(), Some(A), "expired"))]);
+        assert_eq!(
+            card_note(&unread[0], NOW).as_deref(),
+            Some("reading the file")
+        );
+
+        let plain = run(&[src(this(), Some(A), NOW)]);
+        assert_eq!(card_note(&plain[0], NOW), None);
     }
 }
