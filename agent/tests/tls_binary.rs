@@ -141,7 +141,12 @@ fn handshake_fingerprint(port: u16, trusted_cert_der: &[u8]) -> String {
             trusted_cert_der.to_vec(),
         ))
         .unwrap();
-    let client_config = rustls::ClientConfig::builder()
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .expect("the test installs the crypto provider first")
+        .clone();
+    let client_config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_root_certificates(roots)
         .with_no_client_auth();
     let server_name =
