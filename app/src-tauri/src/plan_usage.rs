@@ -550,7 +550,14 @@ where
             let note = reading.is_empty().then(|| NO_WINDOWS_MESSAGE.to_owned());
             source.state.succeeded(reading, now, note);
         }
-        Err(error) => source.state.failed(error.user_message()),
+        Err(error) => {
+            let message = if source.account.poller().keychain_refusal().is_set() {
+                error.user_message_reading_the_file()
+            } else {
+                error.user_message()
+            };
+            source.state.failed(message);
+        }
     }
     drop(state);
     for line in lines {

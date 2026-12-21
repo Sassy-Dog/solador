@@ -733,7 +733,10 @@
   schedule's (`Poller::keychain_refusal`, kept through an account switch,
   dropped by a reset, never persisted), and the read records into it before the
   request is made. With a sign-in in the file the reads go on from it and the
-  card says so in its `source` line (`viewmodel::plan_sources::card_note`); with
+  card says so in its `source` line (`viewmodel::plan_sources::card_note`), and
+  an expired or rejected file sign-in then says to have the keychain asked again
+  (`PlanUsageError::user_message_reading_the_file`, this machine only: a host's
+  reply carries the plain `sign-in-expired`); with
   none the provider is **parked**.
   Windows and Linux have no keychain step: the file is the only source, and a
   Codex that keeps its sign-in in the OS keyring reads as not signed in. Like

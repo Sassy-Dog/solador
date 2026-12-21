@@ -390,6 +390,21 @@ impl PlanUsageError {
         }
     }
 
+    /// [`user_message`](Self::user_message) for a read made from the saved file
+    /// because the keychain refused. An expired or rejected sign-in is the one
+    /// that differs: running the program may renew only the keychain's copy,
+    /// so the way out is to have the keychain asked again.
+    #[must_use]
+    pub fn user_message_reading_the_file(&self) -> String {
+        match self.kind {
+            PlanErrorKind::SignInExpired => format!(
+                "{}'s saved file sign-in has expired — re-enable and allow the keychain",
+                self.provider.holder()
+            ),
+            _ => self.user_message(),
+        }
+    }
+
     /// [`user_message`](Self::user_message) for a failure on **another**
     /// machine, read here. A fix that is done at a machine says it is done on
     /// the host, and a refused keychain names the host's own way back: there it
@@ -815,5 +830,25 @@ mod tests {
             assert_eq!(Provider::from_id(id), Some(provider));
         }
         assert_eq!(Provider::from_id("unknown"), None);
+    }
+
+    /// With the keychain refused, running the program may renew only the copy
+    /// that is not read, so the expired file sign-in names the way back to the
+    /// keychain. Every other failure keeps its own words.
+    #[test]
+    fn an_expired_file_sign_in_after_a_refusal_says_how_to_reach_the_keychain() {
+        let failed = |kind| PlanUsageError::new(Provider::Claude, kind);
+        assert_eq!(
+            failed(PlanErrorKind::SignInExpired).user_message_reading_the_file(),
+            "Claude Code's saved file sign-in has expired — re-enable and allow the keychain"
+        );
+        for kind in [
+            PlanErrorKind::KeychainRefused,
+            PlanErrorKind::MissingScope,
+            PlanErrorKind::Http { status: 503 },
+        ] {
+            let error = failed(kind);
+            assert_eq!(error.user_message_reading_the_file(), error.user_message());
+        }
     }
 }

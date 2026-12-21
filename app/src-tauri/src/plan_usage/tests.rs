@@ -3703,3 +3703,49 @@ async fn the_loop_asks_a_refusing_keychain_once_until_the_part_is_reset() {
     claude_pass(&usage, &machine, &clients, NOW + 2 * CADENCE).await;
     assert_eq!(machine.asked.load(Ordering::SeqCst), 2);
 }
+
+/// The file's sign-in is rejected while the keychain is left alone: the card
+/// says how to have the keychain asked again, and the provider is not parked,
+/// so a renewed file is read. With nothing refused the words are the plain ones.
+/// Negative control: publish `user_message` whatever was refused.
+#[tokio::test]
+async fn a_rejected_file_sign_in_after_a_refusal_is_not_blamed_on_the_program_alone() {
+    let home = tempfile::tempdir().unwrap();
+    sign_in(home.path(), "acct-1");
+    let refusing = Arc::new(RefusingBesideAFile {
+        files: FilesUnder(home.path().to_path_buf()),
+        asked: AtomicUsize::new(0),
+    });
+    let plain = Arc::new(FilesUnder(home.path().to_path_buf()));
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(wiremock::ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+    let clients = Clients {
+        claude: subscription::claude::Client::with_base_url(&server.uri()),
+        codex: subscription::codex::Client::with_base_url(&server.uri()),
+    };
+    let expired = failure(PlanErrorKind::SignInExpired);
+    let last_error = |usage: &Mutex<UsageState>| {
+        let state = usage.lock().unwrap();
+        state.plan(Provider::Claude).state.last_error.clone()
+    };
+
+    let usage = Mutex::new(UsageState::new());
+    for now in [NOW, NOW + CADENCE] {
+        assert_eq!(
+            claude_pass(&usage, &refusing, &clients, now).await,
+            Gate::Due
+        );
+        assert_eq!(
+            last_error(&usage),
+            Some(expired.user_message_reading_the_file())
+        );
+    }
+    assert_eq!(refusing.asked.load(Ordering::SeqCst), 1);
+
+    let usage = Mutex::new(UsageState::new());
+    claude_pass(&usage, &plain, &clients, NOW).await;
+    assert_eq!(last_error(&usage), Some(expired.user_message()));
+}

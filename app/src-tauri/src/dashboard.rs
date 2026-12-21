@@ -796,9 +796,11 @@ fn plan_rows(p: &Value) -> Vec<Value> {
             if !plan["halves"].is_null() {
                 r["halves"] = plan["halves"].clone();
             }
-            // Rust's sentence on where the figures are from when they are not
-            // this machine's own plan read (a host's agent, or Claude Code's
-            // status line); absent on a plan with none (#808).
+            // Rust's sentence under the card's title: where the figures are from
+            // when they are not this machine's own plan read (a host's agent,
+            // or Claude Code's status line), and that the keychain refused when
+            // this machine reads the saved file instead, its own reads included
+            // (#953). Absent on a plan with neither (#808).
             if !plan["source"].is_null() {
                 r["source"] = plan["source"].clone();
             }

@@ -2503,7 +2503,10 @@ depends on `~/.claude/.credentials.json`. With a sign-in there, it goes on being
 read and the card keeps its figures, under `keychain didn't share Claude Code's
 sign-in — reading its saved file; re-enable to retry`. With none, at the refusal
 or later, the provider parks (`keychain didn't share Claude Code's sign-in —
-re-enable to retry`) and nothing is read. **Windows and Linux** have no
+re-enable to retry`) and nothing is read. A file sign-in that has expired or is
+rejected does not park: the file goes on being read, and the card says `Claude
+Code's saved file sign-in has expired — re-enable and allow the keychain`,
+because running Claude Code may renew only the keychain's copy. **Windows and Linux** have no
 keychain step: the file is the only source there, and a Codex configured to keep
 its sign-in in the OS keyring reads as not signed in.
 
