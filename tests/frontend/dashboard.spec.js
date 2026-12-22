@@ -996,14 +996,22 @@ test('a long reason is truncated on one line without growing the row or the card
     rows.find(x => x.id === 'claude-today').reason = long;
   });
   const card = tile(page, 'aiUsage');
-  const reasoned = card.locator('.db-item-reasoned');
-  await expect(reasoned).toHaveCount(1);
-  const plain = card.locator('.db-item:not(.db-item-reasoned)').first();
-  const height = (loc) => loc.evaluate(el => el.getBoundingClientRect().height);
-  expect(Math.abs(await height(reasoned) - await height(plain)), 'same height as a row with no reason').toBeLessThanOrEqual(1);
-  const reason = reasoned.locator('.db-value-reason');
-  expect(await reason.evaluate(el => el.scrollWidth > el.clientWidth), 'the ellipsis runs').toBe(true);
-  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth), 'no sideways overflow').toBe(true);
+  await expect(card.locator('.db-item-reasoned')).toHaveCount(1);
+  // One `evaluate` on the card, which the 1s repaint keeps: the rows in it are
+  // replaced, and one resolved in an earlier step measures 0 once detached (#957).
+  const measured = await card.evaluate(el => {
+    const height = row => row.getBoundingClientRect().height;
+    const reasoned = el.querySelector('.db-item-reasoned');
+    const reason = reasoned.querySelector('.db-value-reason');
+    return {
+      heightDifference: Math.abs(height(reasoned) - height(el.querySelector('.db-item:not(.db-item-reasoned)'))),
+      truncated: reason.scrollWidth > reason.clientWidth,
+      fits: el.scrollWidth <= el.clientWidth,
+    };
+  });
+  expect(measured.heightDifference, 'same height as a row with no reason').toBeLessThanOrEqual(1);
+  expect(measured.truncated, 'the ellipsis runs').toBe(true);
+  expect(measured.fits, 'no sideways overflow').toBe(true);
 });
 
 // #925: `detail` is not always a reason. A Usage row's is its provider id, so a
@@ -4468,6 +4476,85 @@ test("the View menu survives a live repaint", { tag: "@webkit" }, async ({ page,
   await page.waitForTimeout(1200);
   await expect(viewItems(page, "ghWorkflows")).toHaveCount(3);
   await expect(page.evaluate(() => document.activeElement.textContent)).resolves.toBe("Full view");
+});
+
+// #957: the 1s repaint replaces the overview's buttons, so it waits while one is
+// pressed; a button replaced between press and release never gets its click.
+const nextReads = async (page, count) => {
+  const reads = () => page.evaluate(() => window.dashboardReadsDone);
+  const before = await reads();
+  await expect.poll(reads).toBeGreaterThanOrEqual(before + count);
+};
+// A reading that changes another tile's row, which only a repaint can show:
+// opening the View menu repaints its own footer and nothing else. Returns the
+// locator of the new value.
+async function changeReading(page, view, value = "Changed reading") {
+  const rows = structuredClone(view.sources.find((s) => s.id === "services").rows);
+  rows[0].value = value;
+  await page.evaluate((rows) => window.__SET_SOURCE_ROWS__("services", rows), rows);
+  return tile(page, "services").getByText(value, { exact: true });
+}
+
+test("a press held across the 1s repaint still clicks, and the repaint resumes on release (#957)", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  const view = await openDashboard(page, baseURL, false, healthyRepos);
+  const button = viewButton(page, "ghWorkflows");
+  // Dragged off before the release: no click, so nothing but the release itself
+  // can end this hold (a click that opens the menu replaces the button).
+  await button.hover();
+  await page.mouse.down();
+  const abandoned = await changeReading(page, view, "Reading during a press");
+  // Two answered reads: the later one began after the change.
+  await nextReads(page, 2);
+  expect(await abandoned.count(), "not painted while held").toBe(0);
+  await page.mouse.move(1, 1);
+  await page.mouse.up();
+  // Fewer reads than the press's cap, so only the release can have painted it.
+  await nextReads(page, 2);
+  expect(await abandoned.count(), "painted after release").toBe(1);
+
+  // Focused first: WebKit then fires focusout on the press, which must not end it.
+  await button.focus();
+  await button.hover();
+  await page.mouse.down();
+  const held = await button.elementHandle();
+  const changed = await changeReading(page, view);
+  await nextReads(page, 2);
+  expect(await changed.count(), "not painted while held").toBe(0);
+  expect(await held.evaluate((el) => el.isConnected), "the pressed button is not replaced").toBe(true);
+  await page.mouse.up();
+  await expect(viewItems(page, "ghWorkflows")).toHaveCount(3);
+  await nextReads(page, 2);
+  expect(await changed.count(), "painted after the click").toBe(1);
+});
+
+test("a Space press whose focus moves away does not leave the repaint held (#957)", { tag: "@webkit" }, async ({ page, baseURL, browserName }) => {
+  const view = await openDashboard(page, baseURL, false, healthyRepos);
+  const button = viewButton(page, "ghWorkflows");
+  await button.focus();
+  await page.keyboard.down(" ");
+  // WebKit tabs between buttons with Option held.
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  await expect(button).not.toBeFocused();
+  const moved = await changeReading(page, view, "Reading after focus moved");
+  await nextReads(page, 2);
+  expect(await moved.count(), "painted once focus has left, Space still down").toBe(1);
+  await page.keyboard.up(" ");
+  const released = await changeReading(page, view);
+  await nextReads(page, 2);
+  expect(await released.count(), "painted after Space is released").toBe(1);
+});
+
+test("a press whose release is never reported holds the repaint only so long (#957)", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  // A faster tick, so the reads the cap counts arrive sooner.
+  await page.addInitScript(() => {
+    const interval = window.setInterval;
+    window.setInterval = (fn, ms, ...args) => interval(fn, ms === 1000 ? 100 : ms, ...args);
+  });
+  const view = await openDashboard(page, baseURL, false, healthyRepos);
+  await viewButton(page, "ghWorkflows").hover();
+  await page.mouse.down();
+  const changed = await changeReading(page, view);
+  await expect(changed).toHaveCount(1);
 });
 
 test("the View menu is keyboard operable: arrows wrap, Escape returns to View, Tab and outside clicks close it", async ({ page, baseURL }) => {

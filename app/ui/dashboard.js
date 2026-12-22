@@ -42,6 +42,17 @@
   let loadFailed = false, viewFailureLogged = false;
   let previewTimer = null, previewVersion = 0;
   let acknowledgementVersion = 0;
+  // The press on an overview button: {button, key, reads}, or null (#957).
+  let press = null;
+  // The most reads one press holds (about 5s), so a release that no event
+  // reports cannot leave old readings on screen.
+  const PRESS_HOLD_READS = 5;
+  // Whether this read's repaint waits for the press. A button that has gone or
+  // is disabled has no click left to protect.
+  function pressHolds() {
+    if (!press || !press.button.isConnected || press.button.disabled) return false;
+    return ++press.reads <= PRESS_HOLD_READS;
+  }
   let appChrome = null, feedback = null, feedbackNotice = null;
   // A success message, painted for sighted users. Deliberately not `feedback`:
   // that is an error, and paintCockpitFailure yields to it.
@@ -1148,7 +1159,10 @@
       // The operator's spacing, from the first model on: a tile's Full view
       // has its row gap whether or not `cockpit` has answered.
       applySpacing(Number(next.spacing), spacingTile(next)?.rowGapPx);
-      render(force || configChanged);
+      // The unforced 1s repaint waits for a press to end (`pressHolds`); the
+      // next tick paints what this one held.
+      if (force || configChanged || !pressHolds())
+        render(force || configChanged);
       if (loadFailed) {
         status("");
         loadFailed = false;
@@ -3550,6 +3564,34 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && pointerDrag) clearDrag();
   });
+  // The press the repaint waits for (#957): a button replaced between press and
+  // release never gets its click. Followed by events, not `:active`, which
+  // WebKit leaves matching when focus moves off a button held with Space.
+  // Delegated, so it covers buttons that repaints replace. Ending it here still
+  // lets the click fire: the click follows in the same task, and a repaint
+  // needs a later one.
+  function startPress(target, key) {
+    const b = target.closest?.("button");
+    if (b && root.contains(b)) press = { button: b, key, reads: 0 };
+  }
+  const endPress = () => { press = null; };
+  document.addEventListener("pointerdown", (e) => {
+    if (e.button === 0 && e.isPrimary) startPress(e.target, false);
+  }, true);
+  // Space clicks on release; Enter clicks on the press, so it needs no hold.
+  document.addEventListener("keydown", (e) => {
+    if (e.key === " " && !e.repeat) startPress(e.target, true);
+  }, true);
+  document.addEventListener("keyup", (e) => { if (e.key === " ") endPress(); }, true);
+  for (const type of ["pointerup", "pointercancel", "contextmenu"])
+    document.addEventListener(type, endPress, true);
+  // Focus leaving ends a Space press only: WebKit clears a focused button's
+  // focus on a mouse press, which is still a press (#854).
+  document.addEventListener("focusout", (e) => {
+    if (press?.key && e.target === press.button) endPress();
+  }, true);
+  // The window losing focus (a native dialog, another app) may take the release.
+  addEventListener("blur", endPress);
   // Escape leaves a tile's Full view, from anywhere in it or with nothing
   // focused. A menu with its own Escape (the runners' Forget) sits outside it.
   document.addEventListener("keydown", (e) => {
