@@ -327,7 +327,7 @@ input ended below the sheet). Both passed the Chromium suite.
 `test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. The selection
 rule for the focus half: a refresh-focus spec focuses an element, waits for a
 `dashboard_view` read from the 1 s interval, then asserts focus. Tagged today
-(27 specs; the width loop in `status-layout.spec.js` counts as two):
+(30 specs; the width loop in `status-layout.spec.js` counts as two):
 
 - the #854 armed Delete / Remove specs (the real-press ones and the two that
   replay WebKit's event order by hand);
@@ -355,6 +355,9 @@ rule for the focus half: a refresh-focus spec focuses an element, waits for a
   exceeds its `clientWidth`, and that the card has no sideways overflow. The
   reason's visibility and ellipsis styling are asserted only in the untagged,
   Chromium-only spec for the Claude Code row;
+- the three #957 press specs: a press held across the 1 s repaint (dragged off,
+  and released on the button), a Space press whose focus moves away, and a
+  release that is never reported;
 - the two #888 edit-strip guard specs (a stationary second mouse click after an
   arrow move is ignored while a keyboard press is not, and a failed move arms nothing; real
   mouse coordinates, so they depend on pointer and hover behaviour per engine).
@@ -474,12 +477,12 @@ ONE `evaluate` too: `locator.evaluate` and `locator.evaluateAll` query in one
 round trip and measure in another, and `render()` rebuilds the attention chips
 and every tile's `.db-item`s on each tick (`replaceChildren()` in
 `dashboard.js`), so a tick between the two read the overview baseline as 0×0
-boxes at 0,0 in the merge queue. The repaint waits only while a button is held
-(#957), so this still applies to every read; AI Usage's long-reason spec failed
-this way on WebKit (`scrollWidth > clientWidth` false) and now measures in one
-`evaluate` on its card. Shrinking the 1 s tick
+boxes at 0,0 in the merge queue. Shrinking the 1 s tick
 to 5 ms in an init script reproduces it (8 of 12 failed with the locator read,
-12 of 12 passed with one `evaluate`). Reads left as they were: `.db-tile-content` in
+12 of 12 passed with one `evaluate`). The repaint waits only while a button is
+pressed (#957), so this still applies to every read; AI Usage's long-reason spec
+failed this way on WebKit (`scrollWidth > clientWidth` false) and now measures
+in one `evaluate` on its card. Reads left as they were: `.db-tile-content` in
 `status-layout.spec.js` is never replaced by a render, and the Settings specs
 run while `settingsOpen` stops the overview and panel polls. The one poll
 left running there is the About tab's 1.5 s `update_status` (`settings.js`).

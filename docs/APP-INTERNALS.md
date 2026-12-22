@@ -1209,10 +1209,16 @@
   view or the tile's Configure (`VIEW_ACTIONS.configure` enters editing and
   opens the inspector exactly as the Configure button does, #820); the frontend paints only the view ids its `VIEW_ACTIONS` can open, and
   an open menu is rebuilt with the footer on each repaint. The overview's
-  unforced 1s repaint waits while one of its buttons is held (`button:active`,
-  `refresh()` in `dashboard.js`): a button replaced between press and release
-  never gets its click (#957). The reading is still stored, and the next tick
-  paints it. The menu follows
+  unforced 1s repaint waits while one of its buttons is pressed (`pressHolds()`
+  in `dashboard.js`): a button replaced between press and release never gets its
+  click (#957). The reading is still stored, and the next tick paints it. The
+  press is followed by events, not `:active`, which WebKit leaves matching when
+  focus moves off a button held with Space. It ends on `pointerup`,
+  `pointercancel`, `contextmenu`, the Space `keyup`, focus leaving a
+  Space-pressed button (not a mouse-pressed one: WebKit clears its focus on the
+  press, #854) and the window losing focus. It holds nothing once the button is
+  removed or disabled, and at most five reads (about 5s), so a release no event
+  reports cannot leave old readings on screen. The menu follows
   the WAI-ARIA menu button pattern: the button carries `aria-controls` (only
   while the menu exists) and the menu `aria-labelledby`, items hold a roving
   `tabindex="-1"`, and Arrow keys wrap while Home and End go to the first and
