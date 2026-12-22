@@ -4545,14 +4545,22 @@ test("a Space press whose focus moves away does not leave the repaint held (#957
 });
 
 test("a press whose release is never reported holds the repaint only so long (#957)", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  // A faster tick, so the reads the cap counts arrive sooner.
+  // A faster tick, so the reads the cap counts arrive sooner. It starts only once
+  // the button is held: from page load, a slow runner spends the whole test
+  // repainting, and the hover and press never get their turn.
   await page.addInitScript(() => {
     const interval = window.setInterval;
-    window.setInterval = (fn, ms, ...args) => interval(fn, ms === 1000 ? 100 : ms, ...args);
+    const ticks = [];
+    window.setInterval = (fn, ms, ...args) => {
+      if (ms === 1000) ticks.push(() => interval(fn, 100, ...args));
+      return interval(fn, ms, ...args);
+    };
+    window.startFastTick = () => ticks.forEach((start) => start());
   });
   const view = await openDashboard(page, baseURL, false, healthyRepos);
   await viewButton(page, "ghWorkflows").hover();
   await page.mouse.down();
+  await page.evaluate(() => window.startFastTick());
   const changed = await changeReading(page, view);
   await expect(changed).toHaveCount(1);
 });
