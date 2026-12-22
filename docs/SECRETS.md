@@ -145,11 +145,9 @@ That `--only-secrets` list is the whole set: `v2026.9.8` (2026-09-11) was cut
 with the two `TAURI_SIGNING_*` names missing from it, and found out after the
 tag, the build, the notarization and the staple (#402).
 
-When the Developer ID identity lives in the dedicated keychain described under
-"Locally — the notarized build", that build also needs the keychain
-unlocked first: add `APPLE_KEYCHAIN_PASSWORD` to `--only-secrets` and put
-`security unlock-keychain …` in front of `./dev build --release --notarize`
-inside a `bash -c`, exactly as that section's recipe does.
+When using the shared local Sassy Dog signing keychain, follow
+[Every notarized build](#every-notarized-build) below. It unlocks the
+keychain for that build and locks it again on exit.
 
 ### Crash reporting is opt-in and off by default
 
@@ -217,16 +215,24 @@ go through the `doppler run` recipe above instead.
 keychains: it resolves whatever is already there by that prefix (two matches is
 refused). CI imports the identity into a throwaway keychain
 (`release.yml`, "Import the signing certificate into a temporary keychain");
-a maintainer's Mac needs the same thing made persistent. Do not run this on a
-Mac that already lists one (`security find-identity -v -p codesigning`).
+on a maintainer's Mac, Solador, Platform and other trusted local builds
+share the operator's `~/Library/Keychains/sassy-dog-signing.keychain-db`.
+Keep `login` as the default. CI continues to use its temporary keychain.
+Apple Distribution, App Store Connect and updater keys have separate roles.
 
-The identity lives in its **own keychain**, `solador-signing.keychain-db`, so
-that no login password is needed, an unattended build never meets a GUI prompt,
-and removal is deleting one file. The material is in Doppler `solador/prd`: the
-same .p12 `release.yml` imports, as `APPLE_DEVELOPER_ID_APPLICATION_CERT_BASE64`
-and `APPLE_DEVELOPER_ID_APPLICATION_CERT_PASSWORD`, and the keychain password,
-`APPLE_KEYCHAIN_PASSWORD`. Nothing below prints a value, and no certificate hash
-belongs in the repo or a doc: the build resolves by prefix on purpose.
+Check `security find-identity -v -p codesigning` and
+`security list-keychains -d user` first. If the identity already exists,
+skip creation and import. An older Mac may call the same keychain
+`solador-signing.keychain-db`. Use its actual path until the operator has
+renamed it and verified the search list. Never import a duplicate.
+
+On a new Mac, the existing source is Doppler `solador/prd`. The .p12 and
+its password are `APPLE_DEVELOPER_ID_APPLICATION_CERT_BASE64` and
+`APPLE_DEVELOPER_ID_APPLICATION_CERT_PASSWORD`. The local keychain uses
+`APPLE_KEYCHAIN_PASSWORD`, separate from the Mac login password. Retain the
+existing secret permissions. Other projects can use the unlocked identity
+without receiving these secrets. Run setup in a private, trusted session
+without shell tracing. The setup tools take passwords on the command line.
 
 1. **Create the keychain.** One `doppler run` pulls the three values into one
    process tree, decodes the .p12 into a private temp dir that is removed on
@@ -238,20 +244,33 @@ belongs in the repo or a doc: the build resolves by prefix on purpose.
      --only-secrets APPLE_DEVELOPER_ID_APPLICATION_CERT_BASE64,APPLE_DEVELOPER_ID_APPLICATION_CERT_PASSWORD,APPLE_KEYCHAIN_PASSWORD \
      -- bash -c '
        set -euo pipefail
-       KC="$HOME/Library/Keychains/solador-signing.keychain-db"
-       dir="$(mktemp -d)"; chmod 700 "$dir"; trap "rm -rf \"$dir\"" EXIT
+       KC="$HOME/Library/Keychains/sassy-dog-signing.keychain-db"
+       test ! -e "$KC" && test ! -L "$KC" || exit 1
+       created=no
+       cleanup() {
+         rc=$?
+         if [ "$created" = yes ]; then
+           security lock-keychain "$KC" || { echo "Relock failed" >&2; if [ "$rc" = 0 ]; then rc=1; fi; }
+         fi
+         rm -rf "$dir" || { echo "Temporary certificate cleanup failed" >&2; if [ "$rc" = 0 ]; then rc=1; fi; }
+         exit "$rc"
+       }
+       dir="$(mktemp -d)"
+       trap cleanup EXIT
+       chmod 700 "$dir"
        ( umask 077; printf "%s" "$APPLE_DEVELOPER_ID_APPLICATION_CERT_BASE64" | base64 --decode > "$dir/cert.p12" )
        # create, no auto-lock timeout, unlock
        security create-keychain -p "$APPLE_KEYCHAIN_PASSWORD" "$KC"
+       created=yes
+       chmod 600 "$KC"
        security set-keychain-settings "$KC"
        security unlock-keychain -p "$APPLE_KEYCHAIN_PASSWORD" "$KC"
        # import, then let codesign use the key without a prompt
        security import "$dir/cert.p12" -k "$KC" -P "$APPLE_DEVELOPER_ID_APPLICATION_CERT_PASSWORD" \
          -T /usr/bin/codesign -T /usr/bin/security -f pkcs12
        security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$APPLE_KEYCHAIN_PASSWORD" "$KC" >/dev/null
-       # add it to the search list, keeping the existing entries
-       # shellcheck disable=SC2046
-       security list-keychains -d user -s "$KC" $(security list-keychains -d user | sed "s/[[:space:]\"]//g")
+       # Check that creation added the new keychain to the user search list.
+       security list-keychains -d user | grep -Fq "$KC"
      '
    ```
 
@@ -261,14 +280,25 @@ belongs in the repo or a doc: the build resolves by prefix on purpose.
    the step that is easy to miss.
 3. **Prove it.** `security find-identity -v -p codesigning` must list exactly
    one `Developer ID Application` identity, and a throwaway signature must
-   verify:
+   verify. For this one-time test, enter the dedicated keychain password
+   locally when prompted.
 
    ```sh
-   cp /usr/bin/true /tmp/solador-sign-probe
-   codesign --force --timestamp --options runtime \
-     --sign "Developer ID Application" /tmp/solador-sign-probe
-   codesign -dvv /tmp/solador-sign-probe 2>&1 | grep '^Authority='
-   rm /tmp/solador-sign-probe
+   (
+     set -eu
+     KC="$HOME/Library/Keychains/sassy-dog-signing.keychain-db"
+     trap 'security lock-keychain "$KC"' EXIT
+     security unlock-keychain "$KC"
+     mkdir -p tmp
+     probe=$(mktemp -d tmp/sign-probe.XXXXXXXX)
+     cp /usr/bin/true "$probe/true"
+     codesign --force --timestamp --options runtime \
+       --sign "Developer ID Application" "$probe/true"
+     codesign --verify --strict "$probe/true"
+     codesign -dvv "$probe/true" 2>&1 | grep '^Authority='
+     rm "$probe/true"
+     rmdir "$probe"
+   )
    ```
 
    The chain reads `Developer ID Application` → `Developer ID Certification
@@ -309,14 +339,34 @@ keychain is unlocked.
 
 #### Every notarized build
 
-A dedicated keychain is locked after a reboot, and a locked keychain fails
-`codesign` with the same `errSecInternalComponent`. So every build unlocks it
-first, which is why `APPLE_KEYCHAIN_PASSWORD` is in the list:
+Only sign reviewed code. Run one signing operation at a time. Start with
+the shared keychain locked. The following command passes its password
+directly to macOS, excludes it from the build environment and locks the
+keychain again even if the build fails. It uses the Python 3 supplied with
+the Xcode command line tools. Adjust the path for an older local name.
 
 ```sh
 doppler run --project solador --config prd --no-fallback \
-  --only-secrets APPLE_KEYCHAIN_PASSWORD,APPLE_ASC_KEY_ID,APPLE_ASC_ISSUER_ID,APPLE_ASC_KEY_BASE64,TAURI_SIGNING_PRIVATE_KEY,TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
-  -- bash -c 'security unlock-keychain -p "$APPLE_KEYCHAIN_PASSWORD" ~/Library/Keychains/solador-signing.keychain-db && ./dev build --release --notarize'
+  --only-secrets APPLE_KEYCHAIN_PASSWORD,SENTRY_DSN,APPLE_ASC_KEY_ID,APPLE_ASC_ISSUER_ID,APPLE_ASC_KEY_BASE64,TAURI_SIGNING_PRIVATE_KEY,TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
+  -- /usr/bin/python3 -I - <<'PYTHON'
+import ctypes as c, os, subprocess
+pw = os.fsencode(os.environ.pop("APPLE_KEYCHAIN_PASSWORD"))
+kc = os.path.expanduser("~/Library/Keychains/sassy-dog-signing.keychain-db")
+security = c.CDLL("/System/Library/Frameworks/Security.framework/Security")
+keychain, status = c.c_void_p(), c.c_uint32()
+if security.SecKeychainOpen(os.fsencode(kc), c.byref(keychain)):
+    raise SystemExit("Cannot open signing keychain")
+if security.SecKeychainGetStatus(keychain, c.byref(status)) or status.value & 1:
+    raise SystemExit("Expected a locked signing keychain")
+if not pw or security.SecKeychainUnlock(keychain, len(pw), pw, True):
+    raise SystemExit("Cannot unlock signing keychain")
+try:
+    del pw
+    subprocess.run(["./dev", "build", "--release", "--notarize"], check=True)
+finally:
+    if security.SecKeychainLock(keychain):
+        raise SystemExit("Lock the signing keychain manually")
+PYTHON
 ```
 
 The notarization wait is up to **60 minutes** (`notarytool submit --wait
@@ -337,24 +387,15 @@ submission. A non-zero
 `notarytool` exit with Apple reporting `Accepted` continues to the staple with
 a warning, and `Invalid` / `Rejected` fails with Apple's log.
 
-#### Removal, and what this puts on the Mac
+#### Lock the shared identity after use
 
-```sh
-security delete-keychain ~/Library/Keychains/solador-signing.keychain-db
-```
-
-Deleting it also drops it from the search list. G2 in the login keychain is a
-public certificate and can stay.
-
-The exposure is the Developer ID private key itself, now on this Mac, and the
-partition list plus `-T` let `codesign` use it without a prompt. Any process
-running as you, with the keychain unlocked, can sign a binary as `Sassy Dog
-Enterprises LLC`, and because the import does not mark the key non-extractable
-(`-x`) it may also be able to export the identity; this has not been tested.
-It needs code execution as you. With no auto-lock timeout the keychain stays
-unlocked until logout, reboot or a manual lock. `security lock-keychain
-~/Library/Keychains/solador-signing.keychain-db` after a build closes that
-window; the recipe above unlocks it again per build.
+Deleting Solador does not retire the organization's Developer ID. Leave
+the shared keychain and the public G2 intermediate in place. Any process
+running as you while this keychain is unlocked may sign as Sassy Dog
+Enterprises LLC. The import above also leaves the key potentially
+exportable. With no timeout the keychain can stay unlocked until logout
+or reboot after an interrupted session. To close that window manually,
+run `security lock-keychain ~/Library/Keychains/sassy-dog-signing.keychain-db`.
 
 ### In CI — workflow secrets
 
