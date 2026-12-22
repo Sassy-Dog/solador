@@ -78,6 +78,10 @@ or logged.
 | Claude Code | macOS keychain item `Claude Code-credentials` or `~/.claude/.credentials.json`, whichever sign-in expires later | `api.anthropic.com/api/oauth/usage` |
 | Codex | `$CODEX_HOME/auth.json`, else `~/.codex/auth.json` | `chatgpt.com/backend-api/wham/usage` |
 
+If macOS's keychain prompt is refused, the keychain is not asked again until the
+part is turned off and on, or the app or agent restarts. A sign-in in
+`~/.claude/.credentials.json` goes on being read meanwhile.
+
 **A host's agent can read the same two sign-ins**, its own user's, and only where
 its env file says so: `SOLADOR_AGENT_PLAN_USAGE=claude,codex`, unset by default,
 is that host's opt-in and has nothing to do with the app's. It uses the same code

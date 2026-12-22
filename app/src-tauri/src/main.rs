@@ -4594,7 +4594,7 @@ async fn plan_usage_loop(app: Arc<App>) {
             |_| false,
             panel::now_unix(),
             cadence_secs,
-            || async {
+            |_| async {
                 let usage =
                     tokio::task::spawn_blocking(subscription::antigravity::read_this_machine)
                         .await
@@ -6228,8 +6228,8 @@ impl store::source_save::SourceSaveEnv for AppSourceSave<'_> {
 /// preference the next launch will not find.
 ///
 /// Either direction resets the provider's in-memory state: off drops its
-/// reading, and on starts clean, which is also what un-parks a provider the
-/// keychain refused.
+/// reading, and on starts clean, which is also what has a keychain that
+/// refused asked again.
 ///
 /// The wake is skipped when the provider was unknown: a refused toggle changed
 /// nothing, so there is nothing to re-read.

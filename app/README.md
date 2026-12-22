@@ -2495,10 +2495,18 @@ was first seen are kept, in `plan-schedule.json`, until the part is turned off.
 **The keychain prompt is asked for, never sprung.** Reading Claude Code's item
 from another binary may make macOS ask (whether it does is unverified; see
 `crates/subscription/src/keychain.rs`); if it does, that happens on the first
-poll after the box is ticked, never at launch on a store that did not opt in. A refusal
-parks the provider (`keychain didn't share Claude Code's sign-in — re-enable to
-retry`) until the box is unticked and ticked again, or the app restarts, so a
-refused prompt is not re-asked every 15 minutes. **Windows and Linux** have no
+poll after the box is ticked, never at launch on a store that did not opt in. After
+one refusal the keychain is not asked again until the box is unticked and ticked
+again, or the app restarts, so a refused prompt is not re-asked every 15 minutes
+(another account signing in does not ask either). What the card does meanwhile
+depends on `~/.claude/.credentials.json`. With a sign-in there, it goes on being
+read and the card keeps its figures, under `keychain didn't share Claude Code's
+sign-in — reading its saved file; re-enable to retry`. With none, at the refusal
+or later, the provider parks (`keychain didn't share Claude Code's sign-in —
+re-enable to retry`) and nothing is read. A file sign-in that has expired or is
+rejected does not park: the file goes on being read, and the card says `Claude
+Code's saved file sign-in has expired — re-enable and allow the keychain`,
+because running Claude Code may renew only the keychain's copy. **Windows and Linux** have no
 keychain step: the file is the only source there, and a Codex configured to keep
 its sign-in in the OS keyring reads as not signed in.
 

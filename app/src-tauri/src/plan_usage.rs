@@ -23,8 +23,9 @@
 //!    `Retry-After` still wins; a success resets n and any other failure leaves
 //!    it. The schedule outlives a relaunch (`subscription::schedule`, written by
 //!    the poll loop beside `store.json`), so a launch inside a wait waits. A
-//!    refused keychain **parks** Claude until the toggle is flipped, so a
-//!    "Deny" is not asked again every 15 minutes. A read that is due is still
+//!    refused keychain is not asked again until the toggle is flipped, so a
+//!    "Deny" is not repeated every 15 minutes: a sign-in in the file is still
+//!    read, and with none Claude is **parked**. A read that is due is still
 //!    **left to a host** that has a current reading of the same subscription
 //!    ([`covered_by_a_host`]), which changes nothing in the schedule.
 //! 3. **The cards.** Words, colours and pace come from `viewmodel::plan_usage`;
@@ -73,6 +74,7 @@ use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use subscription::account::{Account, Settled};
 use subscription::identity::{Fingerprint, Identity};
+use subscription::keychain::KeychainRefusal;
 use subscription::machine::{self, Clients, Identified, Machine};
 pub use subscription::poller::Gate;
 use subscription::report::{Report, Timed};
@@ -354,9 +356,15 @@ pub async fn poll_signed_in<M: Machine, E: Fn() -> bool, C: FnOnce(Identity) -> 
 ) -> Gate {
     let at = u64::try_from(now.timestamp()).unwrap_or(0);
     note_identity(usage, machine, provider, status_line_dir, &enabled, at).await;
-    poll(usage, provider, &enabled, covered, at, cadence_secs, || {
-        machine::read(Arc::clone(machine), clients, provider, now)
-    })
+    poll(
+        usage,
+        provider,
+        &enabled,
+        covered,
+        at,
+        cadence_secs,
+        |refusal| machine::read(Arc::clone(machine), clients, provider, refusal, now),
+    )
     .await
 }
 
@@ -445,7 +453,7 @@ pub async fn poll<E, C, R, RF>(
 where
     E: FnOnce() -> bool,
     C: FnOnce(Identity) -> bool,
-    R: FnOnce() -> RF,
+    R: FnOnce(KeychainRefusal) -> RF,
     RF: Future<Output = Result<Identified, PlanUsageError>>,
 {
     poll_logged(
@@ -481,7 +489,7 @@ where
     L: FnMut(&str),
     E: FnOnce() -> bool,
     C: FnOnce(Identity) -> bool,
-    R: FnOnce() -> RF,
+    R: FnOnce(KeychainRefusal) -> RF,
     RF: Future<Output = Result<Identified, PlanUsageError>>,
 {
     // Before the usage lock, not under it: the caller's answer reads the store,
@@ -497,7 +505,7 @@ where
     // Nor is this asked under it: the answer reads the hosts' states. A lock is
     // always released before the other kind is taken, so they have no order.
     let covered = asks.is_some_and(covered);
-    let generation = {
+    let (generation, refusal) = {
         let mut state = usage.lock().expect("usage state poisoned");
         let source = state.plan_mut(provider);
         match gate(enabled, source, now, cadence_secs) {
@@ -515,13 +523,14 @@ where
                 // section says it is reading rather than waiting on the round
                 // trip to learn it exists.
                 source.state.begin();
-                source.account.poller_mut().begin(now)
+                let poller = source.account.poller_mut();
+                (poller.begin(now), poller.keychain_refusal())
             }
             other => return other,
         }
     };
 
-    let outcome = read().await;
+    let outcome = read(refusal).await;
 
     let mut state = usage.lock().expect("usage state poisoned");
     let source = state.plan_mut(provider);
@@ -541,7 +550,14 @@ where
             let note = reading.is_empty().then(|| NO_WINDOWS_MESSAGE.to_owned());
             source.state.succeeded(reading, now, note);
         }
-        Err(error) => source.state.failed(error.user_message()),
+        Err(error) => {
+            let message = if source.account.poller().keychain_refusal().is_set() {
+                error.user_message_reading_the_file()
+            } else {
+                error.user_message()
+            };
+            source.state.failed(message);
+        }
     }
     drop(state);
     for line in lines {
@@ -859,7 +875,7 @@ fn card_section(provider: Provider, card: &Card, wait: Option<u64>, now: u64) ->
             (None, Some(secs)) => vm::waiting_row(&card.label, secs),
             (warning, _) => vm::placeholder_row(&card.label, warning.is_none()),
         };
-        return row_json(&card.id, &row);
+        return noted(row_json(&card.id, &row), card, now);
     };
     // Pace is judged at the reading's own time. It is hidden exactly when the
     // card warns: a figure is never dimmed with no reason given.
@@ -871,13 +887,17 @@ fn card_section(provider: Provider, card: &Card, wait: Option<u64>, now: u64) ->
         card.warning.is_none(),
     );
     row.label.clone_from(&card.label);
-    let mut json = row_json(&card.id, &row);
-    // The sentence is the row's `source` alone: every surface paints that one
-    // field, so folding it into `detail` as well showed it twice (#808).
-    if let Some(note) = plan_sources::figures_note(card, now) {
-        json["source"] = json!(note);
+    noted(row_json(&card.id, &row), card, now)
+}
+
+/// `row` with what its card says under the title. The sentence is the row's
+/// `source` alone: every surface paints that one field, so folding it into
+/// `detail` as well showed it twice (#808).
+fn noted(mut row: Value, card: &Card, now: u64) -> Value {
+    if let Some(note) = plan_sources::card_note(card, now) {
+        row["source"] = json!(note);
     }
-    json
+    row
 }
 
 /// A card's `⚠` line, or `Null` while some source of it is current.
@@ -1021,6 +1041,9 @@ pub fn host_source(id: &uuid::Uuid, name: &str, report: &Report) -> Source {
             .clone()
             .map(|kind| PlanUsageError::new(report.provider, kind).host_message())
             .or_else(|| no_windows(reading)),
+        // A host's refusal is its agent's to log: the wire says only why a
+        // read failed, and this one worked.
+        note: None,
     }
 }
 
@@ -1185,6 +1208,9 @@ fn own_source(provider: Provider, source: &PlanSource, cadence_secs: u64, now: u
             .last_error
             .clone()
             .or_else(|| no_windows(reading)),
+        // A parked provider's failure already says the keychain refused.
+        note: (account.poller().keychain_refusal().is_set() && !account.poller().is_parked())
+            .then(|| provider.keychain_fallback_note()),
     }
 }
 

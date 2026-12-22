@@ -314,7 +314,7 @@ the key:
 
 It only reads. The agent never writes, refreshes or rotates a sign-in and never
 starts `claude` or `codex`, so an expired one reads `sign-in-expired` until that
-tool is run again.
+tool is run again (after a refused keychain it may take a restart: below).
 
 **What is sent.** One read-only request per provider when the agent starts, every
 15 minutes after that, and within a minute of another account signing in. Each
@@ -341,9 +341,18 @@ turn plan limits on for only one of them.
 
 **On a Mac, macOS may ask.** Reading the keychain item can raise a prompt **on
 that Mac's own screen**, where nobody may be looking. Choose **Always Allow**,
-or it will ask again. If it is refused, or not answered within a minute, Claude
-reads `keychain-refused` and is not asked for again until the agent restarts,
-even if another account signs in.
+or it will ask again. If it is refused, or not answered within a minute, the
+keychain is not asked again until the agent restarts, even if another account
+signs in. A sign-in in `~/.claude/.credentials.json` goes on being read, and then
+`/v1/plans` carries its figures with no `error`; only the agent's log says the
+keychain refused. With no sign-in there, at the refusal or later, Claude reads
+`keychain-refused` and is not read again until the restart.
+
+If the file's sign-in expires or is rejected after a refusal, the reply says
+`sign-in-expired`, as for any expired sign-in: it has no way to say that the
+keychain was refused too, so a cockpit's card for that host does not. Running
+Claude Code on that Mac may renew only the keychain copy, which is not being
+read. If the error stays, restart the agent and allow the prompt.
 
 **A service user has nothing to report.** `--system-daemon` runs the agent as a
 user with no Claude Code or Codex sign-in, so each provider answers with an

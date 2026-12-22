@@ -29,6 +29,8 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::secret::SecretText;
@@ -170,6 +172,44 @@ impl KeychainReader for SecurityCli {
             return Err(KeychainError::Empty);
         }
         Ok(Some(SecretText::new(trimmed.to_owned())))
+    }
+}
+
+/// That the keychain has refused, remembered for one run of a provider's read
+/// schedule ([`crate::poller::Poller::keychain_refusal`]). A read records it
+/// the moment it happens, whatever the request after it comes to, and every
+/// read holding the same handle leaves the keychain alone from then on.
+///
+/// Clones share it. A reset of the schedule starts a new one, so a read still in
+/// flight then records into a memory nobody holds.
+#[derive(Debug, Clone, Default)]
+pub struct KeychainRefusal(Arc<AtomicU8>);
+
+const NOT_REFUSED: u8 = 0;
+const REFUSED: u8 = 1;
+/// Refused, and the log has said so.
+const REPORTED: u8 = 2;
+
+impl KeychainRefusal {
+    /// Remembers a refusal.
+    pub fn record(&self) {
+        // A second refusal does not undo "the log has said so".
+        let _ = self
+            .0
+            .compare_exchange(NOT_REFUSED, REFUSED, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    /// Whether the keychain has refused.
+    #[must_use]
+    pub fn is_set(&self) -> bool {
+        self.0.load(Ordering::SeqCst) != NOT_REFUSED
+    }
+
+    /// `true` the first time it is asked after a refusal, for one log line.
+    pub(crate) fn take_unreported(&self) -> bool {
+        self.0
+            .compare_exchange(REFUSED, REPORTED, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
     }
 }
 

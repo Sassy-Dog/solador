@@ -727,9 +727,17 @@
   `Debug` that prints `AccessToken(<redacted>)`) for one request and is dropped. An expired
   sign-in is `Fault::SignInExpired` (`run it to refresh`), never
   *unreachable*. Reading the keychain item from another binary may make macOS
-  ask (unverified: `subscription::keychain` explains why it cannot be); a refusal **parks** that provider until the app restarts, or until the
+  ask (unverified: `subscription::keychain` explains why it cannot be); after a refusal the keychain is not asked again until the app restarts, or until the
   Plan limits part is removed at one Finish and added back at another, so a
-  refused prompt is never asked again on a timer.
+  refused prompt is never asked again on a timer. The memory is the
+  schedule's (`Poller::keychain_refusal`, kept through an account switch,
+  dropped by a reset, never persisted), and the read records into it before the
+  request is made. With a sign-in in the file the reads go on from it and the
+  card says so in its `source` line (`viewmodel::plan_sources::card_note`), and
+  an expired or rejected file sign-in then says to have the keychain asked again
+  (`PlanUsageError::user_message_reading_the_file`, this machine only: a host's
+  reply carries the plain `sign-in-expired`); with
+  none the provider is **parked**.
   Windows and Linux have no keychain step: the file is the only source, and a
   Codex that keeps its sign-in in the OS keyring reads as not signed in. Like
   the rollups, the reading is machine-local: it is whichever account the tool

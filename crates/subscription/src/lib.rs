@@ -147,6 +147,18 @@ impl Provider {
         }
     }
 
+    /// What a card says while its sign-in is read from the file because the
+    /// keychain refused. Not a failure, so no [`PlanErrorKind`]: the read
+    /// works, and this says which of the two sign-ins it is made with and how
+    /// to have the keychain asked again.
+    #[must_use]
+    pub fn keychain_fallback_note(self) -> String {
+        format!(
+            "keychain didn't share {}'s sign-in — reading its saved file; re-enable to retry",
+            self.holder()
+        )
+    }
+
     /// The service the request goes to. Transport states name it, because
     /// "couldn't reach Claude Code" would send the operator looking at a local
     /// program that was never asked anything.
@@ -375,6 +387,21 @@ impl PlanUsageError {
             PlanErrorKind::AccountChanged => {
                 format!("{holder}'s account could not be confirmed — will read it again")
             }
+        }
+    }
+
+    /// [`user_message`](Self::user_message) for a read made from the saved file
+    /// because the keychain refused. An expired or rejected sign-in is the one
+    /// that differs: running the program may renew only the keychain's copy,
+    /// so the way out is to have the keychain asked again.
+    #[must_use]
+    pub fn user_message_reading_the_file(&self) -> String {
+        match self.kind {
+            PlanErrorKind::SignInExpired => format!(
+                "{}'s saved file sign-in has expired — re-enable and allow the keychain",
+                self.provider.holder()
+            ),
+            _ => self.user_message(),
         }
     }
 
@@ -803,5 +830,25 @@ mod tests {
             assert_eq!(Provider::from_id(id), Some(provider));
         }
         assert_eq!(Provider::from_id("unknown"), None);
+    }
+
+    /// With the keychain refused, running the program may renew only the copy
+    /// that is not read, so the expired file sign-in names the way back to the
+    /// keychain. Every other failure keeps its own words.
+    #[test]
+    fn an_expired_file_sign_in_after_a_refusal_says_how_to_reach_the_keychain() {
+        let failed = |kind| PlanUsageError::new(Provider::Claude, kind);
+        assert_eq!(
+            failed(PlanErrorKind::SignInExpired).user_message_reading_the_file(),
+            "Claude Code's saved file sign-in has expired — re-enable and allow the keychain"
+        );
+        for kind in [
+            PlanErrorKind::KeychainRefused,
+            PlanErrorKind::MissingScope,
+            PlanErrorKind::Http { status: 503 },
+        ] {
+            let error = failed(kind);
+            assert_eq!(error.user_message_reading_the_file(), error.user_message());
+        }
     }
 }

@@ -63,7 +63,7 @@ use serde_json::Value;
 
 use crate::identity::lenient::{self, Document};
 use crate::identity::{fingerprint, Fingerprint};
-use crate::keychain::{KeychainError, KeychainReader};
+use crate::keychain::{KeychainError, KeychainReader, KeychainRefusal};
 use crate::{
     http, open_capped, plan_name, used_percent, AccessToken, Money, PlanErrorKind, PlanSpend,
     PlanUsage, PlanUsageError, PlanWindow, Provider, WindowSpan, SESSION_MINUTES, WEEK_MINUTES,
@@ -185,7 +185,31 @@ pub fn read_token(
     keychain: Option<(&dyn KeychainReader, &str)>,
     file: Option<&Path>,
 ) -> Result<AccessToken, PlanErrorKind> {
-    let in_keychain = keychain.map(|(reader, account)| from_keychain(reader, account));
+    read_token_remembering(keychain, file, &KeychainRefusal::default())
+}
+
+/// [`read_token`] for a caller that reads again and again. A refusal is recorded
+/// in `refusal` even when the file's sign-in is then used, and while one is
+/// recorded the keychain is not asked: it counts as refused, so a file that
+/// gives no token is still [`PlanErrorKind::KeychainRefused`].
+///
+/// # Errors
+/// See [`read_token`].
+pub fn read_token_remembering(
+    keychain: Option<(&dyn KeychainReader, &str)>,
+    file: Option<&Path>,
+    refusal: &KeychainRefusal,
+) -> Result<AccessToken, PlanErrorKind> {
+    let in_keychain = keychain.map(|(reader, account)| {
+        if refusal.is_set() {
+            return Found::Refused;
+        }
+        let found = from_keychain(reader, account);
+        if matches!(found, Found::Refused) {
+            refusal.record();
+        }
+        found
+    });
     let in_file = file.map(from_file);
     let mut saved: Option<SavedToken> = None;
     let mut found = Vec::with_capacity(2);
@@ -227,7 +251,7 @@ pub fn read_token(
 ///
 /// # Errors
 /// See [`read_token`].
-pub fn read_this_machine() -> Result<AccessToken, PlanErrorKind> {
+pub fn read_this_machine(refusal: &KeychainRefusal) -> Result<AccessToken, PlanErrorKind> {
     let file = dirs::home_dir().map(|home| credentials_file(&home));
     #[cfg(target_os = "macos")]
     {
@@ -236,11 +260,11 @@ pub fn read_this_machine() -> Result<AccessToken, PlanErrorKind> {
             .or_else(|| std::env::var("USERNAME").ok());
         let account = keychain_account(user.as_deref());
         let reader = crate::keychain::SecurityCli::default();
-        read_token(Some((&reader, &account)), file.as_deref())
+        read_token_remembering(Some((&reader, &account)), file.as_deref(), refusal)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        read_token(None, file.as_deref())
+        read_token_remembering(None, file.as_deref(), refusal)
     }
 }
 

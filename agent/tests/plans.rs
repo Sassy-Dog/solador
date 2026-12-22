@@ -26,8 +26,10 @@ use solador_agent::plans::{
     enabled_from, parse_enabled, spawn, tick, Dirs, PlansState, INTERVAL_SECS, SCHEDULE_FILE,
 };
 use subscription::identity::{fingerprint, Fingerprint};
+use subscription::keychain::{KeychainError, KeychainReader, KeychainRefusal};
 use subscription::machine::{Clients, FilesUnder, Machine};
 use subscription::schedule::{self, Found, Schedule, Schedules};
+use subscription::SecretText;
 use subscription::{claude, codex, AccessToken, PlanErrorKind, Provider};
 use wiremock::{matchers, Mock, MockServer, Request, ResponseTemplate};
 
@@ -166,7 +168,7 @@ fn only(state: &PlansState, now: u64) -> wire::PlanReport {
 struct PanickingMachine;
 
 impl Machine for PanickingMachine {
-    fn claude_token(&self) -> Result<AccessToken, PlanErrorKind> {
+    fn claude_token(&self, _: &KeychainRefusal) -> Result<AccessToken, PlanErrorKind> {
         panic!("a sign-in was opened")
     }
     fn claude_profile(&self) -> Option<claude::Profile> {
@@ -196,7 +198,7 @@ impl Refusing {
 }
 
 impl Machine for Refusing {
-    fn claude_token(&self) -> Result<AccessToken, PlanErrorKind> {
+    fn claude_token(&self, _: &KeychainRefusal) -> Result<AccessToken, PlanErrorKind> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         Err(PlanErrorKind::KeychainRefused)
     }
@@ -667,8 +669,8 @@ struct SwitchesAfterTheLook {
 }
 
 impl Machine for SwitchesAfterTheLook {
-    fn claude_token(&self) -> Result<AccessToken, PlanErrorKind> {
-        FilesUnder(self.home.clone()).claude_token()
+    fn claude_token(&self, _: &KeychainRefusal) -> Result<AccessToken, PlanErrorKind> {
+        FilesUnder(self.home.clone()).claude_token(&KeychainRefusal::default())
     }
     fn claude_profile(&self) -> Option<claude::Profile> {
         let seen = FilesUnder(self.home.clone()).claude_profile();
@@ -742,9 +744,9 @@ impl Watching {
 }
 
 impl Machine for Watching {
-    fn claude_token(&self) -> Result<AccessToken, PlanErrorKind> {
+    fn claude_token(&self, _: &KeychainRefusal) -> Result<AccessToken, PlanErrorKind> {
         self.look();
-        self.files.claude_token()
+        self.files.claude_token(&KeychainRefusal::default())
     }
     fn claude_profile(&self) -> Option<claude::Profile> {
         self.look();
@@ -936,6 +938,67 @@ async fn a_refused_keychain_is_not_asked_again() {
         2,
         "a restart asks once more"
     );
+}
+
+/// A home whose file holds a sign-in, behind a keychain that refuses and counts.
+struct RefusingBesideAFile {
+    files: FilesUnder,
+    asked: AtomicUsize,
+}
+
+struct Refuses<'a>(&'a AtomicUsize);
+
+impl KeychainReader for Refuses<'_> {
+    fn generic_password(
+        &self,
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<Option<SecretText>, KeychainError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(KeychainError::TimedOut)
+    }
+}
+
+impl Machine for RefusingBesideAFile {
+    fn claude_token(&self, refusal: &KeychainRefusal) -> Result<AccessToken, PlanErrorKind> {
+        claude::read_token_remembering(
+            Some((&Refuses(&self.asked), "me")),
+            Some(&claude::credentials_file(&self.files.0)),
+            refusal,
+        )
+    }
+    fn claude_profile(&self) -> Option<claude::Profile> {
+        self.files.claude_profile()
+    }
+    fn codex_login(&self) -> Result<codex::Login, PlanErrorKind> {
+        self.files.codex_login()
+    }
+    fn codex_fingerprint(&self) -> Option<Fingerprint> {
+        self.files.codex_fingerprint()
+    }
+}
+
+/// With a sign-in in the file too, the figures are served with no error and the
+/// keychain is asked once (#953). Negative control: hand each read a new
+/// `KeychainRefusal` and it is asked at every one.
+#[tokio::test]
+async fn a_refused_keychain_beside_a_sign_in_in_the_file_is_asked_once() {
+    let host = Host::new().await;
+    host.claude_signed_in_as("acct-1");
+    host.answers(ok()).await;
+    let machine = Arc::new(RefusingBesideAFile {
+        files: FilesUnder(host.path().to_path_buf()),
+        asked: AtomicUsize::new(0),
+    });
+    let state = PlansState::new(&[Provider::Claude]);
+    for now in [1_000, 1_900, 2_800] {
+        tick(&state, &machine, &host.clients(), &host.dirs(), now).await;
+    }
+    assert_eq!(host.requests().await, 3);
+    assert_eq!(machine.asked.load(Ordering::SeqCst), 1);
+    let plan = only(&state, 2_800);
+    assert_eq!(plan.error, None);
+    assert!(plan.reading.is_some());
 }
 
 /// A reader that panics is an unreadable sign-in, and the report still answers.
