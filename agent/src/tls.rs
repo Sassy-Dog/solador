@@ -360,6 +360,15 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
+    /// The provider [`install_crypto_provider`] put in place, handed over
+    /// explicitly: rustls 0.23.49 deprecated the `builder()` calls that look it
+    /// up themselves.
+    fn installed_provider() -> Arc<rustls::crypto::CryptoProvider> {
+        rustls::crypto::CryptoProvider::get_default()
+            .expect("install_crypto_provider ran first")
+            .clone()
+    }
+
     #[test]
     fn flag_enabled_requires_exactly_one() {
         assert!(flag_enabled(Some("1")));
@@ -471,7 +480,9 @@ mod tests {
 
         let cert_der = rustls_pki_types::CertificateDer::from(material.cert_der.clone());
         let key_der = rustls_pki_types::PrivateKeyDer::try_from(material.key_der.clone()).unwrap();
-        let server_config = rustls::ServerConfig::builder()
+        let server_config = rustls::ServerConfig::builder_with_provider(installed_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![cert_der], key_der)
             .unwrap();
@@ -496,7 +507,9 @@ mod tests {
                 material.cert_der.clone(),
             ))
             .unwrap();
-        let client_config = rustls::ClientConfig::builder()
+        let client_config = rustls::ClientConfig::builder_with_provider(installed_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
         let server_name = rustls_pki_types::ServerName::IpAddress(
@@ -546,9 +559,12 @@ mod tests {
                 material.cert_der.clone(),
             ))
             .unwrap();
-        let verifier = rustls::client::WebPkiServerVerifier::builder(Arc::new(roots))
-            .build()
-            .unwrap();
+        let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
+            Arc::new(roots),
+            installed_provider(),
+        )
+        .build()
+        .unwrap();
 
         let cert = rustls_pki_types::CertificateDer::from(material.cert_der.clone());
         let now = rustls_pki_types::UnixTime::now();
@@ -629,7 +645,9 @@ mod tests {
 
         let cert_der = rustls_pki_types::CertificateDer::from(material.cert_der.clone());
         let key_der = rustls_pki_types::PrivateKeyDer::try_from(material.key_der.clone()).unwrap();
-        let server_config = rustls::ServerConfig::builder()
+        let server_config = rustls::ServerConfig::builder_with_provider(installed_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![cert_der], key_der)
             .unwrap();
