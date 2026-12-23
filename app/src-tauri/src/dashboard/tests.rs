@@ -2835,3 +2835,109 @@ fn failed_write_rolls_back_and_invalid_edits_never_reach_disk() {
     assert!(crate::persist_dashboard(&mut store, default_layout(), 1).is_err());
     assert_eq!(store.dashboard(), Some(&saved));
 }
+
+fn overview_tile(
+    id: &str,
+    source: &str,
+    title: &str,
+    hidden: bool,
+) -> crate::settings::OverviewTile {
+    crate::settings::OverviewTile {
+        id: id.into(),
+        title: title.into(),
+        source: source.into(),
+        hidden,
+    }
+}
+
+#[test]
+fn the_tiles_group_lists_shown_then_hidden_then_types_with_no_tile() {
+    let tiles = [
+        overview_tile("a", "hosts", "Machines", true),
+        overview_tile("b", "ghWorkflows", "my repos", false),
+        overview_tile("c", "ghRunners", "Runners", false),
+    ];
+    let group = tiles_group(&tiles, Some(&["hosts", "ghWorkflows", "services"]));
+    assert_eq!(group["id"], "tiles");
+    assert_eq!(group["sections"], json!([]));
+    // A name reads as its tile paints it. A type is listed only when its source
+    // is set up and it has no tile, a hidden one included.
+    assert_eq!(
+        group["items"],
+        json!([
+            {"page": "tile:b", "title": "My Repos", "note": null},
+            {"page": "tile:c", "title": "Runners", "note": null},
+            {"page": "tile:a", "title": "Machines", "note": "Hidden"},
+            {"page": "tile-type:services", "title": "Service Health", "note": "Not on dashboard"},
+        ])
+    );
+}
+
+#[test]
+fn no_tile_type_is_listed_until_the_sources_are_known() {
+    assert_eq!(tiles_group(&[], None)["items"], json!([]));
+}
+
+/// The page is the only place a tile is edited, so a setting added to the tile
+/// and to no section would be unreachable.
+#[test]
+fn every_tile_setting_has_exactly_one_field() {
+    let configure = configure();
+    let mut fields: Vec<String> = list(&configure, "sections")
+        .iter()
+        .flat_map(|section| list(section, "fields"))
+        .map(|field| string(field, "id").to_owned())
+        .collect();
+    // Where it sits is the layout's order, not a field of the tile's.
+    fields.retain(|id| id != "position");
+    fields.sort();
+    let tile = serde_json::to_value(DashboardTile::new("a", "hosts", "Machines", "all")).unwrap();
+    // The rest is identity, the header's Hide, and the sort its columns set.
+    let elsewhere = [
+        "id",
+        "source",
+        "hidden",
+        "widths",
+        "sortBy",
+        "sortDescending",
+    ];
+    let mut settings: Vec<String> = tile
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|key| !elsewhere.contains(&key.as_str()))
+        .cloned()
+        .collect();
+    settings.sort();
+    assert_eq!(fields, settings);
+}
+
+#[test]
+fn every_field_is_labelled_named_for_undo_and_offers_what_it_accepts() {
+    let configure = configure();
+    for field in list(&configure, "sections")
+        .iter()
+        .flat_map(|section| list(section, "fields"))
+    {
+        let id = string(field, "id");
+        assert!(!string(field, "label").is_empty(), "{id} has no label");
+        assert!(
+            !string(field, "undoName").is_empty(),
+            "{id} has no undo name"
+        );
+        let sources = field["sources"].as_array();
+        for source in sources.into_iter().flatten() {
+            assert!(SOURCES.iter().any(|(s, _)| source == s), "{id}: {source}");
+        }
+        // Each choice is one `validate` takes, on a tile that has the field.
+        let on = sources.map_or("hosts", |s| s[0].as_str().unwrap());
+        for option in list(field, "options") {
+            let mut tile =
+                serde_json::to_value(DashboardTile::new("a", on, "Tile", "all")).unwrap();
+            tile[id] = option["value"].clone();
+            let layout = json!({"revision": 0, "tiles": [tile]});
+            let read = layout_from_ipc(layout).unwrap_or_else(|e| panic!("{id} {option}: {e}"));
+            validate(&read).unwrap_or_else(|e| panic!("{id} {option}: {e}"));
+        }
+    }
+}

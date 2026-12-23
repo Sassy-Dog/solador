@@ -892,6 +892,15 @@ fn the_payload_carries_every_section_the_pages_paint() {
 }
 
 /// The pages the settings list names in one group, in the order it paints them.
+fn nav_group<'a>(nav: &'a Value, id: &str) -> &'a Value {
+    nav["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .find(|g| g["id"] == id)
+        .expect("group")
+}
+
 fn nav_pages(items: &Value) -> Vec<&str> {
     items
         .as_array()
@@ -905,8 +914,7 @@ fn nav_pages(items: &Value) -> Vec<&str> {
 fn the_nav_lists_every_source_once_in_the_sources_page_order() {
     let (settings, hosts, repos, stored) = sample();
     let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
-    let sources = &vm["nav"]["groups"][0];
-    assert_eq!(sources["id"], "sources");
+    let sources = nav_group(&vm["nav"], "sources");
     let listed: Vec<&str> = sources["sections"]
         .as_array()
         .expect("sections")
@@ -926,10 +934,14 @@ fn the_nav_lists_every_source_once_in_the_sources_page_order() {
 #[test]
 fn the_nav_names_the_fixed_pages_in_order() {
     let vm = empty_view();
-    let groups = &vm["nav"]["groups"];
-    assert_eq!(nav_pages(&groups[0]["items"]), ["add-source", "sources"]);
+    let nav = &vm["nav"];
+    assert_eq!(nav["groups"][0]["id"], "tiles");
     assert_eq!(
-        nav_pages(&groups[1]["items"]),
+        nav_pages(&nav_group(nav, "sources")["items"]),
+        ["add-source", "sources"]
+    );
+    assert_eq!(
+        nav_pages(&nav_group(nav, "app")["items"]),
         ["refresh", "window", "privacy", "about"]
     );
 }
@@ -941,7 +953,7 @@ fn the_nav_names_a_source_by_its_own_name_only_where_there_can_be_several() {
     let (settings, hosts, repos, stored) = sample();
     let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
     let title_of = |page: String| {
-        vm["nav"]["groups"][0]["sections"]
+        nav_group(&vm["nav"], "sources")["sections"]
             .as_array()
             .expect("sections")
             .iter()
@@ -956,6 +968,27 @@ fn the_nav_names_a_source_by_its_own_name_only_where_there_can_be_several() {
     assert_eq!(title_of("source:sentry".into()), Some(json!("Sentry")));
 }
 
+/// The Containers tile reads the machines' own agents, so no source names it.
+#[test]
+fn a_tile_type_is_set_up_when_a_source_feeds_it() {
+    let none = Settings::default();
+    let stored = StoredSecrets::default();
+    let host = [Host::new("ubu-01", "ubu-01.example")];
+    assert_eq!(
+        fed_tile_sources(&none, &[], &host, &[], &stored),
+        ["hosts", "containers"]
+    );
+    assert!(fed_tile_sources(&none, &[], &[], &[], &stored)
+        .iter()
+        .all(|source| *source != "containers"));
+    let (settings, _, _, stored) = sample();
+    let fed = fed_tile_sources(&settings, &[], &[], &[], &stored);
+    for source in ["usage", "sentryCrons", "azureCost"] {
+        assert!(fed.contains(&source), "{source}");
+    }
+    assert!(!fed.contains(&"openclawAgents"));
+}
+
 #[test]
 fn a_source_no_group_names_is_still_in_the_nav() {
     let status = row_status("Configured", false);
@@ -967,8 +1000,10 @@ fn a_source_no_group_names_is_still_in_the_nav() {
             {"id": "new", "title": "New kind", "status": status},
         ],
     });
-    let nav = nav_section(&connections, &no_updates());
-    let sections = nav["groups"][0]["sections"].as_array().expect("sections");
+    let nav = nav_section(json!({"id": "tiles"}), &connections, &no_updates());
+    let sections = nav_group(&nav, "sources")["sections"]
+        .as_array()
+        .expect("sections");
     assert_eq!(sections.len(), 2);
     assert_eq!(sections[1]["heading"], "");
     assert_eq!(nav_pages(&sections[1]["items"]), ["source:new"]);
@@ -978,7 +1013,8 @@ fn a_source_no_group_names_is_still_in_the_nav() {
 fn the_nav_counts_the_sources_that_need_attention() {
     let badge = |count: &str| {
         let connections = json!({"attentionCount": count, "groups": [], "rows": []});
-        nav_section(&connections, &no_updates())["groups"][0]["items"][1]["badge"].clone()
+        let nav = nav_section(json!({"id": "tiles"}), &connections, &no_updates());
+        nav_group(&nav, "sources")["items"][1]["badge"].clone()
     };
     assert_eq!(badge("2"), "2");
     assert_eq!(badge(""), Value::Null);
@@ -1117,7 +1153,7 @@ fn an_empty_sources_page_never_says_connection() {
         assert!(!text.to_lowercase().contains("connection"), "{text}");
     }
     assert_eq!(vm["connections"]["heading"], "Sources");
-    assert_eq!(vm["nav"]["groups"][0]["heading"], "Sources");
+    assert_eq!(nav_group(&vm["nav"], "sources")["heading"], "Sources");
 }
 
 fn empty_view() -> Value {
@@ -3585,7 +3621,7 @@ fn the_about_tab_is_badged_only_while_an_update_is_waiting() {
             CrashFacts::default(),
             updates,
         );
-        let about = &vm["nav"]["groups"][1]["items"][3];
+        let about = &nav_group(&vm["nav"], "app")["items"][3];
         assert_eq!(about["page"], "about");
         about["badge"].clone()
     };

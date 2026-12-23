@@ -1451,11 +1451,13 @@ pub fn view(
         part_reads: _,
     } = store;
     let connections = connections_section(store, stored, openclaw);
+    let fed = fed_tile_sources(settings, accounts, hosts, vendors, stored);
+    let tiles_group = crate::dashboard::tiles_group(tiles, Some(&fed));
     json!({
         "title": OPEN_LABEL,
         "openLabel": OPEN_LABEL,
         "closeLabel": "Done",
-        "nav": nav_section(&connections, &updates),
+        "nav": nav_section(tiles_group, &connections, &updates),
         "connections": connections,
         "general": general_tab(settings, tiles, crash),
         "accounts": accounts_tab(accounts, repos, stored),
@@ -2395,7 +2397,7 @@ fn connections_section(
 /// Built from the Sources page's own payload (`connections`), so the list and
 /// that page cannot disagree about which sources exist or what they need. A
 /// source's page id is `source:` and its row id.
-fn nav_section(connections: &Value, updates: &Value) -> Value {
+fn nav_section(tiles_group: Value, connections: &Value, updates: &Value) -> Value {
     let rows = connections["rows"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
@@ -2437,6 +2439,7 @@ fn nav_section(connections: &Value, updates: &Value) -> Value {
         "label": OPEN_LABEL,
         "backLabel": format!("\u{2190} {OPEN_LABEL}"),
         "groups": [
+            tiles_group,
             {"id": "sources", "heading": SOURCES_LABEL, "sections": sections, "items": [
                 {"page": "add-source", "title": ADD_SOURCE_LABEL},
                 {"page": "sources", "title": "All sources", "badge": attention},
@@ -2593,6 +2596,38 @@ const REMOVE_TILES_STAY: &str =
 /// counts it). The one mapping from a credential item to what [`StoredSecrets`]
 /// read, for `store::source_save::FeedFacts`; the production walk and the test
 /// that holds the save's definition of "set up" to the Sources list both use it.
+/// The tile types something set up here feeds, in [`crate::dashboard::SOURCES`]
+/// order: the ones that get a settings page with no tile on the overview.
+///
+/// `store::source_save` owns the rule. It names no feeder for Containers, whose
+/// tile reads the same agents Machines does, so that type goes by Machines.
+#[must_use]
+pub fn fed_tile_sources(
+    settings: &Settings,
+    accounts: &[VendorAccount],
+    hosts: &[Host],
+    vendors: &[StatusVendor],
+    stored: &StoredSecrets,
+) -> Vec<&'static str> {
+    let there = |key: SecretKey| stored_there(stored, key);
+    let facts = store::source_save::FeedFacts {
+        settings,
+        accounts,
+        hosts,
+        vendors,
+        there: &there,
+    };
+    crate::dashboard::SOURCES
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| {
+            let feeder = if *id == "containers" { "hosts" } else { id };
+            // No kind is left out, so this asks whether anything feeds it.
+            store::source_save::fed_elsewhere("", None, feeder, &facts)
+        })
+        .collect()
+}
+
 fn stored_there(stored: &StoredSecrets, key: SecretKey) -> bool {
     match key {
         SecretKey::NeonApiKey => stored.neon != StoredKey::Absent,

@@ -8397,3 +8397,14 @@ fn the_dump_flags_override_their_defaults() {
     assert_eq!(value_flag(&bare, "--width", 2732.0), 2732.0);
     assert_eq!(value_flag(&bare, "--hosts", 3), 3);
 }
+
+/// The settings list repaints its tiles from the dashboard's own answers while
+/// a tile page is open, so the two must send the same group.
+#[test]
+fn the_settings_list_and_the_dashboard_send_the_same_tiles_group() {
+    let (_dir, _rt, app) = app_with_remotes(1);
+    let settings = settings_payload(&app);
+    let group = &settings["nav"]["groups"][0];
+    assert_eq!(group["id"], "tiles");
+    assert_eq!(*group, dashboard_view_in(1400.0, &app)["tilesGroup"]);
+}

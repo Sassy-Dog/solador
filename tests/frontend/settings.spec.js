@@ -213,6 +213,7 @@ async function goToPage(page, id) {
 }
 
 /** One entry of the settings list in the payload, by its page. */
+const navGroup = (settings, id) => settings.nav.groups.find((g) => g.id === id);
 const navItem = (settings, id) => settings.nav.groups
   .flatMap((g) => [...g.items, ...g.sections.flatMap((section) => section.items)])
   .find((item) => item.page === id);
@@ -348,7 +349,7 @@ test("a source just added is open and marked in the list", async ({ page, baseUR
   const account = next.connections.rows.find((r) => r.kind === "account");
   next.connections.rows.push({ ...structuredClone(account), id: `account:${id}`, entityId: id, identity: "fresh" });
   next.accounts.rows.push({ ...structuredClone(next.accounts.rows[0]), id });
-  next.nav.groups[0].sections[0].items.push({ page: `source:account:${id}`, title: "fresh", status: account.status });
+  navGroup(next, "sources").sections[0].items.push({ page: `source:account:${id}`, title: "fresh", status: account.status });
   await addConnection(page, "account");
   await expect(currentPage(page)).toHaveAttribute("data-page", "add-source");
   await page.locator("#walk-name").fill("fresh");
@@ -423,7 +424,7 @@ function manyHosts(settings) {
   const { rows, groups } = settings.connections;
   const host = rows.find((r) => r.kind === "host");
   const group = groups.find((g) => g.rows.includes(host.id));
-  const section = settings.nav.groups[0].sections.find((s) => s.id === group.id);
+  const section = navGroup(settings, "sources").sections.find((s) => s.id === group.id);
   for (let n = 0; n < 40; n++) {
     const id = `host:many-${n}`, identity = n ? `host-${n}` : LONG_NAME;
     rows.push({ ...host, id, entityId: `many-${n}`, identity });
@@ -492,7 +493,7 @@ test("a host just added is brought into sight in a long list", { tag: "@webkit" 
   const next = structuredClone(settings);
   const host = next.connections.rows.find((r) => r.id === "host:many-39");
   next.connections.rows.push({ ...host, id: "host:fresh", entityId: "fresh", identity: "fresh" });
-  next.nav.groups[0].sections.find((g) => g.items.some((i) => i.page === "source:host:many-39"))
+  navGroup(next, "sources").sections.find((g) => g.items.some((i) => i.page === "source:host:many-39"))
     .items.push({ page: "source:host:fresh", title: "fresh", status: host.status });
   await addConnection(page, "host");
   await page.locator("#host-name").fill("fresh");

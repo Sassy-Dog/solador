@@ -3177,12 +3177,40 @@ fn settings_payload(app: &App) -> Value {
     )
 }
 
+/// The settings list's Tiles group, for a page that saves tiles: the same one
+/// [`settings_payload`] sends, over the cached credential snapshot, so it reads
+/// no credential store.
+fn tiles_group(app: &App) -> Value {
+    let stored = app
+        .stored_secrets
+        .lock()
+        .expect("stored secrets poisoned")
+        .clone();
+    let store = app.store.lock().expect("store poisoned");
+    let fed = stored.map(|stored| {
+        settings::fed_tile_sources(
+            store.settings(),
+            store.accounts(),
+            store.hosts(),
+            store.status_vendors(),
+            &stored,
+        )
+    });
+    dashboard::tiles_group(&overview_tiles(&store), fed.as_deref())
+}
+
 /// The overview's tiles as Settings knows them.
 fn overview_tiles(store: &Store) -> Vec<settings::OverviewTile> {
-    store
-        .dashboard()
-        .cloned()
-        .unwrap_or_else(dashboard::default_layout)
+    layout_tiles(
+        store
+            .dashboard()
+            .cloned()
+            .unwrap_or_else(dashboard::default_layout),
+    )
+}
+
+fn layout_tiles(layout: store::DashboardLayout) -> Vec<settings::OverviewTile> {
+    layout
         .tiles
         .into_iter()
         .map(|tile| settings::OverviewTile {
@@ -3400,6 +3428,7 @@ fn dashboard_view_in(width: f64, app: &App) -> Value {
         settings.layout_breakpoints,
     );
     view["windowSize"] = crate::settings::window_size_readout(&settings);
+    view["tilesGroup"] = tiles_group(app);
     // The version an update is waiting for, or null: the gear marks itself
     // from this, in words Rust put in `labels.settingsUpdate`.
     view["updateAvailable"] = json!(app.update.lock().expect("update state poisoned").offer());
@@ -8586,6 +8615,9 @@ fn dump_dashboard_with(
     // The real payload's shape, off as in a fresh store: an e2e spec that wants
     // the readout turns it on in its own copy.
     view["windowSize"] = crate::settings::window_size_readout(&cadences);
+    // Every source is set up here, so each type with no tile has a page.
+    let fed: Vec<&str> = dashboard::SOURCES.iter().map(|(id, _)| *id).collect();
+    view["tilesGroup"] = dashboard::tiles_group(&layout_tiles(layout.clone()), Some(&fed));
     // The real payload always carries the key; no update is waiting here.
     view["updateAvailable"] = Value::Null;
     view

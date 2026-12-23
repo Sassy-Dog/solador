@@ -2379,6 +2379,102 @@ fn single_page_sources(page_fields: &Value) -> Vec<&'static str> {
         .collect()
 }
 
+/// The settings list's **Tiles** group: a page per tile on the dashboard in its
+/// order, then the hidden ones, then one per type that has no tile although a
+/// source in `fed` feeds it. `fed` is `None` until the credentials have been
+/// read: unknown is not "set up", so no type is listed then.
+pub fn tiles_group(tiles: &[crate::settings::OverviewTile], fed: Option<&[&str]>) -> Value {
+    let page = |tile: &crate::settings::OverviewTile, note: Value| json!({"page": format!("tile:{}", tile.id), "title": title_case(&tile.title), "note": note});
+    let (hidden, shown): (Vec<_>, Vec<_>) = tiles.iter().partition(|tile| tile.hidden);
+    let mut items: Vec<Value> = shown.into_iter().map(|t| page(t, Value::Null)).collect();
+    items.extend(hidden.into_iter().map(|t| page(t, json!("Hidden"))));
+    items.extend(
+        SOURCES
+            .iter()
+            .filter(|(id, _)| fed.is_some_and(|fed| fed.contains(id)))
+            .filter(|(id, _)| !tiles.iter().any(|tile| tile.source == *id))
+            .map(|(id, title)| {
+                json!({"page": format!("tile-type:{id}"), "title": title_case(title), "note": "Not on dashboard"})
+            }),
+    );
+    json!({"id": "tiles", "heading": "Tiles", "sections": [], "items": items})
+}
+
+/// One tile setting on its page. `sources` empty means every tile has it.
+fn page_field(
+    id: &str,
+    label: &str,
+    kind: &str,
+    sources: &[&str],
+    undo_name: &str,
+    options: &[(Value, &str)],
+    help: &str,
+) -> Value {
+    let options: Vec<Value> = options
+        .iter()
+        .map(|(value, label)| json!({"value": value, "label": label}))
+        .collect();
+    let sources = (!sources.is_empty()).then_some(sources);
+    json!({"id": id, "label": label, "kind": kind, "sources": sources, "undoName": undo_name,
+        "options": options, "help": help})
+}
+
+/// A tile page's own settings, in the order and under the headings it shows
+/// them. The page paints this and saves each field on its own; `options` empty
+/// on a select means its choices come from the reading (what to show, position).
+fn page_sections() -> Value {
+    let table_list = [(json!("table"), "Table"), (json!("list"), "List")];
+    let number = |mut field: Value, range: std::ops::RangeInclusive<u8>| {
+        field["min"] = json!(range.start());
+        field["max"] = json!(range.end());
+        field
+    };
+    json!([
+        {"id": "display", "heading": "Display", "fields": [
+            page_field("title", "Tile name", "text", &[], "name", &[], ""),
+            page_field("scope", "Show", "select", &[], "what it shows", &[], ""),
+            page_field("selectedRepos", "Repositories in this tile", "checks", &["ghWorkflows"], "repositories", &[],
+                "Leave all unchecked to include every repo in this scope, including new repos."),
+            page_field("presentation", "Presentation", "select", &[], "presentation",
+                &[(json!("summary"), "Summary"), (json!("detailed"), "Detailed")], ""),
+            page_field("rowLimit", "Rows to show", "select", &["ghWorkflows", "ghRunners"], "rows to show",
+                &[(json!("auto"), "Automatic"), (json!("5"), "5"), (json!("10"), "10"), (json!("20"), "20"),
+                  (json!("50"), "50"), (json!("all"), "All")], ""),
+            page_field("showDisk", "Disk strip", "select", &["hosts"], "Disk strip",
+                &[(json!(true), "Show"), (json!(false), "Hide")], ""),
+            page_field("runnerView", "Runner view", "select", &["ghRunners"], "runner view",
+                &[(json!("list"), "Individual runners"), (json!("grouped"), "By OS, architecture and group labels")], ""),
+            page_field("repoLayout", "Layout", "select", &["ghWorkflows"], "layout",
+                &[(json!(REPO_LAYOUTS[0]), "Cards"), (json!(REPO_LAYOUTS[1]), "Sections")],
+                "Cards gives each owner its own box; Sections lists every owner in one table. The tile and its Full view both use it."),
+        ]},
+        {"id": "layout", "heading": "Layout", "fields": [
+            page_field("width", "Width", "select", &[], "width",
+                &[(json!("tiny"), "Tiny (1/4)"), (json!("small"), "Small (1/3)"), (json!("medium"), "Medium (1/2)"),
+                  (json!("large"), "Large (2/3)"), (json!("xlarge"), "X-Large (3/4)"), (json!("wide"), "Full")], ""),
+            page_field("rowSpan", "Height", "select", &[], "height",
+                &[(json!(1), "1 row"), (json!(2), "2 rows")], ""),
+            page_field("position", "Position", "select", &[], "position", &[], ""),
+        ]},
+        {"id": "detail", "heading": "Detail", "fields": [
+            page_field("detailView", "Detail layout", "select", &[], "Detail layout", &table_list,
+                "Whether this tile\u{2019}s Detail lists its rows as a table or as a list."),
+        ]},
+        {"id": "full", "heading": "Full view", "fields": [
+            number(page_field("coreRowSpan", "CPU core rows", "number", &["hosts"], "CPU core rows", &[],
+                "How many rows tall the per-core CPU grid is on every host card in this tile\u{2019}s Full view."), CORE_ROW_SPAN_RANGE),
+            page_field("hostOverflow", "When host cards don\u{2019}t fit", "select", &["hosts"], "host card layout",
+                &[(json!("stack"), crate::settings::host_overflow_label(HostOverflowMode::Stack)),
+                  (json!("tabs"), crate::settings::host_overflow_label(HostOverflowMode::Tabs))],
+                "What this tile\u{2019}s Full view does when the window is too narrow to show host cards side by side."),
+            page_field("runnerFullView", "Full view layout", "select", &["ghRunners"], "Full view layout", &table_list,
+                "Whether this tile\u{2019}s Full view lists runners as a table or as a list. Detail has its own choice."),
+            number(page_field("rowGapPx", "Row spacing (px)", "number", &[], "row spacing", &[],
+                "Space between two rows of the same list in this tile\u{2019}s views. 0 sits them flush, which is the default: it decides how many rows fit on screen."), ROW_GAP_PX_RANGE),
+        ]},
+    ])
+}
+
 /// The words and structure of a tile's Configure switch (#647): which pages it
 /// has, which view settings each page holds and for which sources, and the
 /// label, range and help of each. The pages are `TILE_VIEWS` behind **This
@@ -2402,6 +2498,11 @@ fn configure() -> Value {
     });
     let table_list = json!([{"id":"table","label":"Table"},{"id":"list","label":"List"}]);
     json!({
+        "sections": page_sections(),
+        "previewHeading": "Preview",
+        "otherViewsHeading": "Other views",
+        "sharedByHeading": "Every {source} tile",
+        "sharedNote": "Saved as you change it. Undo does not cover these.",
         "switchLabel": "Settings for",
         "everyViewHeading": "Every view of this tile",
         // Heads the settings every tile of a source shares, laid out after the
