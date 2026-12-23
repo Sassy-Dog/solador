@@ -6263,7 +6263,14 @@ STUB
 printf 'ARGV=%s TOKEN=%s BIND=%s USAGE=%s HELPER=%s LOG=%s\n' "$*" "${SOLADOR_AGENT_TOKEN:-<unset>}" \
     "${SOLADOR_AGENT_BIND:-<unset>}" "${SOLADOR_AGENT_PLAN_USAGE:-<unset>}" "${SOLADOR_AGENT_PLAN_HELPER:-<unset>}" "${RUST_LOG:-<unset>}"
 STUB
-    chmod +x "$helper_probe"
+    # The same agent from before the helper: its --help names only plan limits.
+    local old_probe="$TMP/launcher-old-probe"
+    { printf '#!/bin/sh\n[ "${1:-}" = "--help" ] && { echo SOLADOR_AGENT_PLAN_USAGE; exit 0; }\n'
+      sed 1d "$helper_probe"; } > "$old_probe"
+    { printf '#!/bin/sh\n[ "${1:-}" = "--help" ] && { echo SOLADOR_AGENT_PLAN_USAGE SOLADOR_AGENT_PLAN_HELPER; exit 0; }\n'
+      sed 1d "$helper_probe"; } > "$helper_probe.new"
+    mv -f "$helper_probe.new" "$helper_probe"
+    chmod +x "$helper_probe" "$old_probe"
     printf 'SOLADOR_AGENT_TOKEN=tok-helper\nSOLADOR_AGENT_BIND=127.0.0.1\nSOLADOR_AGENT_PLAN_USAGE=claude\nSOLADOR_AGENT_PLAN_HELPER=1\nRUST_LOG=info\n' > "$helper_env"
     run_launcher "$helper_probe" "$helper_env" "$log" plans
     assert_eq "the launcher's plans mode runs the helper without the token" \
@@ -6271,6 +6278,15 @@ STUB
     run_launcher "$helper_probe" "$helper_env" "$log"
     assert_eq "negative control: the service's own start has the token and no argument" \
         "ARGV= TOKEN=tok-helper BIND=127.0.0.1 USAGE=claude HELPER=1 LOG=info" "$(cat "$INSTALL_OUT")"
+    # A rollback past the helper: that agent would read the sign-ins itself.
+    run_launcher "$old_probe" "$helper_env" "$log"
+    assert_eq "a --login-user service from before the helper starts with plan limits off" \
+        "ARGV= TOKEN=tok-helper BIND=127.0.0.1 USAGE=<unset> HELPER=1 LOG=info" "$(cat "$INSTALL_OUT")"
+    assert_file_has "and the launcher says so" "$STDERR" "started with plan limits off"
+    printf 'SOLADOR_AGENT_TOKEN=tok-helper\nSOLADOR_AGENT_PLAN_USAGE=claude\n' > "$helper_env"
+    run_launcher "$old_probe" "$helper_env" "$log"
+    assert_eq "negative control: a per-user install of that release keeps its plan limits" \
+        "ARGV= TOKEN=tok-helper BIND=<unset> USAGE=claude HELPER=<unset> LOG=<unset>" "$(cat "$INSTALL_OUT")"
     if grep -q "EVIL" "$STDERR"; then
         fail "the launcher never echoes the file's contents" "a line's text reached stderr"
     else
@@ -9348,7 +9364,7 @@ STUB
     assert_output_has "that refusal names --uninstall" "$(cat "$INSTALL_OUT")" "--uninstall"
     assert_output_has "and says the token and pairing survive" "$(cat "$INSTALL_OUT")" "pairing survive"
 
-    # ---- plan limits off: no helper, no launchctl at all ----
+    # ---- plan limits off: no helper, and launchd only asked ----
     rm -rf "$home"; mkdir -p "$home"
     reset_argv_logs
     INSTALL_STDIN="tok-login
@@ -9360,7 +9376,8 @@ STUB
     else
         pass "no plan limits, no SOLADOR_AGENT_PLAN_HELPER"
     fi
-    assert_empty "no plan limits, no launchctl call" "$(cat "$STUB_LAUNCHCTL_ARGV")"
+    assert_eq "no plan limits: launchd is asked about the helper and told nothing" \
+        "print gui/$uid/app.solador.agent.plans" "$(cat "$STUB_LAUNCHCTL_ARGV")"
 
     # ---- turned on with nobody at the desktop, then off ----
     reset_argv_logs
@@ -9379,6 +9396,40 @@ STUB
     else
         pass "off removes the helper, the hand-off and both keys"
     fi
+
+    # ---- off, but launchd will not stop the helper: never reported as success ----
+    STUB_LAUNCHCTL_DOMAIN_EXIT=1 INSTALL_STDIN="" run_install "$home" --login-user --plan-usage=codex
+    reset_argv_logs
+    STUB_LAUNCHCTL_LOADED_EXIT=0 STUB_LAUNCHCTL_BOOTOUT_EXIT=5 INSTALL_STDIN="" \
+        run_install "$home" --login-user --plan-usage=off
+    out="$(cat "$INSTALL_OUT")"
+    assert_eq "off with a helper that will not stop exits 4" "4" "$INSTALL_STATUS"
+    assert_output_has "it says the helper may still read" "$out" "sign-ins once more"
+    assert_output_has "it names the command" "$out" "launchctl bootout gui/$uid/app.solador.agent.plans"
+    assert_output_has "the root step is still printed" "$out" "sudo launchctl kickstart -k system/app.solador.agent"
+    if [ -e "$hplist" ] || grep -q 'PLAN_HELPER\|PLAN_USAGE' "$env_file"; then
+        fail "the settings are off all the same" "something is left"
+    else
+        pass "the settings are off all the same"
+    fi
+    # The plist is gone by now: the re-run must still find the job.
+    reset_argv_logs
+    STUB_LAUNCHCTL_LOADED_EXIT=0 STUB_LAUNCHCTL_BOOTOUT_EXIT=5 INSTALL_STDIN="" run_install "$home" --login-user
+    assert_eq "a re-run that still cannot stop it exits 4 again" "4" "$INSTALL_STATUS"
+    reset_argv_logs
+    STUB_LAUNCHCTL_LOADED_EXIT=0 INSTALL_STDIN="" run_install "$home" --login-user
+    assert_eq "a re-run that stops it succeeds" "0" "$INSTALL_STATUS"
+    assert_file_has "having booted it out" "$STUB_LAUNCHCTL_ARGV" "bootout gui/$uid/app.solador.agent.plans"
+
+    # ---- the same during an uninstall, and its re-run ----
+    STUB_LAUNCHCTL_DOMAIN_EXIT=1 INSTALL_STDIN="" run_install "$home" --login-user --plan-usage=codex
+    reset_argv_logs
+    STUB_LAUNCHCTL_LOADED_EXIT=0 STUB_LAUNCHCTL_BOOTOUT_EXIT=5 run_install "$home" --uninstall --login-user
+    assert_eq "an uninstall that cannot stop the helper exits 4" "4" "$INSTALL_STATUS"
+    reset_argv_logs
+    STUB_LAUNCHCTL_LOADED_EXIT=0 run_install "$home" --uninstall --login-user
+    assert_eq "its re-run succeeds" "0" "$INSTALL_STATUS"
+    assert_file_has "having asked launchd again" "$STUB_LAUNCHCTL_ARGV" "bootout gui/$uid/app.solador.agent.plans"
 
     # ---- a release without the helper, and the other platform ----
     make_pre_helper_fixture 2026.9.8 aarch64-apple-darwin "$TEST_KEY_DIR/a.key" >/dev/null

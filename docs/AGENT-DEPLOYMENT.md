@@ -121,7 +121,12 @@
   starts only once the port is bound", since it has no port; the helper exits
   when its binary is replaced (`update` restarts only the daemon). The env key
   and the helper exist only while plan limits are on, and turning them off stops
-  the helper and removes the hand-off. A staged release whose `--help` does not
+  the helper and removes the hand-off; a helper launchd will not stop is exit 4,
+  and a `--login-user` re-run (`--uninstall` included) asks launchd again although
+  its plist is gone; `--system-daemon` alone does not. A binary from before
+  the helper ignores the env key and would read the sign-ins itself, so
+  `run-agent.sh`, which `update` and `rollback` never replace, starts one whose
+  `--help` does not name the key without `SOLADOR_AGENT_PLAN_USAGE`. A staged release whose `--help` does not
   name the key is refused with nothing changed. Unlike `--system-daemon`, this
   mode does call `launchctl`, for the helper alone, in the user's own domain.
 - **`agent/deploy/bootstrap.sh` is the checkout-free path onto `install.sh`

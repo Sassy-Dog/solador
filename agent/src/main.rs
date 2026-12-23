@@ -1004,6 +1004,14 @@ mod tests {
         assert!(usage().contains("SOLADOR_AGENT_PLAN_USAGE"), "{}", usage());
     }
 
+    /// `agent/deploy/install.sh` and, at every start of a `--login-user` service,
+    /// `agent/deploy/run-agent.sh` look for this name in the same `--help`.
+    /// Without it that service is started with plan limits off.
+    #[test]
+    fn help_names_the_plan_helper_key_because_the_launcher_looks_for_it() {
+        assert!(usage().contains("SOLADOR_AGENT_PLAN_HELPER"), "{}", usage());
+    }
+
     #[test]
     fn usage_names_the_version_state_it_is_in() {
         let text = usage();

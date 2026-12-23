@@ -120,6 +120,8 @@
 #
 # Exit status in --system-daemon mode, where 0 does NOT mean "serving": install
 # exit 0 = STAGED, not running (root's step, then --verify, are still owed);
+# exit 4 = staged too, but with --login-user and plan limits off the running plan
+# helper could not be stopped;
 # --verify exit 0 = /v1/health reports the installed version, 1 = it does not;
 # --uninstall exit 0 = the user-owned files are gone, and the root unload is
 # printed, not confirmed. The rows below this one describe the per-user modes.
@@ -877,12 +879,14 @@ linux_uninstall_hint() {
 }
 
 # remove_plan_helper (#962): stop and remove the sign-in helper and its hand-off.
-# No launchctl call unless the helper's plist is there, so a service user's
-# --system-daemon run still makes none. Sets MANAGER_STOP_FAILED, which only
-# --uninstall reads, when a loaded helper would not stop.
+# launchd is asked only when the helper's plist is there or this is a --login-user
+# run, so a service user's --system-daemon run still makes no launchctl call. The
+# second case is the re-run after a failed stop, whose first run already removed
+# the plist: that re-run has to say --login-user, for --uninstall too. Sets MANAGER_STOP_FAILED when a loaded helper would not stop: both
+# --uninstall and the install path that turns plan limits off exit 4 on it.
 remove_plan_helper() {
     local svc
-    if [ -e "$HELPER_PLIST_DST" ]; then
+    if [ -e "$HELPER_PLIST_DST" ] || [ "$LOGIN_USER" = true ]; then
         svc="gui/$(id -u 9>&-)/$HELPER_LABEL"
         if launchctl print "$svc" 9>&- >/dev/null 2>&1; then
             if launchctl bootout "$svc" 9>&- 2>/dev/null; then
@@ -2695,6 +2699,7 @@ if [ "$SYSTEM_DAEMON" = true ]; then
     if [ "$ENABLE_TIMER" = true ]; then
         stage_launch_agent_plist "$DAEMON_UPDATE_PLIST_SRC" "$DAEMON_UPDATE_PLIST_DST" "$UPDATE_LABEL" "$UPDATE_LOG_FILE" || exit 1
     fi
+    MANAGER_STOP_FAILED=false
     if [ "$LOGIN_USER" = true ]; then
         if [ "$PLAN_HELPER" = true ]; then
             mkdir -p "$(dirname "$HELPER_PLIST_DST")"
@@ -2763,6 +2768,16 @@ if [ "$SYSTEM_DAEMON" = true ]; then
     echo "To check immediately, run as $(id -un):"
     echo "    \"$DEST_BIN\" update      (or: rollback)"
     echo "or, from an administrator account:  sudo -u $(id -un) -H \"$DEST_BIN\" update"
+    # Last, so it is not lost above the steps, which still stand.
+    if [ "$MANAGER_STOP_FAILED" = true ]; then
+        echo >&2
+        echo "ERROR: plan limits are off in the env file, but the running plan helper could not be" >&2
+        echo "       stopped, so it may read $(id -un)'s sign-ins once more before it notices the new" >&2
+        echo "       binary and exits, and launchd keeps starting it until you sign out. Everything" >&2
+        echo "       else above was done. Stop it by hand, or re-run this with --login-user:" >&2
+        echo "           launchctl bootout gui/$(id -u)/$HELPER_LABEL" >&2
+        exit 4
+    fi
     exit 0
 fi
 
