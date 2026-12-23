@@ -612,6 +612,77 @@ test("opening a source from All sources puts focus on its page", { tag: "@webkit
   await expect(page.locator("#settingsBody h2").first()).toBeFocused();
 });
 
+test("opening a source's steps puts focus on the control to use first", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  await page.locator('.connection-row[data-connection="sentry"]').click();
+  await expect(page.locator(".walk [data-walk-focus]").first()).toBeFocused();
+  // An account's card opens its steps, where the token is typed.
+  await openAccountSteps(page, settings.accounts.rows[0].id);
+  await expect(page.locator(".walk [data-walk-focus]").first()).toBeFocused();
+});
+
+test("in a narrow window, returning to the open page keeps its place", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 700, height: 200 });
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, manyHosts);
+  const id = `source:${settings.connections.rows.find((r) => r.kind === "host" && settings.hosts.rows.some((h) => h.id === r.entityId)).id}`;
+  await goToPage(page, id);
+  await page.evaluate(() => scrollTo(0, 60));
+  const place = await page.evaluate(() => scrollY);
+  expect(place).toBeGreaterThan(0);
+  // Not `click()`, which scrolls to the button first.
+  await page.locator("#settingsBack").evaluate((el) => el.click());
+  await page.evaluate(() => scrollTo(0, 400));
+  await page.locator(`.nav-item[data-page="${id}"]`).evaluate((el) => el.click());
+  await expect(page.locator("#host-edit-name")).toBeVisible();
+  expect(await page.evaluate(() => scrollY)).toBe(place);
+});
+
+test("choosing the open page while asked about it stays, and drops the question", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const host = settings.connections.rows.find((r) => r.kind === "host");
+  await openConnection(page, host.id);
+  await page.locator("#host-edit-name").fill("renamed");
+  await page.locator("#settingsClose").click();
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await page.locator(`.nav-item[data-page="source:${host.id}"]`).click();
+  await expect(page.locator("#settingsConfirm")).toBeHidden();
+  await expect(page.locator("#host-edit-name")).toHaveValue("renamed");
+});
+
+test("choosing the source backs out of removing it", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await goToPage(page, "source:sentry");
+  const heading = await stepHeading(page).textContent();
+  await page.locator(".walk-remove").click();
+  await expect(stepHeading(page)).not.toHaveText(heading);
+  await goToPage(page, "source:sentry");
+  await expect(stepHeading(page)).toHaveText(heading);
+});
+
+test("holding Escape over a change asks once and keeps asking", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const host = settings.connections.rows.find((r) => r.kind === "host");
+  await openConnection(page, host.id);
+  await page.locator("#host-edit-name").fill("renamed");
+  await page.keyboard.down("Escape");
+  await page.keyboard.down("Escape");
+  await page.keyboard.up("Escape");
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+});
+
+test("the question stands while a ticked part is still unsaved", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await addConnection(page, "openai");
+  await pick(page, "api").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await pick(page, "subscription").click();
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await pick(page, "subscription").click();
+  await pick(page, "api").click();
+  await expect(page.locator("#settingsConfirm")).toBeHidden();
+});
+
 for (const way of ["Escape", "a press in the list"]) {
   test(`Keep editing after ${way} goes back to the field being typed in`, { tag: "@webkit" }, async ({ page, baseURL }) => {
     const settings = await openSettings(page, baseURL);

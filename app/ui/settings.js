@@ -345,6 +345,9 @@ function showPane(pane) {
   $s("settings").dataset.pane = pane;
 }
 
+/** How far down the open page was when the list took its place. */
+let pageScroll = 0;
+
 function focusHeading() {
   const heading = $s("settingsBody").querySelector("h2");
   if (!heading) return;
@@ -354,12 +357,14 @@ function focusHeading() {
 
 /** Whether choosing `page` in the list means the page already open, as it is.
  *  Not All sources, which drops its filter, nor an editor that is not the
- *  source's own page (an account's steps go back to its card). In a narrow
- *  window the list covers a page still being filled in, so Add source counts. */
+ *  source's own page (an account's steps go back to its card), nor a source
+ *  being removed, which goes back to its first step. In a narrow window the
+ *  list covers a page still being filled in, so Add source counts. */
 function alreadyOpen(page) {
   if (page !== S.page || page === "sources") return false;
   if (page === "add-source") return narrow.matches;
   if (!page.startsWith("source:")) return true;
+  if (S.walk && !S.walk.picked.size) return false;
   return Boolean(editorFor(page)?.walk) === Boolean(S.editor?.walk);
 }
 
@@ -387,7 +392,10 @@ function navItem(item) {
   };
   b.addEventListener("click", () => {
     if (alreadyOpen(item.page)) {
+      dismissQuestion();
+      const covered = narrow.matches && $s("settings").dataset.pane === "list";
       showPane("page");
+      if (covered) scrollTo(0, pageScroll);
       land();
       return;
     }
@@ -1838,8 +1846,6 @@ function disclosure(className, summary, ...content) {
   return details;
 }
 
-// Navigation never serializes a draft or a password. Keep the current DOM
-// alive until the operator either returns to it or explicitly discards it.
 /** Whether leaving now would lose something. `ticks` counts parts ticked in a
  *  source's steps too, which only Escape asks about. */
 const unsaved = (ticks) => unappliedEdits().length > 0 ||
@@ -1866,6 +1872,8 @@ function settleQuestion() {
 /** The last control used on the page, for focus to go back to. */
 let lastUsed = null;
 
+// Navigation never serializes a draft or a password. Keep the current DOM
+// alive until the operator either returns to it or explicitly discards it.
 function navigate(next, { ticks = false } = {}) {
   if (!unsaved(ticks)) { dismissQuestion(); next(); return; }
   // The question sits above the page it is about, which the list may be hiding.
@@ -1911,6 +1919,8 @@ function showPage(page, { route = null, editor = null } = {}) {
   S.search = {};
   S.openRepos = new Set();
   S.status = "";
+  // It may be a password field that was just discarded.
+  lastUsed = null;
   showPane("page");
   render();
   if (settingsOpen) scrollTo(0, 0);
@@ -1921,8 +1931,8 @@ function showPage(page, { route = null, editor = null } = {}) {
 function goTo(page, options) {
   navigate(() => {
     showPage(page, options);
-    // What was pressed went with the last page. A source's steps then take
-    // focus for themselves.
+    // What was pressed went with the last page. A source's steps then move
+    // focus on to the control to use first.
     focusHeading();
   });
 }
@@ -2662,7 +2672,9 @@ function walkEditor(entry) {
   // the operator (or a fast test) has already clicked into another field, and
   // moving focus then sends what they are typing into the wrong input.
   requestAnimationFrame(() => {
-    if (page.contains(document.activeElement)) return;
+    // The heading is only where focus waits for this.
+    const at = document.activeElement;
+    if (page.contains(at) && at !== page.querySelector("h2")) return;
     // Chosen from the list, where the operator may be moving on by keyboard.
     if ($s("settingsTabs").contains(document.activeElement)) return;
     page.querySelector("[data-walk-focus]")?.focus();
@@ -2838,6 +2850,7 @@ async function finishCloseSettings() {
   $s("settings").hidden = true;
   // Closing must remove a discarded password, not merely hide its input.
   S.walk = null;
+  lastUsed = null;
   $s("settingsBody").replaceChildren();
   dismissQuestion();
   // ...and puts it back.
@@ -2878,6 +2891,7 @@ $s("settingsClose").addEventListener("click", closeSettings);
 // The page stays as it is behind the list, typed text included: only choosing
 // another page leaves it, and that asks.
 $s("settingsBack").addEventListener("click", () => {
+  pageScroll = scrollY;
   showPane("list");
   currentItem()?.focus();
 });
