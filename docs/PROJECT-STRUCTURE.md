@@ -136,6 +136,8 @@
 │   │                       #   limits of the user the agent runs as, read through
 │   │                       #   crates/subscription and served at /v1/plans; off by
 │   │                       #   default
+│   ├── src/handoff.rs      #   the sign-in helper's figures file (#962,
+│   │                       #   install.sh --login-user)
 │   ├── src/tls.rs          #   SOLADOR_AGENT_TLS=1 (#447) — the self-signed
 │   │                       #   keypair's whole lifecycle, kept for the host's
 │   │                       #   lifetime; PEM on disk, DER in memory

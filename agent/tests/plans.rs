@@ -22,8 +22,10 @@ use std::sync::{Arc, Mutex};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use serde_json::json;
+use solador_agent::handoff::{self, HANDOFF_FILE};
 use solador_agent::plans::{
-    enabled_from, parse_enabled, spawn, tick, Dirs, PlansState, INTERVAL_SECS, SCHEDULE_FILE,
+    enabled_from, first_read_delay, follow, help, parse_enabled, spawn, tick, Dirs, Executable,
+    PlansState, INTERVAL_SECS, SCHEDULE_FILE,
 };
 use subscription::identity::{fingerprint, Fingerprint};
 use subscription::keychain::{KeychainError, KeychainReader, KeychainRefusal};
@@ -1298,6 +1300,293 @@ async fn no_response_or_log_line_holds_a_token_id_or_email() {
     assert!(!leaks(&text), "marked data in the log");
 }
 
+// ---- the sign-in helper and its hand-off (--login-user) -------------------
+
+fn handoff_path(host: &Host) -> PathBuf {
+    host.path().join("config").join(HANDOFF_FILE)
+}
+
+/// Runs the helper over `host`'s files until `passes` hand-offs are written, or
+/// for half a second.
+async fn run_helper(host: &Host, enabled: &[Provider], now: u64) {
+    let started = std::time::Instant::now();
+    let path = handoff_path(host);
+    let before = std::fs::metadata(&path)
+        .ok()
+        .and_then(|meta| meta.modified().ok());
+    let written = path.clone();
+    help(
+        enabled.to_vec(),
+        host.files(),
+        host.clients(),
+        host.dirs(),
+        path,
+        std::time::Duration::from_millis(5),
+        move || now,
+        move || {
+            let after = std::fs::metadata(&written)
+                .ok()
+                .and_then(|meta| meta.modified().ok());
+            after != before || started.elapsed() > std::time::Duration::from_millis(500)
+        },
+    )
+    .await;
+}
+
+/// What an agent that follows the hand-off at `path` answers.
+fn followed(path: &Path, now: u64) -> wire::PlanReport {
+    only(&follow(vec![Provider::Claude], path.to_path_buf()), now)
+}
+
+#[tokio::test]
+async fn the_helpers_figures_are_served_at_their_true_age_without_it() {
+    let host = Host::new().await;
+    host.claude_signed_in_as("acct-1");
+    host.answers(ok()).await;
+    run_helper(&host, &[Provider::Claude], 1_000_000).await;
+    assert_eq!(host.requests().await, 1);
+
+    // Signed out: nothing rewrites the file, and the figures only age.
+    let report = followed(&handoff_path(&host), 1_000_000 + 7_200);
+    assert_eq!(report.fingerprint, Some(fp("acct-1").to_hex()));
+    let reading = report.reading.unwrap();
+    assert_eq!(reading.age_seconds, 7_200);
+    assert_eq!(reading.plan.as_deref(), Some("Ultra"));
+    assert_eq!(report.error, None);
+    assert_eq!(host.requests().await, 1, "following reads nothing");
+
+    let text = std::fs::read_to_string(handoff_path(&host)).unwrap();
+    for held in ["tok\"", "acct-1", "org-1"] {
+        assert!(!text.contains(held), "the hand-off names an account");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(handoff_path(&host))
+            .unwrap()
+            .permissions();
+        assert_eq!(mode.mode() & 0o777, 0o600);
+    }
+}
+
+#[tokio::test]
+async fn a_status_line_that_ran_out_after_the_helper_stopped_is_not_sent() {
+    let host = Host::new().await;
+    host.claude_signed_in_as("acct-1");
+    host.answers(ResponseTemplate::new(503)).await;
+    let now = 1_000_000;
+    // First seen at `now - 60`, so the status line after it is this account's.
+    let state = PlansState::new(&[Provider::Claude]);
+    host.tick(&state, now - 60).await;
+    host.status_line_written_at(now - 30);
+    host.tick(&state, now).await;
+    handoff::save(&handoff_path(&host), state.report(now), now).unwrap();
+
+    let windows = |at| {
+        followed(&handoff_path(&host), at)
+            .status_line
+            .map_or(0, |line| line.windows.len())
+    };
+    assert_eq!(windows(now), 2);
+    assert_eq!(windows(now + 600), 1, "the five-hour window has reset");
+    assert_eq!(windows(now + 90_000), 0, "and then the week");
+}
+
+#[tokio::test]
+async fn a_hand_off_that_cannot_be_trusted_gives_no_figures() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(HANDOFF_FILE);
+    let empty = |case: &str| {
+        let report = followed(&path, 2_000);
+        assert_eq!(report.interval_seconds, INTERVAL_SECS, "{case}");
+        assert!(
+            report.reading.is_none() && report.error.is_none() && report.fingerprint.is_none(),
+            "{case}"
+        );
+    };
+    let good = r#"{"writtenAt":1000,"plans":[{"provider":"claude","intervalSeconds":900,"error":"not-signed-in"}]}"#;
+    let used = |case: &str| {
+        assert_eq!(
+            followed(&path, 2_000).error.as_deref(),
+            Some("not-signed-in"),
+            "{case}"
+        );
+    };
+
+    empty("absent");
+    assert_eq!(handoff::load(&path), handoff::Found::Absent);
+    for junk in [
+        "",
+        "not json",
+        "[]",
+        "{}",
+        r#"{"writtenAt":"soon","plans":[]}"#,
+    ] {
+        write(&path, junk);
+        assert_eq!(handoff::load(&path), handoff::Found::Unusable, "{junk}");
+        empty(junk);
+    }
+    // Negative control for every refusal below: the same bytes are used.
+    write(&path, good);
+    used("a plain file");
+    write(
+        &path,
+        &format!("{good}{}", " ".repeat(handoff::MAX_BYTES as usize)),
+    );
+    empty("oversized");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        write(&path, good);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
+        empty("writable by others");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        used("its owner's alone");
+        let target = dir.path().join("elsewhere");
+        std::fs::rename(&path, &target).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        empty("a link");
+        std::fs::remove_file(&path).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        empty("a pipe, without waiting on it");
+    }
+}
+
+/// A start launchd keeps repeating must not ask a vendor each time.
+///
+/// Negative control: the same helper over a schedule one interval old reads.
+#[tokio::test]
+async fn a_restarted_helper_keeps_the_read_cadence() {
+    let now = 1_000_000;
+    for (case, last_attempt, requests) in [
+        ("just read", now - 1, 0),
+        ("an interval ago", now - INTERVAL_SECS, 1),
+    ] {
+        let host = Host::new().await;
+        host.claude_signed_in_as("acct-1");
+        host.answers(ok()).await;
+        let mut saved = Schedules::default();
+        saved.set(
+            Provider::Claude,
+            Schedule {
+                last_attempt: Some(last_attempt),
+                ..Schedule::default()
+            },
+        );
+        schedule::save_file(&host.dirs().schedule, &saved).unwrap();
+        run_helper(&host, &[Provider::Claude], now).await;
+        assert_eq!(host.requests().await, requests, "{case}");
+        assert_eq!(handoff_path(&host).exists(), requests == 1, "{case}");
+    }
+}
+
+#[test]
+fn the_first_read_waits_out_the_interval_and_no_longer() {
+    let at = |last_attempt| {
+        let mut saved = Schedules::default();
+        saved.set(
+            Provider::Claude,
+            Schedule {
+                last_attempt,
+                ..Schedule::default()
+            },
+        );
+        first_read_delay(&saved, &[Provider::Claude], 10_000).as_secs()
+    };
+    assert_eq!(at(None), 0);
+    assert_eq!(at(Some(9_900)), INTERVAL_SECS - 100);
+    assert_eq!(at(Some(1_000)), 0);
+    assert_eq!(at(Some(20_000)), 0, "dated ahead of the clock");
+}
+
+/// A 429's wait is in the helper's schedule file, so a sign-out and in is not a
+/// way round it.
+#[tokio::test]
+async fn a_429_wait_survives_a_restarted_helper() {
+    let host = Host::new().await;
+    host.claude_signed_in_as("acct-1");
+    host.answers(throttled(3_600)).await;
+    run_helper(&host, &[Provider::Claude], 1_000_000).await;
+    assert_eq!(host.requests().await, 1);
+    run_helper(&host, &[Provider::Claude], 1_000_000 + INTERVAL_SECS).await;
+    assert_eq!(host.requests().await, 1);
+    let report = followed(&handoff_path(&host), 1_000_000 + INTERVAL_SECS);
+    assert_eq!(report.error.as_deref(), Some("rate-limited"));
+}
+
+#[tokio::test]
+async fn a_helper_with_nothing_on_opens_nothing_and_removes_its_files() {
+    let host = Host::new().await;
+    write(&handoff_path(&host), "{}");
+    write(&host.dirs().schedule, "{}");
+    help(
+        Vec::new(),
+        Arc::new(PanickingMachine),
+        host.clients(),
+        host.dirs(),
+        handoff_path(&host),
+        std::time::Duration::from_millis(5),
+        || 1_000,
+        || true,
+    )
+    .await;
+    assert!(!handoff_path(&host).exists() && !host.dirs().schedule.exists());
+}
+
+/// The agent that follows is not the schedule file's writer, on or off.
+#[tokio::test]
+async fn following_leaves_the_helpers_schedule_alone() {
+    let host = Host::new().await;
+    let schedule = host.path().join("config").join(SCHEDULE_FILE);
+    write(&schedule, "{}");
+    for enabled in [vec![], vec![Provider::Claude]] {
+        let state = follow(enabled.clone(), handoff_path(&host));
+        assert_eq!(state.report(1_000).plans.len(), enabled.len());
+        assert_eq!(std::fs::read_to_string(&schedule).unwrap(), "{}");
+    }
+}
+
+#[test]
+fn a_replaced_binary_is_seen_and_an_untouched_one_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("solador-agent");
+    write(&path, "old");
+    let running = Executable::at(path.clone());
+    assert!(!running.replaced());
+    // As `update` does it: a new file renamed over the path.
+    let next = dir.path().join("next");
+    // Another length, so it is seen where a file's stamp has no inode: there the
+    // two writes can carry one modification time.
+    write(&next, "newer");
+    std::fs::rename(&next, &path).unwrap();
+    assert!(running.replaced());
+    std::fs::remove_file(&path).unwrap();
+    assert!(running.replaced(), "gone is replaced too");
+}
+
+/// A release of the same size and modification time: only the inode differs.
+#[cfg(unix)]
+#[test]
+fn a_replacement_of_the_same_size_and_time_is_seen_by_its_inode() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, next) = (dir.path().join("solador-agent"), dir.path().join("next"));
+    let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    for (file, text) in [(&path, "old"), (&next, "new")] {
+        write(file, text);
+        let open = std::fs::OpenOptions::new().write(true).open(file).unwrap();
+        open.set_modified(then).unwrap();
+    }
+    let running = Executable::at(path.clone());
+    std::fs::rename(&next, &path).unwrap();
+    let meta = std::fs::metadata(&path).unwrap();
+    assert_eq!((meta.len(), meta.modified().unwrap()), (3, then));
+    assert!(running.replaced());
+}
+
 // ---- the real binary ------------------------------------------------------
 
 #[cfg(unix)]
@@ -1407,6 +1696,89 @@ mod binary {
             return (body, without, std::fs::read_to_string(&log).unwrap());
         }
         panic!("the agent never answered");
+    }
+
+    /// `--login-user`'s daemon: it serves what the helper hands over, comes and
+    /// goes with it, and opens no sign-in, while the metrics keep answering.
+    ///
+    /// Negative control: without `SOLADOR_AGENT_PLAN_HELPER`, the case above
+    /// reads this same home's (absent) sign-in and writes a schedule.
+    #[tokio::test]
+    async fn a_daemon_with_a_helper_serves_its_hand_off_and_reads_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".config");
+        let hand_off = config.join(HANDOFF_FILE);
+        // A sign-in that would be read, were anything reading.
+        write(
+            &codex::auth_file(None, Some(home.path())).unwrap(),
+            r#"{"tokens":{"access_token":"tok","account_id":"acct"}}"#,
+        );
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut command = agent(home.path(), port, Some("codex"));
+        let mut server = Server(
+            command
+                .env("SOLADOR_AGENT_PLAN_HELPER", "1")
+                .spawn()
+                .unwrap(),
+        );
+        let client = reqwest::Client::new();
+        let get = |path: &str| {
+            client
+                .get(format!("http://127.0.0.1:{port}{path}"))
+                .bearer_auth(BEARER)
+                .send()
+        };
+        let entry = || async {
+            let reply = get("/v1/plans").await.ok()?;
+            let body: serde_json::Value =
+                serde_json::from_slice(&reply.bytes().await.ok()?).ok()?;
+            Some(body["plans"][0].clone())
+        };
+        let until = |want: serde_json::Value| async move {
+            // The hand-off is looked at every five seconds.
+            for _ in 0..300 {
+                if entry().await.as_ref() == Some(&want) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            panic!("never served {want}");
+        };
+        let metrics = || async {
+            for path in ["/v1/health", "/v1/snapshot", "/v1/containers"] {
+                assert_eq!(get(path).await.unwrap().status().as_u16(), 200, "{path}");
+            }
+        };
+        let none = json!({ "provider": "codex", "intervalSeconds": 900 });
+        let handed =
+            json!({ "provider": "codex", "intervalSeconds": 900, "error": "sign-in-expired" });
+        let helper_writes = || {
+            let plans = wire::Plans {
+                plans: vec![serde_json::from_value(handed.clone()).unwrap()],
+            };
+            handoff::save(&hand_off, plans, solador_agent::plans::unix_now()).unwrap();
+        };
+
+        until(none.clone()).await;
+        metrics().await;
+        helper_writes();
+        until(handed.clone()).await;
+        std::fs::write(&hand_off, "not json").unwrap();
+        until(none.clone()).await;
+        metrics().await;
+        helper_writes();
+        until(handed.clone()).await;
+        std::fs::remove_file(&hand_off).unwrap();
+        until(none.clone()).await;
+        helper_writes();
+        until(handed.clone()).await;
+        metrics().await;
+        assert!(server.0.try_wait().unwrap().is_none(), "never restarted");
+        assert!(!config.join(SCHEDULE_FILE).exists(), "the daemon read");
     }
 
     /// Codex only: Claude's reader would ask this machine's real keychain.

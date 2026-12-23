@@ -3638,6 +3638,24 @@ fn a_per_user_agent_and_a_system_plist_together_are_refused_naming_both_paths() 
     ));
 }
 
+/// A `--login-user` install's sign-in helper is a per-user LaunchAgent too, under
+/// a label of its own, so it is not "both" (#962). The test above is the control:
+/// the agent's own label beside the system plist is.
+#[test]
+fn the_plan_helpers_launch_agent_beside_the_daemon_is_not_ambiguous() {
+    let t = Tree::new();
+    t.write_system("svc", &t.binary);
+    let helper = t
+        .agent_plist()
+        .with_file_name(format!("{DAEMON_LABEL}.plans.plist"));
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    fs::write(&helper, "{}").unwrap();
+    assert!(matches!(
+        t.resolve(Some("svc")).unwrap().service,
+        Service::LaunchDaemon { .. }
+    ));
+}
+
 #[test]
 fn a_system_plist_for_another_user_is_refused_with_that_reason_never_adopted() {
     let t = Tree::new();

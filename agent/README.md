@@ -248,6 +248,7 @@ answers `404`, which is how a reader tells "reports none" from "too old to ask".
 | `SOLADOR_AGENT_TLS`    | no       | unset (HTTP) | `1` serves HTTPS on the same port, with a self-signed certificate kept for the host's lifetime. **Turn it on with `install.sh --enable-tls`, not by hand-editing this line**: an *older*, pre-#447 installed agent reacts differently per platform to a hand-set key. **On Linux**, `EnvironmentFile=` passes it straight through: `update` swaps in a new HTTPS-only binary but its own pre-#447 code still probes it with `http://` — the health check fails, `.prev` is restored, and `update` exits 5. **On macOS**, the launcher installed before #447 forwards only `TOKEN`, `BIND`, `PORT`, `SKIP_FSTYPES` and `RUST_LOG` to the agent — never this key, and `update` replaces only the binary, never the launcher — so the new binary never sees `SOLADOR_AGENT_TLS`, keeps serving plain HTTP, and `update` exits 0 with TLS silently off. See **TLS**, below. Any other value (or absent) is plain HTTP. |
 | `SOLADOR_AGENT_SKIP_FSTYPES` | no | see below | Comma-separated fstypes excluded from `volumes`. Setting it **replaces** the default list; an empty value disables filtering. |
 | `SOLADOR_AGENT_PLAN_USAGE` | no | unset (off) | `claude`, `codex` or `claude,codex`: read those plans' limits with the sign-in this user's Claude Code or Codex has saved, and serve them at `/v1/plans`. Unset or empty reads no sign-in. Any other word is logged and ignored. Turn it on with `install.sh --plan-usage=claude,codex`. See **Plan limits**. |
+| `SOLADOR_AGENT_PLAN_HELPER` | no | unset (off) | `1` means the sign-in helper reads the plans and this process opens no sign-in. Written by `install.sh --login-user`; not for setting by hand. See **Running before sign-in as your own user**. |
 | `RUST_LOG`               | no       | `info`  | Log filter (tracing).            |
 
 Default skipped fstypes (transient/remote/pseudo filesystems, so automounts like
@@ -330,10 +331,13 @@ served.
 `/v1/plans`: the plan's name, how much of each limit is used, any spend and its
 cap, and the fingerprint. They cannot make the agent read anything.
 
-**What is kept.** `solador-agent.plan-schedule.json`, beside the env file: when
+**What is kept.** (With `--login-user` the last figures are also kept, in the
+hand-off file: **Running before sign-in as your own user**.)
+`solador-agent.plan-schedule.json`, beside the env file: when
 each provider was last read, any `429` wait (so a restart is not a way round it),
-and the fingerprint with when it was first seen. Readings are not kept, so an
-agent that owes no wait reads at once when it starts. Turning one provider off
+and the fingerprint with when it was first seen. Readings are not kept in it, so
+an agent that owes no wait reads at once when it starts (the sign-in helper waits
+out its 15 minutes instead). Turning one provider off
 clears its part at the next start, and turning both off removes the file. If it
 cannot be written the reads go on and the log says so once. Two agents that share
 a config directory share that file and would overwrite each other's part of it, so
@@ -358,7 +362,8 @@ read. If the error stays, restart the agent and allow the prompt.
 user with no Claude Code or Codex sign-in, so each provider answers with an
 `error` and no figures. `--system-daemon` therefore refuses every `--plan-usage`
 value but `off`; a key already in that env file is kept, with a warning. Report
-plans from the default per-user install, under the login that uses the tool.
+plans from the default per-user install, under the login that uses the tool, or
+from `--login-user` if the Mac must also answer before that login signs in.
 
 **Claude Code's status line** carries the 5-hour and weekly figures, and the agent
 passes them on if your status-line command saves them with the snippet in
@@ -393,13 +398,14 @@ what proves a published binary starts at all before a release attaches it. It
 exits non-zero when this build carries no version, rather than printing a
 plausible one.
 
-Three **commands** exist as well, dispatched at the same point — before
+Commands exist as well, dispatched at the same point — before
 tracing, the token check, the sampler or a listener — so they are always a
 separate process from the service they act on:
 
 ```bash
 solador-agent update           # move this install to the latest published release, verified; see Updating
 solador-agent rollback         # put the previous binary back, offline; see Roll back
+solador-agent plans-helper     # the --login-user sign-in helper; launchd runs it
 solador-agent tls-fingerprint  # print the served certificate's SHA-256 fingerprint, colon-hex, and nothing else; see TLS
 ```
 
@@ -1333,7 +1339,8 @@ and the installer refuses (before changing anything) when there is no login
 session to bootstrap into — an SSH session with nobody at the console is the
 usual way to hit that. A host that must come back after an unattended reboot,
 under a dedicated non-login service user, opts into the LaunchDaemon instead:
-**Running as a system daemon under a service user**, below.
+**Running as a system daemon under a service user**, below. One that must answer
+before its own user signs in uses **Running before sign-in as your own user**.
 
 launchd has no `EnvironmentFile=`, and its `EnvironmentVariables` key would put
 the token into the plist. So `ProgramArguments` is a small launcher installed
@@ -1440,7 +1447,9 @@ it created, is user-owned):
 
 Its refusals run in this order, each untouched: **root** first (same reason
 `--enable-timer` refuses it), then an **unsupported platform** (this script
-supports Linux/systemd and macOS/launchd, named as such), then the
+supports Linux/systemd and macOS/launchd, named as such), then a **daemon
+install** (the rendered LaunchDaemon plist or the sign-in helper's plist is
+there: use `--uninstall --system-daemon`), then the
 **service manager being unreachable**
 (`systemctl --user show-environment` on Linux, the `gui/<uid>` domain on
 macOS — the same check the install path makes: a `sudo -u`/`su` session, or
@@ -1554,6 +1563,97 @@ removed with `--purge`.
 **Exit status**: `install.sh`'s header is the one table of `--uninstall`'s
 exit codes (0, 1, 2, 4 and 6, and what each claims); `./deploy/install.sh
 --help` prints it.
+
+## Running before sign-in as your own user (a workstation that is also a server)
+
+([#962](https://github.com/Sassy-Dog/solador/issues/962); macOS only; opt-in.)
+For a Mac you work on that also has to stay on the Machines tile at the login
+window. `install.sh --login-user` runs **one agent identity in two processes**:
+
+- the **agent**, a LaunchDaemon (`app.solador.agent`) run as your own user. It
+  alone holds the port, the token, the certificate and `/v1/*`, so the Mac is
+  paired once and appears once. It opens no Claude Code or Codex sign-in.
+- the **sign-in helper**, a LaunchAgent (`app.solador.agent.plans`), installed
+  only when plan limits are on. It starts when you sign in, reads the plans as
+  **Plan limits** describes, and hands the figures to the agent. launchd stops
+  it when you sign out.
+
+It is **Running as a system daemon under a service user**, below, run as your
+login instead: the same files, root step, updates and refusals, plus the helper.
+
+**Before you remove anything:** with plan limits on, this mode needs an agent
+release that has the sign-in helper (#962), and the installer refuses an older
+one. That includes a plan choice already in the env file. If the install step
+below is refused, `./deploy/install.sh` puts the per-user agent back with the
+same token and pairing.
+
+**Set up**, signed in as that user, never with `sudo`:
+
+```bash
+./deploy/install.sh --uninstall          # only if the per-user agent is installed. NOT --purge:
+                                         # the token and TLS keypair stay, so the pairing does too
+./deploy/install.sh --login-user --plan-usage=claude,codex    # =off for metrics only
+# as an administrator: the line that step printed
+sudo install -o root -g wheel -m 644 ~/.config/app.solador.agent.daemon.plist /Library/LaunchDaemons/app.solador.agent.plist && sudo launchctl bootstrap system /Library/LaunchDaemons/app.solador.agent.plist
+./deploy/install.sh --login-user --verify
+```
+
+An earlier plan choice stays in the env file, so leaving `--plan-usage` out keeps
+it, helper and all; metrics only needs `--plan-usage=off`. The installer loads the
+helper itself when you are signed in at the desktop;
+otherwise it starts at your next sign-in. `--enable-timer` works as in service
+user mode. A later run needs `--login-user` again (`--system-daemon` alone is
+refused while the helper is installed). The agent reads its env file only when
+it starts, so after changing a setting run the `sudo launchctl kickstart -k
+system/app.solador.agent` line the installer prints.
+
+**Check it.** `launchctl print gui/$(id -u)/app.solador.agent.plans` shows the
+helper; its log is `~/Library/Logs/solador-agent-plans.log`. `--verify` reports
+whether it is loaded and has handed anything over, and does not fail without it.
+
+**What you see.**
+
+- **Before sign-in and after sign-out**, machine metrics are live. Plan figures
+  are the last ones the helper read, each with its true age, so a cockpit counts
+  them as current for at most 30 minutes after the read and as old after that.
+  Before the helper has ever read, a provider has no figures and no error.
+  A status-line window that has reset since is dropped.
+- **After sign-in** the helper reads at once if the last read was 15 minutes ago
+  or more, and otherwise when those 15 minutes are up. The same wait follows any
+  restart of it, so a helper that keeps restarting asks each vendor at most once
+  in 15 minutes. A `429`'s wait holds across sign-outs too.
+- **A plan that cannot be read**, or a hand-off file that is missing or damaged,
+  leaves machine metrics working.
+
+**The hand-off** is `~/.config/solador-agent.plan-handoff.json`, mode 0600: what
+`/v1/plans` serves and nothing else (no token, account ID or email). The helper
+is its only writer, and of the read schedule. The agent ignores it unless it is a
+regular file, not a link, that your user owns, that nobody else can write, and
+that is at most 64 KiB.
+
+**What it cannot do.**
+
+- **With FileVault on, nothing runs at a cold boot until the disk is unlocked.**
+  That unlock normally signs the user in as well.
+- The Mac must be reachable at the login window. A VPN, Tailscale included, that
+  connects only after someone signs in leaves it unreachable until then.
+- Anything that runs inside your desktop session stops with it: a container
+  runtime that quits at sign-out leaves the container list without its containers.
+
+**Updating.** `solador-agent update` and `rollback`, and the daily job, restart
+the agent as for any daemon; the helper notices within a minute that its binary
+was replaced and exits, and launchd starts the new one. Rolling back to a
+release from before #962 leaves a helper that only fails to start and an agent
+that reads the sign-ins itself, from where the keychain refuses: update again, or
+switch back.
+
+**Switch back** to the per-user agent, keeping the token and pairing:
+
+```bash
+./deploy/install.sh --uninstall --system-daemon     # removes the helper too. NOT --purge
+# as an administrator: the line(s) it printed
+./deploy/install.sh                                 # plan limits stay as they were
+```
 
 ## Running as a system daemon under a service user
 

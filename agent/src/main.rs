@@ -13,7 +13,7 @@ mod server;
 use std::sync::Arc;
 
 use server::{build_router, AppState};
-use solador_agent::{plans, tls, update};
+use solador_agent::{handoff, plans, tls, update};
 
 /// The version this build ships as: the AGENT's own version, derived once by
 /// `scripts/get-version-info.sh --agent-version` and compiled in by `build.rs`
@@ -60,6 +60,10 @@ enum Invocation {
     /// `SOLADOR_AGENT_TLS=1` serves, colon-hex, and nothing else (#447).
     /// Read-only — it never generates one; see `tls::read_cert`.
     TlsFingerprint,
+    /// `plans-helper`: the sign-in helper of a `--login-user` install on a Mac.
+    /// Reads the plan limits in the user's login session and hands them to the
+    /// agent running from boot. Started by its own LaunchAgent.
+    PlansHelper,
     /// Anything else, carried verbatim so the message can name it. Refused
     /// rather than ignored: the agent takes no arguments in normal operation,
     /// so an argument that reaches it is a mistake somewhere (a hand-edited
@@ -77,7 +81,9 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Invocation {
         match arg.as_str() {
             "--version" | "-V" => return Invocation::Version,
             "--help" | "-h" => return Invocation::Help,
-            "update" | "rollback" | "tls-fingerprint" if command.is_none() && unknown.is_none() => {
+            "update" | "rollback" | "tls-fingerprint" | "plans-helper"
+                if command.is_none() && unknown.is_none() =>
+            {
                 command = Some(arg);
             }
             other => {
@@ -90,6 +96,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Invocation {
         (Some("update"), None) => Invocation::Update,
         (Some("rollback"), None) => Invocation::Rollback,
         (Some("tls-fingerprint"), None) => Invocation::TlsFingerprint,
+        (Some("plans-helper"), None) => Invocation::PlansHelper,
         (_, None) => Invocation::Serve,
     }
 }
@@ -123,7 +130,8 @@ fn print_version() -> i32 {
 const USAGE: &str = "\
 solador-agent — per-host metrics agent for Solador
 
-Usage: solador-agent [update | rollback | tls-fingerprint | --version | --help]
+Usage: solador-agent [update | rollback | tls-fingerprint | plans-helper
+                     | --version | --help]
 
 Takes no arguments in normal operation; it is configured entirely from the
 environment (systemd EnvironmentFile on Linux, launchd on macOS):
@@ -139,6 +147,10 @@ environment (systemd EnvironmentFile on Linux, launchd on macOS):
                        limits with the sign-in this user's Claude Code or Codex
                        has saved, and serve them at /v1/plans (default: unset,
                        which reads no sign-in)
+  SOLADOR_AGENT_PLAN_HELPER
+                       1 makes this process open no sign-in and serve what the
+                       plans-helper in the user's login session hands it (set by
+                       install.sh --login-user; default: unset)
 
 Commands (run from a shell, never as the service itself):
   update           replace the installed agent with the latest published release:
@@ -152,6 +164,9 @@ Commands (run from a shell, never as the service itself):
                    SOLADOR_AGENT_TLS=1 serves, colon-hex, and nothing else;
                    refuses if the agent has never started with TLS on (it
                    never generates a certificate itself)
+  plans-helper     macOS, install.sh --login-user: read the plan limits in the
+                   user's login session for the agent that runs from boot. Its
+                   LaunchAgent starts it; needs SOLADOR_AGENT_PLAN_HELPER=1
 
 Exit codes: 0 updated, or already current and serving; 1 failed with nothing
 changed (for rollback also: swapped but not back, or half done — both say so);
@@ -188,6 +203,7 @@ async fn main() {
         Invocation::Update => std::process::exit(run_maintenance(Maintenance::Update).await),
         Invocation::Rollback => std::process::exit(run_maintenance(Maintenance::Rollback).await),
         Invocation::TlsFingerprint => std::process::exit(run_tls_fingerprint()),
+        Invocation::PlansHelper => std::process::exit(run_plans_helper().await),
         Invocation::Unknown(arg) => {
             eprintln!("solador-agent: unrecognized argument '{arg}'");
             eprint!("{}", usage());
@@ -300,24 +316,82 @@ async fn main() {
 /// names. With none, it starts and opens nothing, and removes what an earlier
 /// opt-in saved (`plans::spawn`). Only for an agent that is already listening: see
 /// `app` in `main`.
+///
+/// With `SOLADOR_AGENT_PLAN_HELPER=1` there is no reader in this process: the
+/// sign-in helper reads, and this one serves what it hands over
+/// (`plans::follow`).
 fn start_plans() -> plans::PlansState {
+    let enabled = enabled_plans();
+    if uses_plan_helper() {
+        let handoff = tls_config_dir()
+            .map(|dir| dir.join(handoff::HANDOFF_FILE))
+            .unwrap_or_default();
+        return plans::follow(enabled, handoff);
+    }
+    plans::spawn(enabled, plan_dirs())
+}
+
+fn uses_plan_helper() -> bool {
+    tls::flag_enabled(std::env::var(plans::HELPER_ENV_KEY).ok().as_deref())
+}
+
+fn enabled_plans() -> Vec<subscription::Provider> {
     // Lossy, so a value that is not UTF-8 is an unknown word the log can name
     // rather than a key that looks unset.
     let raw = std::env::var_os(plans::ENV_KEY);
     let raw = raw.as_deref().map(std::ffi::OsStr::to_string_lossy);
-    let enabled = plans::enabled_from(raw.as_deref());
-    plans::spawn(
-        enabled,
-        plans::Dirs {
-            // Beside the env file, like the certificate. No such directory is not
-            // fatal here as it is for TLS: an empty path cannot be saved to, and
-            // the first pass logs that.
-            schedule: tls_config_dir()
-                .map(|dir| dir.join(plans::SCHEDULE_FILE))
-                .unwrap_or_default(),
-            status_line: subscription::statusline::default_dir(),
-        },
+    plans::enabled_from(raw.as_deref())
+}
+
+fn plan_dirs() -> plans::Dirs {
+    plans::Dirs {
+        // Beside the env file, like the certificate. No such directory is not
+        // fatal here as it is for TLS: an empty path cannot be saved to, and
+        // the first pass logs that.
+        schedule: tls_config_dir()
+            .map(|dir| dir.join(plans::SCHEDULE_FILE))
+            .unwrap_or_default(),
+        status_line: subscription::statusline::default_dir(),
+    }
+}
+
+/// `solador-agent plans-helper`: runs until the binary is replaced, then exits 0
+/// for launchd to start the new one. It takes no token, opens no port and
+/// generates nothing.
+async fn run_plans_helper() -> i32 {
+    init_tracing();
+    if !uses_plan_helper() {
+        eprintln!(
+            "solador-agent: plans-helper does nothing without {}=1, which install.sh \
+             --login-user writes",
+            plans::HELPER_ENV_KEY
+        );
+        return 1;
+    }
+    let (dir, path) = match (tls_config_dir(), std::env::current_exe()) {
+        (Ok(dir), Ok(path)) => (dir, path),
+        (Err(e), _) => {
+            eprintln!("FATAL: {e}");
+            return 1;
+        }
+        (_, Err(e)) => {
+            eprintln!("FATAL: cannot find this executable ({e})");
+            return 1;
+        }
+    };
+    let executable = plans::Executable::at(path);
+    plans::help(
+        enabled_plans(),
+        Arc::new(subscription::machine::ThisMachine),
+        subscription::machine::Clients::default(),
+        plan_dirs(),
+        dir.join(handoff::HANDOFF_FILE),
+        std::time::Duration::from_secs(plans::TICK_SECS),
+        plans::unix_now,
+        move || executable.replaced(),
     )
+    .await;
+    0
 }
 
 /// Where `tls::KEY_FILE` / `tls::CERT_FILE` live: beside
