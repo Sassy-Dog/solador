@@ -2554,6 +2554,14 @@ pub(crate) fn labels() -> Value {
         ("done", "Done editing"),
         ("add", "Add tile"),
         ("undo", "Undo"),
+        // Undo says what it takes back. `{field}` is a page field's `undoName`.
+        ("undoNamed", "Undo {title} {field}"),
+        ("undoAdded", "Undo adding {title}"),
+        ("undoRemoved", "Undo removing {title}"),
+        ("undoHidden", "Undo hiding {title}"),
+        ("undoShown", "Undo showing {title}"),
+        ("undoMoved", "Undo moving {title}"),
+        ("undoSorted", "Undo sorting {title}"),
         ("attention", "Needs Attention"),
         ("quiet", "No attention items in available readings."),
         (

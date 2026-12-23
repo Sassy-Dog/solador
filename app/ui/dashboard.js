@@ -1137,8 +1137,9 @@
     if (fullTile && model) paintTileHeading();
     repaintLoadError();
   });
-  async function refresh(force = false) {
-    if (pending || busy || settingsOpen) return;
+  // `covered` reads although Settings is over the dashboard.
+  async function refresh(force = false, covered = false) {
+    if (pending || busy || (settingsOpen && !covered)) return;
     pending = true;
     const version = acknowledgementVersion;
     try {
@@ -2392,23 +2393,27 @@
     }));
   }
   function placedLayout(draft) {
-    const next = copyLayout(), position = q("#dashboard-position").value;
-    const original = next.tiles.findIndex(t => t.id === draft.id);
+    return positioned(copyLayout(), draft, q("#dashboard-position").value);
+  }
+  // `layout` with tile `t` at `position`: "current", "start", "end", or
+  // "after:<id>" for a tile still on the dashboard.
+  function positioned(layout, t, position) {
+    const original = layout.tiles.findIndex((x) => x.id === t.id);
     if (position === "current" && original >= 0) {
-      next.tiles[original] = draft;
-      return next;
+      layout.tiles[original] = t;
+      return layout;
     }
-    next.tiles = next.tiles.filter(t => t.id !== draft.id);
-    let index = position === "start" ? 0 : next.tiles.length;
+    layout.tiles = layout.tiles.filter((x) => x.id !== t.id);
+    let index = position === "start" ? 0 : layout.tiles.length;
     if (position.startsWith("after:")) {
-      const anchor = next.tiles.findIndex(t => t.id === position.slice(6) && !t.hidden);
+      const anchor = layout.tiles.findIndex((x) => x.id === position.slice(6) && !x.hidden);
       if (anchor < 0) throw new Error(L("positionUnavailable"));
       index = anchor + 1;
     } else if (position !== "start" && position !== "end") {
       throw new Error(L("positionUnavailable"));
     }
-    next.tiles.splice(index, 0, draft);
-    return next;
+    layout.tiles.splice(index, 0, t);
+    return layout;
   }
   function paintPlacement() {
     const grid = q(".db-placement-grid"), draft = formTile();
@@ -2821,11 +2826,63 @@
     }
     body.replaceChildren(list);
   }
-  async function save(next, message, undo = false, keepInspector = false) {
-    if (busy) return false;
+  // Everything that writes goes through one queue: one save at a time, first in
+  // first out, so a change made during a slow save waits instead of being
+  // dropped. Asking again for the same `key` replaces the change still waiting,
+  // and both callers get its answer; one already being saved is left to finish.
+  // A null key never replaces: adding, removing or moving goes by position.
+  const waiting = [];
+  let draining = false;
+  function enqueue(key, run) {
+    return new Promise((settle) => {
+      const same = key === null ? null : waiting.find((job) => job.key === key);
+      if (same) {
+        same.run = run;
+        same.settle.push(settle);
+        return;
+      }
+      waiting.push({ key, run, settle: [settle] });
+      drain();
+    });
+  }
+  async function drain() {
+    if (draining) return;
+    draining = true;
+    while (waiting.length) {
+      const job = waiting.shift();
+      let answer;
+      try { answer = await job.run(); }
+      catch (error) { answer = { ok: false, error: words(error) }; }
+      for (const settle of job.settle) settle(answer);
+    }
+    draining = false;
+  }
+  const words = (error) => (typeof error === "string" ? error : error?.message) || L("failed");
+  // What Undo is called once a change is saved, in Rust's words.
+  function undoWords(key, id, field = "", named = null) {
+    const shown = named || [...model.tiles, ...(model.hiddenTiles || [])].find((t) => t.id === id) || tile(id);
+    return L(key).replace("{title}", () => shown?.title ?? "").replace("{field}", () => field);
+  }
+  const undoField = (id) => (model.configure?.sections || [])
+    .flatMap((section) => section.fields).find((field) => field.id === id)?.undoName ?? "";
+  const undoName = () => (history.length ? history.at(-1).name || L("undo") : null);
+  // `change` is applied to the layout when its turn comes, never to a copy taken
+  // when it was asked for: that copy would put back whatever was saved ahead of
+  // it. It edits the layout it is given, or returns another in its place.
+  async function save(change, options) {
+    return (await enqueue(null, () => saveNow(change, options))).ok;
+  }
+  async function saveNow(change, { message, name = "", undo = false, keep = false, quiet = false, retry = false } = {}) {
     if (!window.__TAURI__) {
-      status(L("noSave"), true);
-      return false;
+      if (!quiet) status(L("noSave"), true);
+      return { ok: false, error: L("noSave") };
+    }
+    const layout = copyLayout();
+    let next;
+    try { next = change(layout) || layout; }
+    catch (error) {
+      if (!quiet) status(words(error), true);
+      return { ok: false, error: words(error) };
     }
     busy = true;
     const inspector = active, savedMode = mode;
@@ -2848,37 +2905,70 @@
         throw new Error(L("failed"));
       if (undo) history.pop();
       else {
-        history.push(before);
+        history.push({ layout: before, name });
         if (history.length > 20) history.shift();
       }
       model = saved;
       busy = false;
-      if (!keepInspector) closeInspector();
+      if (!keep) closeInspector();
       else {
         if (active) active.signature = null;
         q(".db-inspector").querySelectorAll("button,input,select").forEach(el => { el.disabled = false; });
       }
       render(true);
-      status(message || L("saved"));
-      return true;
+      if (!quiet) status(message || L("saved"));
+      return { ok: true };
     } catch (error) {
       busy = false;
       q(".db-inspector")
         .querySelectorAll("button,input,select")
         .forEach((el) => (el.disabled = false));
-      await refresh();
+      // A read already on its way would make this one return at once.
+      if (retry) while (pending) await new Promise((resolve) => setTimeout(resolve, 20));
+      await refresh(false, true);
+      // The layout moved on under a change to one setting: that change still
+      // means the same on the new one, so it is made there, once.
+      if (retry && model.layout.revision !== before.revision)
+        return saveNow(change, { message, name, keep, quiet });
       render(true);
-      if (active === inspector && mode === savedMode)
-        status(error?.message || String(error) || L("failed"), true);
-      return false;
+      if (!quiet && active === inspector && mode === savedMode)
+        status(words(error), true);
+      return { ok: false, error: words(error) };
     }
+  }
+  // One setting of one tile, for its settings page: `{ok}`, or `{ok, error}` in
+  // Rust's words. `value` is what the field holds, never clamped here.
+  function editTile(id, field, value) {
+    return enqueue(`tile:${id}:${field}`, () => {
+      const at = activeBreakpointInfo().id;
+      return saveNow((layout) => {
+        const t = layout.tiles.find((x) => x.id === id);
+        if (!t) throw new Error(L("tileGone"));
+        if (field === "width") setTileWidthFor(t, at, value);
+        else if (field === "position") return positioned(layout, t, value);
+        else t[field] = value;
+      }, { name: undoWords("undoNamed", id, undoField(field)), keep: true, quiet: true, retry: true });
+    });
+  }
+  // Puts back the layout from before the last change. The history is dropped
+  // when the layout changes elsewhere, so this never undoes someone else's edit.
+  function undoLast(options = {}) {
+    return enqueue(null, async () => {
+      const last = history.at(-1);
+      if (!last) return { ok: false, error: null };
+      return saveNow(() => structuredClone(last.layout), { ...options, undo: true });
+    });
   }
   async function acknowledgeWarning(control) {
     const row = source("hosts")?.rows.find(row => row.id === control.dataset.id);
     const acknowledgement = row?.metrics?.find(metric => metric.acknowledgement?.metric === control.dataset.metric)?.acknowledgement;
-    if (!acknowledgement?.available || !window.__TAURI__ || busy) return;
-    const inspector = active, restoreFocus = document.activeElement === control;
+    if (!acknowledgement?.available || !window.__TAURI__) return;
     const acknowledged = !acknowledgement.acknowledged;
+    return enqueue(null, () => acknowledgeNow(control, row, acknowledgement, acknowledged));
+  }
+  async function acknowledgeNow(control, row, acknowledgement, acknowledged) {
+    const inspector = active, restoreFocus = document.activeElement === control;
+    let answer = { ok: true };
     status("");
     // A poll already in flight may contain the old acknowledgement at the same
     // layout revision. Discard it even if it completes after this save.
@@ -2896,6 +2986,7 @@
       model = saved;
       status(L(acknowledged ? "warningAcknowledged" : "warningAcknowledgementCleared"));
     } catch (error) {
+      answer = { ok: false, error: words(error) };
       if (active === inspector && mode === "overview")
         status((typeof error === "string" ? error : error?.message) || L("warningAcknowledgementFailed"), true,
           `[data-action="acknowledge-warning"][data-id="${CSS.escape(row.id)}"][data-metric="${CSS.escape(acknowledgement.metric)}"]`);
@@ -2906,14 +2997,19 @@
       if (restoreFocus && active === inspector && mode === "overview" && !settingsOpen && document.activeElement === document.body)
         q(`[data-action="acknowledge-warning"][data-id="${CSS.escape(row.id)}"][data-metric="${CSS.escape(acknowledgement.metric)}"]`)?.focus({preventScroll:true});
     }
+    return answer;
   }
   // Shares acknowledgeWarning's guard: a poll already in flight carries the
   // volume list from before this save, so it is discarded whatever its timing.
   async function setVolumeHidden(control) {
     const row = source("hosts")?.rows.find(row => row.id === control.dataset.id);
     const mount = control.dataset.mount, hidden = control.dataset.hidden === "true";
-    if (!row || !mount || !window.__TAURI__ || busy) return;
+    if (!row || !mount || !window.__TAURI__) return;
+    return enqueue(`volume:${row.id}:${mount}`, () => volumeNow(control, row, mount, hidden));
+  }
+  async function volumeNow(control, row, mount, hidden) {
     const inspector = active, restoreFocus = document.activeElement === control;
+    let answer = { ok: true };
     // Hide and Unhide for one mount share this selector, so focus follows the
     // volume to whichever list it lands in.
     // The tile's strip and Detail can both offer Hide for one mount; the
@@ -2934,6 +3030,7 @@
       model = saved;
       status(L(hidden ? "volumeHidden" : "volumeUnhidden"));
     } catch (error) {
+      answer = { ok: false, error: words(error) };
       if (active === inspector && mode === "overview")
         status((typeof error === "string" ? error : error?.message) || L("volumeHideFailed"), true, selector);
     } finally {
@@ -2943,6 +3040,7 @@
       if (restoreFocus && active === inspector && mode === "overview" && !settingsOpen && document.activeElement === document.body)
         q(selector)?.focus({preventScroll:true});
     }
+    return answer;
   }
   // Shares setVolumeHidden's guard: a poll already in flight carries the list
   // from before this save, so it is discarded whatever its timing. The tile
@@ -2969,65 +3067,49 @@
     return sharedListChange(command, args, selector, null,
       { scope: "[data-cadence]", failed: "cadenceFailed", home: selector });
   }
-  async function sharedListChange(command, args, selector, fallback, { scope, failed, home }) {
-    if (!window.__TAURI__ || busy) return false;
+  // Machine limits save the same way: new limits change the colours the tile
+  // would show, so the preview is asked again.
+  function machineAlertsChange(args, selector) {
+    return sharedListChange("machine_save_alerts", args, selector, null,
+      { scope: "[data-machine-alerts]", failed: "machineAlertsFailed", home: null, within: null });
+  }
+  // One change to what every tile of a source shares, saved apart from the
+  // layout and outside Undo. A poll already in flight carries the values from
+  // before it, so that reading is discarded whatever its timing.
+  function sharedChange(key, command, args, failed) {
+    return enqueue(key, async () => {
+      status("");
+      acknowledgementVersion++;
+      busy = true;
+      render(true);
+      try {
+        const next = await callRust(command, { ...args, width: root.clientWidth || innerWidth });
+        if (!next?.layout?.tiles || !Array.isArray(next.sources) || !next.labels)
+          throw new Error(L(failed));
+        model = next;
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: (typeof error === "string" ? error : error?.message) || L(failed) };
+      } finally {
+        busy = false;
+        render(true);
+      }
+    });
+  }
+  async function sharedListChange(command, args, selector, fallback, { scope, failed, home, within = scope }) {
+    if (!window.__TAURI__) return false;
     const inspector = active,
       restoreFocus = !!document.activeElement?.closest(scope);
-    status("");
-    acknowledgementVersion++;
-    busy = true;
-    render(true);
-    let saved = false;
-    try {
-      const next = await callRust(command, { ...args, width: root.clientWidth || innerWidth });
-      if (!next?.layout?.tiles || !Array.isArray(next.sources) || !next.labels)
-        throw new Error(L(failed));
-      model = next;
-      saved = true;
-    } catch (error) {
-      if (active === inspector && mode === "overview")
-        status((typeof error === "string" ? error : error?.message) || L(failed), true, selector, scope);
-    } finally {
-      busy = false;
-      render(true);
-      if (saved && active === inspector) schedulePreview();
-      if (restoreFocus && active === inspector && document.activeElement === document.body)
+    const { ok, error } = await sharedChange(null, command, args, failed);
+    if (active === inspector) {
+      if (ok) schedulePreview();
+      else if (mode === "overview") status(error, true, selector, within ?? undefined);
+      if (restoreFocus && document.activeElement === document.body)
         [selector, fallback, home]
           .map((s) => s && q(`${s}:not(:disabled)`))
           .find(Boolean)?.focus({ preventScroll: true });
     }
-    return saved;
-  }
-  // Shares groupLabelChange's guard: a poll already in flight carries limits
-  // from before this save, so it is discarded whatever its timing. The tile
-  // draft is left as it is, and the preview is asked again, because new limits
-  // change the colours the tile would show.
-  async function machineAlertsChange(args, selector) {
-    if (!window.__TAURI__ || busy) return false;
-    const inspector = active,
-      restoreFocus = !!document.activeElement?.closest("[data-machine-alerts]");
-    status("");
-    acknowledgementVersion++;
-    busy = true;
-    render(true);
-    let saved = false;
-    try {
-      const next = await callRust("machine_save_alerts", { ...args, width: root.clientWidth || innerWidth });
-      if (!next?.layout?.tiles || !Array.isArray(next.sources) || !next.labels)
-        throw new Error(L("machineAlertsFailed"));
-      model = next;
-      saved = true;
-    } catch (error) {
-      if (active === inspector && mode === "overview")
-        status((typeof error === "string" ? error : error?.message) || L("machineAlertsFailed"), true, selector);
-    } finally {
-      busy = false;
-      render(true);
-      if (saved && active === inspector) schedulePreview();
-      if (restoreFocus && active === inspector && document.activeElement === document.body)
-        q(`${selector}:not(:disabled)`)?.focus({ preventScroll: true });
-    }
-    return saved;
+    return ok;
   }
   // Shows one page of the open Configure and marks its button pressed.
   function showConfigurePage(id) {
@@ -3067,12 +3149,11 @@
       feedbackNotice?.scrollIntoView({ block: "nearest" });
       return false;
     }
-    let next;
-    try { next = placedLayout(draft); }
-    catch (e) { status(e.message, true); return false; }
+    const position = q("#dashboard-position").value;
+    const name = active.draft ? undoWords("undoAdded", draft.id, "", draft) : "";
     // save() closes the inspector, so what it remembers is read first.
     const fromFull = active?.kind === "configure" ? active.fromFull : null;
-    if (await save(next)) {
+    if (await save((layout) => positioned(layout, draft, position), { name })) {
       if (fromFull) {
         // Back on the Full view Edit came from, which has no edit mode.
         editing = fromFull.editing;
@@ -3363,10 +3444,10 @@
       const owner = detailOwner(active);
       if (!owner || detailViewOf(active) === id) return;
       const inspector = active, restoreFocus = document.activeElement === b;
-      const next = copyLayout();
-      next.tiles.find((t) => t.id === owner).detailView = id;
-      if (window.__TAURI__) await save(next, null, false, true);
-      else { model.layout = next; fillDetails(); }
+      const change = (layout) => { layout.tiles.find((t) => t.id === owner).detailView = id; };
+      if (window.__TAURI__)
+        await save(change, { keep: true, name: undoWords("undoNamed", owner, undoField("detailView")) });
+      else { change(model.layout); fillDetails(); }
       // Disabling a focused control during persistence sends focus to body.
       // Restore it only if the user stayed here and did not focus another control.
       if (restoreFocus && active === inspector && mode === "overview" && !settingsOpen &&
@@ -3376,11 +3457,12 @@
     }
     if (action === "sort") {
       if (active?.kind === "configure") return;
-      const next = copyLayout(), selected = next.tiles.find(t => t.id === id);
       const column = b.dataset.column;
-      selected.sortDescending = selected.sortBy === column ? !selected.sortDescending : column !== "name" && column !== "status";
-      selected.sortBy = column;
-      await save(next);
+      await save((layout) => {
+        const selected = layout.tiles.find(t => t.id === id);
+        selected.sortDescending = selected.sortBy === column ? !selected.sortDescending : column !== "name" && column !== "status";
+        selected.sortBy = column;
+      }, { name: undoWords("undoSorted", id) });
       q(`[data-tile="${CSS.escape(id)}"] [data-action="sort"][data-column="${CSS.escape(column)}"]`)?.focus({preventScroll:true});
       return;
     }
@@ -3452,21 +3534,16 @@
       return;
     }
     if (action === "undo") {
-      if (history.length)
-        await save(
-          structuredClone(history[history.length - 1]),
-          L("saved"),
-          true,
-        );
+      await undoLast();
       return;
     }
-    const next = copyLayout(),
-      t = next.tiles.find((t) => t.id === id);
+    const t = tile(id);
     if (!t) return;
     if (action === "remove") {
       const fromLibrary = active?.kind === "hidden";
-      next.tiles = next.tiles.filter(t => t.id !== id);
-      if (await save(next, L("removed"))) {
+      const removed = await save((layout) => { layout.tiles = layout.tiles.filter(t => t.id !== id); },
+        { message: L("removed"), name: undoWords("undoRemoved", id) });
+      if (removed) {
         if (fromLibrary) {
           openInspector({ kind: "hidden" });
           // Opening an inspector clears the status; the removal still happened.
@@ -3479,9 +3556,10 @@
       return;
     }
     if (action === "hide" || action === "restore") {
-      t.hidden = action === "hide";
-      if (await save(next, L(t.hidden ? "hideSaved" : "restored"))) {
-        if (t.hidden) {
+      const hide = action === "hide";
+      if (await save((layout) => { layout.tiles.find((t) => t.id === id).hidden = hide; },
+        { message: L(hide ? "hideSaved" : "restored"), name: undoWords(hide ? "undoHidden" : "undoShown", id) })) {
+        if (hide) {
           q(".db-chrome").scrollIntoView({ block: "start" });
           q(".db-hidden-count").focus({ preventScroll: true });
         }
@@ -3493,14 +3571,18 @@
       return;
     }
     if (action === "earlier" || action === "later") {
-      const visible = next.tiles.filter((t) => !t.hidden),
-        index = visible.indexOf(t),
-        other = visible[index + (action === "earlier" ? -1 : 1)];
-      if (!other) return;
-      const a = next.tiles.indexOf(t),
-        b = next.tiles.indexOf(other);
-      [next.tiles[a], next.tiles[b]] = [next.tiles[b], next.tiles[a]];
-      if (!(await save(next))) return;
+      const swap = (layout) => {
+        const visible = layout.tiles.filter((t) => !t.hidden),
+          index = visible.findIndex((t) => t.id === id),
+          other = visible[index + (action === "earlier" ? -1 : 1)];
+        if (index < 0 || !other) return false;
+        const a = layout.tiles.indexOf(visible[index]),
+          b = layout.tiles.indexOf(other);
+        [layout.tiles[a], layout.tiles[b]] = [layout.tiles[b], layout.tiles[a]];
+        return true;
+      };
+      if (!swap(copyLayout())) return;
+      if (!(await save((layout) => { swap(layout); }, { name: undoWords("undoMoved", id) }))) return;
       // A mouse press (detail >= 1; Enter and Space arrive with 0) leaves the
       // pointer where it was while the tile slides away, so what now sits
       // under it is a neighbour's strip. Guard the strip until the pointer
@@ -3520,8 +3602,8 @@
       const size = b.dataset.width;
       const bp = activeBreakpointInfo();
       if (!TILE_WIDTHS.includes(size) || tileWidthFor(t, bp.id) === size) return;
-      setTileWidthFor(t, bp.id, size);
-      if (await save(next)) {
+      if (await save((layout) => setTileWidthFor(layout.tiles.find((t) => t.id === id), bp.id, size),
+        { name: undoWords("undoNamed", id, undoField("width")) })) {
         tiles.get(id)?.querySelector(`[data-action="width"][data-width="${size}"]`)?.focus({ preventScroll: true });
       }
     }
@@ -3714,15 +3796,15 @@
     clearDrag();
     // save() closes the sheet, so an edited Configure refuses the drop, as sort does.
     if (!from || !to || from === to || !editing || busy || configureUnapplied()) return;
-    const next = copyLayout(),
-      fromIndex = next.tiles.findIndex((t) => t.id === from),
-      toIndex = next.tiles.findIndex((t) => t.id === to);
-    if (fromIndex < 0 || toIndex < 0) return;
-    // Keep the destination's original position, so moving downward can reach
-    // the end as well as moving upward can reach the beginning.
-    const [moving] = next.tiles.splice(fromIndex, 1);
-    next.tiles.splice(toIndex, 0, moving);
-    await save(next);
+    if (!tile(from) || !tile(to)) return;
+    await save((layout) => {
+      const fromIndex = layout.tiles.findIndex((t) => t.id === from),
+        toIndex = layout.tiles.findIndex((t) => t.id === to);
+      // Keep the destination's original position, so moving downward can reach
+      // the end as well as moving upward can reach the beginning.
+      const [moving] = layout.tiles.splice(fromIndex, 1);
+      layout.tiles.splice(toIndex, 0, moving);
+    }, { name: undoWords("undoMoved", from) });
   });
   root.addEventListener("pointercancel", clearDrag);
   root.addEventListener("lostpointercapture", clearDrag);
@@ -3772,15 +3854,18 @@
     // writes the same per-tile value Configure's Full view page does.
     runnerFullView: () => (fullTile && tile(fullTile.id)?.runnerFullView) || "table",
     async setRunnerFullView(view) {
-      if (!model || busy || !fullTile || !["table", "list"].includes(view)) return false;
-      const next = copyLayout();
-      const target = next.tiles.find((t) => t.id === fullTile.id);
-      if (!target) return false;
-      target.runnerFullView = view;
-      if (window.__TAURI__) return save(next, null, false, true);
-      model.layout = next;
+      if (!model || !fullTile || !tile(fullTile.id) || !["table", "list"].includes(view)) return false;
+      const id = fullTile.id;
+      if (window.__TAURI__)
+        return save((layout) => { layout.tiles.find((t) => t.id === id).runnerFullView = view; },
+          { keep: true, name: undoWords("undoNamed", id, undoField("runnerFullView")) });
+      tile(id).runnerFullView = view;
       return true;
     },
+    // A tile's settings page saves one field at a time through these.
+    editTile,
+    undo: undoLast,
+    undoName,
     // The panel renderers ask these for the open tile: the command's `tile`
     // argument, and the name their title shows.
     tileArgs,

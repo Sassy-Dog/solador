@@ -37,6 +37,7 @@ async function openDashboard(page, baseURL, expanded = false, prepare = null) {
       window.dashboardReads = 0;
       window.dashboardReadsDone = 0;
       window.__SET_LAYOUT__ = (next) => { layout = structuredClone(next); };
+      window.__LAYOUT__ = () => structuredClone(layout);
       window.__SET_DASHBOARD__ = (next) => { Object.assign(original, structuredClone(next)); };
       window.__SET_SOURCE_ROWS__ = (id, rows) => { original.sources.find(s => s.id === id).rows = structuredClone(rows); };
       window.__SET_RUNNER_SOURCE__ = (source) => { Object.assign(original.sources.find(s => s.id === 'ghRunners'), structuredClone(source)); };
@@ -268,6 +269,11 @@ async function openDashboard(page, baseURL, expanded = false, prepare = null) {
               if (window.__HOLD_SAVE__) {
                 window.__HOLD_SAVE__ = false;
                 await new Promise(resolve => { window.__RELEASE_SAVE__ = resolve; });
+              }
+              if (window.__REFUSE_SAVE__) {
+                const reason = window.__REFUSE_SAVE__;
+                window.__REFUSE_SAVE__ = null;
+                throw reason;
               }
               if (window.__FAIL_SAVE__)
                 throw new Error(
@@ -6487,4 +6493,67 @@ test("All 6 per-breakpoint tile widths (1/4 through Full), compact Runners, and 
   await page.setViewportSize({ width: 500, height: 900 });
   const [narrowGrid, narrowTiny] = await boxes(page, [".db-grid", '.db-tile[data-source="services"]']);
   expect(Math.round(narrowTiny.width)).toBe(Math.round(narrowGrid.width));
+});
+
+// One save queue for everything the dashboard writes: a change made while
+// another is being saved waits its turn, and the newest value of a setting wins.
+const dashboardSaves = (page) => page.evaluate(() => window.__CALLS__.filter((c) => c.command === "dashboard_save").map((c) => c.args));
+const edits = (page, list) => page.evaluate((all) => Promise.all(
+  all.map(([id, field, value]) => window.soladorDashboard.editTile(id, field, value))), list);
+const tileOf = (model, source) => model.layout.tiles.find((t) => t.source === source);
+
+test("changes made during a slow save all arrive, newest value last", async ({ page, baseURL }) => {
+  const id = tileOf(await openDashboard(page, baseURL), "hosts").id;
+  await page.evaluate(() => { window.__HOLD_SAVE__ = true; });
+  const answers = edits(page, [[id, "rowSpan", 2], [id, "title", "One"], [id, "title", "Two"]]);
+  await page.waitForFunction(() => window.__RELEASE_SAVE__);
+  expect(await dashboardSaves(page)).toHaveLength(1);
+  await page.evaluate(() => window.__RELEASE_SAVE__());
+  expect((await answers).map((a) => a.ok)).toEqual([true, true, true]);
+  const saves = await dashboardSaves(page);
+  expect(saves).toHaveLength(2);
+  const saved = saves[1].layout.tiles.find((t) => t.id === id);
+  expect([saved.rowSpan, saved.title]).toEqual([2, "Two"]);
+});
+
+test("a refused change is answered with the reason and the ones after it still save", async ({ page, baseURL }) => {
+  const id = tileOf(await openDashboard(page, baseURL), "hosts").id;
+  await page.evaluate(() => { window.__REFUSE_SAVE__ = "Use a tile name between 1 and 64 characters."; });
+  const [refused, saved] = await edits(page, [[id, "title", ""], [id, "rowSpan", 2]]);
+  expect(refused).toEqual({ ok: false, error: "Use a tile name between 1 and 64 characters." });
+  expect(saved.ok).toBe(true);
+  const last = (await dashboardSaves(page)).at(-1).layout.tiles.find((t) => t.id === id);
+  expect(last.title).not.toBe("");
+  expect(last.rowSpan).toBe(2);
+});
+
+test("a change made against an old layout is applied to the new one, once", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const id = tileOf(model, "hosts").id, other = tileOf(model, "ghWorkflows").id;
+  // Something else saves a name for another tile between our read and our save.
+  await page.evaluate((other) => {
+    const next = structuredClone(window.__LAYOUT__());
+    next.revision += 1;
+    next.tiles.find((t) => t.id === other).title = "Renamed elsewhere";
+    window.__SET_LAYOUT__(next);
+  }, other);
+  const [answer] = await edits(page, [[id, "rowSpan", 2]]);
+  expect(answer.ok).toBe(true);
+  const saves = await dashboardSaves(page);
+  expect(saves.length).toBeLessThanOrEqual(2);
+  const tiles = saves.at(-1).layout.tiles;
+  expect(tiles.find((t) => t.id === other).title).toBe("Renamed elsewhere");
+  expect(tiles.find((t) => t.id === id).rowSpan).toBe(2);
+});
+
+test("Undo names the last change and takes back only that", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const { id, title } = tileOf(model, "ghWorkflows");
+  expect(await page.evaluate(() => window.soladorDashboard.undoName())).toBeNull();
+  await edits(page, [[id, "rowSpan", 2], [id, "detailView", "list"]]);
+  expect(await page.evaluate(() => window.soladorDashboard.undoName())).toBe(`Undo ${title} Detail layout`);
+  expect((await page.evaluate(() => window.soladorDashboard.undo())).ok).toBe(true);
+  const last = (await dashboardSaves(page)).at(-1).layout.tiles.find((t) => t.id === id);
+  expect([last.rowSpan, last.detailView]).toEqual([2, "table"]);
+  expect(await page.evaluate(() => window.soladorDashboard.undoName())).toBe(`Undo ${title} height`);
 });
