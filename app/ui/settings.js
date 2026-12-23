@@ -402,10 +402,7 @@ function navItem(item) {
       land();
       return;
     }
-    navigate(() => {
-      showPage(item.page);
-      land();
-    });
+    visit(item.page, {}, land);
   });
   return b;
 }
@@ -1980,14 +1977,35 @@ function showPage(page, { route = null, editor = null } = {}) {
   revealCurrent();
 }
 
-/** `showPage`, asking first when something on this page is unsaved. */
-function goTo(page, options = {}) {
-  navigate(() => {
+/** The page last asked for: an earlier one still waiting for a reading is
+ *  dropped. */
+let going = null;
+
+/** `showPage` and then `land`, asking first when something on this page is
+ *  unsaved. */
+function visit(page, options, land) {
+  navigate(async () => {
+    const asked = (going = {});
+    // A tile's page saves without Settings' own payload, which the other pages
+    // are painted from (Refresh rates lists what was just changed there).
+    if (isTilePage(S.page) && !isTilePage(page)) {
+      let view = null;
+      try { view = await callRust("settings_view", {}, "sample-settings.json"); }
+      catch (error) { console.error("settings_view failed:", String(error?.message ?? error)); }
+      // Settings closed, or another page chosen, while this was read.
+      if (going !== asked || !settingsOpen) return;
+      if (view) S.view = view;
+    }
     showPage(page, options);
-    // What was pressed went with the last page. A source's steps then move
-    // focus on to the control to use first.
-    focusSetting(options.focus);
+    land();
   });
+}
+
+/** Opens a page from a button on this one. What was pressed goes with it, so
+ *  focus moves to `options.focus` or the heading; a source's steps then move it
+ *  on to the control to use first. */
+function goTo(page, options = {}) {
+  visit(page, options, () => focusSetting(options.focus));
 }
 
 /** Moves to one setting of a tile's page, by its field's id or as

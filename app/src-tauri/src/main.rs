@@ -6827,7 +6827,7 @@ fn container_rule_set(
 
 /// Swaps one rule with its neighbour: position is priority, so this changes
 /// what the Containers panel shows on its next tick (#832). Saved on the click
-/// like its siblings, outside Undo and the tile's Apply, and wakes no loop.
+/// like its siblings, outside Undo, and wakes no loop.
 #[tauri::command]
 fn container_rule_move(
     index: usize,

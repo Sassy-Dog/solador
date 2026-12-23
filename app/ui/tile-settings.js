@@ -153,10 +153,15 @@
     const b = node("button", `btn ${cls}`.trim(), label);
     b.type = "button";
     b.dataset.do = name;
+    let acting = false;
     b.addEventListener("click", async () => {
+      // A second press during a slow save would do it twice.
+      if (acting) return;
+      acting = true;
       const page = open;
       page.problem.textContent = "";
       const { ok, error, id } = await act();
+      acting = false;
       if (open !== page) return;
       if (!ok) page.problem.textContent = error;
       else if (id) window.soladorSettings.goTo(`tile:${id}`);

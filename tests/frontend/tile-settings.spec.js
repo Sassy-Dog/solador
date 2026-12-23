@@ -539,6 +539,10 @@ test("billing alerts save from the page, each on the newest of the others", asyn
   const saved = Object.fromEntries(fields.map((f) => [f.id, f.value]));
   await expect.poll(async () => (await lastCall(page, "actions_billing_save_alerts"))?.alerts).toEqual({ ...saved, [other.id]: 7 });
   await expect(spike).toHaveValue("0.5");
+  // Two that both save: the second carries what the first one stored.
+  await spike.fill("4");
+  await spike.press("Enter");
+  await expect.poll(async () => (await lastCall(page, "actions_billing_save_alerts"))?.alerts).toEqual({ ...saved, spikeMultiple: 4, [other.id]: 7 });
 });
 
 test("rules line up whatever their kind, and a narrow page keeps its margin", { tag: "@webkit" }, async ({ page, baseURL }) => {
@@ -838,4 +842,216 @@ test("a number outside Rust's range is refused in its field", async ({ page, bas
   await expect(page.locator('[data-field="rowGapPx"] [role="alert"]')).toHaveText("Row spacing must be 0 to 40.");
   // Sent as typed, never clamped here.
   expect((await calls(page, "dashboard_save")).at(-1).layout.tiles.find((t) => t.id === "overview-hosts").rowGapPx).toBe(999);
+});
+
+// Found in review: what a slow save, a moved row or another change can upset.
+const hold = (page, command) => page.evaluate((c) => { window.__HOLD__ = c; }, command);
+const release = (page) => page.evaluate(() => window.__RELEASE__());
+const held = (page) => expect.poll(() => page.evaluate(() => Boolean(window.__RELEASE__))).toBe(true);
+
+test("Use default pressed while a rate is still saving is not undone by leaving", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openPage(page, baseURL, "tile:overview-services");
+  const rate = page.locator("#tile-cadence-services"), box = page.locator('[data-cadence="services"]');
+  await rate.fill("2 minutes");
+  await rate.press("Enter");
+  await expect(box.getByRole("button", { name: /^Use default/ })).toBeEnabled();
+  await hold(page, "panel_interval_save");
+  await rate.fill("5 minutes");
+  await box.getByRole("button", { name: /^Use default/ }).click();
+  await held(page);
+  await release(page);
+  await expect.poll(() => calls(page, "panel_interval_clear")).toHaveLength(1);
+  await expect(box).toContainText("Using the default.");
+  await page.locator("#settingsClose").click();
+  await expect(page.locator("#settings")).toBeHidden();
+  expect((await calls(page, "panel_interval_save")).map((c) => c.text)).toEqual(["2 minutes", "5 minutes"]);
+});
+
+test("Follow all machines pressed while its row is saving is not undone by leaving", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  const row = machine(page, "nuc-spare"), limit = row.locator('[data-limit="cpuWarning"]');
+  await limit.fill("80");
+  await limit.press("Enter");
+  await expect(row).toHaveAttribute("data-follows", "false");
+  await hold(page, "machine_save_alerts");
+  await limit.fill("60");
+  await limit.press("Enter");
+  await held(page);
+  await row.getByRole("button", { name: /^Follow all machines/ }).click();
+  await release(page);
+  await expect(row).toHaveAttribute("data-follows", "true");
+  await expect(limit).toHaveValue("70");
+  await page.locator("#settingsClose").click();
+  await expect(page.locator("#settings")).toBeHidden();
+  expect(await lastCall(page, "machine_save_alerts")).toMatchObject({ hostId: "nuc-spare", thresholds: null });
+});
+
+test("Reset defaults puts the shared limits back", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  const all = machine(page, "all"), limit = all.locator('[data-limit="cpuWarning"]');
+  await limit.fill("60");
+  await limit.press("Enter");
+  await expect(machine(page, "nuc-spare").locator('[data-limit="cpuWarning"]')).toHaveValue("60");
+  await all.locator('[data-do="reset"]').click();
+  await expect.poll(() => lastCall(page, "machine_save_alerts")).toMatchObject({ hostId: null, thresholds: null });
+  await expect(limit).toHaveValue("70");
+});
+
+test("a field changed twice during a slow save keeps the last value", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  const name = page.locator("#tile-title");
+  await hold(page, "dashboard_save");
+  await name.fill("First");
+  await name.press("Enter");
+  await held(page);
+  await name.fill("Second");
+  await name.press("Enter");
+  await release(page);
+  await expect.poll(() => page.evaluate(() => window.__LAYOUT__().tiles[0].title)).toBe("Second");
+  await expect(name).toHaveValue("Second");
+  await expect(page.locator('[data-field="title"] [role="alert"]')).toHaveCount(0);
+});
+
+test("a refused value does not move to the rule that takes its place", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, "tile-type:containers", (view) => {
+    // Three rules of one kind, so their rows are alike.
+    const editor = view.sources.find((s) => s.id === "containers").ruleEditor, base = editor.rows.find((r) => r.collapseOnly);
+    editor.rows = ["a-*", "b-*", "c-*"].map((pattern, index) => ({ ...base, index, pattern, expected: "", first: index === 0, last: index === 2 }));
+  });
+  const cell = (at, name) => page.locator(`[data-rule="${at}"] [data-rule-field="${name}"]`);
+  const refuse = async (at) => {
+    await page.evaluate(() => { window.__REFUSE_CONTAINER_RULE__ = "Skipped: a whole number, or blank."; });
+    await cell(at, "expected").fill("abc");
+    await cell(at, "expected").press("Enter");
+    await expect(page.locator(`[data-rule="${at}"] [role="alert"]`)).toBeVisible();
+    await page.evaluate(() => { window.__REFUSE_CONTAINER_RULE__ = null; });
+  };
+  await refuse(1);
+  await page.locator('[data-rule="1"] [data-do="up"]').click();
+  await expect(cell(0, "pattern")).toHaveValue("b-*");
+  await expect(cell(1, "expected")).toHaveValue("");
+  await expect(page.locator('.tile-container-rules [role="alert"]')).toHaveCount(0);
+  await refuse(1);
+  const remove = page.locator('[data-rule="1"] [data-do="rule-remove"]');
+  await remove.click();
+  await remove.click();
+  await expect(cell(1, "pattern")).toHaveValue("c-*");
+  await expect(cell(1, "expected")).toHaveValue("");
+});
+
+test("a rule keeps focus when its action changes, and typed text when a host arrives", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  const model = await openPage(page, baseURL, "tile-type:containers");
+  const row = page.locator("[data-rule]").first(), action = row.locator('[data-rule-field="action"]');
+  await action.focus();
+  await action.selectOption("hide");
+  await expect(row.locator('[data-rule-field="label"]')).toHaveCount(0);
+  await expect(action).toBeFocused();
+  const pattern = row.locator('[data-rule-field="pattern"]');
+  await pattern.fill("half-typ");
+  const sources = structuredClone(model.sources), editor = sources.find((s) => s.id === "containers").ruleEditor;
+  for (const r of editor.rows) r.hostOptions = [...r.hostOptions, { value: "fresh", label: "fresh-machine" }];
+  Object.assign(editor.rows[0], { action: "hide", collapseOnly: false });
+  await page.evaluate((next) => window.__SET_DASHBOARD__({ sources: next }), sources);
+  await expect(row.locator('[data-rule-field="host"] option').last()).toHaveText("fresh-machine");
+  await expect(pattern).toHaveValue("half-typ");
+  await expect(pattern).toBeFocused();
+});
+
+test("Undo is dropped when a source has changed the tiles", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  await page.locator("#tile-width").selectOption({ index: 0 });
+  await expect(undo(page)).toBeVisible();
+  await entry(page, "sources").click();
+  // What saving a source with a new tile does to the store.
+  await page.evaluate(() => {
+    const next = window.__LAYOUT__();
+    next.revision += 1;
+    next.tiles.push({ ...next.tiles[0], id: "from-source", title: "From a source" });
+    window.__SET_LAYOUT__(next);
+  });
+  await page.locator("#settingsClose").click();
+  await expect(page.locator(".db-tile")).toHaveCount(6);
+  await page.locator('.db-chrome [data-action="settings"]').click();
+  await expect(undo(page)).toBeHidden();
+});
+
+test("Refresh rates shows a rate changed on a tile's page", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, "tile:overview-services");
+  await page.evaluate(async () => {
+    const view = await window.__TAURI__.core.invoke("settings_view", {});
+    const text = JSON.stringify(view);
+    const next = JSON.parse(text), find = (o) => {
+      if (!o || typeof o !== "object") return null;
+      if (o.id === "services" && typeof o.status === "string" && o.links) return o;
+      for (const v of Object.values(o)) { const hit = find(v); if (hit) return hit; }
+      return null;
+    };
+    find(next).status = "Set to 2 minutes.";
+    window.__SETTINGS_VIEW__ = next;
+  });
+  await entry(page, "refresh").click();
+  await expect(page.locator('.cadence-row[data-cadence="services"] .cadence-status')).toHaveText("Set to 2 minutes.");
+});
+
+test("Remove on a group label still asks its question when a reading changes a count", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  const model = await openPage(page, baseURL, RUNNERS);
+  const remove = page.locator('[data-group-label] [data-do="label-remove"]').first();
+  await remove.click();
+  await expect(remove).toHaveAttribute("data-armed", "true");
+  const sources = structuredClone(model.sources);
+  sources.find((s) => s.id === "ghRunners").groupLabels.rows[0].carriers = "carried by 99 runners";
+  await page.evaluate((next) => window.__SET_DASHBOARD__({ sources: next }), sources);
+  await expect(page.locator("[data-group-label]").first()).toContainText("carried by 99 runners");
+  await expect(remove).toHaveAttribute("data-armed", "true");
+  await expect(remove).toBeFocused();
+});
+
+test("Duplicate pressed during a slow rename copies the new name, once", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  await hold(page, "dashboard_save");
+  await page.locator("#tile-title").fill("Rack");
+  await page.locator("#tile-title").press("Enter");
+  await held(page);
+  const copy = page.locator('#tilePage [data-do="duplicate"]');
+  await copy.click();
+  await copy.click();
+  await release(page);
+  await expect(currentEntry(page)).not.toHaveAttribute("data-page", HOSTS);
+  const titles = await page.evaluate(() => window.__LAYOUT__().tiles.map((t) => t.title));
+  expect(titles).toHaveLength(6);
+  expect(titles[1]).toMatch(/^Rack./);
+});
+
+test("position and width save from their fields, width for the size on screen", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await openPage(page, baseURL, HOSTS, (view) => { view.layout.tiles[0].widths = { wide: "medium", compact: "wide" }; });
+  await expect(page.locator("#tile-width")).toHaveValue("medium");
+  await page.locator("#tile-width").selectOption("large");
+  await page.locator("#tile-position").selectOption("after:overview-ghWorkflows");
+  await expect.poll(() => page.evaluate(() => window.__LAYOUT__().tiles.map((t) => t.id).slice(0, 2)))
+    .toEqual(["overview-ghWorkflows", "overview-hosts"]);
+  const tile = await page.evaluate(() => window.__LAYOUT__().tiles[1]);
+  expect(tile.widths).toEqual({ wide: "large", compact: "wide" });
+});
+
+test("a picked repo missing from the reading stays picked when another is ticked", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, REPOS, (view) => { view.layout.tiles.find((t) => t.id === "overview-ghWorkflows").selectedRepos = ["gone/repo"]; });
+  const boxes = page.locator('#tilePage [data-field="selectedRepos"] input');
+  await expect(page.locator('#tilePage [data-field="selectedRepos"] input[value="gone/repo"]')).toBeChecked();
+  const first = await boxes.first().getAttribute("value");
+  await boxes.first().check();
+  await expect.poll(() => page.evaluate(() => window.__LAYOUT__().tiles.find((t) => t.id === "overview-ghWorkflows").selectedRepos.toSorted()))
+    .toEqual(["gone/repo", first].toSorted());
+});
+
+test("an Undo that fails says why and can be tried again", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  await page.locator("#tile-showDisk").selectOption("false");
+  await expect(undo(page)).toBeVisible();
+  await page.evaluate(() => { window.__REFUSE_SAVE__ = "The disk is full."; });
+  await undo(page).click();
+  await expect(page.locator("#settingsStatus")).toHaveText("The disk is full.");
+  await undo(page).click();
+  await expect(page.locator("#tile-showDisk")).toHaveValue("true");
+  await expect(undo(page)).toBeHidden();
 });

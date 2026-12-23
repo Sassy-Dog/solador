@@ -1126,7 +1126,9 @@
       if (model && next.layout.revision < model.layout.revision) return;
       const configChanged =
         model && JSON.stringify(next.layout) !== JSON.stringify(model.layout);
-      if (configChanged && !force) history = [];
+      // Something else saved the layout, a source with its tile for one: undoing
+      // past that would take it back too. This page's own saves set the model.
+      if (configChanged) history = [];
       setModel(next);
       viewFailureLogged = false;
       // The operator's spacing, from the first model on: a tile's Full view
@@ -1939,11 +1941,17 @@
     closeInspector();
     openTilePage(id);
   }
-  function duplicateTile(id) {
-    const original = tile(id);
-    // A hidden tile is nobody's neighbour, so its copy goes last.
-    return addTile({ ...original, title: (original.title + L("duplicateSuffix")).slice(0, 64) },
-      original.hidden ? "end" : `after:${id}`);
+  // Copies the tile as it is when the copy is made, after any save ahead of it.
+  async function duplicateTile(id) {
+    const copy = crypto.randomUUID();
+    const answer = await wholeTile((layout) => {
+      const t = layout.tiles.find((x) => x.id === id);
+      if (!t) throw new Error(L("tileGone"));
+      // A hidden tile is nobody's neighbour, so its copy goes last.
+      return positioned(layout, { ...structuredClone(t), id: copy, hidden: false, title: (t.title + L("duplicateSuffix")).slice(0, 64) },
+        t.hidden ? "end" : `after:${id}`);
+    }, undoWords("undoAdded", copy));
+    return { ...answer, id: copy };
   }
   // Puts back the layout from before the last change. The history is dropped
   // when the layout changes elsewhere, so this never undoes someone else's edit.

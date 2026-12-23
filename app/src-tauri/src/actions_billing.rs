@@ -627,7 +627,7 @@ fn alert_rows(
 }
 
 /// The settings page's **Billing alerts** section. Shared by every Actions billing tile,
-/// so it says so and every change saves on its own, never with the tile's Apply.
+/// so it says so and every change saves on its own, outside Undo.
 /// Every string is made here; the frontend only paints.
 #[must_use]
 pub fn alerts_section(alerts: &ActionsBillingAlerts) -> Value {

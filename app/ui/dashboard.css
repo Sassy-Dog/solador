@@ -867,9 +867,7 @@
 #dashboardOverview .db-hidden-preview .db-preview-grid { max-height: min(440px, 55vh); overflow-y: auto; }
 :is(#dashboardOverview, #tilePage) .db-removal-note { margin-top: 10px; }
 :is(#dashboardOverview, .db-chrome) button.db-remove { color: var(--db-red); background: transparent; }
-:is(#dashboardOverview, #tilePage) .db-preview { border-top: 1px solid var(--db-line); padding-top: 14px; margin-top: 16px; }
 :is(#dashboardOverview, #tilePage) .db-preview-grid { margin-top: 10px; }
-:is(#dashboardOverview, #tilePage) .db-preview-grid[aria-busy="true"] { opacity: .65; }
 :is(#dashboardOverview, #tilePage) .db-empty-action { margin-top: 8px; font-size: 11px; }
 :is(#dashboardOverview, #tilePage) .db-detail-resource > button { margin: 8px 6px 0 0; font-size: 11px; }
 /* The screen-reader announcement of every outcome. A success is also painted

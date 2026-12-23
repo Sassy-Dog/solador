@@ -140,7 +140,7 @@
       const why = problem();
       const reset = button(hostId ? "follow" : "reset", "", async () => {
         tell(why, "");
-        field.putBack();
+        field.reset();
         const { ok, error } = await change(null);
         if (!ok) tell(why, error);
         else if (document.activeElement === document.body) inputs[0].focus({ preventScroll: true });
@@ -237,6 +237,16 @@
     const why = problem(), list = node("div", "tile-rules"), empty = node("p", "help", labels.noContainerRules);
     let shown = [];
     const change = (command, args) => () => dashboard().change(null, command, args, "containerRulesFailed");
+    // A move or a removal puts other rules at these places. Their rows are built
+    // again, so a refused value is not left beside a rule it was not typed for.
+    const reorder = (command, args, places) => async () => {
+      const answer = await change(command, args)();
+      if (answer.ok) {
+        for (const at of places()) delete shown[at];
+        page.repaint();
+      }
+      return answer;
+    };
     const rowAt = (index) => list.querySelector(`[data-rule="${index}"]`);
     const box = group("tile-container-rules", source.ruleEditor.heading,
       node("p", "help", source.ruleEditor.firstMatch), empty, list, why,
@@ -285,7 +295,7 @@
         const b = button(name, symbol, () => {
           const up = name === "up", to = rule.index + (up ? -1 : 1);
           // Focus follows the rule; at an end its other arrow takes it.
-          inTurn(box, why, change("container_rule_move", { index: rule.index, up }), (ok) =>
+          inTurn(box, why, reorder("container_rule_move", { index: rule.index, up }, () => [rule.index, to]), (ok) =>
             rowAt(ok ? to : rule.index)?.querySelector(`[data-do="${name}"]:enabled`) || rowAt(to)?.querySelector("[data-do]:enabled"));
         });
         b.disabled = edge;
@@ -293,7 +303,7 @@
         actions.append(b);
       }
       actions.append(askingButton("rule-remove", r.deleteLabel, r.deleteConfirmLabel, about, () =>
-        inTurn(box, why, change("container_rule_remove", { index: rule.index }), () => box.querySelector('[data-do="rule-add"]'))));
+        inTurn(box, why, reorder("container_rule_remove", { index: rule.index }, () => [...shown.keys()].filter((at) => at >= rule.index)), () => box.querySelector('[data-do="rule-add"]'))));
       row.append(actions);
       return { row, controls };
     }
@@ -302,13 +312,20 @@
       empty.hidden = r.rows.length > 0;
       // A row is rebuilt only when what it consists of changes; its values are
       // painted in place, so text typed in the next field survives a save.
+      const used = list.contains(document.activeElement) ? document.activeElement : null;
+      const place = used?.closest("[data-rule]").dataset.rule;
       shown = r.rows.map((rule, at) => {
-        const shape = JSON.stringify([rule.collapseOnly, rule.first, rule.last, rule.hostOptions, r.actions]);
+        const shape = JSON.stringify([rule.collapseOnly, rule.first, rule.last, r.actions]);
         const row = shown[at]?.shape === shape ? shown[at] : { ...build(rule, r), shape };
+        options(row.controls.get("host").root, rule.hostOptions);
         for (const [name, field] of row.controls) field.paint(String(rule[name] ?? ""));
         return row;
       });
       arrange(list, null, shown.map((s) => s.row));
+      // A new action rebuilds its row under the menu that chose it.
+      if (used?.dataset.ruleField && !used.isConnected) {
+        rowAt(place)?.querySelector(`[data-rule-field="${used.dataset.ruleField}"]`)?.focus({ preventScroll: true });
+      }
     }
     return { node: box, paint, controls: () => shown.flatMap((s) => [...s.controls.values()]) };
   }
@@ -317,7 +334,7 @@
     const g = source.groupLabels, why = problem(), rows = node("ol", "tile-labels"), seen = node("div", "row tile-seen");
     const empty = node("p", "help", g.empty), input = textInput("tile-group-label");
     const change = (command, args) => () => dashboard().change(null, command, args, "groupLabelsFailed");
-    let signature = null;
+    let seenShown = null;
     const sync = () => { add.disabled = !input.value.trim(); };
     const add = button("label-add", g.addLabel, async () => {
       const label = input.value;
@@ -341,28 +358,37 @@
     field.append(label, line);
     const box = group("tile-group-labels", g.heading, node("p", "help", g.firstMatch), rows, empty, field, seen, why, node("p", "help", g.help));
 
+    const rowOf = (name) => rows.querySelector(`[data-group-label="${CSS.escape(name)}"]`);
+    function build(name, words) {
+      const li = node("li", "row");
+      li.dataset.groupLabel = name;
+      li.append(node("span", "tile-label-name", name), node("span", "help"));
+      for (const [symbol, way, title] of [["↑", "up", words.upLabel], ["↓", "down", words.downLabel]]) {
+        const b = button(way, symbol, () => inTurn(box, why, change("runner_group_label_move", { label: name, up: way === "up" }), () =>
+          rowOf(name)?.querySelector(`[data-do="${way}"]:enabled`) || rowOf(name)?.querySelector("button:enabled")));
+        b.setAttribute("aria-label", `${title} ${name}`);
+        li.append(b);
+      }
+      li.append(askingButton("label-remove", words.removeLabel, words.removeConfirmLabel, () => name, () =>
+        inTurn(box, why, change("runner_group_label_remove", { label: name }), () => input)));
+      return li;
+    }
+    // A label keeps its row while it is listed: a reading that changes a count
+    // must not take focus, or an answered question, from its buttons.
     function paint(from) {
-      const next = from.groupLabels, now = JSON.stringify([next.rows, next.seen]);
-      if (signature === now) return;
-      signature = now;
+      const next = from.groupLabels;
       empty.hidden = next.rows.length > 0;
-      const rowOf = (name) => rows.querySelector(`[data-group-label="${CSS.escape(name)}"]`);
-      rows.replaceChildren(...next.rows.map((row) => {
-        const li = node("li", "row");
-        li.dataset.groupLabel = row.label;
-        li.append(node("span", "tile-label-name", row.label), node("span", "help", row.carriers));
-        for (const [symbol, name, title, edge] of [["↑", "up", next.upLabel, row.first], ["↓", "down", next.downLabel, row.last]]) {
-          const b = button(name, symbol, () => inTurn(box, why, change("runner_group_label_move", { label: row.label, up: name === "up" }), () =>
-            rowOf(row.label)?.querySelector(`[data-do="${name}"]:enabled`) || rowOf(row.label)?.querySelector("button:enabled")));
-          b.disabled = edge;
-          b.setAttribute("aria-label", `${title} ${row.label}`);
-          li.append(b);
-        }
-        li.append(askingButton("label-remove", next.removeLabel, next.removeConfirmLabel, () => row.label, () =>
-          inTurn(box, why, change("runner_group_label_remove", { label: row.label }), () => input)));
+      arrange(rows, null, next.rows.map((row) => {
+        const li = rowOf(row.label) || build(row.label, next);
+        setText(li.querySelector(".help"), row.carriers);
+        li.querySelector('[data-do="up"]').disabled = row.first;
+        li.querySelector('[data-do="down"]').disabled = row.last;
         return li;
       }));
       seen.hidden = !next.seen.length;
+      const now = JSON.stringify(next.seen);
+      if (seenShown === now) return;
+      seenShown = now;
       seen.replaceChildren(node("span", "help", next.seenLabel), ...next.seen.map((name) =>
         button("label-seen", name, () => inTurn(box, why, change("runner_group_label_add", { label: name }), () => input))));
     }
@@ -416,7 +442,7 @@
     });
     const reset = button("cadence-reset", c.resetLabel, async () => {
       tell(why, "");
-      field.putBack();
+      field.reset();
       const { ok, error } = await dashboard().change(`cadence:${id}`, "panel_interval_clear", { panel: id }, "cadenceFailed");
       if (!ok) tell(why, error);
       else if (document.activeElement === document.body) input.focus({ preventScroll: true });

@@ -257,12 +257,17 @@ fn row_gap_refusal() -> String {
 /// `store.json` is, lives in `crates/store` (`DashboardLayout::from_ipc_value`);
 /// this only words the refusal, and [`validate`] checks the rest.
 pub fn layout_from_ipc(raw: Value) -> Result<DashboardLayout, String> {
-    DashboardLayout::from_ipc_value(raw).map_err(|e| match e {
+    let mut layout = DashboardLayout::from_ipc_value(raw).map_err(|e| match e {
         TileReadError::OutOfRange(TileRangeField::RowSpan) => tile_row_span_refusal(),
         TileReadError::OutOfRange(TileRangeField::CoreRowSpan) => core_rows_refusal(),
         TileReadError::OutOfRange(TileRangeField::RowGapPx) => row_gap_refusal(),
         TileReadError::Unreadable => "That dashboard edit could not be read.".to_string(),
-    })
+    })?;
+    // Spaces around a pasted name are not part of it, nor of its length.
+    for tile in &mut layout.tiles {
+        tile.title = tile.title.trim().to_owned();
+    }
+    Ok(layout)
 }
 
 fn fixed_scopes(source: &str) -> Vec<(&'static str, &'static str)> {
@@ -1496,7 +1501,7 @@ pub(crate) const TILE_VIEWS: [(&str, &str); 2] = [("detail", "Detail"), ("full",
 
 /// What the tile's View menu offers after its views: Configure, so a setting is
 /// one pick from the overview, with no Edit mode first (#820). Not a view of
-/// the readings, so it is not a page of Configure's own switch.
+/// the readings: it opens the tile's settings page.
 pub(crate) const CONFIGURE_ACTION: (&str, &str) = ("configure", "Configure");
 
 /// The Machines page's setting that lists a machine's volumes, said

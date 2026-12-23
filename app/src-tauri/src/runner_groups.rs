@@ -2,8 +2,7 @@
 //!
 //! The list is not the tile's. It decides the groups of every GitHub Runners tile, of
 //! Detail and of each GitHub Runners tile's Full view, so the section says it is shared and every edit
-//! saves on the click — never part of a tile draft's Apply or the dashboard's
-//! undo history.
+//! saves on the click — never part of the dashboard's undo history.
 
 use serde_json::{json, Value};
 use store::Store;

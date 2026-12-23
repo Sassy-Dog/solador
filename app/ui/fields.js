@@ -42,6 +42,12 @@
       write(saved);
       clear();
     }
+    /** `putBack` for a button that sets the value itself: a save still on its
+     *  way no longer decides what the field holds; the readings after it do. */
+    function reset() {
+      sent = null;
+      putBack();
+    }
     /** Saves what is shown, if that is news. */
     function save() {
       tidy?.(saved);
@@ -81,7 +87,7 @@
       });
     }
     return {
-      root, putBack,
+      root, reset,
       /** What Rust holds now. */
       paint(value) {
         const inUse = sent || refused !== null || (typed && saved !== null && dirty());

@@ -2595,11 +2595,6 @@ const REMOVE_TILE_STAYS: &str =
 const REMOVE_TILES_STAY: &str =
     "Its tiles stay on the overview, because another source still feeds them.";
 
-/// Whether the credential item `key` holds a value, or may (a store that won't
-/// answer is [`StoredKey::Unread`], which counts as there, as the Sources list
-/// counts it). The one mapping from a credential item to what [`StoredSecrets`]
-/// read, for `store::source_save::FeedFacts`; the production walk and the test
-/// that holds the save's definition of "set up" to the Sources list both use it.
 /// The tile types something set up here feeds, in [`crate::dashboard::SOURCES`]
 /// order: the ones that get a settings page with no tile on the overview.
 ///
@@ -2632,6 +2627,11 @@ pub fn fed_tile_sources(
         .collect()
 }
 
+/// Whether the credential item `key` holds a value, or may (a store that won't
+/// answer is [`StoredKey::Unread`], which counts as there, as the Sources list
+/// counts it). The one mapping from a credential item to what [`StoredSecrets`]
+/// read, for `store::source_save::FeedFacts`; the production walk and the test
+/// that holds the save's definition of "set up" to the Sources list both use it.
 fn stored_there(stored: &StoredSecrets, key: SecretKey) -> bool {
     match key {
         SecretKey::NeonApiKey => stored.neon != StoredKey::Absent,

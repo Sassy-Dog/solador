@@ -2870,3 +2870,14 @@ fn every_field_is_labelled_named_for_undo_and_offers_what_it_accepts() {
         }
     }
 }
+
+/// A pasted name brings its spaces along: they are not stored, and do not count
+/// toward the 64 characters.
+#[test]
+fn a_tile_name_is_saved_without_the_spaces_around_it() {
+    let name = "x".repeat(64);
+    let mut raw = serde_json::to_value(default_layout()).unwrap();
+    raw["tiles"][0]["title"] = json!(format!("  {name} "));
+    let layout = layout_from_ipc(raw).unwrap();
+    assert_eq!(layout.tiles[0].title, name);
+}

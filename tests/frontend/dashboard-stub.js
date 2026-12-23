@@ -108,6 +108,11 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
         core: {
           invoke: async (command, args) => {
             window.__CALLS__.push({ command, args });
+            // The next call of one command waits until released.
+            if (window.__HOLD__ === command) {
+              window.__HOLD__ = null;
+              await new Promise((resolve) => { window.__RELEASE__ = resolve; });
+            }
             if (command === "machine_acknowledge_warning") {
               if (window.__HOLD_ACK__) await new Promise(resolve => { window.__RELEASE_ACK__ = resolve; });
               // Result<Value, String> rejects with a string across the Tauri boundary.
@@ -246,6 +251,7 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
               }
               return project();
             }
+            if (command === "settings_view" && window.__SETTINGS_VIEW__) return structuredClone(window.__SETTINGS_VIEW__);
             if (command === "settings_view" && args?.route) return { ...fixtures.settings_view, connectionRoute: window.__SETTINGS_ROUTE__ };
             if (command === "dashboard_view") {
               window.dashboardReads += 1;

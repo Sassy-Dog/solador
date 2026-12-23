@@ -3,9 +3,9 @@
 //! A cadence belongs to the source, not to a tile, so the control is shared by
 //! every tile of that source, and its Detail and Full view. A source can feed more than one
 //! kind of tile: GitHub's single poll fills Repos and Runners alike, so its one
-//! cadence is offered, identically, on both tiles' pages. It says so, and saves on the
-//! click through `panel_interval_save` / `panel_interval_clear`, outside the
-//! tile's Apply and the dashboard's undo history. The floor and its reason are
+//! cadence is offered, identically, on both tiles' pages. It says so, and saves when
+//! the field is left, through `panel_interval_save` / `panel_interval_clear`, outside the
+//! dashboard's undo history. The floor and its reason are
 //! Rust's sentences; the webview paints them and decides nothing.
 //!
 //! A source carries a **list** of them, `cadences`, because one tile can be fed
