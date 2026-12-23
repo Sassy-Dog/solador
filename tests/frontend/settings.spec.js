@@ -552,6 +552,107 @@ test("choosing a source with steps keeps keyboard focus on the list", { tag: "@w
   await expect(item).toBeFocused();
 });
 
+test("in a narrow window, choosing the page already open returns to it as it was", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 700, height: 900 });
+  const settings = await openSettings(page, baseURL);
+  const host = settings.connections.rows.find((r) => r.kind === "host");
+  await goToPage(page, `source:${host.id}`);
+  await page.locator("#host-edit-name").fill("renamed");
+  await goToPage(page, `source:${host.id}`);
+  await expect(page.locator("#settingsConfirm")).toBeHidden();
+  await expect(page.locator("#host-edit-name")).toBeVisible();
+  await expect(page.locator("#host-edit-name")).toHaveValue("renamed");
+});
+
+test("choosing the source already open does not restart its steps", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await goToPage(page, "source:sentry");
+  await next(page);
+  const heading = await stepHeading(page).textContent();
+  await goToPage(page, "source:sentry");
+  await expect(stepHeading(page)).toHaveText(heading);
+});
+
+test("choosing an account from its steps goes back to its card, and All sources drops its filter", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const account = settings.accounts.rows[0];
+  await openAccountSteps(page, account.id);
+  await expect(page.locator(".walk")).toBeVisible();
+  await goToPage(page, `source:account:${account.id}`);
+  await expect(page.locator(`.group[data-account="${account.id}"]`)).toBeVisible();
+  await page.evaluate(() => window.__SOLADOR_SETTINGS_TEST__.open({ source: "setup" }));
+  await expect(page.locator(".all-connections")).toBeVisible();
+  await goToPage(page, "sources");
+  await expect(page.locator(".all-connections")).toHaveCount(0);
+});
+
+test("holding Escape leaves Settings and nothing underneath it", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await page.locator("#settingsClose").click();
+  await openTileFull(page, "hosts", "overview-hosts");
+  await page.locator(SETTINGS_BUTTON).click();
+  await expect(page.locator("#settings")).toBeVisible();
+  await page.evaluate(() => document.activeElement?.blur());
+  // A second down with no up between is what a held key sends.
+  await page.keyboard.down("Escape");
+  await expect(page.locator("#settings")).toBeHidden();
+  await page.keyboard.down("Escape");
+  await page.keyboard.up("Escape");
+  await expect(page.locator("#fullView")).toBeVisible();
+  // A fresh press still leaves the Full view.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#fullView")).toBeHidden();
+});
+
+test("opening a source from All sources puts focus on its page", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const host = settings.connections.rows.find((r) => r.kind === "host");
+  await page.locator(`.connection-row[data-connection="${host.id}"]`).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#settingsBody h2").first()).toBeFocused();
+});
+
+for (const way of ["Escape", "a press in the list"]) {
+  test(`Keep editing after ${way} goes back to the field being typed in`, { tag: "@webkit" }, async ({ page, baseURL }) => {
+    const settings = await openSettings(page, baseURL);
+    const host = settings.connections.rows.find((r) => r.kind === "host");
+    await openConnection(page, host.id);
+    const field = page.locator("#host-edit-address");
+    await field.fill("10.0.0.9");
+    if (way === "Escape") await page.keyboard.press("Escape");
+    else await page.locator('.nav-item[data-page="about"]').click();
+    await page.locator("#settingsConfirm .primary").click();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("10.0.0.9");
+  });
+}
+
+test("the unsaved question goes once the change is undone or saved", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const host = settings.connections.rows.find((r) => r.kind === "host");
+  await openConnection(page, host.id);
+  const field = page.locator("#host-edit-name"), question = page.locator("#settingsConfirm");
+  const saved = await field.inputValue();
+  await field.fill("renamed");
+  await page.keyboard.press("Escape");
+  await expect(question).toBeVisible();
+  // Still a change, so the question still stands.
+  await field.fill("renamed again");
+  await expect(question).toBeVisible();
+  await field.fill(saved);
+  await expect(question).toBeHidden();
+  await expect(field).toBeFocused();
+  await field.fill("renamed");
+  await page.keyboard.press("Escape");
+  await expect(question).toBeVisible();
+  // Rust answers with the name it saved.
+  const next = structuredClone(settings);
+  next.hosts.rows.find((r) => r.id === host.entityId).name = "renamed";
+  await answerWith(page, next);
+  await page.locator(".host-save").click();
+  await expect(question).toBeHidden();
+});
+
 test("a long source name is cut on one line and given whole in its title", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openSettings(page, baseURL, undefined, undefined, undefined, manyHosts);
   const item = (n) => page.locator(`.nav-item[data-page="source:host:many-${n}"]`);

@@ -253,6 +253,7 @@ async function apply(result) {
   render();
   restoreEdits(edits);
   document.querySelectorAll("#settingsBody .connection-advanced").forEach((el, index) => { el.open = expanded[index] || false; });
+  settleQuestion();
   const again = refocus && document.getElementById(refocus);
   if (again && !again.disabled) {
     again.focus();
@@ -348,7 +349,18 @@ function focusHeading() {
   const heading = $s("settingsBody").querySelector("h2");
   if (!heading) return;
   heading.tabIndex = -1;
-  heading.focus();
+  heading.focus({ preventScroll: true });
+}
+
+/** Whether choosing `page` in the list means the page already open, as it is.
+ *  Not All sources, which drops its filter, nor an editor that is not the
+ *  source's own page (an account's steps go back to its card). In a narrow
+ *  window the list covers a page still being filled in, so Add source counts. */
+function alreadyOpen(page) {
+  if (page !== S.page || page === "sources") return false;
+  if (page === "add-source") return narrow.matches;
+  if (!page.startsWith("source:")) return true;
+  return Boolean(editorFor(page)?.walk) === Boolean(S.editor?.walk);
 }
 
 /** One entry of the list. Its words, badge and status are Rust's. */
@@ -367,13 +379,23 @@ function navItem(item) {
   }
   // Real text, not a dot, so a screen reader reads "About Update".
   if (item.badge) b.appendChild(node("span", "nav-badge", item.badge));
-  b.addEventListener("click", () => navigate(() => {
-    showPage(item.page);
-    // The render replaced this entry. Where the page took the list's place,
-    // focus goes to what the page is; beside it, focus stays on the list.
+  // Where the page takes the list's place, focus goes to what the page is;
+  // beside it, focus stays on the list (whose entries a render replaces).
+  const land = () => {
     if (narrow.matches) focusHeading();
     else currentItem()?.focus({ preventScroll: true });
-  }));
+  };
+  b.addEventListener("click", () => {
+    if (alreadyOpen(item.page)) {
+      showPane("page");
+      land();
+      return;
+    }
+    navigate(() => {
+      showPage(item.page);
+      land();
+    });
+  });
   return b;
 }
 
@@ -1818,13 +1840,34 @@ function disclosure(className, summary, ...content) {
 
 // Navigation never serializes a draft or a password. Keep the current DOM
 // alive until the operator either returns to it or explicitly discards it.
-function navigate(next, { ticks = false } = {}) {
-  const dirty = unappliedEdits().length > 0 ||
+/** Whether leaving now would lose something. `ticks` counts parts ticked in a
+ *  source's steps too, which only Escape asks about. */
+const unsaved = (ticks) => unappliedEdits().length > 0 ||
     Array.from(document.querySelectorAll('#settings input[type="password"]')).some(el => el.value) ||
     // A key typed in a walk lives in `walk.secret` once its step is left, and
     // so does a value typed into one of its inputs.
     Boolean(S.walk?.secret) || walkInputsEdited(S.walk) || ticks && walkPicksEdited(S.walk);
-  if (!dirty) { next(); return; }
+
+/** While the unsaved question is up, whether it was asked with `ticks`. */
+let asking = null;
+
+function dismissQuestion() {
+  asking = null;
+  $s("settingsConfirm").hidden = true;
+  $s("settingsConfirm").replaceChildren();
+}
+
+/** Takes the question down once there is nothing left to lose: the change was
+ *  undone, or saved, with the question still up. */
+function settleQuestion() {
+  if (asking && !unsaved(asking.ticks)) dismissQuestion();
+}
+
+/** The last control used on the page, for focus to go back to. */
+let lastUsed = null;
+
+function navigate(next, { ticks = false } = {}) {
+  if (!unsaved(ticks)) { dismissQuestion(); next(); return; }
   // The question sits above the page it is about, which the list may be hiding.
   showPane("page");
   const labels = S.view.connections;
@@ -1832,9 +1875,13 @@ function navigate(next, { ticks = false } = {}) {
   const heading = node("h2", "group-hdr", labels.unsavedHeading);
   const keep = button(labels.keepLabel, "primary");
   const discard = button(labels.discardLabel, "discard");
-  const dismiss = () => { box.hidden = true; box.replaceChildren(); };
-  keep.addEventListener("click", dismiss);
-  discard.addEventListener("click", () => { dismiss(); next(); });
+  asking = { ticks };
+  keep.addEventListener("click", () => {
+    dismissQuestion();
+    if (lastUsed?.isConnected) lastUsed.focus();
+    else focusHeading();
+  });
+  discard.addEventListener("click", () => { dismissQuestion(); next(); });
   box.replaceChildren(heading, help(labels.unsavedHelp), actionRow(keep, discard));
   box.hidden = false;
   box.setAttribute("role", "alert");
@@ -1872,7 +1919,12 @@ function showPage(page, { route = null, editor = null } = {}) {
 
 /** `showPage`, asking first when something on this page is unsaved. */
 function goTo(page, options) {
-  navigate(() => showPage(page, options));
+  navigate(() => {
+    showPage(page, options);
+    // What was pressed went with the last page. A source's steps then take
+    // focus for themselves.
+    focusHeading();
+  });
 }
 
 /** Opens `entry`'s editor on the page it belongs to: its own once it is saved,
@@ -2787,8 +2839,7 @@ async function finishCloseSettings() {
   // Closing must remove a discarded password, not merely hide its input.
   S.walk = null;
   $s("settingsBody").replaceChildren();
-  $s("settingsConfirm").replaceChildren();
-  $s("settingsConfirm").hidden = true;
+  dismissQuestion();
   // ...and puts it back.
   document.dispatchEvent(new CustomEvent("solador:settings", { detail: false }));
   // Before the reads below: a slow one must not move a page already in use.
@@ -2810,7 +2861,7 @@ function closeSettings() {
 // the edit. On `window`, so the dashboard's own Escape has already run and seen
 // Settings open: one press must not also close the Full view underneath.
 window.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !settingsOpen) return;
+  if (event.key !== "Escape" || event.repeat || event.defaultPrevented || event.isComposing || !settingsOpen) return;
   const question = $s("settingsConfirm");
   // Unlike Done or Cancel, Escape is easily pressed by accident, so ticks made in
   // a source's steps count as unsaved too.
@@ -2830,6 +2881,10 @@ $s("settingsBack").addEventListener("click", () => {
   showPane("list");
   currentItem()?.focus();
 });
+
+$s("settingsBody").addEventListener("focusin", (event) => { lastUsed = event.target; });
+// After the control's own handler, which may re-render the steps it is in.
+for (const type of ["input", "change"]) $s("settings").addEventListener(type, settleQuestion);
 
 window.soladorSettings = { open: openSettings };
 
