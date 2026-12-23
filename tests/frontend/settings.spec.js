@@ -204,8 +204,13 @@ async function openSettings(page, baseURL, probe, updates, discover, edit, searc
   return settings;
 }
 
+/** One entry of the settings list in the payload, by its page. */
+const navItem = (settings, id) => settings.nav.groups
+  .flatMap((g) => [...g.items, ...g.sections.flatMap((section) => section.items)])
+  .find((item) => item.page === id);
+
 async function openConnection(page, id) {
-  await page.locator('.tab[data-tab="connections"]').click();
+  await page.locator('.nav-item[data-page="sources"]').click();
   await page.locator(`[data-connection="${id}"]`).click();
 }
 
@@ -221,20 +226,19 @@ async function openAccountSteps(page, id) {
 }
 
 async function addConnection(page, kind) {
-  await page.locator('.tab[data-tab="connections"]').click();
-  await page.locator('.connection-add').click();
+  await page.locator('.nav-item[data-page="add-source"]').click();
   await page.locator(`.connection-catalog [data-kind="${kind}"]`).click();
 }
 
 // Exercise the visible route into the editor, including catalog-only providers.
 const tab = (page, id) => ({ click: async () => {
-  if (["connections", "general", "about"].includes(id)) {
-    await page.locator(`.tab[data-tab="${id}"]`).click();
+  if (["sources", "refresh", "window", "privacy", "about"].includes(id)) {
+    await page.locator(`.nav-item[data-page="${id}"]`).click();
     return;
   }
   if (id === "services") { await addConnection(page, "vendor"); return; }
   const kind = { accounts: "account", hosts: "host", usage: "sentry" }[id] || id;
-  await page.locator('.tab[data-tab="connections"]').click();
+  await page.locator('.nav-item[data-page="sources"]').click();
   const row = page.locator(`.connection-row[data-kind="${kind}"]`).first();
   if (await row.count()) {
     await row.click();
@@ -244,7 +248,7 @@ const tab = (page, id) => ({ click: async () => {
 
 test("Sources is the landing page and each saved source has one editor", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
-  await expect(page.locator('#settingsTabs [data-tab="connections"]')).toHaveAttribute("aria-current", "page");
+  await expect(page.locator('#settingsTabs [data-page="sources"]')).toHaveAttribute("aria-current", "page");
   await expect(page.locator(".connection-row")).toHaveCount(settings.connections.rows.length);
   for (const entry of settings.connections.rows) {
     const row = page.locator(`.connection-row[data-connection="${entry.id}"]`);
@@ -258,6 +262,108 @@ test("Sources is the landing page and each saved source has one editor", async (
   await expect(page.locator("#neon-org-id")).toHaveCount(0);
   await expect(page.locator("#walk-secret")).toHaveCount(0);
   expect(await writesOf(page)).toEqual([]);
+});
+
+const navPages = (page) => page.locator("#settingsTabs .nav-item").evaluateAll((els) => els.map((el) => el.dataset.page));
+const currentPage = (page) => page.locator('#settingsTabs .nav-item[aria-current="page"]');
+
+test("the settings list is Rust's, group by group", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  for (const group of settings.nav.groups) {
+    const box = page.locator(`#settingsTabs .nav-group[data-group="${group.id}"]`);
+    await expect(box.locator("> h2")).toHaveText(group.heading);
+    await expect(box.locator(".nav-section > h3")).toHaveText(group.sections.map((s) => s.heading));
+    const items = [...group.items, ...group.sections.flatMap((s) => s.items)];
+    await expect(box.locator(".nav-title")).toHaveText(items.map((i) => i.title));
+  }
+});
+
+test("the settings list stays while a source is open, and marks it", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const all = await navPages(page);
+  const row = settings.connections.rows.find((r) => r.kind === "host");
+  await page.locator(`.nav-item[data-page="source:${row.id}"]`).click();
+  await expect(page.locator(".host-details")).toBeVisible();
+  expect(await navPages(page)).toEqual(all);
+  await expect(currentPage(page)).toHaveCount(1);
+  await expect(currentPage(page)).toHaveAttribute("data-page", `source:${row.id}`);
+});
+
+test("a source opened from All sources is marked in the list", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const row = settings.connections.rows.find((r) => r.kind === "account");
+  await page.locator(`.connection-row[data-connection="${row.id}"]`).click();
+  await expect(page.locator(`.group[data-account="${row.entityId}"]`)).toBeVisible();
+  await expect(currentPage(page)).toHaveAttribute("data-page", `source:${row.id}`);
+});
+
+test("going from one source to another asks before it drops typed changes", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const [a, b] = settings.connections.rows.filter((r) => r.kind === "host");
+  await page.locator(`.nav-item[data-page="source:${a.id}"]`).click();
+  await page.locator(".host-details input").first().fill("renamed");
+  await page.locator(`.nav-item[data-page="source:${b.id}"]`).click();
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await expect(currentPage(page)).toHaveAttribute("data-page", `source:${a.id}`);
+  await page.locator("#settingsConfirm .discard").click();
+  await expect(currentPage(page)).toHaveAttribute("data-page", `source:${b.id}`);
+});
+
+/** Makes the next answer to any `{status, settings}` command carry `next`. */
+const answerWith = (page, next) => page.evaluate((settings) => {
+  const { invoke } = window.__TAURI__.core;
+  window.__TAURI__.core.invoke = async (command, args) => {
+    const answer = await invoke(command, args);
+    return answer && "settings" in answer ? { ...answer, saved: true, settings } : answer;
+  };
+}, next);
+
+test("removing the open source lands on All sources", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const row = settings.connections.rows.find((r) => r.kind === "host");
+  await page.locator(`.nav-item[data-page="source:${row.id}"]`).click();
+  const next = structuredClone(settings);
+  next.connections.rows = next.connections.rows.filter((r) => r.id !== row.id);
+  for (const g of next.connections.groups) g.rows = g.rows.filter((id) => id !== row.id);
+  for (const g of next.nav.groups) for (const s of g.sections) s.items = s.items.filter((i) => i.page !== `source:${row.id}`);
+  await answerWith(page, next);
+  await page.locator(".host-details .remove-ask").click();
+  await page.locator(".host-details .remove-proceed").click();
+  await expect(currentPage(page)).toHaveAttribute("data-page", "sources");
+  await expect(page.locator(".connection-list")).toBeVisible();
+});
+
+test("a source just added is open and marked in the list", async ({ page, baseURL }) => {
+  const id = "00000000-0000-4000-8000-0000000000aa";
+  const settings = await openSettings(page, baseURL);
+  const next = structuredClone(settings);
+  const account = next.connections.rows.find((r) => r.kind === "account");
+  next.connections.rows.push({ ...structuredClone(account), id: `account:${id}`, entityId: id, identity: "fresh" });
+  next.accounts.rows.push({ ...structuredClone(next.accounts.rows[0]), id });
+  next.nav.groups[0].sections[0].items.push({ page: `source:account:${id}`, title: "fresh", status: account.status });
+  await addConnection(page, "account");
+  await expect(currentPage(page)).toHaveAttribute("data-page", "add-source");
+  await page.locator("#walk-name").fill("fresh");
+  await page.locator("#walk-secret").fill("ghp_fresh");
+  await page.locator(".walk-next").click();
+  await page.locator(".walk-next").click();
+  await answerWith(page, next);
+  await page.locator(".walk-finish").click();
+  await expect(currentPage(page)).toHaveAttribute("data-page", `source:account:${id}`);
+  await expect(page.locator(`.group[data-account="${id}"]`)).toBeVisible();
+});
+
+test("each app page shows only its own settings", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  const here = { refresh: ".cadence-index", window: "#general-window-size, #general-bp-compact", privacy: "#general-crash-reporting", about: ".about-name" };
+  for (const id of Object.keys(here)) {
+    await tab(page, id).click();
+    for (const [other, control] of Object.entries(here)) {
+      const count = await page.locator(control).count();
+      if (other === id) expect(count, `${control} on ${id}`).toBeGreaterThan(0);
+      else expect(count, `${control} on ${id}`).toBe(0);
+    }
+  }
 });
 
 test("Sources groups its rows under Rust's headings, in Rust's order", async ({ page, baseURL }) => {
@@ -294,7 +400,7 @@ test("leaving or closing an editor protects typed fields and explicitly discards
   await next(page);
   await page.locator("#walk-orgSlug").fill("draft-org");
   await page.locator("#walk-secret").fill("draft-token");
-  await page.locator('#settingsTabs [data-tab="general"]').click();
+  await page.locator('.nav-item[data-page="window"]').click();
   await expect(page.locator("#settingsConfirm")).toBeVisible();
   await page.locator("#settingsConfirm .primary").click();
   await expect(page.locator("#walk-orgSlug")).toHaveValue("draft-org");
@@ -465,8 +571,8 @@ test("every text and password field in Settings opts out of system capitalizatio
 
   let checked = 0;
 
-  // The two plain tabs (Preferences and About carry no text fields now).
-  for (const id of ["general", "about"]) {
+  // The app's own pages, which carry no text fields.
+  for (const id of ["refresh", "window", "privacy", "about"]) {
     await tab(page, id).click();
     checked += await expectOptedOut();
   }
@@ -498,7 +604,7 @@ test("every text and password field in Settings opts out of system capitalizatio
   // up front rather than behind the "Configure…" disclosure.
   const unattributedCount = settings.accounts.unattributed.length;
   expect(unattributedCount, "the fixture must carry an unattributed repo to reach this view").toBeGreaterThan(0);
-  await page.locator('.tab[data-tab="connections"]').click();
+  await page.locator('.nav-item[data-page="sources"]').click();
   await page.locator(".connection-orphans").click();
   checked += await expectOptedOut();
 
@@ -523,7 +629,7 @@ test("every text and password field in Settings opts out of system capitalizatio
 
 test("General holds no view settings: they moved to each tile's Configure (#647)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
-  await tab(page, "general").click();
+  await tab(page, "window").click();
   const g = settings.general;
 
   // CPU core rows and Row spacing are per tile now; nothing here edits them.
@@ -544,7 +650,7 @@ test("General holds no view settings: they moved to each tile's Configure (#647)
 
 test("Settings no longer carries the panel poll cadences (#614)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
-  await tab(page, "general").click();
+  await tab(page, "refresh").click();
   // They live in each tile's Configure now; see dashboard.spec.js. Settings
   // only lists them (#858), and nothing in that list can edit one.
   expect(settings.general.panelIntervals).toBeUndefined();
@@ -563,7 +669,7 @@ const SHEET = ".db-inspector";
 
 test("Preferences lists all nine cadences in Rust's words, and a cadence with no tile has no link (#858)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
-  await tab(page, "general").click();
+  await tab(page, "refresh").click();
   const index = settings.general.cadences;
   expect(index.rows).toHaveLength(9);
   expect(index.rows.map((r) => r.id)).toContain("actions_billing");
@@ -587,7 +693,7 @@ test("Preferences lists all nine cadences in Rust's words, and a cadence with no
 
 test("a cadence link closes Settings and opens that tile's Configure with the cadence focused (#858)", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openSettings(page, baseURL);
-  await tab(page, "general").click();
+  await tab(page, "refresh").click();
   await page.locator('.cadence-row[data-cadence="github"] .open-configure').first().click();
   await expect(page.locator("#settings")).toBeHidden();
   await expect(page.locator(SHEET)).toBeVisible();
@@ -605,7 +711,7 @@ test("a cadence link from a tile's Full view returns to the overview first (#858
   await openTileFull(page, "hosts", "overview-hosts");
   await page.locator(SETTINGS_BUTTON).click();
   await expect(page.locator("#settings")).toBeVisible();
-  await tab(page, "general").click();
+  await tab(page, "refresh").click();
   await page.locator('.cadence-row[data-cadence="services"] .open-configure').click();
   await expect(page.locator("#settings")).toBeHidden();
   await expect(page.locator("#fullView")).toBeHidden();
@@ -615,7 +721,7 @@ test("a cadence link from a tile's Full view returns to the overview first (#858
 
 test("a cadence link asks before leaving an unsaved Settings editor (#858)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
-  await tab(page, "general").click();
+  await tab(page, "refresh").click();
   // Preferences has no editor of its own, and leaving another tab already asks,
   // so the dirty state `navigate` reads is planted: a typed, unsaved password.
   await page.evaluate(() => {
@@ -643,7 +749,7 @@ test("a cadence link asks before discarding an edited Configure it would replace
   await page.getByRole("menuitem", { name: "Configure", exact: true }).click();
   await page.locator("#dashboard-title").fill("Renamed, not applied");
   await page.locator(SETTINGS_BUTTON).click();
-  await tab(page, "general").click();
+  await tab(page, "refresh").click();
   await page.locator('.cadence-row[data-cadence="services"] .open-configure').click();
   await expect(page.locator("#settings")).toBeHidden();
   // Not replaced yet: the dashboard's own question comes first.
@@ -655,7 +761,7 @@ test("a cadence link asks before discarding an edited Configure it would replace
 
 test("a cadence link leaves Settings open when the dashboard cannot open a Configure (#858)", async ({ page, baseURL }) => {
   await openSettings(page, baseURL);
-  await tab(page, "general").click();
+  await tab(page, "refresh").click();
   await page.evaluate(() => { delete window.__TAURI__; });
   await page.locator('.cadence-row[data-cadence="services"] .open-configure').click();
   await expect(page.locator("#settings")).toBeVisible();
@@ -667,7 +773,7 @@ test("the crash-reporting toggle saves on the spot and paints Rust's sentence", 
   baseURL,
 }) => {
   const settings = await openSettings(page, baseURL);
-  await tab(page, "general").click();
+  await tab(page, "privacy").click();
   const c = settings.general.crashReporting;
 
   const toggle = page.locator("#general-crash-reporting");
@@ -695,7 +801,7 @@ test("the crash-reporting toggle saves on the spot and paints Rust's sentence", 
 test("the crash-reporting status shows every line of a wrapped sentence", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 700, height: 900 });
   await openSettings(page, baseURL);
-  await tab(page, "general").click();
+  await tab(page, "privacy").click();
   const status = page.locator(".crash-status");
   await expect(status).toBeVisible();
   const box = await status.evaluate((el) => ({ shown: el.clientHeight, needed: el.scrollHeight, line: parseFloat(getComputedStyle(el).lineHeight) }));
@@ -716,7 +822,7 @@ test("the window-size toggle saves on the spot, and the readout follows Rust's a
   baseURL,
 }) => {
   const settings = await openSettings(page, baseURL);
-  await tab(page, "general").click();
+  await tab(page, "window").click();
   const w = settings.general.windowSize;
   expect(w.value).toBe(false);
   expect(w.readout).toBeNull();
@@ -754,7 +860,7 @@ test("a Preferences answer carrying the readout places it in Settings' top bar",
   const pillBox = await pill.boundingBox();
   const doneBox = await page.locator("#settingsClose").boundingBox();
   expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(doneBox.x);
-  await tab(page, "general").click();
+  await tab(page, "window").click();
   await expect(page.locator("#general-window-size")).toBeChecked();
   await expect(pill).toBeVisible();
 });
@@ -769,7 +875,7 @@ test("a long connection status is shown whole, at every width", async ({ page, b
   expect(long, "the fixture needs a status longer than the 18ch slot").toBeTruthy();
   for (const width of [1100, 760, 420]) {
     await page.setViewportSize({ width, height: 900 });
-    await page.locator('.tab[data-tab="connections"]').click();
+    await page.locator('.nav-item[data-page="sources"]').click();
     const state = page.locator(`.connection-row[data-connection="${long.id}"] .connection-state`);
     await expect(state).toHaveText(long.status.text);
     const box = await state.evaluate((el) => {
@@ -1177,7 +1283,7 @@ for (const provider of PROVIDERS) {
     // Past the step, the value is only in the draft, not in a field on screen.
     await next(page);
     await expect(page.locator(field)).toHaveCount(0);
-    await page.locator('.tab[data-tab="general"]').click();
+    await page.locator('.nav-item[data-page="window"]').click();
     await expect(page.locator("#settingsConfirm")).toBeVisible();
     await page.locator("#settingsConfirm .discard").click();
     await expect(page.locator(".walk")).toHaveCount(0);
@@ -1206,7 +1312,7 @@ test("leaving a walk with a key typed on an earlier step asks first", async ({ p
   await page.locator("#walk-secret").fill("sk-admin-x");
   await next(page);
   await expect(page.locator("#walk-secret"), "the key's input is gone from the screen").toHaveCount(0);
-  await page.locator('.tab[data-tab="general"]').click();
+  await page.locator('.nav-item[data-page="window"]').click();
   await expect(page.locator("#settingsConfirm")).toBeVisible();
   await page.locator("#settingsConfirm .discard").click();
   await expect(page.locator("#settingsConfirm")).toBeHidden();
@@ -1275,7 +1381,7 @@ test("an added This machine opens its editor, not the steps, and its toggle save
 test("a paused This machine reads Paused with its toggle unticked", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL, undefined, undefined, undefined, pausedMachine);
   const status = pausedStatus(settings);
-  await page.locator('.tab[data-tab="connections"]').click();
+  await page.locator('.nav-item[data-page="sources"]').click();
   await expect(page.locator('.connection-row[data-kind="local"]')).toContainText(status.text);
   await page.locator('.connection-row[data-kind="local"]').click();
   await expect(page.locator(".connection-heading .connection-state")).toHaveText(status.text);
@@ -1335,10 +1441,11 @@ test("the Sources badge shows the payload's attention count and the host editor 
     const attention = settings.connections.rows.filter((item) => item.status.attention).length;
     count = String(attention);
     settings.connections.attentionCount = count;
+    navItem(settings, "sources").badge = count;
   });
-  await expect(page.locator('.tab[data-tab="connections"] .connection-count')).toHaveText(count);
+  await expect(page.locator('.nav-item[data-page="sources"] .nav-badge')).toHaveText(count);
   expect(Number(count), "a zero count draws no badge").toBeGreaterThan(0);
-  await tab(page, "connections").click();
+  await tab(page, "sources").click();
   await expect(page.locator(`[data-connection="host:${host.id}"] .connection-state`)).toHaveText(WORDS);
   await openConnection(page, `host:${host.id}`);
   await expect(page.locator(".connection-heading .connection-state")).toHaveText(WORDS);
@@ -1346,11 +1453,11 @@ test("the Sources badge shows the payload's attention count and the host editor 
 
 test("Settings carries no machine alert limits or volume list: they moved to the Machines tile's Configure (#612)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
-  await tab(page, "general").click();
+  await tab(page, "window").click();
   await expect(page.locator(".machine-alerts")).toHaveCount(0);
   await openConnection(page, `host:${settings.hosts.rows[0].id}`);
   await expect(page.locator(".machine-alerts, .volume-choice, .hidden-row")).toHaveCount(0);
-  await tab(page, "connections").click();
+  await tab(page, "sources").click();
   await page.locator('.connection-row[data-kind="local"]').click();
   await expect(page.locator(".machine-alerts, .volume-choice")).toHaveCount(0);
 });
@@ -1618,7 +1725,7 @@ test("a typed bearer token goes to Rust at Finish and never comes back", async (
 
 test("the retired GitHub tab is gone and the account's organizations are edited in its steps", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
-  await expect(page.locator('.tab[data-tab="github"]')).toHaveCount(0);
+  await expect(page.locator('.nav-item[data-page="github"]')).toHaveCount(0);
   await tab(page, "accounts").click();
 
   // The fixture's first account watches one org; the second watches none.
@@ -1638,7 +1745,7 @@ test("the retired GitHub tab is gone and the account's organizations are edited 
 // the groups it changes. A second copy here would be two homes for one list.
 test("preferences no longer edits runner group labels", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
-  await tab(page, "general").click();
+  await tab(page, "window").click();
   expect(settings.general.runnerGroupLabels).toBeUndefined();
   await expect(page.locator("[data-runner-group-labels]")).toHaveCount(0);
 });
@@ -1789,7 +1896,7 @@ test("an unattributed repo's Configure stays open across its saves (#862)", asyn
   const settings = await openSettings(page, baseURL);
   const orphan = settings.accounts.unattributed[0];
   expect(orphan, "the fixture has no unattributed repo").toBeTruthy();
-  await tab(page, "connections").click();
+  await tab(page, "sources").click();
   await page.locator(".connection-orphans").click();
   const row = page.locator(`.repo-row[data-repo="${orphan.slug}"]`);
   const config = row.locator('[data-disclosure="configure"]');
@@ -1927,7 +2034,7 @@ test("ticking a result keeps the query and raises no unsaved prompt", async ({ p
   await expect(field).toHaveValue("claims");
   await expect(rowsOf(card)).toHaveCount(5);
   // A query is not an edit, so leaving asks nothing.
-  await page.locator('.tab[data-tab="connections"]').click();
+  await page.locator('.nav-item[data-page="sources"]').click();
   await expect(page.locator(".connection-row").first()).toBeVisible();
   await expect(page.locator("#settingsConfirm")).toBeHidden();
 });
@@ -2130,7 +2237,7 @@ test("Fetch all with… re-homes the whole unattributed list in one call (#863)"
   const settings = await openSettings(page, baseURL);
   const t = settings.accounts;
   expect(t.unattributed.length).toBeGreaterThan(0);
-  await tab(page, "connections").click();
+  await tab(page, "sources").click();
   await page.locator(".connection-orphans").click();
 
   const picker = page.locator("#fetch-all-account");
@@ -2192,7 +2299,7 @@ test("the unattributed section offers the picker, and a card's repo can be re-ho
     return row.locator("select.input");
   };
 
-  await tab(page, "connections").click();
+  await tab(page, "sources").click();
   await page.locator(".connection-orphans").click();
   const orphanPicker = await configOf(orphan.slug);
   await expect(
@@ -2395,7 +2502,7 @@ test("an existing account's row opens its own card; Token and organizations… o
   // The card Finish lands on is this account's; opening the other account's row
   // afterwards starts from that account, not from the draft just finished.
   await expect(page.locator(`.group[data-account="${owning.id}"]`)).toBeVisible();
-  await page.locator(".connection-back").click();
+  await page.locator('.nav-item[data-page="sources"]').click();
   await openAccountSteps(page, spare.id);
   await expect(page.locator("#walk-name")).toHaveValue(spare.label);
   await expect(page.locator(".walk-stored"), "this account has no token").toHaveCount(0);
@@ -2423,7 +2530,7 @@ test("two accounts are set up one after the other without either's steps touchin
     await next(page);
     await page.locator(".walk-finish").click();
     await expect(page.locator(".walk")).toHaveCount(0);
-    await page.locator('.tab[data-tab="connections"]').click();
+    await page.locator('.nav-item[data-page="sources"]').click();
   }
   const [one, two] = await saves(page);
   expect(one.args).toMatchObject({ row: null, secret: "ghp_one", inputs: { name: "first", orgs: "acme" } });
@@ -3748,7 +3855,7 @@ test("release notes render readable structure while keeping remote content inert
   await expect(rendered.locator('img, script, a, iframe')).toHaveCount(0);
   expect(await page.evaluate(() => window.NOTES_EXECUTED)).toBeUndefined();
   // The tab list has no Layout tab: Solador's Full view is gone (#647).
-  await expect(page.locator('#settings .tab[data-tab="layout"]')).toHaveCount(0);
+  await expect(page.locator('#settings .nav-item[data-page="layout"]')).toHaveCount(0);
 });
 
 /**
@@ -3820,7 +3927,7 @@ test("the Updates group is polled only while the About tab is showing", async ({
     .toBeGreaterThan(0);
 
   // Leaving the tab stops it, and so does closing Settings.
-  await tab(page, "general").click();
+  await tab(page, "window").click();
   const afterLeaving = (await calls(page, "update_status")).length;
   await page.waitForTimeout(1800);
   expect((await calls(page, "update_status")).length).toBe(afterLeaving);
@@ -4655,7 +4762,7 @@ test("an early Finish forgets what Next refused, and a refusal from Rust is the 
     ([view, status]) => { window.__SAVE_SOURCE__ = { status, settings: view, saved: false }; },
     [settings, refusal],
   );
-  await page.locator('.tab[data-tab="connections"]').click();
+  await page.locator('.nav-item[data-page="sources"]').click();
   await page.locator('.connection-row[data-kind="azure"]').click();
   await next(page);
   const saved = await page.locator("#walk-account").inputValue();
@@ -4670,7 +4777,7 @@ test("an early Finish forgets what Next refused, and a refusal from Rust is the 
 
 test("a Finish whose call fails leaves no refusal line beside the failure", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL, undefined, undefined, undefined, withAzureTile);
-  await page.locator('.tab[data-tab="connections"]').click();
+  await page.locator('.nav-item[data-page="sources"]').click();
   await page.locator('.connection-row[data-kind="azure"]').click();
   await next(page);
   await page.locator("#walk-account").fill("");
@@ -4766,37 +4873,37 @@ test("a source Rust does not offer a Check for shows no button", async ({ page, 
 test("About's tab carries Rust's badge only while an update is waiting", async ({ page, baseURL }) => {
   // The dumped sample offers an update.
   const settings = await openSettings(page, baseURL);
-  const word = settings.tabs.find((t) => t.id === "about").badge;
+  const word = navItem(settings, "about").badge;
   expect(settings.about.updates.available).toBeTruthy();
   expect(word).toBeTruthy();
-  const badge = page.locator('.tab[data-tab="about"] .update-count');
+  const badge = page.locator('.nav-item[data-page="about"] .nav-badge');
   await expect(badge).toHaveText(word);
   // Real text: a screen reader reads it with the tab's name.
   await expect(page.getByRole("button", { name: `About ${word}` })).toBeVisible();
   await expect(badge).not.toHaveAttribute("aria-hidden");
-  await expect(page.locator('.tab[data-tab="general"] .update-count')).toHaveCount(0);
+  await expect(page.locator('.nav-item[data-page="window"] .nav-badge')).toHaveCount(0);
 });
 
 test("About's tab has no badge when no update is waiting, and follows a re-check", async ({ page, baseURL }) => {
   await openSettings(page, baseURL, null, null, null, (settings) => {
     settings.about.updates.available = null;
     settings.about.updates.badge = null;
-    settings.tabs.find((t) => t.id === "about").badge = null;
+    navItem(settings, "about").badge = null;
   });
-  const badge = page.locator('.tab[data-tab="about"] .update-count');
+  const badge = page.locator('.nav-item[data-page="about"] .nav-badge');
   await expect(badge).toHaveCount(0);
   // A manual re-check that finds one, mid-session.
   const settings = await fixture(baseURL, 'sample-settings.json');
   await page.evaluate((updates) => { window.__UPDATES__ = updates; }, settings.about.updates);
   await tab(page, 'about').click();
-  await expect(badge).toHaveText(settings.tabs.find((t) => t.id === "about").badge);
+  await expect(badge).toHaveText(navItem(settings, "about").badge);
 });
 
 test.describe("Preferences checkboxes and About's links (#870)", () => {
   test("each Preferences checkbox sits beside its label, not across the field", async ({ page, baseURL }) => {
     await openSettings(page, baseURL);
-    await tab(page, "general").click();
-    for (const id of ["general-crash-reporting", "general-window-size"]) {
+    for (const [on, id] of [["privacy", "general-crash-reporting"], ["window", "general-window-size"]]) {
+      await tab(page, on).click();
       const box = await page.locator(`#${id}`).boundingBox();
       const label = await page.locator(`label[for="${id}"]`).boundingBox();
       const field = await page.locator(`.field:has(> #${id})`).boundingBox();
@@ -4837,6 +4944,7 @@ test("the setup route lists only the rows it names, whatever their kind", async 
   expect(needing.length).toBeGreaterThan(0);
   await page.evaluate(() => window.__SOLADOR_SETTINGS_TEST__.open({ source: "setup" }));
   await expect(page.locator(".connection-heading h2")).toHaveText(heading);
+  await expect(currentPage(page)).toHaveAttribute("data-page", "sources");
   await expect(page.locator(".all-connections")).toBeVisible();
   const listed = await page.locator(".connection-row").evaluateAll(rows => rows.map(r => r.dataset.connection));
   expect(listed).toEqual(needing);

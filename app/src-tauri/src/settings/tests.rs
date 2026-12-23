@@ -866,21 +866,28 @@ fn rules_view(rules: &[ContainerGroupRule]) -> Value {
     json!({ "hosts": { "rules": rules_section(rules, &hosts) } })
 }
 
+/// Every page needs its section of the payload, or the frontend throws on a
+/// page the list offers.
 #[test]
-fn the_payload_carries_every_tab_the_window_shows() {
-    let (settings, hosts, repos, stored) = sample();
-    let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
-    let ids: Vec<&str> = vm["tabs"]
-        .as_array()
-        .expect("tabs")
-        .iter()
-        .map(|tab| tab["id"].as_str().expect("id"))
-        .collect();
-    assert_eq!(ids, vec!["connections", "general", "about"]);
-    // Every tab id must address a section of the payload, or the frontend
-    // renders a blank pane for a tab that exists.
-    for id in ids {
-        assert!(!vm[id].is_null(), "tab {id} has no payload section");
+fn the_payload_carries_every_section_the_pages_paint() {
+    let vm = empty_view();
+    for section in [
+        "connections",
+        "accounts",
+        "hosts",
+        "services",
+        "openclaw",
+        "about",
+    ] {
+        assert!(!vm[section].is_null(), "{section}");
+    }
+    for part in [
+        "cadences",
+        "windowSize",
+        "layoutBreakpoints",
+        "crashReporting",
+    ] {
+        assert!(!vm["general"][part].is_null(), "general.{part}");
     }
 }
 
@@ -1110,8 +1117,7 @@ fn an_empty_sources_page_never_says_connection() {
         assert!(!text.to_lowercase().contains("connection"), "{text}");
     }
     assert_eq!(vm["connections"]["heading"], "Sources");
-    assert_eq!(vm["tabs"][0]["id"], "connections");
-    assert_eq!(vm["tabs"][0]["title"], "Sources");
+    assert_eq!(vm["nav"]["groups"][0]["heading"], "Sources");
 }
 
 fn empty_view() -> Value {
@@ -3579,11 +3585,8 @@ fn the_about_tab_is_badged_only_while_an_update_is_waiting() {
             CrashFacts::default(),
             updates,
         );
-        let tabs = vm["tabs"].as_array().expect("tabs").clone();
-        let about = tabs.iter().find(|t| t["id"] == "about").expect("about");
-        let nav = &vm["nav"]["groups"][1]["items"][3];
-        assert_eq!(nav["page"], "about");
-        assert_eq!(nav["badge"], about["badge"]);
+        let about = &vm["nav"]["groups"][1]["items"][3];
+        assert_eq!(about["page"], "about");
         about["badge"].clone()
     };
     assert_eq!(badge_of(no_updates()), Value::Null);
