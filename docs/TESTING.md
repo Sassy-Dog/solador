@@ -327,7 +327,7 @@ input ended below the sheet). Both passed the Chromium suite.
 `test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. The selection
 rule for the focus half: a refresh-focus spec focuses an element, waits for a
 `dashboard_view` read from the 1 s interval, then asserts focus. Tagged today
-(51 specs; the width loops in `status-layout.spec.js` and `dashboard.spec.js`
+(59 specs; the width loops in `status-layout.spec.js` and `dashboard.spec.js`
 count as two each):
 
 - the #854 armed Delete / Remove specs (the real-press ones and the two that
@@ -363,14 +363,17 @@ count as two each):
   short menu), and each checkbox on its label's line.
   In Settings: a wrapped crash-reporting status shown whole, and the gap between
   a host's token row and its Save;
-- fourteen settings-list specs: the list staying and marking the open source;
+- twenty-two settings-list specs: the list staying and marking the open source;
   staying on screen while the page scrolls; the marked entry brought into sight
   from a tile's link and after adding a host; keyboard focus staying on it; the list
   and the page taking turns in a narrow window, and the unsaved question asked
   from the list there; a long list scrolling by itself; a long name cut on one
-  line; a page starting at its top; and four for Escape (leaving at the same
+  line; a page starting at its top, a source's steps in a short window too (two); returning to the page already open in a
+  narrow window, typed text and scroll position kept (two); focus landing on a
+  page opened from All sources, or on a source's steps' first control, and going
+  back to the field after Keep editing (two); and five for Escape (leaving at the same
   scroll position, asking first, clearing the repo search, and not closing the
-  Full view underneath);
+  Full view underneath, pressed or held);
 - the three #957 press specs: a press held across the 1 s repaint (dragged off,
   and released on the button), a Space press whose focus moves away, and a
   release that is never reported;

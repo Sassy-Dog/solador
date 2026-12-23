@@ -3594,7 +3594,9 @@
   // Escape leaves a tile's Full view, from anywhere in it or with nothing
   // focused. A menu with its own Escape (the runners' Forget) sits outside it.
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !fullTile || settingsOpen) return;
+    // Not a held key's repeat: the press that closed Settings over this view
+    // must not go on to close the view.
+    if (e.key !== "Escape" || e.repeat || !fullTile || settingsOpen) return;
     if (e.target === document.body || fullView.contains(e.target)) showOverview();
   });
   // The View menu. Registered ahead of the inspector's Escape so that Escape
