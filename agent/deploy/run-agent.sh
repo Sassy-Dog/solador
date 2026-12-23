@@ -317,6 +317,22 @@ if [ "$mode" = plans ]; then
     exec "$bin" plans-helper
 fi
 
+# A --login-user install's service never opens a sign-in: the helper reads (#962).
+# A release from before the helper ignores SOLADOR_AGENT_PLAN_HELPER and would
+# read them itself, and `rollback`, `update`'s own restore or a manual swap can
+# put one back under this env file. None of them replaces this launcher, so the
+# rule is kept here: a binary whose --help does not name the key is started with
+# plan limits off. The same question install.sh asks of a staged release.
+if [ -n "${SOLADOR_AGENT_PLAN_HELPER:-}" ] && [ -n "${SOLADOR_AGENT_PLAN_USAGE:-}" ]; then
+    case "$("$bin" --help 2>/dev/null || true)" in
+        *SOLADOR_AGENT_PLAN_HELPER*) ;;
+        *)
+            log "$bin has no sign-in helper, so it is started with plan limits off; update the agent to get them back"
+            unset SOLADOR_AGENT_PLAN_USAGE
+            ;;
+    esac
+fi
+
 # A dated launch boundary, so a crash loop of the agent's own undated fatal
 # lines in the log can be read against the clock.
 log "starting $bin (launcher pid $$)"

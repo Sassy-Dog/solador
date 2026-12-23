@@ -1642,15 +1642,24 @@ that is at most 64 KiB.
 
 **Updating.** `solador-agent update` and `rollback`, and the daily job, restart
 the agent as for any daemon; the helper notices within a minute that its binary
-was replaced and exits, and launchd starts the new one. Rolling back to a
-release from before #962 leaves a helper that only fails to start and an agent
-that reads the sign-ins itself, from where the keychain refuses: update again, or
-switch back.
+was replaced and exits, and launchd starts the new one. A release from before
+#962 would read the sign-ins itself, files such as `~/.codex/auth.json` and
+`~/.claude/.credentials.json` included. So after a rollback to one, the launcher
+starts the agent with plan limits off and says so in the log: machine metrics go
+on, no sign-in is read, and the helper only fails to start. Update again to get
+the plan figures back.
+
+**Turning plan limits off** (`--login-user --plan-usage=off`) stops the helper. If
+launchd will not stop it, the installer finishes the rest and exits `4` with the
+command to run. The old helper may read for about another minute, until it notices
+the new binary and exits; launchd then keeps starting one that reads nothing until
+that command succeeds or you sign out. A re-run tries the stop again if it says
+`--login-user`.
 
 **Switch back** to the per-user agent, keeping the token and pairing:
 
 ```bash
-./deploy/install.sh --uninstall --system-daemon     # removes the helper too. NOT --purge
+./deploy/install.sh --uninstall --login-user        # removes the helper too. NOT --purge
 # as an administrator: the line(s) it printed
 ./deploy/install.sh                                 # plan limits stay as they were
 ```
