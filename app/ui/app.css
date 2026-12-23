@@ -814,6 +814,9 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .nav-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .nav-dot { flex:none; width:6px; height:6px; margin-left:auto; border-radius:50%; background:currentColor; }
 #settingsBack { display:none; align-self:flex-start; margin-bottom:14px; }
+/* Under the name, not beside it: beside it, a long name has no room left. */
+.nav-item:has(.nav-note) { flex-wrap:wrap; row-gap:0; }
+.nav-note { flex:0 0 100%; text-align:left; color:var(--muted); font-size:10px; font-weight:400; }
 .nav-badge { margin-left:auto; color:var(--amber); font-size:11px; font-weight:700; }
 .settings-content { min-width:0; padding:24px; display:flex; flex-direction:column; }
 .settings-body[data-page="about"] { flex:1; }

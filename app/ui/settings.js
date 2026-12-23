@@ -195,6 +195,8 @@ function group(heading) {
 function unappliedEdits() {
   const edits = [];
   for (const el of document.querySelectorAll("#settings input[id], #settings select[id]")) {
+    // A tile's page saves each field itself.
+    if (el.closest("#tilePage")) continue;
     if (el.type === "password") continue;
     if (el.type === "checkbox") {
       if (el.dataset.applyGated === "true" && el.checked !== el.defaultChecked) edits.push([el.id, el.checked]);
@@ -382,6 +384,7 @@ function navItem(item) {
     dot.style.color = item.status.color;
     b.appendChild(dot);
   }
+  if (item.note) b.appendChild(node("span", "nav-note", item.note));
   // Real text, not a dot, so a screen reader reads "About Update".
   if (item.badge) b.appendChild(node("span", "nav-badge", item.badge));
   // Where the page takes the list's place, focus goes to what the page is;
@@ -412,18 +415,38 @@ function renderNav() {
   const { nav } = S.view;
   const bar = $s("settingsTabs");
   bar.setAttribute("aria-label", nav.label);
-  bar.replaceChildren(...nav.groups.map((group) => {
-    const box = node("section", "nav-group");
-    box.dataset.group = group.id;
-    box.append(node("h2", "nav-heading", group.heading), ...group.items.map(navItem));
-    for (const section of group.sections) {
-      const part = node("div", "nav-section");
-      part.append(node("h3", "nav-subheading", section.heading), ...section.items.map(navItem));
-      box.appendChild(part);
-    }
-    return box;
-  }));
+  bar.replaceChildren(...nav.groups.map(navGroup));
   $s("settingsBack").textContent = nav.backLabel;
+}
+
+function navGroup(group) {
+  const box = node("section", "nav-group");
+  box.dataset.group = group.id;
+  box.append(node("h2", "nav-heading", group.heading), ...group.items.map(navItem));
+  for (const section of group.sections) {
+    const part = node("div", "nav-section");
+    part.append(node("h3", "nav-subheading", section.heading), ...section.items.map(navItem));
+    box.appendChild(part);
+  }
+  return box;
+}
+
+const isTilePage = (page) => page.startsWith("tile:") || page.startsWith("tile-type:");
+
+/** A reading or a save while a tile's page is open. The dashboard sends the
+ *  same Tiles group Settings does, so the list follows a rename or a new tile
+ *  without asking for all of Settings again. */
+function tileReading(model) {
+  const { groups } = S.view.nav;
+  const at = groups.findIndex((g) => g.id === model.tilesGroup.id);
+  if (JSON.stringify(groups[at]) !== JSON.stringify(model.tilesGroup)) {
+    groups[at] = model.tilesGroup;
+    const box = $s("settingsTabs").querySelector(`[data-group="${CSS.escape(model.tilesGroup.id)}"]`);
+    const held = box.contains(document.activeElement) ? document.activeElement.dataset.page : null;
+    box.replaceWith(navGroup(model.tilesGroup));
+    if (held) $s("settingsTabs").querySelector(`[data-page="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+  }
+  window.soladorTileSettings.repaint();
 }
 
 /** Refresh rates -> the read-only index of every poll cadence (#858). Rust names
@@ -2752,6 +2775,16 @@ function connectionEditor() {
 
 function renderBody() {
   const body = $s("settingsBody");
+  const tile = isTilePage(S.page);
+  // Already up: it keeps itself current, and a rebuild would drop typed text.
+  if (tile && body.dataset.tilePage === S.page) return;
+  body.dataset.tilePage = tile ? S.page : "";
+  window.soladorDashboard?.watch(tile ? tileReading : null);
+  if (tile) {
+    body.dataset.page = "tile";
+    body.replaceChildren(...window.soladorTileSettings.build(S.page));
+    return;
+  }
   const { general } = S.view;
   const pages = {
     refresh: () => [cadenceIndexGroup(general.cadences)],
@@ -2853,6 +2886,8 @@ async function finishCloseSettings() {
   S.walk = null;
   lastUsed = null;
   $s("settingsBody").replaceChildren();
+  $s("settingsBody").dataset.tilePage = "";
+  window.soladorDashboard?.watch(null);
   dismissQuestion();
   // ...and puts it back.
   document.dispatchEvent(new CustomEvent("solador:settings", { detail: false }));

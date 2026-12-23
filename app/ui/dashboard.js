@@ -328,11 +328,19 @@
     if (raw === "full") return "wide";
     return TILE_WIDTHS.includes(raw) ? raw : "small";
   }
+  // The width the dashboard has, or had: hidden behind Settings it measures
+  // zero, so the side margins last measured are taken off the window's width.
+  let sideMargins = 0;
+  function layoutWidth() {
+    const width = root.clientWidth || fullView.clientWidth;
+    if (width) sideMargins = innerWidth - width;
+    return width || innerWidth - sideMargins;
+  }
   function activeBreakpointInfo() {
     const bp = model?.breakpoints;
     const compactMaxPx = Number(bp?.compactMaxPx) || 800;
     const wideMinPx = Number(bp?.wideMinPx) || 1360;
-    const width = root.clientWidth || fullView.clientWidth || innerWidth;
+    const width = layoutWidth();
     const id = width < compactMaxPx ? "compact" : width >= wideMinPx ? "wide" : "standard";
     const tier = bp?.tiers?.find((t) => t.id === id);
     const label = tier?.label || (id === "compact" ? "Compact" : id === "wide" ? "Wide" : "Standard");
@@ -1001,6 +1009,8 @@
     else delete gear.dataset.updateWaiting;
   }
   function render(force = false) {
+    if (settingsOpen) { unpainted = true; return; }
+    unpainted = false;
     // First, before any early return: the readout floats over the Full view
     // too, and an unforced render there is the only read it gets.
     paintWindowSize(model.windowSize);
@@ -1137,6 +1147,14 @@
     if (fullTile && model) paintTileHeading();
     repaintLoadError();
   });
+  // A tile's settings page asks to hear of every reading and every save. While
+  // one does, the overview is read behind Settings too, but not repainted: it is
+  // hidden there, and every measurement it repaints by would be zero.
+  let watcher = null, unpainted = false;
+  function setModel(next) {
+    model = next;
+    watcher?.(model);
+  }
   // `covered` reads although Settings is over the dashboard.
   async function refresh(force = false, covered = false) {
     if (pending || busy || (settingsOpen && !covered)) return;
@@ -1145,7 +1163,7 @@
     try {
       const next = await callRust(
         "dashboard_view",
-        { width: root.clientWidth || fullView.clientWidth || innerWidth },
+        { width: layoutWidth() },
         "sample-dashboard.json",
       );
       if (busy || version !== acknowledgementVersion) return;
@@ -1155,7 +1173,7 @@
       const configChanged =
         model && JSON.stringify(next.layout) !== JSON.stringify(model.layout);
       if (configChanged && !force) history = [];
-      model = next;
+      setModel(next);
       viewFailureLogged = false;
       // The operator's spacing, from the first model on: a tile's Full view
       // has its row gap whether or not `cockpit` has answered.
@@ -2251,7 +2269,7 @@
       b.disabled = busy;
     });
   }
-  function previewCard(t) {
+  function previewCard(t, heading = "h3") {
     const card = node("article", "db-preview-tile");
     const bp = activeBreakpointInfo();
     card.dataset.width = tileWidthFor(t, bp.id);
@@ -2261,7 +2279,7 @@
     card.dataset.scope = t.scopeLabel;
     card.dataset.options = JSON.stringify([t.rowLimit, t.runnerView, t.selectedRepos, t.showDisk]);
     const head = node("header", "db-tile-head");
-    head.append(tileHeading(t, "h3", false));
+    head.append(tileHeading(t, heading, false));
     const content = node("div", "db-tile-content");
     content.tabIndex = 0;
     content.setAttribute("role", "region");
@@ -2461,7 +2479,7 @@
       const draft = formTile();
       if (!draft) return;
       try {
-        const next = await callRust("dashboard_preview", { tile: { ...draft, title: draft.title || source(draft.source).title }, width: root.clientWidth || innerWidth });
+        const next = await callRust("dashboard_preview", { tile: { ...draft, title: draft.title || source(draft.source).title }, width: layoutWidth() });
         if (version !== previewVersion || !target.isConnected) return;
         if (!next || !Array.isArray(next.rows)) throw new Error();
         target.replaceChildren(previewCard(next));
@@ -2895,7 +2913,7 @@
       const saved = await callRust("dashboard_save", {
         layout: next,
         expectedRevision: before.revision,
-        width: root.clientWidth || innerWidth,
+        width: layoutWidth(),
       });
       if (
         !saved?.layout?.tiles ||
@@ -2908,7 +2926,7 @@
         history.push({ layout: before, name });
         if (history.length > 20) history.shift();
       }
-      model = saved;
+      setModel(saved);
       busy = false;
       if (!keep) closeInspector();
       else {
@@ -2935,6 +2953,39 @@
         status(words(error), true);
       return { ok: false, error: words(error) };
     }
+  }
+  // What a settings page (`tile:<id>` or `tile-type:<source>`) shows, or null
+  // when there is no reading yet or its tile is gone.
+  function settingsPage(page) {
+    if (!model) return null;
+    const words = model.configure;
+    if (page.startsWith("tile-type:")) {
+      const from = source(page.slice("tile-type:".length));
+      return from ? { words, source: from, tile: null } : null;
+    }
+    const t = tile(page.slice("tile:".length)), from = t && source(t.source);
+    if (!from) return null;
+    const bp = activeBreakpointInfo(), width = tileWidthFor(t, bp.id);
+    const order = model.layout.tiles, others = order.filter((x) => !x.hidden && x.id !== t.id);
+    const before = order.slice(0, order.indexOf(t)).filter((x) => !x.hidden).at(-1);
+    const scopes = from.scopes.some((s) => s.value === t.scope) ? from.scopes
+      : [...from.scopes, { value: t.scope, label: L("missingScope") }];
+    const repos = [...from.rows.map((r) => ({ value: r.id, label: r.id })),
+      ...t.selectedRepos.filter((id) => !from.rows.some((r) => r.id === id))
+        .map((id) => ({ value: id, label: `${id} · ${L("missingScope")}` }))];
+    return {
+      words, source: from, tile: t,
+      card: { ...[...model.tiles, ...(model.hiddenTiles || [])].find((x) => x.id === t.id), width: t.width, widths: t.widths },
+      // The share of the dashboard the tile takes, for the preview's size.
+      span: { tiny: 3, small: 4, medium: 6, large: 8, xlarge: 9, wide: 12 }[width] * layoutWidth() / 12,
+      sizeLabel: bp.label,
+      values: { ...t, width, position: before ? `after:${before.id}` : "start" },
+      choices: {
+        scope: scopes, selectedRepos: repos,
+        position: [{ value: "start", label: L("positionStart") },
+          ...others.map((x) => ({ value: `after:${x.id}`, label: L("positionAfter").replace("{title}", () => x.title) }))],
+      },
+    };
   }
   // One setting of one tile, for its settings page: `{ok}`, or `{ok, error}` in
   // Rust's words. `value` is what the field holds, never clamped here.
@@ -2979,11 +3030,11 @@
     try {
       const saved = await callRust("machine_acknowledge_warning", {
         hostId: row.id, metric: acknowledgement.metric, acknowledged,
-        width: root.clientWidth || innerWidth,
+        width: layoutWidth(),
       });
       if (!saved?.layout?.tiles || !Array.isArray(saved.sources) || !saved.labels)
         throw new Error(L("warningAcknowledgementFailed"));
-      model = saved;
+      setModel(saved);
       status(L(acknowledged ? "warningAcknowledged" : "warningAcknowledgementCleared"));
     } catch (error) {
       answer = { ok: false, error: words(error) };
@@ -3023,11 +3074,11 @@
     render(true);
     try {
       const saved = await callRust("machine_set_volume_hidden", {
-        hostId: row.id, mount, hidden, width: root.clientWidth || innerWidth,
+        hostId: row.id, mount, hidden, width: layoutWidth(),
       });
       if (!saved?.layout?.tiles || !Array.isArray(saved.sources) || !saved.labels)
         throw new Error(L("volumeHideFailed"));
-      model = saved;
+      setModel(saved);
       status(L(hidden ? "volumeHidden" : "volumeUnhidden"));
     } catch (error) {
       answer = { ok: false, error: words(error) };
@@ -3083,10 +3134,10 @@
       busy = true;
       render(true);
       try {
-        const next = await callRust(command, { ...args, width: root.clientWidth || innerWidth });
+        const next = await callRust(command, { ...args, width: layoutWidth() });
         if (!next?.layout?.tiles || !Array.isArray(next.sources) || !next.labels)
           throw new Error(L(failed));
-        model = next;
+        setModel(next);
         return { ok: true };
       } catch (error) {
         return { ok: false, error: (typeof error === "string" ? error : error?.message) || L(failed) };
@@ -3830,6 +3881,7 @@
         if (fullTile && !fullView.hidden) fullView.focus({ preventScroll: true });
       }
       if (!model) return;
+      if (unpainted) render(true);
       refresh(true).then(() => {
         const draft = formTile();
         if (!draft) return;
@@ -3862,7 +3914,16 @@
       tile(id).runnerFullView = view;
       return true;
     },
-    // A tile's settings page saves one field at a time through these.
+    // A tile's settings page: `watch` hears of every reading and save until it
+    // is given null, `page` is what the page shows, and `previewCard` draws the
+    // tile as the dashboard does.
+    watch(hear) {
+      watcher = hear;
+      if (hear) refresh(false, true);
+    },
+    page: settingsPage,
+    previewCard,
+    // It saves one field at a time through these.
     editTile,
     undo: undoLast,
     undoName,
@@ -3905,7 +3966,7 @@
     setInterval(() => {
       // A tile's Full view keeps reading the overview too: its name, its
       // note, and whether the tile is still there.
-      if ((mode === "overview" || fullTile) && !settingsOpen) refresh();
+      if (watcher || ((mode === "overview" || fullTile) && !settingsOpen)) refresh(false, Boolean(watcher));
     }, 1000);
   }
 })();

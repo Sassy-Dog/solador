@@ -10,7 +10,7 @@
   --db-red: #ff9384;
   --db-blue: #97b9fc;
 }
-#dashboardOverview {
+:is(#dashboardOverview, #tilePage) {
   color: var(--db-text);
   font:
     13px/1.5 ui-monospace,
@@ -23,7 +23,7 @@
   padding: 0;
   box-sizing: border-box;
 }
-#dashboardOverview *,
+:is(#dashboardOverview, #tilePage) *,
 .db-chrome, .db-chrome * {
   box-sizing: border-box;
 }
@@ -104,7 +104,7 @@
   /* The body's own black (app.css): the page scrolls under an opaque bar. */
   background: #000;
 }
-#dashboardOverview .db-sub {
+:is(#dashboardOverview, #tilePage) .db-sub {
   font-size: 11px;
   color: var(--db-muted);
   margin-top: 2px;
@@ -227,11 +227,11 @@
 :is(#dashboardOverview, .db-chrome) .db-attention-items > button { flex:none; height:100%; }
 :is(#dashboardOverview, .db-chrome) button.db-attention-more { flex:none; font-size:11px; min-height:26px; padding:4px 8px; white-space:nowrap; }
 .db-chrome .db-attention-more[hidden] { display:none; }
-#dashboardOverview .db-attention-all { display:flex; flex-direction:column; align-items:flex-start; gap:7px; }
+:is(#dashboardOverview, #tilePage) .db-attention-all { display:flex; flex-direction:column; align-items:flex-start; gap:7px; }
 .db-chrome .db-attention-quiet { white-space:nowrap; font-size:11px; overflow:hidden; text-overflow:ellipsis; }
 .db-chrome .db-attention-label { white-space:nowrap; }
 :is(#dashboardOverview, .db-chrome) .db-attention-items button,
-#dashboardOverview .db-attention-all button {
+:is(#dashboardOverview, #tilePage) .db-attention-all button {
   background: var(--db-panel);
   font-size: 11px;
   padding: 4px 8px;
@@ -239,7 +239,7 @@
   border-color: var(--db-line);
   justify-content: flex-start;
 }
-:is(#dashboardOverview, .db-chrome) .db-dot {
+:is(#dashboardOverview, #tilePage, .db-chrome) .db-dot {
   display: inline-block;
   flex: none;
   width: 6px;
@@ -247,11 +247,11 @@
   border-radius: 50%;
   background: currentColor;
 }
-:is(#dashboardOverview, .db-chrome) .db-muted {
+:is(#dashboardOverview, #tilePage, .db-chrome) .db-muted {
   color: var(--db-muted);
 }
-#dashboardOverview .db-grid,
-#dashboardOverview .db-preview-grid,
+:is(#dashboardOverview, #tilePage) .db-grid,
+:is(#dashboardOverview, #tilePage) .db-preview-grid,
 #dashboardOverview .db-placement-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -259,8 +259,8 @@
   gap: 12px;
   align-items: stretch;
 }
-#dashboardOverview .db-tile,
-#dashboardOverview .db-preview-tile {
+:is(#dashboardOverview, #tilePage) .db-tile,
+:is(#dashboardOverview, #tilePage) .db-preview-tile {
   background: var(--db-panel);
   border: 1px solid var(--db-line);
   border-radius: 9px;
@@ -271,60 +271,60 @@
   position: relative;
   grid-column: span 4;
 }
-#dashboardOverview .db-tile[data-width="tiny"],
-#dashboardOverview .db-preview-tile[data-width="tiny"],
+:is(#dashboardOverview, #tilePage) .db-tile[data-width="tiny"],
+:is(#dashboardOverview, #tilePage) .db-preview-tile[data-width="tiny"],
 #dashboardOverview .db-placement-tile[data-width="tiny"] {
   grid-column: span 3;
 }
-#dashboardOverview .db-tile[data-width="medium"],
-#dashboardOverview .db-preview-tile[data-width="medium"],
+:is(#dashboardOverview, #tilePage) .db-tile[data-width="medium"],
+:is(#dashboardOverview, #tilePage) .db-preview-tile[data-width="medium"],
 #dashboardOverview .db-placement-tile[data-width="medium"] {
   grid-column: span 6;
 }
-#dashboardOverview .db-tile[data-width="large"],
-#dashboardOverview .db-preview-tile[data-width="large"],
+:is(#dashboardOverview, #tilePage) .db-tile[data-width="large"],
+:is(#dashboardOverview, #tilePage) .db-preview-tile[data-width="large"],
 #dashboardOverview .db-placement-tile[data-width="large"] {
   grid-column: span 8;
 }
-#dashboardOverview .db-tile[data-width="xlarge"],
-#dashboardOverview .db-preview-tile[data-width="xlarge"],
+:is(#dashboardOverview, #tilePage) .db-tile[data-width="xlarge"],
+:is(#dashboardOverview, #tilePage) .db-preview-tile[data-width="xlarge"],
 #dashboardOverview .db-placement-tile[data-width="xlarge"] {
   grid-column: span 9;
 }
-#dashboardOverview .db-tile[data-width="wide"],
-#dashboardOverview .db-tile[data-width="full"],
-#dashboardOverview .db-preview-tile[data-width="wide"],
-#dashboardOverview .db-preview-tile[data-width="full"],
+:is(#dashboardOverview, #tilePage) .db-tile[data-width="wide"],
+:is(#dashboardOverview, #tilePage) .db-tile[data-width="full"],
+:is(#dashboardOverview, #tilePage) .db-preview-tile[data-width="wide"],
+:is(#dashboardOverview, #tilePage) .db-preview-tile[data-width="full"],
 #dashboardOverview .db-placement-tile[data-width="wide"],
 #dashboardOverview .db-placement-tile[data-width="full"] {
   grid-column: span 12;
 }
-#dashboardOverview .db-tile[data-row-span="2"],
-#dashboardOverview .db-preview-tile[data-row-span="2"],
+:is(#dashboardOverview, #tilePage) .db-tile[data-row-span="2"],
+:is(#dashboardOverview, #tilePage) .db-preview-tile[data-row-span="2"],
 #dashboardOverview .db-placement-tile[data-row-span="2"] {
   grid-row: span 2;
 }
-#dashboardOverview .db-tile.db-editable {
+:is(#dashboardOverview, #tilePage) .db-tile.db-editable {
   border-style: dashed;
 }
-#dashboardOverview .db-tile.db-dragover {
+:is(#dashboardOverview, #tilePage) .db-tile.db-dragover {
   box-shadow: inset 0 0 0 2px var(--db-blue);
 }
-#dashboardOverview .db-tile-head {
+:is(#dashboardOverview, #tilePage) .db-tile-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
   margin-bottom: 8px;
 }
-#dashboardOverview .db-tile-heading {
+:is(#dashboardOverview, #tilePage) .db-tile-heading {
   flex: 1 1 0;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
 }
-#dashboardOverview .db-tile-title {
+:is(#dashboardOverview, #tilePage) .db-tile-title {
   font-size: 13px;
   font-weight: 500;
   flex: 0 1 auto;
@@ -333,7 +333,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#dashboardOverview .db-tile-note {
+:is(#dashboardOverview, #tilePage) .db-tile-note {
   color: var(--db-muted);
   font-size: 11px;
   white-space: nowrap;
@@ -342,7 +342,7 @@
 }
 /* Warnings (and any non-default scope note) sit inline beside the tile title on
    one fixed-height line, so poll failures never shift rows below. */
-#dashboardOverview .db-tile-subtitle {
+:is(#dashboardOverview, #tilePage) .db-tile-subtitle {
   flex: 1 1 0;
   min-width: 0;
   display: grid;
@@ -351,12 +351,12 @@
   column-gap: 6px;
   height: 19.5px;
 }
-#dashboardOverview .db-tile-subtitle > * {
+:is(#dashboardOverview, #tilePage) .db-tile-subtitle > * {
   grid-area: 1 / 1;
   min-width: 0;
 }
 /* Manage source sits beside the clipped warnings line, never inside it. */
-#dashboardOverview .db-tile-subtitle > .db-warning-action {
+:is(#dashboardOverview, #tilePage) .db-tile-subtitle > .db-warning-action {
   grid-area: 1 / 2;
   white-space: nowrap;
   /* Fits the single-line header, coarse pointers included, so a tile that
@@ -371,39 +371,39 @@
    pointer. Its inset counts from the button's padding edge, inside the 1px
    border, so it renders 44px tall and ends above the first row so it never
    covers a row. */
-#dashboardOverview .db-tile-subtitle > .db-warning-action::after {
+:is(#dashboardOverview, #tilePage) .db-tile-subtitle > .db-warning-action::after {
   content: "";
   position: absolute;
   inset: -23.5px -8px -6px;
 }
-#dashboardOverview .db-tile-subtitle:has(.db-warning) .db-tile-note {
+:is(#dashboardOverview, #tilePage) .db-tile-subtitle:has(.db-warning) .db-tile-note {
   visibility: hidden;
 }
-#dashboardOverview .db-tile-subtitle .db-warnings {
+:is(#dashboardOverview, #tilePage) .db-tile-subtitle .db-warnings {
   height: 16.5px;
 }
-#dashboardOverview .db-tile-subtitle .db-warning {
+:is(#dashboardOverview, #tilePage) .db-tile-subtitle .db-warning {
   margin: 0;
 }
-#dashboardOverview .db-tile-head button {
+:is(#dashboardOverview, #tilePage) .db-tile-head button {
   padding: 2px 4px;
   min-height: 25px;
   font-size: 11px;
   flex: none;
 }
-#dashboardOverview .db-tile-content {
+:is(#dashboardOverview, #tilePage) .db-tile-content {
   flex: 1 0 auto;
   min-height: 144px;
   min-width: 0;
   overflow: visible;
 }
-#dashboardOverview :is(.db-tile, .db-preview-tile)[data-source="hosts"] .db-tile-content {
+:is(#dashboardOverview, #tilePage) :is(.db-tile, .db-preview-tile)[data-source="hosts"] .db-tile-content {
   min-height:196px;
 }
-#dashboardOverview :is(.db-tile, .db-preview-tile)[data-presentation="detailed"] .db-tile-content {
+:is(#dashboardOverview, #tilePage) :is(.db-tile, .db-preview-tile)[data-presentation="detailed"] .db-tile-content {
   min-height: 360px;
 }
-#dashboardOverview .db-tile-footer {
+:is(#dashboardOverview, #tilePage) .db-tile-footer {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -414,14 +414,14 @@
   font-size: 11px;
   color: var(--db-muted);
 }
-#dashboardOverview .db-tile-footer button {
+:is(#dashboardOverview, #tilePage) .db-tile-footer button {
   white-space: nowrap;
   flex-shrink: 0;
   font-size: 11px;
   padding: 1px 0;
   min-height: 22px;
 }
-#dashboardOverview .db-row {
+:is(#dashboardOverview, #tilePage) .db-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -430,20 +430,20 @@
   padding: 5px 0;
   font-size: 12px;
 }
-#dashboardOverview .db-row > span {
+:is(#dashboardOverview, #tilePage) .db-row > span {
   min-width: 0;
 }
-#dashboardOverview .db-row > span:last-child {
+:is(#dashboardOverview, #tilePage) .db-row > span:last-child {
   text-align: right;
   flex-shrink: 0;
   font-size: 11px;
 }
-#dashboardOverview .db-row-label {
+:is(#dashboardOverview, #tilePage) .db-row-label {
   display: flex;
   align-items: center;
   gap: 7px;
 }
-#dashboardOverview .db-item {
+:is(#dashboardOverview, #tilePage) .db-item {
   border: 0 !important;
   background: transparent !important;
   border-radius: 0 !important;
@@ -456,24 +456,24 @@
   min-height: 24px !important;
   gap: 10px !important;
 }
-#dashboardOverview .db-item:hover .db-item-name {
+:is(#dashboardOverview, #tilePage) .db-item:hover .db-item-name {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-#dashboardOverview .db-item > span {
+:is(#dashboardOverview, #tilePage) .db-item > span {
   min-width: 0;
 }
-#dashboardOverview .db-item > span:last-child {
+:is(#dashboardOverview, #tilePage) .db-item > span:last-child {
   text-align: right;
   font-size: 11px;
 }
 /* The count strip keeps fixed-width columns beside the status. The repo
    name grows into spare room and ellipsizes before the counts give way. */
-#dashboardOverview .db-item-tabular > .db-row-label {
+:is(#dashboardOverview, #tilePage) .db-item-tabular > .db-row-label {
   flex: 1 1 0;
   min-width: 6ch;
 }
-#dashboardOverview .db-row-counts {
+:is(#dashboardOverview, #tilePage) .db-row-counts {
   margin-left: auto;
   flex: none;
   min-width: 0;
@@ -485,15 +485,15 @@
 }
 /* Header and numeric cells share widths, including room for a sort arrow.
    `ch` keeps the slots proportional to the monospace font. */
-#dashboardOverview .db-row-counts .db-count {
+:is(#dashboardOverview, #tilePage) .db-row-counts .db-count {
   display: inline-block;
   width: 7ch;
   font-size: 11px;
   text-align: right;
   white-space: nowrap;
 }
-#dashboardOverview .db-row-counts .db-count:is([data-header="PRS"], [data-header="DEP"]) { width: 5ch; }
-#dashboardOverview .db-count > strong {
+:is(#dashboardOverview, #tilePage) .db-row-counts .db-count:is([data-header="PRS"], [data-header="DEP"]) { width: 5ch; }
+:is(#dashboardOverview, #tilePage) .db-count > strong {
   display: inline-block;
   width: 100%;
   min-width: 0;
@@ -502,14 +502,14 @@
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-#dashboardOverview .db-count > span {
+:is(#dashboardOverview, #tilePage) .db-count > span {
   display: none;
 }
-#dashboardOverview .db-repo-head .db-count > strong { width: auto; }
-#dashboardOverview .db-repo-head .db-count > span {
+:is(#dashboardOverview, #tilePage) .db-repo-head .db-count > strong { width: auto; }
+:is(#dashboardOverview, #tilePage) .db-repo-head .db-count > span {
   display: inline-block;
 }
-#dashboardOverview .db-item > .db-value {
+:is(#dashboardOverview, #tilePage) .db-item > .db-value {
   flex: none;
 }
 /* …and the status word beside the strip is a column too: the strip is
@@ -521,20 +521,20 @@
    asserts the fixture's statuses fit it.
    The doubled class outranks the generic 18ch `.db-item > .db-value` rule
    later in this file, so this stays the one rule for the Repos column. */
-#dashboardOverview .db-item.db-item-tabular > .db-value {
+:is(#dashboardOverview, #tilePage) .db-item.db-item-tabular > .db-value {
   width: 10ch;
   max-width: none;
 }
 /* Each machine is its own inset card, so one machine's Disk strip never
    reads as the top of the next machine's meters. */
-#dashboardOverview .db-host {
+:is(#dashboardOverview, #tilePage) .db-host {
   padding: 8px 10px;
   margin-top: 8px;
   border: 1px solid var(--db-line);
   border-radius: 6px;
   background: color-mix(in srgb, var(--db-line) 22%, transparent);
 }
-#dashboardOverview .db-host:first-child {
+:is(#dashboardOverview, #tilePage) .db-host:first-child {
   margin-top: 0;
 }
 /* Layout B: CPU · RAM over GPU · GPU memory, then the Disk strip spanning
@@ -542,14 +542,14 @@
    panels too (`#aiUsagePanel`, which lives in `#fullView`, not
    the overview): a plan's Week is drawn by the same `meter.js` as a machine's RAM, and must
    look like it. */
-:is(#dashboardOverview, #aiUsagePanel) .db-host-stats {
+:is(#dashboardOverview, #tilePage, #aiUsagePanel) .db-host-stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px 16px;
   margin-top: 7px;
 }
-:is(#dashboardOverview, #aiUsagePanel) .db-metric-full { grid-column: 1 / -1; }
-:is(#dashboardOverview, #aiUsagePanel) .db-stat-label {
+:is(#dashboardOverview, #tilePage, #aiUsagePanel) .db-metric-full { grid-column: 1 / -1; }
+:is(#dashboardOverview, #tilePage, #aiUsagePanel) .db-stat-label {
   display: flex;
   justify-content: space-between;
   gap: 5px;
@@ -557,13 +557,13 @@
   color: var(--db-muted);
 }
 /* The Disk strip's label is a mount path: it ellipsizes before the % moves. */
-:is(#dashboardOverview, #aiUsagePanel) .db-stat-label > span {
+:is(#dashboardOverview, #tilePage, #aiUsagePanel) .db-stat-label > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#dashboardOverview .db-stat-label strong,
+:is(#dashboardOverview, #tilePage) .db-stat-label strong,
 #aiUsagePanel .db-stat-label strong {
   flex: none;
   white-space: nowrap;
@@ -571,21 +571,21 @@
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-:is(#dashboardOverview, #aiUsagePanel) .db-metric { min-width: 0; }
-#dashboardOverview .db-acknowledged { color:var(--db-muted); font-size:10px; }
+:is(#dashboardOverview, #tilePage, #aiUsagePanel) .db-metric { min-width: 0; }
+:is(#dashboardOverview, #tilePage) .db-acknowledged { color:var(--db-muted); font-size:10px; }
 /* The Disk strip's Hide sits beside the mount: its space is always held so
    nothing moves, and it shows only while the machine's card is hovered or
    focused. */
-#dashboardOverview .db-stat-label > .db-volume-action { flex:none; margin-left:2px; line-height:1.2; visibility:hidden; }
-#dashboardOverview .db-stat-label:has(> .db-volume-action) > strong { margin-left:auto; }
-#dashboardOverview .db-host:is(:hover, :focus-within) .db-stat-label > .db-volume-action { visibility:visible; }
-#dashboardOverview .db-metric > .db-action-error { margin:4px 0 0; }
-#dashboardOverview .db-warning-controls { display:grid; gap:10px; margin-top:12px; }
-#dashboardOverview .db-warning-control { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; }
-#dashboardOverview .db-warning-control button { flex:none; max-width:100%; white-space:normal; }
-#dashboardOverview .db-warning-control p { flex:1 1 220px; font-size:11px; }
+:is(#dashboardOverview, #tilePage) .db-stat-label > .db-volume-action { flex:none; margin-left:2px; line-height:1.2; visibility:hidden; }
+:is(#dashboardOverview, #tilePage) .db-stat-label:has(> .db-volume-action) > strong { margin-left:auto; }
+:is(#dashboardOverview, #tilePage) .db-host:is(:hover, :focus-within) .db-stat-label > .db-volume-action { visibility:visible; }
+:is(#dashboardOverview, #tilePage) .db-metric > .db-action-error { margin:4px 0 0; }
+:is(#dashboardOverview, #tilePage) .db-warning-controls { display:grid; gap:10px; margin-top:12px; }
+:is(#dashboardOverview, #tilePage) .db-warning-control { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; }
+:is(#dashboardOverview, #tilePage) .db-warning-control button { flex:none; max-width:100%; white-space:normal; }
+:is(#dashboardOverview, #tilePage) .db-warning-control p { flex:1 1 220px; font-size:11px; }
 /* `position: relative` for the pace tick, which is placed inside the track. */
-:is(#dashboardOverview, #aiUsagePanel) .db-meter {
+:is(#dashboardOverview, #tilePage, #aiUsagePanel) .db-meter {
   position: relative;
   height: 5px;
   margin-top: 5px;
@@ -593,7 +593,7 @@
   background: var(--db-line);
   overflow: hidden;
 }
-:is(#dashboardOverview, #aiUsagePanel) .db-meter-fill {
+:is(#dashboardOverview, #tilePage, #aiUsagePanel) .db-meter-fill {
   display: block;
   height: 100%;
   border-radius: inherit;
@@ -603,7 +603,7 @@
 /* Where a plan's window stood when it was read (`pace` from Rust): a fill
    that has passed the tick is burning faster than even. Drawn over the fill in
    the text colour so it reads against any of the three. */
-:is(#dashboardOverview, #aiUsagePanel) .db-meter-pace {
+:is(#dashboardOverview, #tilePage, #aiUsagePanel) .db-meter-pace {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -633,14 +633,14 @@
    (`blinking`); this is the same pulse as the full panel's `.dot.blink`, from
    the one `gh-blink` keyframes in app.css, because "a human must act" and "a
    machine is working" are both amber and the pulse is all that separates them. */
-#dashboardOverview .db-dot.db-dot-blink {
+:is(#dashboardOverview, #tilePage) .db-dot.db-dot-blink {
   animation: gh-blink 0.7s ease-in-out infinite alternate;
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(#dashboardOverview, #aiUsagePanel) .db-meter-fill { transition: none; }
-  #dashboardOverview .db-dot.db-dot-blink { animation: none; }
+  :is(#dashboardOverview, #tilePage, #aiUsagePanel) .db-meter-fill { transition: none; }
+  :is(#dashboardOverview, #tilePage) .db-dot.db-dot-blink { animation: none; }
 }
-#dashboardOverview .db-repo-head {
+:is(#dashboardOverview, #tilePage) .db-repo-head {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -648,9 +648,9 @@
   border-bottom: 1px solid var(--db-line);
   font-size: 11px;
 }
-#dashboardOverview .db-repo-head > .db-row-label { flex: 1; min-width: 6ch; }
-#dashboardOverview .db-repo-head > .db-value { width: 10ch; flex: none; max-width: none; text-align: right; }
-#dashboardOverview .db-sort {
+:is(#dashboardOverview, #tilePage) .db-repo-head > .db-row-label { flex: 1; min-width: 6ch; }
+:is(#dashboardOverview, #tilePage) .db-repo-head > .db-value { width: 10ch; flex: none; max-width: none; text-align: right; }
+:is(#dashboardOverview, #tilePage) .db-sort {
   display: inline-block;
   min-height: 22px;
   padding: 0;
@@ -661,37 +661,37 @@
   font: inherit;
   white-space: nowrap;
 }
-#dashboardOverview .db-sort[aria-pressed="true"] { color: var(--db-blue); }
-#dashboardOverview .db-sort strong { font-weight: 400; }
-#dashboardOverview .db-sort:hover { color: var(--db-text); background: var(--db-raised); }
-#dashboardOverview .db-repo-selection { grid-column: 1 / -1; min-width: 0; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
-#dashboardOverview .db-repo-selection legend { font-size: 12px; }
-#dashboardOverview .db-repo-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 8px; margin-top: 10px; }
-#dashboardOverview .db-repo-choices label { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
-#dashboardOverview .db-repo-choices input { flex: none; }
+:is(#dashboardOverview, #tilePage) .db-sort[aria-pressed="true"] { color: var(--db-blue); }
+:is(#dashboardOverview, #tilePage) .db-sort strong { font-weight: 400; }
+:is(#dashboardOverview, #tilePage) .db-sort:hover { color: var(--db-text); background: var(--db-raised); }
+:is(#dashboardOverview, #tilePage) .db-repo-selection { grid-column: 1 / -1; min-width: 0; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
+:is(#dashboardOverview, #tilePage) .db-repo-selection legend { font-size: 12px; }
+:is(#dashboardOverview, #tilePage) .db-repo-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 8px; margin-top: 10px; }
+:is(#dashboardOverview, #tilePage) .db-repo-choices label { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+:is(#dashboardOverview, #tilePage) .db-repo-choices input { flex: none; }
 /* The runner group labels: the repo selection's frame, one row per label. */
-#dashboardOverview .db-group-labels { grid-column: 1 / -1; min-width: 0; display: grid; gap: 8px; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
-#dashboardOverview .db-group-labels legend { font-size: 12px; }
-#dashboardOverview .db-group-labels p { margin: 0; }
-#dashboardOverview .db-group-label-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-#dashboardOverview .db-group-label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; font-size: 12px; }
-#dashboardOverview .db-group-label-name { overflow-wrap: anywhere; }
-#dashboardOverview .db-group-label-carriers { margin-right: auto; font-size: 11px; }
-#dashboardOverview .db-group-label-entry { display: flex; gap: 8px; }
-#dashboardOverview .db-group-label-entry input { flex: 1; }
-#dashboardOverview .db-group-label-seen { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; }
-#dashboardOverview .db-group-labels-shared { font-size: 11px; }
+:is(#dashboardOverview, #tilePage) .db-group-labels { grid-column: 1 / -1; min-width: 0; display: grid; gap: 8px; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
+:is(#dashboardOverview, #tilePage) .db-group-labels legend { font-size: 12px; }
+:is(#dashboardOverview, #tilePage) .db-group-labels p { margin: 0; }
+:is(#dashboardOverview, #tilePage) .db-group-label-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+:is(#dashboardOverview, #tilePage) .db-group-label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; font-size: 12px; }
+:is(#dashboardOverview, #tilePage) .db-group-label-name { overflow-wrap: anywhere; }
+:is(#dashboardOverview, #tilePage) .db-group-label-carriers { margin-right: auto; font-size: 11px; }
+:is(#dashboardOverview, #tilePage) .db-group-label-entry { display: flex; gap: 8px; }
+:is(#dashboardOverview, #tilePage) .db-group-label-entry input { flex: 1; }
+:is(#dashboardOverview, #tilePage) .db-group-label-seen { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; }
+:is(#dashboardOverview, #tilePage) .db-group-labels-shared { font-size: 11px; }
 /* The container group rules (#613): the group labels' frame, one row per rule. */
-#dashboardOverview .db-rules { grid-column: 1 / -1; min-width: 0; display: grid; gap: 8px; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
-#dashboardOverview .db-rules legend { font-size: 12px; }
-#dashboardOverview .db-rules p { margin: 0; }
+:is(#dashboardOverview, #tilePage) .db-rules { grid-column: 1 / -1; min-width: 0; display: grid; gap: 8px; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
+:is(#dashboardOverview, #tilePage) .db-rules legend { font-size: 12px; }
+:is(#dashboardOverview, #tilePage) .db-rules p { margin: 0; }
 /* One grid per rule under one header (#832), both on the same columns:
    action, pattern, arrow, group label, expected count, host, move up, move
    down, Delete. A Hide or Expect rule has spacers where it has no group label
    or count, so the columns line up across rows. The content columns shrink
    (`min-width: 0`) so the row stays on one line in the side sheet. */
-#dashboardOverview .db-rule-head,
-#dashboardOverview .db-rule-row {
+:is(#dashboardOverview, #tilePage) .db-rule-head,
+:is(#dashboardOverview, #tilePage) .db-rule-row {
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr) 10px minmax(0, 1.1fr) 52px minmax(0, 1fr) 24px 24px 60px;
   align-items: center;
@@ -699,59 +699,59 @@
   min-width: 0;
   font-size: 12px;
 }
-#dashboardOverview .db-rule-head[hidden] { display: none; }
-#dashboardOverview .db-rule-head { font-size: 10px; color: var(--db-muted); }
-#dashboardOverview .db-rule-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#dashboardOverview .db-rule-rows { display: grid; gap: 0; }
-#dashboardOverview .db-rule-row { padding: 6px 0; border-top: 1px solid var(--db-line); }
-#dashboardOverview .db-rule-row input,
-#dashboardOverview .db-rule-row select { padding: 4px; }
-#dashboardOverview .db-rule-row button { padding: 3px 4px; white-space: nowrap; }
+:is(#dashboardOverview, #tilePage) .db-rule-head[hidden] { display: none; }
+:is(#dashboardOverview, #tilePage) .db-rule-head { font-size: 10px; color: var(--db-muted); }
+:is(#dashboardOverview, #tilePage) .db-rule-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#dashboardOverview, #tilePage) .db-rule-rows { display: grid; gap: 0; }
+:is(#dashboardOverview, #tilePage) .db-rule-row { padding: 6px 0; border-top: 1px solid var(--db-line); }
+:is(#dashboardOverview, #tilePage) .db-rule-row input,
+:is(#dashboardOverview, #tilePage) .db-rule-row select { padding: 4px; }
+:is(#dashboardOverview, #tilePage) .db-rule-row button { padding: 3px 4px; white-space: nowrap; }
 /* Too narrow for nine columns on one line (a window under the sheet's width, or a touch screen
    whose inputs are 16px): the old stacked layout, which wraps instead of
    overflowing. The header is dropped there; every control still carries its
    accessible name. */
 @container dashboard (max-width:620px) {
-  #dashboardOverview .db-rule-head { display: none; }
-  #dashboardOverview .db-rule-row { display: flex; flex-wrap: wrap; gap: 6px 8px; }
-  #dashboardOverview .db-rule-row input { flex: 1 1 110px; }
-  #dashboardOverview .db-rule-row [data-field="expected"] { flex: 0 1 90px; }
-  #dashboardOverview .db-rule-spacer { display: none; }
+  :is(#dashboardOverview, #tilePage) .db-rule-head { display: none; }
+  :is(#dashboardOverview, #tilePage) .db-rule-row { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+  :is(#dashboardOverview, #tilePage) .db-rule-row input { flex: 1 1 110px; }
+  :is(#dashboardOverview, #tilePage) .db-rule-row [data-field="expected"] { flex: 0 1 90px; }
+  :is(#dashboardOverview, #tilePage) .db-rule-spacer { display: none; }
 }
 @media (pointer: coarse) {
-  #dashboardOverview .db-rule-head { display: none; }
-  #dashboardOverview .db-rule-row { display: flex; flex-wrap: wrap; gap: 6px 8px; }
-  #dashboardOverview .db-rule-row input { flex: 1 1 110px; }
-  #dashboardOverview .db-rule-row [data-field="expected"] { flex: 0 1 90px; }
-  #dashboardOverview .db-rule-spacer { display: none; }
+  :is(#dashboardOverview, #tilePage) .db-rule-head { display: none; }
+  :is(#dashboardOverview, #tilePage) .db-rule-row { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+  :is(#dashboardOverview, #tilePage) .db-rule-row input { flex: 1 1 110px; }
+  :is(#dashboardOverview, #tilePage) .db-rule-row [data-field="expected"] { flex: 0 1 90px; }
+  :is(#dashboardOverview, #tilePage) .db-rule-spacer { display: none; }
 }
-#dashboardOverview .db-rules-shared { font-size: 11px; }
+:is(#dashboardOverview, #tilePage) .db-rules-shared { font-size: 11px; }
 /* The source's poll cadence (#614): the rules' frame, one input and its buttons. */
-#dashboardOverview .db-cadence { grid-column: 1 / -1; min-width: 0; display: grid; gap: 8px; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
-#dashboardOverview .db-cadence legend { font-size: 12px; }
-#dashboardOverview .db-cadence p { margin: 0; }
-#dashboardOverview .db-cadence-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-#dashboardOverview .db-cadence-line input { flex: 0 1 110px; min-width: 0; }
-#dashboardOverview .db-cadence-shared { font-size: 11px; }
-#dashboardOverview .db-billing-alerts { grid-column: 1 / -1; min-width: 0; display: grid; gap: 8px; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
-#dashboardOverview .db-billing-alerts legend { font-size: 12px; }
-#dashboardOverview .db-billing-alerts p { margin: 0; }
-#dashboardOverview .db-billing-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 8px; }
-#dashboardOverview .db-billing-shared { font-size: 11px; }
+:is(#dashboardOverview, #tilePage) .db-cadence { grid-column: 1 / -1; min-width: 0; display: grid; gap: 8px; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
+:is(#dashboardOverview, #tilePage) .db-cadence legend { font-size: 12px; }
+:is(#dashboardOverview, #tilePage) .db-cadence p { margin: 0; }
+:is(#dashboardOverview, #tilePage) .db-cadence-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+:is(#dashboardOverview, #tilePage) .db-cadence-line input { flex: 0 1 110px; min-width: 0; }
+:is(#dashboardOverview, #tilePage) .db-cadence-shared { font-size: 11px; }
+:is(#dashboardOverview, #tilePage) .db-billing-alerts { grid-column: 1 / -1; min-width: 0; display: grid; gap: 8px; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
+:is(#dashboardOverview, #tilePage) .db-billing-alerts legend { font-size: 12px; }
+:is(#dashboardOverview, #tilePage) .db-billing-alerts p { margin: 0; }
+:is(#dashboardOverview, #tilePage) .db-billing-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 8px; }
+:is(#dashboardOverview, #tilePage) .db-billing-shared { font-size: 11px; }
 /* The machine alert limits and volume list: the group labels' frame, one block per machine. */
-#dashboardOverview .db-machine-alerts { grid-column: 1 / -1; min-width: 0; display: grid; gap: 10px; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
-#dashboardOverview .db-machine-alerts legend { font-size: 12px; }
-#dashboardOverview .db-machine-alerts p { margin: 0; }
-#dashboardOverview .db-machine-alerts-shared { font-size: 11px; }
-#dashboardOverview .db-machine-blocks { display: grid; gap: 14px; }
-#dashboardOverview .db-machine-block { display: grid; gap: 8px; min-width: 0; border-top: 1px solid var(--db-line); padding-top: 10px; }
-#dashboardOverview .db-machine-block:first-child { border-top: 0; padding-top: 0; }
-#dashboardOverview .db-machine-block h4, #dashboardOverview .db-machine-block h5 { margin: 0; font-size: 12px; }
-#dashboardOverview .db-machine-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; }
-#dashboardOverview .db-machine-inherit, #dashboardOverview .db-machine-volume { display: flex; flex-direction: row; align-items: center; gap: 8px; }
-#dashboardOverview .db-machine-inherit input, #dashboardOverview .db-machine-volume input { flex: none; }
-#dashboardOverview .db-machine-mount { overflow-wrap: anywhere; }
-#dashboardOverview .db-machine-volumes { display: grid; gap: 4px; }
+:is(#dashboardOverview, #tilePage) .db-machine-alerts { grid-column: 1 / -1; min-width: 0; display: grid; gap: 10px; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
+:is(#dashboardOverview, #tilePage) .db-machine-alerts legend { font-size: 12px; }
+:is(#dashboardOverview, #tilePage) .db-machine-alerts p { margin: 0; }
+:is(#dashboardOverview, #tilePage) .db-machine-alerts-shared { font-size: 11px; }
+:is(#dashboardOverview, #tilePage) .db-machine-blocks { display: grid; gap: 14px; }
+:is(#dashboardOverview, #tilePage) .db-machine-block { display: grid; gap: 8px; min-width: 0; border-top: 1px solid var(--db-line); padding-top: 10px; }
+:is(#dashboardOverview, #tilePage) .db-machine-block:first-child { border-top: 0; padding-top: 0; }
+:is(#dashboardOverview, #tilePage) .db-machine-block h4, :is(#dashboardOverview, #tilePage) .db-machine-block h5 { margin: 0; font-size: 12px; }
+:is(#dashboardOverview, #tilePage) .db-machine-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; }
+:is(#dashboardOverview, #tilePage) .db-machine-inherit, :is(#dashboardOverview, #tilePage) .db-machine-volume { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+:is(#dashboardOverview, #tilePage) .db-machine-inherit input, :is(#dashboardOverview, #tilePage) .db-machine-volume input { flex: none; }
+:is(#dashboardOverview, #tilePage) .db-machine-mount { overflow-wrap: anywhere; }
+:is(#dashboardOverview, #tilePage) .db-machine-volumes { display: grid; gap: 4px; }
 #dashboardOverview button.db-label-chip { font: inherit; font-size: 11px; line-height: 1.4; padding: 1px 7px; white-space: normal; overflow-wrap: anywhere; }
 /* A runner label as a pill, in Configure, Detail and Full. The label that put
    the runner in its group is highlighted; GitHub's own labels are dimmed, never
@@ -759,35 +759,35 @@
    Rust orders the chips match → custom → standard, so what a narrow cell gives
    up is what its OS and Architecture columns already say, and the cell's title
    names every label. */
-:is(#dashboardOverview, #fullView) .db-label-chips { display: flex; flex-wrap: wrap; gap: 2px 4px; min-width: 0; }
+:is(#dashboardOverview, #tilePage, #fullView) .db-label-chips { display: flex; flex-wrap: wrap; gap: 2px 4px; min-width: 0; }
 :is(#dashboardOverview, #fullView) .db-detail-table td .db-label-chips { flex-wrap: nowrap; overflow: hidden; mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
-:is(#dashboardOverview, #fullView) .db-label-chip { display: inline-block; font-size: 11px; line-height: 16px; padding: 0 6px; border: 1px solid var(--db-line); border-radius: 999px; color: var(--db-text); background: none; white-space: nowrap; }
-:is(#dashboardOverview, #fullView) .db-label-chip[data-kind="match"] { color: var(--db-blue); border-color: var(--db-blue); }
-:is(#dashboardOverview, #fullView) .db-label-chip[data-kind="standard"] { color: var(--db-muted); border-style: dashed; }
-:is(#dashboardOverview, #fullView) .db-label-none { color: var(--db-muted); }
-#dashboardOverview .db-tile-content { container: tile / inline-size; }
+:is(#dashboardOverview, #tilePage, #fullView) .db-label-chip { display: inline-block; font-size: 11px; line-height: 16px; padding: 0 6px; border: 1px solid var(--db-line); border-radius: 999px; color: var(--db-text); background: none; white-space: nowrap; }
+:is(#dashboardOverview, #tilePage, #fullView) .db-label-chip[data-kind="match"] { color: var(--db-blue); border-color: var(--db-blue); }
+:is(#dashboardOverview, #tilePage, #fullView) .db-label-chip[data-kind="standard"] { color: var(--db-muted); border-style: dashed; }
+:is(#dashboardOverview, #tilePage, #fullView) .db-label-none { color: var(--db-muted); }
+:is(#dashboardOverview, #tilePage) .db-tile-content { container: tile / inline-size; }
 /* When a Machines or AI Usage tile is wide enough to hold two inset cards
    side by side at >= 300px each, pack its `.db-host` cards across columns (as
    Repos packs owner cards) while keeping compact summary rows and `N more`
    full-width underneath. */
 @container tile (min-width: 680px) {
-  #dashboardOverview :is(.db-tile, .db-preview-tile):is([data-source="hosts"], [data-source="aiUsage"]) .db-tile-rows {
+  :is(#dashboardOverview, #tilePage) :is(.db-tile, .db-preview-tile):is([data-source="hosts"], [data-source="aiUsage"]) .db-tile-rows {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
     grid-auto-flow: dense;
     gap: 8px;
     align-items: start;
   }
-  #dashboardOverview :is(.db-tile, .db-preview-tile):is([data-source="hosts"], [data-source="aiUsage"]) .db-tile-rows > .db-host {
+  :is(#dashboardOverview, #tilePage) :is(.db-tile, .db-preview-tile):is([data-source="hosts"], [data-source="aiUsage"]) .db-tile-rows > .db-host {
     margin-top: 0;
     min-width: 0;
   }
-  #dashboardOverview :is(.db-tile, .db-preview-tile):is([data-source="hosts"], [data-source="aiUsage"]) .db-tile-rows > :not(.db-host) {
+  :is(#dashboardOverview, #tilePage) :is(.db-tile, .db-preview-tile):is([data-source="hosts"], [data-source="aiUsage"]) .db-tile-rows > :not(.db-host) {
     grid-column: 1 / -1;
   }
 }
-#dashboardOverview :is(.db-tile, .db-preview-tile)[data-presentation] .db-runner-group .db-row-description { height: auto; min-height: 33px; white-space: normal; overflow: visible; }
-#dashboardOverview .db-tools {
+:is(#dashboardOverview, #tilePage) :is(.db-tile, .db-preview-tile)[data-presentation] .db-runner-group .db-row-description { height: auto; min-height: 33px; white-space: normal; overflow: visible; }
+:is(#dashboardOverview, #tilePage) .db-tools {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -796,25 +796,25 @@
   padding-bottom: 9px;
   margin-bottom: 11px;
 }
-#dashboardOverview .db-tools button {
+:is(#dashboardOverview, #tilePage) .db-tools button {
   padding: 3px 7px;
   font-size: 11px;
   min-height: 27px;
 }
-#dashboardOverview .db-tools .db-width {
+:is(#dashboardOverview, #tilePage) .db-tools .db-width {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 2px;
 }
-#dashboardOverview .db-tools .db-width button {
+:is(#dashboardOverview, #tilePage) .db-tools .db-width button {
   padding: 3px 4px;
 }
-#dashboardOverview .db-tools .db-width button[aria-pressed="true"] {
+:is(#dashboardOverview, #tilePage) .db-tools .db-width button[aria-pressed="true"] {
   border-color: var(--db-blue);
   color: var(--db-blue);
   font-weight: 600;
 }
-#dashboardOverview .db-tools .db-drag {
+:is(#dashboardOverview, #tilePage) .db-tools .db-drag {
   -webkit-user-select: none;
   user-select: none;
   touch-action: none;
@@ -905,14 +905,14 @@
    is 440px (or 640px) on every window, so a column count taken from the
    overview's width would squeeze them. One column only where the sheet is the
    whole width, below. */
-#dashboardOverview .db-fields {
+:is(#dashboardOverview, #tilePage) .db-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 /* Words only, no layout: a field's label is a block over its control, and a
    checkbox's label is a row that its own rule lays out. */
-#dashboardOverview .db-fields label {
+:is(#dashboardOverview, #tilePage) .db-fields label {
   font-size: 11px;
   color: var(--db-muted);
 }
@@ -931,7 +931,7 @@
 /* WebKit ignores a menu's vertical padding, which left it 20px beside a 36px
    text box. This is a text box's own height (its line, 16px of padding and 2px
    of border), so it follows the larger text of a touch screen. */
-#dashboardOverview .db-field > select { height: calc(1.5em + 18px); }
+:is(#dashboardOverview, #tilePage) .db-field > select { height: calc(1.5em + 18px); }
 #dashboardOverview .db-form-actions {
   display: flex;
   gap: 8px;
@@ -943,16 +943,16 @@
   font-size: 11px;
   margin-left: auto;
 }
-#dashboardOverview .db-detail-copy {
+:is(#dashboardOverview, #tilePage) .db-detail-copy {
   font-size: 12px;
   color: var(--db-muted);
   max-width: 75ch;
   margin-bottom: 8px;
 }
-#dashboardOverview .db-trouble-items { list-style:none; margin:0; padding:0; }
-#dashboardOverview .db-trouble-item { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; padding:6px 0; border-bottom:1px solid var(--db-line); font-size:12px; overflow-wrap:anywhere; }
-#dashboardOverview .db-trouble-item:last-child { border-bottom:0; }
-#dashboardOverview .db-detail-grid {
+:is(#dashboardOverview, #tilePage) .db-trouble-items { list-style:none; margin:0; padding:0; }
+:is(#dashboardOverview, #tilePage) .db-trouble-item { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; padding:6px 0; border-bottom:1px solid var(--db-line); font-size:12px; overflow-wrap:anywhere; }
+:is(#dashboardOverview, #tilePage) .db-trouble-item:last-child { border-bottom:0; }
+:is(#dashboardOverview, #tilePage) .db-detail-grid {
   display: flex;
   flex-direction: column;
 }
@@ -960,7 +960,7 @@
 :is(#dashboardOverview, #fullView) .db-detail-table { width:100%; table-layout:fixed; border-collapse:collapse; font-size:12px; line-height:18px; }
 :is(#dashboardOverview, #fullView) .db-detail-table th, :is(#dashboardOverview, #fullView) .db-detail-table td { padding:5px 10px; text-align:left; white-space:nowrap; border-bottom:1px solid var(--db-line); font-weight:400; }
 :is(#dashboardOverview, #fullView) .db-detail-table th:first-child, :is(#dashboardOverview, #fullView) .db-detail-table td:first-child { padding-left:0; }
-#dashboardOverview .db-detail-table .db-source-note { white-space: normal; }
+:is(#dashboardOverview, #tilePage) .db-detail-table .db-source-note { white-space: normal; }
 :is(#dashboardOverview, #fullView) .db-detail-table thead th { color:var(--db-muted); font-size:10px; padding-top:3px; }
 :is(#dashboardOverview, #fullView) .db-detail-table .db-numeric { text-align:right; font-variant-numeric:tabular-nums; }
 :is(#dashboardOverview, #fullView) .db-detail-table button.db-table-toggle { display:flex; align-items:center; gap:6px; padding:0; min-height:0; background:none; border:0; font:inherit; color:var(--db-text); max-width:26ch; }
@@ -971,42 +971,42 @@
 :is(#dashboardOverview, #fullView) .db-table-extra .db-detail-extra { padding:4px 0 6px 24px; }
 :is(#dashboardOverview, #fullView) .db-table-extra .db-detail-copy { max-width:100%; }
 #dashboardOverview .db-inspector[data-detail-view="table"] .db-inspector-head { margin-bottom:4px; }
-#dashboardOverview .db-detail-resource { border-bottom:1px solid var(--db-line); }
-#dashboardOverview .db-detail-resource:last-child { border-bottom:0; }
-#dashboardOverview .db-detail-resource > summary { position:relative; padding:10px 20px 10px 0; cursor:pointer; list-style:none; }
-#dashboardOverview .db-detail-resource > summary::-webkit-details-marker { display:none; }
-#dashboardOverview .db-detail-resource > summary::after { content:"›"; position:absolute; right:0; top:13px; color:var(--db-muted); }
-#dashboardOverview .db-detail-resource[open] > summary::after { transform:rotate(90deg); }
-#dashboardOverview .db-detail-resource > summary:focus-visible { outline:2px solid var(--db-blue); outline-offset:2px; }
-#dashboardOverview .db-detail-title { padding:0; align-items:baseline; }
-#dashboardOverview .db-detail-title strong { font-size:12px; font-weight:500; overflow-wrap:anywhere; min-width:0; }
-#dashboardOverview .db-detail-title > span { max-width:50%; overflow-wrap:anywhere; }
-#dashboardOverview .db-detail-copy { margin:4px 0; overflow-wrap:anywhere; }
-#dashboardOverview .db-detail-primary { display:flex; flex-wrap:wrap; gap:8px 24px; margin-top:7px; }
-#dashboardOverview .db-detail-field { display:flex; gap:8px; align-items:baseline; min-width:0; font-size:11px; }
-#dashboardOverview .db-detail-field dd { margin:0; overflow-wrap:anywhere; }
-#dashboardOverview .db-detail-fields { display:grid; gap:6px; margin:0; }
-#dashboardOverview .db-detail-fields .db-detail-field { display:grid; grid-template-columns:minmax(90px, 160px) minmax(0, 1fr); }
-#dashboardOverview .db-detail-extra { padding:2px 0 12px; }
-#dashboardOverview .db-detail-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
-#dashboardOverview .db-detail-disclosure { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+:is(#dashboardOverview, #tilePage) .db-detail-resource { border-bottom:1px solid var(--db-line); }
+:is(#dashboardOverview, #tilePage) .db-detail-resource:last-child { border-bottom:0; }
+:is(#dashboardOverview, #tilePage) .db-detail-resource > summary { position:relative; padding:10px 20px 10px 0; cursor:pointer; list-style:none; }
+:is(#dashboardOverview, #tilePage) .db-detail-resource > summary::-webkit-details-marker { display:none; }
+:is(#dashboardOverview, #tilePage) .db-detail-resource > summary::after { content:"›"; position:absolute; right:0; top:13px; color:var(--db-muted); }
+:is(#dashboardOverview, #tilePage) .db-detail-resource[open] > summary::after { transform:rotate(90deg); }
+:is(#dashboardOverview, #tilePage) .db-detail-resource > summary:focus-visible { outline:2px solid var(--db-blue); outline-offset:2px; }
+:is(#dashboardOverview, #tilePage) .db-detail-title { padding:0; align-items:baseline; }
+:is(#dashboardOverview, #tilePage) .db-detail-title strong { font-size:12px; font-weight:500; overflow-wrap:anywhere; min-width:0; }
+:is(#dashboardOverview, #tilePage) .db-detail-title > span { max-width:50%; overflow-wrap:anywhere; }
+:is(#dashboardOverview, #tilePage) .db-detail-copy { margin:4px 0; overflow-wrap:anywhere; }
+:is(#dashboardOverview, #tilePage) .db-detail-primary { display:flex; flex-wrap:wrap; gap:8px 24px; margin-top:7px; }
+:is(#dashboardOverview, #tilePage) .db-detail-field { display:flex; gap:8px; align-items:baseline; min-width:0; font-size:11px; }
+:is(#dashboardOverview, #tilePage) .db-detail-field dd { margin:0; overflow-wrap:anywhere; }
+:is(#dashboardOverview, #tilePage) .db-detail-fields { display:grid; gap:6px; margin:0; }
+:is(#dashboardOverview, #tilePage) .db-detail-fields .db-detail-field { display:grid; grid-template-columns:minmax(90px, 160px) minmax(0, 1fr); }
+:is(#dashboardOverview, #tilePage) .db-detail-extra { padding:2px 0 12px; }
+:is(#dashboardOverview, #tilePage) .db-detail-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+:is(#dashboardOverview, #tilePage) .db-detail-disclosure { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 :is(#dashboardOverview, .db-chrome) .db-attention-items [aria-expanded="true"] { border-color:var(--db-blue); background:var(--db-raised); }
-#dashboardOverview .db-catalog {
+:is(#dashboardOverview, #tilePage) .db-catalog {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 8px;
 }
-#dashboardOverview .db-catalog button {
+:is(#dashboardOverview, #tilePage) .db-catalog button {
   justify-content: flex-start;
   align-items: flex-start;
   flex-direction: column;
   text-align: left;
   padding: 12px;
 }
-#dashboardOverview .db-catalog strong { font-weight: 500; }
-#dashboardOverview .db-catalog-section + .db-catalog-section { margin-top: 20px; }
-#dashboardOverview .db-catalog-section .db-catalog { margin-top: 10px; }
-#dashboardOverview .db-library-link { margin-top: 16px; }
+:is(#dashboardOverview, #tilePage) .db-catalog strong { font-weight: 500; }
+:is(#dashboardOverview, #tilePage) .db-catalog-section + .db-catalog-section { margin-top: 20px; }
+:is(#dashboardOverview, #tilePage) .db-catalog-section .db-catalog { margin-top: 10px; }
+:is(#dashboardOverview, #tilePage) .db-library-link { margin-top: 16px; }
 #dashboardOverview .db-hidden-library { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr); gap: 20px; align-items: start; }
 #dashboardOverview .db-hidden-list { display: grid; gap: 8px; max-height: min(440px, 55vh); overflow-y: auto; padding: 2px; }
 #dashboardOverview .db-hidden-list:empty { display: none; }
@@ -1019,8 +1019,8 @@
    is four meter rows per host) scrolls inside itself and never pushes Restore
    and Remove below the fold. */
 #dashboardOverview .db-hidden-preview .db-preview-grid { max-height: min(440px, 55vh); overflow-y: auto; }
-#dashboardOverview .db-removal { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--db-line); padding-top: 14px; margin-top: 16px; }
-#dashboardOverview .db-removal-note { margin-top: 10px; }
+:is(#dashboardOverview, #tilePage) .db-removal { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--db-line); padding-top: 14px; margin-top: 16px; }
+:is(#dashboardOverview, #tilePage) .db-removal-note { margin-top: 10px; }
 :is(#dashboardOverview, .db-chrome) button.db-remove { color: var(--db-red); background: transparent; }
 #dashboardOverview .db-placement-preview { margin-top: 16px; }
 #dashboardOverview .db-placement-grid { list-style: none; padding: 0; margin: 10px 0 0; gap: 6px; }
@@ -1040,24 +1040,24 @@
 #dashboardOverview .db-placement-tile > .db-sub { margin-left: auto; flex-shrink: 0; }
 #dashboardOverview .db-placement-error { color: var(--db-red); font-size: 12px; }
 #dashboardOverview .db-placement-error:empty { display: none; }
-#dashboardOverview .db-preview { border-top: 1px solid var(--db-line); padding-top: 14px; margin-top: 16px; }
-#dashboardOverview .db-preview-grid { margin-top: 10px; }
-#dashboardOverview .db-preview-grid[aria-busy="true"] { opacity: .65; }
-#dashboardOverview .db-empty-action { margin-top: 8px; font-size: 11px; }
-#dashboardOverview .db-detail-resource > button { margin: 8px 6px 0 0; font-size: 11px; }
+:is(#dashboardOverview, #tilePage) .db-preview { border-top: 1px solid var(--db-line); padding-top: 14px; margin-top: 16px; }
+:is(#dashboardOverview, #tilePage) .db-preview-grid { margin-top: 10px; }
+:is(#dashboardOverview, #tilePage) .db-preview-grid[aria-busy="true"] { opacity: .65; }
+:is(#dashboardOverview, #tilePage) .db-empty-action { margin-top: 8px; font-size: 11px; }
+:is(#dashboardOverview, #tilePage) .db-detail-resource > button { margin: 8px 6px 0 0; font-size: 11px; }
 /* The screen-reader announcement of every outcome. A success is also painted
    as .db-action-note, which is not a live region, so nothing is read twice. */
-#dashboardOverview .db-live-note {
+:is(#dashboardOverview, #tilePage) .db-live-note {
   position:absolute; width:1px; height:1px; min-height:0;
   padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%);
   white-space:nowrap;
 }
-#dashboardOverview .db-action-error, #fullView > .db-action-error {
+:is(#dashboardOverview, #tilePage) .db-action-error, #fullView > .db-action-error {
   color:var(--db-red); font-size:11px; margin:10px 0 0; overflow-wrap:anywhere;
 }
 #dashboardOverview > .db-chrome + .db-action-error,
 #fullView > .db-action-error { margin:0 0 8px; }
-#dashboardOverview .db-action-note, #fullView > .db-action-note {
+:is(#dashboardOverview, #tilePage) .db-action-note, #fullView > .db-action-note {
   color:var(--db-green); font-size:11px; margin:10px 0 0; overflow-wrap:anywhere;
 }
 /* Under the sticky toolbar it sticks below it, so it stays on screen when a save
@@ -1072,7 +1072,7 @@
    chips/buttons plus 5px margin-bottom = 12px to the content below. */
 #dashboardOverview > .db-chrome,
 #fullView > .db-chrome { margin-bottom:5px; }
-#dashboardOverview .db-empty {
+:is(#dashboardOverview, #tilePage) .db-empty {
   padding: 35px 0;
   color: var(--db-muted);
   grid-column: span 12;
@@ -1081,26 +1081,26 @@
 @container dashboard (max-width:560px) {
   #dashboardOverview .db-hidden-library { grid-template-columns: minmax(0, 1fr); }
   #dashboardOverview .db-hidden-list { max-height: 240px; }
-  #dashboardOverview .db-tile,
-  #dashboardOverview .db-tile[data-width],
-  #dashboardOverview .db-preview-tile,
-  #dashboardOverview .db-preview-tile[data-width],
+  :is(#dashboardOverview, #tilePage) .db-tile,
+  :is(#dashboardOverview, #tilePage) .db-tile[data-width],
+  :is(#dashboardOverview, #tilePage) .db-preview-tile,
+  :is(#dashboardOverview, #tilePage) .db-preview-tile[data-width],
   #dashboardOverview .db-placement-tile,
   #dashboardOverview .db-placement-tile[data-width] {
     grid-column: span 12;
   }
-  #dashboardOverview .db-tile[data-row-span="2"],
-  #dashboardOverview .db-preview-tile[data-row-span="2"],
+  :is(#dashboardOverview, #tilePage) .db-tile[data-row-span="2"],
+  :is(#dashboardOverview, #tilePage) .db-preview-tile[data-row-span="2"],
   #dashboardOverview .db-placement-tile[data-row-span="2"] {
     grid-row: auto;
   }
-  #dashboardOverview .db-fields {
+  :is(#dashboardOverview, #tilePage) .db-fields {
     grid-template-columns: 1fr;
   }
   .db-chrome .db-sample {
     display: none;
   }
-  #dashboardOverview .db-host-stats {
+  :is(#dashboardOverview, #tilePage) .db-host-stats {
     gap: 6px 10px;
   }
   .db-chrome .db-actions button {
@@ -1113,11 +1113,11 @@
 }
 @media (pointer: coarse) {
   :is(#dashboardOverview, .db-chrome) button,
-  #dashboardOverview .db-tools button,
-  #dashboardOverview .db-tile-head button {
+  :is(#dashboardOverview, #tilePage) .db-tools button,
+  :is(#dashboardOverview, #tilePage) .db-tile-head button {
     min-height: 44px;
   }
-  #dashboardOverview .db-item {
+  :is(#dashboardOverview, #tilePage) .db-item {
     min-height: 44px !important;
   }
   #dashboardOverview input,
@@ -1126,100 +1126,100 @@
   }
 }
 
-#dashboardOverview .db-field {
+:is(#dashboardOverview, #tilePage) .db-field {
   display: flex;
   flex-direction: column;
   gap: 5px;
 }
-#dashboardOverview .db-field label {
+:is(#dashboardOverview, #tilePage) .db-field label {
   display: block;
 }
-#dashboardOverview .db-field input {
+:is(#dashboardOverview, #tilePage) .db-field input {
   min-width: 0;
 }
-#dashboardOverview .db-save-error,
+:is(#dashboardOverview, #tilePage) .db-save-error,
 .dashboard-load-error {
   color: var(--red);
 }
 /* Details keep a warning line; tiles share their subtitle line above.
    Full diagnostics remain in accessible text and the hover title. */
-#dashboardOverview .db-warnings {
+:is(#dashboardOverview, #tilePage) .db-warnings {
   height: 23px;
   overflow: hidden;
   white-space: nowrap;
   display: flex;
   gap: 12px;
 }
-#dashboardOverview .db-warning { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
-#dashboardOverview .db-warning {
+:is(#dashboardOverview, #tilePage) .db-warning { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+:is(#dashboardOverview, #tilePage) .db-warning {
   font-size: 11px;
   margin: 0 0 6px;
 }
-#dashboardOverview .db-compact-row {
+:is(#dashboardOverview, #tilePage) .db-compact-row {
   min-width: 0;
 }
-#dashboardOverview .db-value {
+:is(#dashboardOverview, #tilePage) .db-value {
   max-width: 52%;
 }
-#dashboardOverview .db-more {
+:is(#dashboardOverview, #tilePage) .db-more {
   font-size: 11px;
   padding: 3px 0;
 }
-#dashboardOverview .db-detail-resource {
+:is(#dashboardOverview, #tilePage) .db-detail-resource {
   min-width: 0;
 }
-#dashboardOverview .db-detail-grid .db-row > span:last-child {
+:is(#dashboardOverview, #tilePage) .db-detail-grid .db-row > span:last-child {
   flex-shrink: 1;
 }
-#dashboardOverview .db-host-stats {
+:is(#dashboardOverview, #tilePage) .db-host-stats {
   margin-top: 4px;
 }
 /* Azure Cost overview card: headline MTD, AI-Usage-style pace meter,
    compact Projected / Prior pair, and optional daily spend bar chart. */
-#dashboardOverview .db-cost-card {
+:is(#dashboardOverview, #tilePage) .db-cost-card {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-#dashboardOverview .db-cost-head {
+:is(#dashboardOverview, #tilePage) .db-cost-head {
   align-items: baseline !important;
   min-height: 20px !important;
   padding: 0 !important;
 }
-#dashboardOverview .db-cost-total {
+:is(#dashboardOverview, #tilePage) .db-cost-total {
   font-size: 15px !important;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex: none;
 }
-#dashboardOverview .db-cost-rollover {
+:is(#dashboardOverview, #tilePage) .db-cost-rollover {
   margin: -4px 0 0;
   font-size: 10px;
 }
-#dashboardOverview .db-cost-meter {
+:is(#dashboardOverview, #tilePage) .db-cost-meter {
   margin-top: 0;
 }
-#dashboardOverview .db-cost-stats {
+:is(#dashboardOverview, #tilePage) .db-cost-stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px 10px;
   padding-top: 2px;
 }
-#dashboardOverview .db-cost-stat {
+:is(#dashboardOverview, #tilePage) .db-cost-stat {
   display: flex;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
 }
-#dashboardOverview .db-cost-stat-label {
+:is(#dashboardOverview, #tilePage) .db-cost-stat-label {
   font-size: 10px;
   color: var(--db-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#dashboardOverview .db-cost-stat-value {
+:is(#dashboardOverview, #tilePage) .db-cost-stat-value {
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1227,24 +1227,24 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#dashboardOverview .db-cost-chart {
+:is(#dashboardOverview, #tilePage) .db-cost-chart {
   display: flex;
   flex-direction: column;
   gap: 3px;
   padding-top: 2px;
 }
-#dashboardOverview .db-cost-svg {
+:is(#dashboardOverview, #tilePage) .db-cost-svg {
   display: block;
   width: 100%;
   height: 36px;
 }
-#dashboardOverview .db-cost-avg {
+:is(#dashboardOverview, #tilePage) .db-cost-avg {
   stroke: var(--db-muted);
   stroke-width: 0.8;
   stroke-dasharray: 2 2;
   opacity: 0.45;
 }
-#dashboardOverview .db-cost-caption {
+:is(#dashboardOverview, #tilePage) .db-cost-caption {
   margin: 0;
   font-size: 10px;
   color: var(--db-muted);
@@ -1256,41 +1256,41 @@
    on one line, the dollars never shrinking, then whose bill it is and what was
    used under it, wrapping rather than ellipsizing so a long organization
    login is never the only text left of a line. */
-#dashboardOverview .db-halves {
+:is(#dashboardOverview, #tilePage) .db-halves {
   margin-top: 7px;
   display: flex;
   flex-direction: column;
   gap: 5px;
 }
-#dashboardOverview .db-half-line {
+:is(#dashboardOverview, #tilePage) .db-half-line {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   gap: 8px;
   font-size: 11px;
 }
-#dashboardOverview .db-half-label {
+:is(#dashboardOverview, #tilePage) .db-half-label {
   color: var(--db-muted);
   min-width: 0;
 }
-#dashboardOverview .db-half-value {
+:is(#dashboardOverview, #tilePage) .db-half-value {
   flex: none;
   font-weight: 700;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-#dashboardOverview .db-half-owner,
-#dashboardOverview .db-half-note,
-#dashboardOverview .db-source-note {
+:is(#dashboardOverview, #tilePage) .db-half-owner,
+:is(#dashboardOverview, #tilePage) .db-half-note,
+:is(#dashboardOverview, #tilePage) .db-source-note {
   margin: 1px 0 0;
   font-size: 10px;
   color: var(--db-muted);
   overflow-wrap: anywhere;
 }
-#dashboardOverview .db-extra-metrics {
+:is(#dashboardOverview, #tilePage) .db-extra-metrics {
   margin-top: 5px;
 }
-#dashboardOverview .db-extra-metrics .db-row {
+:is(#dashboardOverview, #tilePage) .db-extra-metrics .db-row {
   font-size: 11px;
 }
 #fullView[data-full-source] .panel:not([data-full-active]) {
@@ -1304,32 +1304,32 @@
 
 /* Status text is a column, never a reason to wrap a resource name. Full text
    is on the row's title and in its Details view. */
-#dashboardOverview .db-item-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+:is(#dashboardOverview, #tilePage) .db-item-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 /* A runner group's name is the whole answer (OS · arch · label), so it wraps
    rather than losing the label that tells two groups apart. */
-#dashboardOverview .db-runner-group .db-item-name { white-space:normal; overflow-wrap:anywhere; text-overflow:clip; }
+:is(#dashboardOverview, #tilePage) .db-runner-group .db-item-name { white-space:normal; overflow-wrap:anywhere; text-overflow:clip; }
 /* Grouped runner values are `0/2 busy`, `none online` or `1 missing` (max
    11ch), so reserving 11ch instead of 18ch keeps `OS · ARCH · label` on one
    line in Small and Tiny tiles. */
-#dashboardOverview .db-runner-group .db-item > .db-value { width:11ch; }
-#dashboardOverview .db-item > .db-value {
+:is(#dashboardOverview, #tilePage) .db-runner-group .db-item > .db-value { width:11ch; }
+:is(#dashboardOverview, #tilePage) .db-item > .db-value {
   width:18ch;
   max-width:48%;
   white-space:nowrap;
   overflow:hidden;
   text-overflow:ellipsis;
 }
-#dashboardOverview .db-row-description { height:33px; overflow:hidden; }
-#dashboardOverview .db-stat-label { min-width:0; white-space:nowrap; }
-#dashboardOverview .db-stat-label strong { overflow:hidden; text-overflow:ellipsis; }
+:is(#dashboardOverview, #tilePage) .db-row-description { height:33px; overflow:hidden; }
+:is(#dashboardOverview, #tilePage) .db-stat-label { min-width:0; white-space:nowrap; }
+:is(#dashboardOverview, #tilePage) .db-stat-label strong { overflow:hidden; text-overflow:ellipsis; }
 #aiUsagePanel .db-stat-label { min-width:0; white-space:nowrap; }
 #aiUsagePanel .db-stat-label strong { overflow:hidden; text-overflow:ellipsis; }
-#dashboardOverview .db-tile-footer > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+:is(#dashboardOverview, #tilePage) .db-tile-footer > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 @media (pointer: coarse) {
   .db-chrome .db-attention-items { height:44px; }
 }
 
-#dashboardOverview .db-tile[data-presentation="summary"] .db-row-description { height:16.5px; white-space:nowrap; }
+:is(#dashboardOverview, #tilePage) .db-tile[data-presentation="summary"] .db-row-description { height:16.5px; white-space:nowrap; }
 
 #dashboardOverview .db-inspector[data-kind="details"] .db-inspector-body {
   min-height:360px; overflow:visible;
@@ -1394,18 +1394,18 @@
 #fullView .db-view-switch { margin-left:auto; flex:none; }
 #fullView .db-view-status { margin:0; color:var(--db-amber); }
 #fullView .db-view-status:empty { display:none; }
-#dashboardOverview .db-volume-table { width:auto; min-width: min(100%, 420px); margin:8px 0; }
-#dashboardOverview .db-volume-action { min-height:0 !important; padding:1px 8px !important; font-size:11px; }
-#dashboardOverview .db-volumes > .db-action-error { margin:4px 0 8px; }
+:is(#dashboardOverview, #tilePage) .db-volume-table { width:auto; min-width: min(100%, 420px); margin:8px 0; }
+:is(#dashboardOverview, #tilePage) .db-volume-action { min-height:0 !important; padding:1px 8px !important; font-size:11px; }
+:is(#dashboardOverview, #tilePage) .db-volumes > .db-action-error { margin:4px 0 8px; }
 #dashboardOverview .db-hidden-volumes { display:grid; gap:4px; margin:4px 0 8px; font-size:11px; }
 #dashboardOverview .db-hidden-volume { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-#dashboardOverview .db-volume-table th:first-child { max-width:45ch; white-space:normal; overflow-wrap:anywhere; color:var(--db-muted); }
+:is(#dashboardOverview, #tilePage) .db-volume-table th:first-child { max-width:45ch; white-space:normal; overflow-wrap:anywhere; color:var(--db-muted); }
 
 :is(#dashboardOverview, #fullView) .db-detail-table > :is(thead,tbody) > tr > :is(th,td) { overflow:hidden; text-overflow:ellipsis; }
 #fullView .db-detail-table .gh-runner-status { display:inline-block; max-width:100%; vertical-align:middle; }
-#dashboardOverview .db-volume-table { width:565px; }
-#dashboardOverview .db-tile-footer { position: relative; }
-#dashboardOverview .db-view-menu {
+:is(#dashboardOverview, #tilePage) .db-volume-table { width:565px; }
+:is(#dashboardOverview, #tilePage) .db-tile-footer { position: relative; }
+:is(#dashboardOverview, #tilePage) .db-view-menu {
   position: absolute;
   bottom: 100%;
   right: 0;
@@ -1420,7 +1420,7 @@
   border-radius: 6px;
   box-shadow: 0 6px 18px rgb(0 0 0 / 45%);
 }
-#dashboardOverview .db-view-menu button {
+:is(#dashboardOverview, #tilePage) .db-view-menu button {
   justify-content: flex-start;
   text-align: left;
   padding: 4px 8px;
@@ -1428,50 +1428,50 @@
   background: transparent;
   border-color: transparent;
 }
-#dashboardOverview .db-view-menu button:hover,
-#dashboardOverview .db-view-menu button:focus-visible {
+:is(#dashboardOverview, #tilePage) .db-view-menu button:hover,
+:is(#dashboardOverview, #tilePage) .db-view-menu button:focus-visible {
   background: var(--db-panel);
   border-color: var(--db-line);
 }
 
 /* A tile Configure: settings for every view above, one page per view below. */
-#dashboardOverview .db-every-view-group { margin-bottom:14px; }
-#dashboardOverview .db-config-pagesbox { margin-bottom:14px; }
-#dashboardOverview .db-config-switch { width:fit-content; margin:4px 0 6px; }
-#dashboardOverview .db-config-page[hidden] { display:none; }
-#dashboardOverview .db-config-subhead { grid-column:1 / -1; margin:10px 0 0; font-weight:600; color:var(--db-text); }
+:is(#dashboardOverview, #tilePage) .db-every-view-group { margin-bottom:14px; }
+:is(#dashboardOverview, #tilePage) .db-config-pagesbox { margin-bottom:14px; }
+:is(#dashboardOverview, #tilePage) .db-config-switch { width:fit-content; margin:4px 0 6px; }
+:is(#dashboardOverview, #tilePage) .db-config-page[hidden] { display:none; }
+:is(#dashboardOverview, #tilePage) .db-config-subhead { grid-column:1 / -1; margin:10px 0 0; font-weight:600; color:var(--db-text); }
 /* What every tile of the source shares: after the tile's own settings and Apply. */
-#dashboardOverview .db-shared-group { border-top:1px solid var(--db-line); padding-top:14px; margin-top:16px; }
-#dashboardOverview .db-shared-group > h3 { margin:0 0 8px; }
-#dashboardOverview .db-field > .db-sub { margin:2px 0 0; }
+:is(#dashboardOverview, #tilePage) .db-shared-group { border-top:1px solid var(--db-line); padding-top:14px; margin-top:16px; }
+:is(#dashboardOverview, #tilePage) .db-shared-group > h3 { margin:0 0 8px; }
+:is(#dashboardOverview, #tilePage) .db-field > .db-sub { margin:2px 0 0; }
 
 /* GitHub Repos by owner. Rust decides how many cards share a row
    (`cardColumns` → --owner-cols), which owner spans it and how many columns
    its rows split into (`splitColumns` → --split); these rules only lay out
    what they are handed. */
-#dashboardOverview .db-owner-cards {
+:is(#dashboardOverview, #tilePage) .db-owner-cards {
   display: grid;
   grid-template-columns: repeat(var(--owner-cols, 1), minmax(0, 1fr));
   gap: 10px;
   align-items: start;
 }
-#dashboardOverview .db-owner-card {
+:is(#dashboardOverview, #tilePage) .db-owner-card {
   min-width: 0;
   border: 1px solid var(--db-line);
   border-radius: 6px;
   padding: 6px 9px 4px;
 }
-#dashboardOverview .db-owner-card[data-span="true"] { grid-column: 1 / -1; }
-#dashboardOverview .db-owner-cols {
+:is(#dashboardOverview, #tilePage) .db-owner-card[data-span="true"] { grid-column: 1 / -1; }
+:is(#dashboardOverview, #tilePage) .db-owner-cols {
   display: grid;
   grid-template-columns: repeat(var(--split, 1), minmax(0, 1fr));
   gap: 10px;
   align-items: start;
 }
-#dashboardOverview .db-owner-col { min-width: 0; }
+:is(#dashboardOverview, #tilePage) .db-owner-col { min-width: 0; }
 /* Split repo lists sit in inset subcards (matching Machines' host cards) so
    adjacent columns stay visually separated instead of bleeding together. */
-#dashboardOverview .db-owner-col:not(:only-child) {
+:is(#dashboardOverview, #tilePage) .db-owner-col:not(:only-child) {
   padding: 6px 10px 4px;
   border: 1px solid var(--db-line);
   border-radius: 6px;
@@ -1480,11 +1480,11 @@
 /* A card row has no status word, so its count strip is the row's last child
    and would otherwise take `.db-item > span:last-child`'s 11px, showing the
    " · " separators the strip hides everywhere else. */
-#dashboardOverview .db-item > .db-row-counts:last-child { font-size: 0; }
+:is(#dashboardOverview, #tilePage) .db-item > .db-row-counts:last-child { font-size: 0; }
 /* A card's totals take the name's line when both fit, and wrap under it when
    they don't: a medium tile's card is narrower than a small tile, and the
    owner's name is the fact the operator asked for. */
-#dashboardOverview .db-owner {
+:is(#dashboardOverview, #tilePage) .db-owner {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -1492,14 +1492,14 @@
   font-size: 12px;
   padding: 2px 0 5px;
 }
-#dashboardOverview .db-owner .db-row-label { min-width: 0; max-width: 100%; }
-#dashboardOverview .db-owner-name {
+:is(#dashboardOverview, #tilePage) .db-owner .db-row-label { min-width: 0; max-width: 100%; }
+:is(#dashboardOverview, #tilePage) .db-owner-name {
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#dashboardOverview .db-owner-totals {
+:is(#dashboardOverview, #tilePage) .db-owner-totals {
   margin-left: auto;
   color: var(--db-muted);
   font-size: 11px;
@@ -1507,17 +1507,17 @@
 }
 /* Sections: an owner's header row is a repo row's shape, so its totals sit
    in the same slots as the numbers beneath; its repos are indented under it. */
-#dashboardOverview .db-owner.db-item-tabular { flex-wrap: nowrap; padding-top: 7px; }
-#dashboardOverview .db-owner.db-item-tabular > .db-value {
+:is(#dashboardOverview, #tilePage) .db-owner.db-item-tabular { flex-wrap: nowrap; padding-top: 7px; }
+:is(#dashboardOverview, #tilePage) .db-owner.db-item-tabular > .db-value {
   width: 10ch;
   flex: none;
   text-align: right;
   font-size: 11px;
   color: var(--db-muted);
 }
-#dashboardOverview .db-tile-rows[data-layout="sections"] .db-item > .db-row-label { padding-left: 13px; }
-#dashboardOverview .db-owner-more { font-size: 11px; }
-#dashboardOverview .db-detail-owner {
+:is(#dashboardOverview, #tilePage) .db-tile-rows[data-layout="sections"] .db-item > .db-row-label { padding-left: 13px; }
+:is(#dashboardOverview, #tilePage) .db-owner-more { font-size: 11px; }
+:is(#dashboardOverview, #tilePage) .db-detail-owner {
   grid-column: 1 / -1;
   margin: 8px 0 2px;
   font-size: 12px;
@@ -1545,10 +1545,10 @@
 
 /* A `—` row's reason, on the row's own line after the dash (#925): the value
    shrinks to its dash and the reason takes the rest, muted, ellipsised. */
-#dashboardOverview .db-item.db-item-reasoned > .db-value { width:auto; flex:none; font-size:11px; }
+:is(#dashboardOverview, #tilePage) .db-item.db-item-reasoned > .db-value { width:auto; flex:none; font-size:11px; }
 /* One class more than `.db-item > span:last-child`, which would right-align
    the reason (it is always the last child) at that rule's own size. */
-#dashboardOverview .db-item.db-item-reasoned > .db-value-reason {
+:is(#dashboardOverview, #tilePage) .db-item.db-item-reasoned > .db-value-reason {
   flex:1 1 0;
   font-size:11px;
   min-width:0;
@@ -1558,3 +1558,18 @@
   overflow:hidden;
   text-overflow:ellipsis;
 }
+
+/* A tile's page in Settings. The fields are Settings' own; the preview is the
+   dashboard's card, at the share of the window the tile takes there. */
+#tilePage { display:flex; flex-direction:column; gap:22px; }
+#tilePage > section { display:flex; flex-direction:column; gap:14px; min-width:0; }
+#tilePage > section + section { border-top:1px solid var(--line); padding-top:18px; }
+#tilePage > section > h3 { margin:0; font-size:13px; font-weight:700; }
+#tilePage .tile-fields { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:14px 18px; align-items:start; }
+#tilePage .tile-fields > .tile-wide { grid-column:1 / -1; }
+#tilePage .tile-fields > h4 { grid-column:1 / -1; margin:0; font-size:12px; font-weight:600; color:var(--muted); }
+#tilePage .tile-preview { container:dashboard / inline-size; font:13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color:var(--db-text); overflow-wrap:anywhere; }
+#tilePage .tile-preview .db-preview-tile { max-width:100%; }
+#tilePage .tile-preview :is(h4, p) { margin:0; }
+#tilePage .tile-checks { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:6px 14px; }
+#tilePage .tile-checks label { display:flex; align-items:center; gap:8px; min-width:0; overflow-wrap:anywhere; }
