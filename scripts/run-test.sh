@@ -172,7 +172,7 @@ SHIM
 cat > "$work/bin/codesign" <<'SHIM'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$SIGN_RECORD"
-[[ "${RUN_SCENARIO:-}" != sign-failed ]]
+[[ "${RUN_SCENARIO:-}" != sign-failed ]] || { echo "Solador.app: errSecInternalComponent" >&2; exit 1; }
 SHIM
 cat > "$work/bin/sleep" <<'SHIM'
 #!/usr/bin/env bash
@@ -216,6 +216,7 @@ for scenario in untrusted sign-failed trusted no-identity verification-unavailab
             ;;
         untrusted) diagnostic=CSSMERR_TP_CERT_REVOKED ;;
         expired) diagnostic=CSSMERR_TP_CERT_EXPIRED ;;
+        sign-failed) diagnostic='Solador.app: errSecInternalComponent' ;;
     esac
     if [[ "$(wc -l < "$verify_record")" -eq "$expected_attempts" ]] &&
         { [[ -z "$diagnostic" ]] || grep -Fq "$diagnostic" "$work/run-$scenario.log"; }; then
@@ -247,6 +248,16 @@ for scenario in untrusted sign-failed trusted no-identity verification-unavailab
             ;;
     esac
 done
+
+# codesign's code for a key it cannot use says nothing to a reader: the run must
+# name the usual cause and what clears it.
+if grep -Fq 'security unlock-keychain' "$work/run-sign-failed.log"; then
+    printf 'PASS: sign-failed says how to unlock the signing key\n'
+    pass=$((pass + 1))
+else
+    printf 'FAIL: sign-failed did not say how to unlock the signing key\n' >&2
+    fail=$((fail + 1))
+fi
 
 # With no Apple Development certificate the run goes ad-hoc, and must say what
 # that costs and where the fix is: nothing else stops the prompts.
