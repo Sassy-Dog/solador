@@ -607,8 +607,8 @@
   cadence **after each pass** through `panel_interval` in
   `app/src-tauri/src/main.rs` — capturing it at spawn is what would make a
   change take up to one full interval (four hours, on Azure) to apply. Each is
-  edited in the **Configure of the tile(s) it feeds** (#614; it was Settings →
-  Preferences → **Panel Poll Cadence**, #337) — Containers, GitHub Repos *and*
+  edited in the **Configure of the tile(s) it feeds** (#614; it was
+  **Panel Poll Cadence** in Settings, #337) — Containers, GitHub Repos *and*
   GitHub Runners (one `github` cadence, one key, on both tiles: `cadence::source_ids`
   maps a panel to a list of sources), Service Health, AI Usage (three: the Claude
   rollups, the plan limits and the metered providers' cadence, which also reads
@@ -635,7 +635,7 @@
   as `AboveCeiling` (#649), never in serde's. The webview parses nothing, and a
   successful save refills the box with Rust's words. `set_panel_interval_secs` still clamps and
   `panel_interval_secs` still clamps on read, because a hand-edited `store.json`
-  reaches neither gate. No cadence is edited in Settings. Settings → Preferences
+  reaches neither gate. No cadence is edited in Settings. Settings → Refresh rates
   carries a **read-only index** of all nine (#858; `cadence::index`, `PanelInterval::ALL`
   order): each row has the cadence's general name and the same status sentence the
   Configure control shows (`cadence::status`, one function for both), and per source

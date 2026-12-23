@@ -728,7 +728,7 @@ fn the_watched_workflow_field_round_trips_through_its_text() {
     assert_eq!(workflows_text(&repo), "release.yml, deploy.yml");
 }
 
-// MARK: the General tab
+// MARK: the App pages
 
 #[test]
 fn the_picker_labels_match_the_original_display_names() {
@@ -866,22 +866,122 @@ fn rules_view(rules: &[ContainerGroupRule]) -> Value {
     json!({ "hosts": { "rules": rules_section(rules, &hosts) } })
 }
 
+/// Every page needs its section of the payload, or the frontend throws on a
+/// page the list offers.
 #[test]
-fn the_payload_carries_every_tab_the_window_shows() {
+fn the_payload_carries_every_section_the_pages_paint() {
+    let vm = empty_view();
+    for section in [
+        "connections",
+        "accounts",
+        "hosts",
+        "services",
+        "openclaw",
+        "about",
+    ] {
+        assert!(!vm[section].is_null(), "{section}");
+    }
+    for part in [
+        "cadences",
+        "windowSize",
+        "layoutBreakpoints",
+        "crashReporting",
+    ] {
+        assert!(!vm["general"][part].is_null(), "general.{part}");
+    }
+}
+
+/// The pages the settings list names in one group, in the order it paints them.
+fn nav_pages(items: &Value) -> Vec<&str> {
+    items
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|i| i["page"].as_str().expect("page"))
+        .collect()
+}
+
+#[test]
+fn the_nav_lists_every_source_once_in_the_sources_page_order() {
     let (settings, hosts, repos, stored) = sample();
     let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
-    let ids: Vec<&str> = vm["tabs"]
+    let sources = &vm["nav"]["groups"][0];
+    assert_eq!(sources["id"], "sources");
+    let listed: Vec<&str> = sources["sections"]
         .as_array()
-        .expect("tabs")
+        .expect("sections")
         .iter()
-        .map(|tab| tab["id"].as_str().expect("id"))
+        .flat_map(|section| nav_pages(&section["items"]))
         .collect();
-    assert_eq!(ids, vec!["connections", "general", "about"]);
-    // Every tab id must address a section of the payload, or the frontend
-    // renders a blank pane for a tab that exists.
-    for id in ids {
-        assert!(!vm[id].is_null(), "tab {id} has no payload section");
-    }
+    let rows: Vec<String> = vm["connections"]["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|r| format!("source:{}", r["id"].as_str().expect("id")))
+        .collect();
+    assert!(rows.len() > 2, "the sample has sources to list");
+    assert_eq!(listed, rows);
+}
+
+#[test]
+fn the_nav_names_the_fixed_pages_in_order() {
+    let vm = empty_view();
+    let groups = &vm["nav"]["groups"];
+    assert_eq!(nav_pages(&groups[0]["items"]), ["add-source", "sources"]);
+    assert_eq!(
+        nav_pages(&groups[1]["items"]),
+        ["refresh", "window", "privacy", "about"]
+    );
+}
+
+/// Several hosts would all read "Remote host", so each goes by its own name. A
+/// source there is one of goes by its title: its identity is an org or a URL.
+#[test]
+fn the_nav_names_a_source_by_its_own_name_only_where_there_can_be_several() {
+    let (settings, hosts, repos, stored) = sample();
+    let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
+    let title_of = |page: String| {
+        vm["nav"]["groups"][0]["sections"]
+            .as_array()
+            .expect("sections")
+            .iter()
+            .flat_map(|section| section["items"].as_array().expect("items"))
+            .find(|item| item["page"] == json!(page))
+            .map(|item| item["title"].clone())
+    };
+    assert_eq!(
+        title_of(format!("source:host:{}", hosts[0].id)),
+        Some(json!("ubu-01"))
+    );
+    assert_eq!(title_of("source:sentry".into()), Some(json!("Sentry")));
+}
+
+#[test]
+fn a_source_no_group_names_is_still_in_the_nav() {
+    let status = row_status("Configured", false);
+    let connections = json!({
+        "attentionCount": "",
+        "groups": [{"id": "hosts", "heading": "Machines", "rows": ["local"]}],
+        "rows": [
+            {"id": "local", "title": "This machine", "status": status},
+            {"id": "new", "title": "New kind", "status": status},
+        ],
+    });
+    let nav = nav_section(&connections, &no_updates());
+    let sections = nav["groups"][0]["sections"].as_array().expect("sections");
+    assert_eq!(sections.len(), 2);
+    assert_eq!(sections[1]["heading"], "");
+    assert_eq!(nav_pages(&sections[1]["items"]), ["source:new"]);
+}
+
+#[test]
+fn the_nav_counts_the_sources_that_need_attention() {
+    let badge = |count: &str| {
+        let connections = json!({"attentionCount": count, "groups": [], "rows": []});
+        nav_section(&connections, &no_updates())["groups"][0]["items"][1]["badge"].clone()
+    };
+    assert_eq!(badge("2"), "2");
+    assert_eq!(badge(""), Value::Null);
 }
 
 #[test]
@@ -1017,8 +1117,7 @@ fn an_empty_sources_page_never_says_connection() {
         assert!(!text.to_lowercase().contains("connection"), "{text}");
     }
     assert_eq!(vm["connections"]["heading"], "Sources");
-    assert_eq!(vm["tabs"][0]["id"], "connections");
-    assert_eq!(vm["tabs"][0]["title"], "Sources");
+    assert_eq!(vm["nav"]["groups"][0]["heading"], "Sources");
 }
 
 fn empty_view() -> Value {
@@ -2522,7 +2621,7 @@ fn the_general_tab_shows_the_stored_values_and_the_offered_choices() {
     let (settings, hosts, repos, stored) = sample();
     let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
     let general = &vm["general"];
-    // The shared Refresh Interval is gone from Preferences (#615): each
+    // The shared Refresh Interval is gone from Settings (#615): each
     // source's cadence is in its tile's Configure, and this says so.
     assert!(general["refreshInterval"].is_null());
     assert!(general["cadenceNote"].is_null());
@@ -2530,7 +2629,7 @@ fn the_general_tab_shows_the_stored_values_and_the_offered_choices() {
         general["cadences"]["rows"].as_array().map(Vec::len),
         Some(store::settings::PanelInterval::ALL.len())
     );
-    // CPU core rows and Row spacing left Preferences for each tile's
+    // CPU core rows and Row spacing left Settings for each tile's
     // Configure (#647); nothing here may offer them, or it would write a
     // setting nothing reads.
     for gone in ["coreRowSpan", "rowGapPx", "hostOverflow", "saveLabel"] {
@@ -2541,7 +2640,7 @@ fn the_general_tab_shows_the_stored_values_and_the_offered_choices() {
 
 // MARK: - crash reporting
 
-/// The General tab's crash section, for one combination of stored toggle
+/// The Privacy page's crash section, for one combination of stored toggle
 /// and live facts.
 fn crash_section(enabled: bool, crash: CrashFacts) -> Value {
     let settings = Settings {
@@ -3473,7 +3572,7 @@ fn the_about_tab_names_the_app_and_its_version() {
     assert_eq!(vm["about"]["links"].as_array().expect("links").len(), 3);
 }
 
-/// The About tab's badge is Rust's, and present only while an update is
+/// The About page's badge is Rust's, and present only while an update is
 /// waiting (#866).
 #[test]
 fn the_about_tab_is_badged_only_while_an_update_is_waiting() {
@@ -3486,8 +3585,8 @@ fn the_about_tab_is_badged_only_while_an_update_is_waiting() {
             CrashFacts::default(),
             updates,
         );
-        let tabs = vm["tabs"].as_array().expect("tabs").clone();
-        let about = tabs.iter().find(|t| t["id"] == "about").expect("about");
+        let about = &vm["nav"]["groups"][1]["items"][3];
+        assert_eq!(about["page"], "about");
         about["badge"].clone()
     };
     assert_eq!(badge_of(no_updates()), Value::Null);
@@ -3500,7 +3599,7 @@ fn the_about_tab_is_badged_only_while_an_update_is_waiting() {
     state.installed();
     assert_eq!(badge_of(crate::update::view(&state, None)), Value::Null);
 }
-/// The Updates group rides the settings payload, so the About tab renders
+/// The Updates group rides the settings payload, so the About page renders
 /// complete the moment it opens rather than blank until the first
 /// `update_status` poll lands.
 #[test]

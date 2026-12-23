@@ -105,10 +105,10 @@ const refreshPanels = async () => {
   await Promise.allSettled(PANEL_REFRESHERS.map((fn) => fn()));
 };
 
-// Preferences → Show the window size: a pill next to the top-right controls in
+// Settings → Window → Show the window size: a pill next to the top-right controls in
 // the active top bar (the icons in `.db-chrome .db-actions`, or Done in
 // Settings). Rust decides whether it shows and names it (`windowSize` on
-// `dashboard_view` and on the Preferences tab, `null` when off); the numbers
+// `dashboard_view` and in Settings, `null` when off); the numbers
 // are measured here, the one place that can. Not a live region: a resize drag
 // would read a number per frame aloud.
 let windowSizeEl = null;

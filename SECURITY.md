@@ -114,7 +114,7 @@ markup. An injection through any of those is in scope.
 
 **No telemetry, and crash reporting is opt-in.** The app ships no analytics of
 any kind. It does carry a crash reporter (`crates/crashreport`), and it is
-**off** until you turn it on in Settings → General — a fresh store, and every
+**off** until you turn it on in Settings → Privacy — a fresh store, and every
 store written before the feature existed, reports nothing. With it off no client
 is created, no panic hook is installed and no network code is reachable. With it
 on, a panic is rebuilt from an allow-list of fields before it is sent:

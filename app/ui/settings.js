@@ -25,9 +25,12 @@ const S = {
   view: null,
   /** Finders for where focus lands after the next render (`focusAfter`). */
   landFocus: null,
-  tab: "connections",
+  /** The page on screen, by the id Rust's list gives it (`view.nav`): an app
+   *  page, `sources`, `add-source`, or `source:` and a row's id. Set by
+   *  `showPage`, and by the two mutations that add or remove a source. */
+  page: "sources",
+  /** The source being edited, or null on a page that edits none. */
   editor: null,
-  catalog: false,
   route: null,
   /** What was asked of `settings_view` for `route`, so it can be asked again. */
   routeAsk: null,
@@ -300,10 +303,14 @@ async function mutate(command, args, submitted = []) {
     $s("settingsStatus").textContent = S.status;
     return;
   }
+  let created;
   if (result?.settings && editor && S.editor === editor && !editor.entityId) {
-    const created = result.settings.connections.rows.find(row =>
+    created = result.settings.connections.rows.find(row =>
       row.kind === editor.kind && !previous.has(row.id));
-    if (created) S.editor = { ...created };
+    if (created) {
+      S.page = `source:${created.id}`;
+      S.editor = { ...created };
+    }
   }
   if (result?.saved) {
     for (const [input, value] of submittedValues) {
@@ -312,47 +319,84 @@ async function mutate(command, args, submitted = []) {
     }
   }
   apply(result);
+  if (created) revealCurrent();
 }
 
 // MARK: rendering
 
-function renderTabs() {
-  const bar = $s("settingsTabs");
-  bar.setAttribute("aria-label", S.view.title);
-  bar.replaceChildren();
-  for (const tab of S.view.tabs) {
-    const b = button(tab.title, "tab");
-    b.dataset.tab = tab.id;
-    if (tab.id === S.tab) b.dataset.active = "true";
-    b.setAttribute("aria-current", tab.id === S.tab ? "page" : "false");
-    if (tab.id === "connections" && S.view.connections.attentionCount) {
-      b.appendChild(node("span", "connection-count", S.view.connections.attentionCount));
-    }
-    // Rust's short word, present only while an update is waiting. Real text,
-    // not a dot, so a screen reader reads "About Update".
-    if (tab.badge) b.appendChild(node("span", "update-count", tab.badge));
-    b.addEventListener("click", () => navigate(() => {
-      S.tab = tab.id;
-      S.editor = null;
-      S.walk = null;
-      S.catalog = false;
-      S.route = null;
-      S.status = "";
-      S.search = {};
-      S.openRepos = new Set();
-      render();
-    }));
-    bar.appendChild(b);
+/** Whether the list and the page take turns. The same width as app.css's. */
+const narrow = matchMedia("(max-width:800px)");
+
+const currentItem = () => $s("settingsTabs").querySelector('[aria-current="page"]');
+
+/** Scrolls the list, and only the list, to the marked entry when it is out of
+ *  sight: the page can be opened from somewhere other than the list. Measures,
+ *  so it does nothing while Settings or the list is hidden. */
+function revealCurrent() {
+  const list = $s("settingsTabs"), item = currentItem();
+  if (!item) return;
+  const box = list.getBoundingClientRect(), at = item.getBoundingClientRect();
+  if (at.top < box.top || at.bottom > box.bottom) list.scrollTop += at.top - box.top - box.height / 2;
+}
+
+/** In a narrow window, which of the two is on screen: `list` or `page`. */
+function showPane(pane) {
+  $s("settings").dataset.pane = pane;
+}
+
+function focusHeading() {
+  const heading = $s("settingsBody").querySelector("h2");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus();
+}
+
+/** One entry of the list. Its words, badge and status are Rust's. */
+function navItem(item) {
+  const b = button("", "nav-item");
+  b.dataset.page = item.page;
+  b.title = item.title;
+  b.setAttribute("aria-current", item.page === S.page ? "page" : "false");
+  b.appendChild(node("span", "nav-title", item.title));
+  if (item.status?.attention) {
+    const dot = node("span", "nav-dot");
+    dot.setAttribute("role", "img");
+    dot.setAttribute("aria-label", item.status.text);
+    dot.style.color = item.status.color;
+    b.appendChild(dot);
   }
+  // Real text, not a dot, so a screen reader reads "About Update".
+  if (item.badge) b.appendChild(node("span", "nav-badge", item.badge));
+  b.addEventListener("click", () => navigate(() => {
+    showPage(item.page);
+    // The render replaced this entry. Where the page took the list's place,
+    // focus goes to what the page is; beside it, focus stays on the list.
+    if (narrow.matches) focusHeading();
+    else currentItem()?.focus({ preventScroll: true });
+  }));
+  return b;
 }
 
-function generalTab(g) {
-  const out = [cadenceIndexGroup(g.cadences), crashReportingGroup(g.crashReporting), windowSizeGroup(g.windowSize)];
-  if (g.layoutBreakpoints) out.push(layoutBreakpointsGroup(g.layoutBreakpoints));
-  return out;
+/** The list of every page (`settings::nav_section`), painted as Rust sent it. */
+function renderNav() {
+  const { nav } = S.view;
+  const bar = $s("settingsTabs");
+  bar.setAttribute("aria-label", nav.label);
+  bar.replaceChildren(...nav.groups.map((group) => {
+    const box = node("section", "nav-group");
+    box.dataset.group = group.id;
+    box.append(node("h2", "nav-heading", group.heading), ...group.items.map(navItem));
+    for (const section of group.sections) {
+      const part = node("div", "nav-section");
+      part.append(node("h3", "nav-subheading", section.heading), ...section.items.map(navItem));
+      box.appendChild(part);
+    }
+    return box;
+  }));
+  $s("settingsBack").textContent = nav.backLabel;
 }
 
-/** Preferences -> the read-only index of every poll cadence (#858). Rust names
+/** Refresh rates -> the read-only index of every poll cadence (#858). Rust names
  *  the rows, the wording and each link; this paints them. Nothing here edits a
  *  cadence: a link closes Settings and opens the owning tile's Configure at it. */
 function cadenceIndexGroup(c) {
@@ -391,7 +435,7 @@ function openCadence(link) {
   });
 }
 
-/** Preferences → Show the window size. Saves on `change`, like the crash box:
+/** Window → Show the window size. Saves on `change`, like the crash box:
  *  it changes only what is painted, so there is no draft to hold. The readout
  *  itself is painted by `render`, from whatever Rust answered. */
 function windowSizeGroup(w) {
@@ -405,7 +449,7 @@ function windowSizeGroup(w) {
   return box;
 }
 
-/** Preferences → Layout Breakpoints: editable CSS-px cutoffs separating
+/** Window → Layout Breakpoints: editable CSS-px cutoffs separating
  *  Compact, Standard and Wide overview tiers. Rust validates range and gap. */
 function layoutBreakpointsGroup(bp) {
   const box = group(bp.heading);
@@ -1568,7 +1612,7 @@ function openclawPairing(t) {
   return pairing;
 }
 
-/** How often the About tab re-asks Rust where the update stands.
+/** How often the About page re-asks Rust where the update stands.
  *
  *  Only while that tab is open, and only in Tauri. The check itself runs once
  *  at launch and once per press of the button below -- this timer is a *read*,
@@ -1594,20 +1638,20 @@ async function callUpdate(command) {
   // every 1.5s would fight a click that is mid-press.
   if (JSON.stringify(S.view.about.updates) === JSON.stringify(updates)) return;
   S.view.about.updates = updates;
-  // A manual re-check can find (or clear) an offer mid-session; the tab's
+  // A manual re-check can find (or clear) an offer mid-session; the list's
   // badge follows the same payload, in Rust's words.
-  const aboutTab = S.view.tabs.find((t) => t.id === "about");
-  if (aboutTab && (aboutTab.badge ?? null) !== (updates.badge ?? null)) {
-    aboutTab.badge = updates.badge ?? null;
-    renderTabs();
+  const about = S.view.nav.groups.flatMap((g) => g.items).find((i) => i.page === "about");
+  if (about && (about.badge ?? null) !== (updates.badge ?? null)) {
+    about.badge = updates.badge ?? null;
+    renderNav();
   }
-  if (S.tab === "about") renderBody();
+  if (S.page === "about") renderBody();
 }
 
 function startUpdatePolling() {
   stopUpdatePolling();
   updateTimer = setInterval(() => {
-    if (settingsOpen && S.tab === "about") callUpdate("update_status");
+    if (settingsOpen && S.page === "about") callUpdate("update_status");
   }, UPDATE_POLL_MS);
 }
 
@@ -1774,13 +1818,15 @@ function disclosure(className, summary, ...content) {
 
 // Navigation never serializes a draft or a password. Keep the current DOM
 // alive until the operator either returns to it or explicitly discards it.
-function navigate(next) {
+function navigate(next, { ticks = false } = {}) {
   const dirty = unappliedEdits().length > 0 ||
     Array.from(document.querySelectorAll('#settings input[type="password"]')).some(el => el.value) ||
     // A key typed in a walk lives in `walk.secret` once its step is left, and
     // so does a value typed into one of its inputs.
-    Boolean(S.walk?.secret) || walkInputsEdited(S.walk);
+    Boolean(S.walk?.secret) || walkInputsEdited(S.walk) || ticks && walkPicksEdited(S.walk);
   if (!dirty) { next(); return; }
+  // The question sits above the page it is about, which the list may be hiding.
+  showPane("page");
   const labels = S.view.connections;
   const box = $s("settingsConfirm");
   const heading = node("h2", "group-hdr", labels.unsavedHeading);
@@ -1795,33 +1841,47 @@ function navigate(next) {
   keep.focus();
 }
 
-function showConnections() {
-  S.tab = "connections";
-  S.editor = null;
+/** The row a `source:` page is for, or undefined once it is gone. */
+const sourceRow = (page) => S.view.connections.rows.find((row) => `source:${row.id}` === page);
+
+/** What a source's page edits. A saved account's page is its card (repos, pause,
+ *  organizations); the card's own "Token and organizations…" opens the steps. */
+function editorFor(page) {
+  const row = sourceRow(page);
+  if (!row) return null;
+  return row.kind === "account" ? { ...row, walk: undefined, card: true } : { ...row };
+}
+
+/** Puts a page on screen, dropping everything typed or fetched on the last one.
+ *  `editor` names what an id alone cannot: a blank form, an account's steps. */
+function showPage(page, { route = null, editor = null } = {}) {
+  S.page = page;
+  S.editor = editor || editorFor(page);
+  S.route = route;
   S.walk = null;
-  S.catalog = false;
-  S.route = null;
   S.probe = null;
   S.change = null;
   S.search = {};
   S.openRepos = new Set();
   S.status = "";
+  showPane("page");
   render();
+  if (settingsOpen) scrollTo(0, 0);
+  revealCurrent();
 }
 
+/** `showPage`, asking first when something on this page is unsaved. */
+function goTo(page, options) {
+  navigate(() => showPage(page, options));
+}
+
+/** Opens `entry`'s editor on the page it belongs to: its own once it is saved,
+ *  Add source until then. The filtered list it was opened from is kept. */
 function openConnection(entry) {
-  navigate(() => {
-    S.tab = "connections";
-    S.catalog = false;
-    S.editor = { ...entry };
-    S.walk = null;
-    S.probe = null;
-    S.change = null;
-    S.search = {};
-    S.openRepos = new Set();
-    S.status = "";
-    render();
-  });
+  const saved = S.view.connections.rows.find((row) =>
+    entry.entityId ? row.id === entry.id : row.kind === entry.kind && !row.entityId);
+  const page = entry.kind === "unattributed" ? "sources" : saved ? `source:${saved.id}` : "add-source";
+  goTo(page, { route: S.route, editor: { ...entry } });
 }
 
 // A host's agent-release line (#489), painted the same in the host's editor and
@@ -1852,11 +1912,12 @@ function connectionButton(entry, cls) {
     state.style.color = entry.status.color;
     b.appendChild(state);
   }
-  // A saved account's row lands on its card (repos, pause, organizations); the
-  // card's own "Token and organizations…" opens the steps. The catalog option
-  // has no entityId and keeps opening blank steps.
-  const opensCard = entry.kind === "account" && entry.entityId;
-  b.addEventListener("click", () => openConnection(opensCard ? { ...entry, walk: undefined, card: true } : entry));
+  // A row opens its own page; a catalog option that is not saved yet has no
+  // page and opens its blank steps.
+  b.addEventListener("click", () => {
+    if (entry.id) goTo(`source:${entry.id}`, { route: S.route });
+    else openConnection(entry);
+  });
   return b;
 }
 
@@ -1866,19 +1927,18 @@ function connectionsTab(t) {
   // rows and nothing else, whatever their kind.
   const matches = entry => matchesKind(entry) && (!S.route?.rows || S.route.rows.includes(entry.id));
   const rows = t.rows.filter(matches);
+  const adding = S.page === "add-source";
   const heading = node("div", "connection-heading row");
   const title = node("div", "stack");
-  title.append(node("h2", null, S.catalog ? t.catalogHeading : S.route?.heading || t.heading),
-    help(S.catalog ? t.catalogHelp : S.route?.help || t.summary));
+  title.append(node("h2", null, adding ? t.catalogHeading : S.route?.heading || t.heading),
+    help(adding ? t.catalogHelp : S.route?.help || t.summary));
   heading.append(title, node("span", "grow"));
   if (S.route) {
     const all = button(t.allLabel, "all-connections");
-    all.addEventListener("click", showConnections);
+    all.addEventListener("click", () => goTo("sources"));
     heading.append(all);
   }
-  if (S.catalog) {
-    const back = button(t.backLabel, "connection-back");
-    back.addEventListener("click", () => navigate(showConnections));
+  if (adding) {
     const catalog = node("div", "connection-catalog");
     for (const entry of t.catalog.filter(matchesKind)) {
       // Providers have one persisted configuration; the catalog opens that
@@ -1886,10 +1946,10 @@ function connectionsTab(t) {
       const existing = t.rows.find(row => row.kind === entry.kind && !row.entityId);
       catalog.appendChild(connectionButton(existing || entry, "connection-option"));
     }
-    return [back, heading, catalog];
+    return [heading, catalog];
   }
   const add = button(t.addLabel, "primary connection-add");
-  add.addEventListener("click", () => { S.catalog = true; render(); });
+  add.addEventListener("click", () => goTo("add-source", { route: S.route }));
   heading.appendChild(add);
   const list = node("div", "connection-list");
   if (S.route) {
@@ -1940,6 +2000,7 @@ function startWalk(entry) {
   // A source whose parts are all set up together (GitHub's token and
   // organizations) has nothing to pick: the alternative to Finish is Remove.
   const fixed = entry.walk.pick === false;
+  const on = parts.filter(part => fixed || part.on || parts.length === 1).map(part => part.id);
   return {
     kind: entry.kind,
     // The row these steps are for, so a draft is never carried onto another
@@ -1947,7 +2008,8 @@ function startWalk(entry) {
     // account that has no row until Finish.
     entity: entry.entityId ?? null,
     pick: !fixed,
-    picked: new Set(parts.filter(part => fixed || part.on || parts.length === 1).map(part => part.id)),
+    picked: new Set(on),
+    pickedStart: new Set(on),
     // Rust says so when a source can exist with every part off (Sentry's token
     // alone); otherwise a source is added when one of its parts is on.
     added: entry.walk.added ?? parts.some(part => part.on),
@@ -2067,6 +2129,11 @@ function walkCanFinish(entryWalk, walk) {
 /** Whether a typed value differs from what the steps opened with. */
 const walkInputsEdited = walk =>
   Boolean(walk) && Object.keys(walk.inputs).some(id => walk.inputs[id] !== walk.inputsStart[id]);
+
+/** Whether the ticked parts differ from what the steps opened with. A removal
+ *  (nothing ticked) is not work to lose: it is one press to ask for again. */
+const walkPicksEdited = walk => Boolean(walk) && walk.picked.size > 0 &&
+  (walk.picked.size !== walk.pickedStart.size || [...walk.picked].some(id => !walk.pickedStart.has(id)));
 
 /** One typed, non-secret value. It lives in the draft, so it survives Back and
  *  Next, and goes to Rust only at Finish. A blank one Next refused carries
@@ -2387,21 +2454,23 @@ async function finishWalk(entry, control) {
   } catch {
     control.disabled = false;
     S.status = S.view.connections.saveFailed;
-    // Repaint so the walk shows no refusal beside the failure.
-    render();
+    // Repaint so the walk shows no refusal beside the failure. The operator may
+    // be on another page by now, with something typed there.
+    renderKeepingEdits();
     return;
   }
   if (result && !result.saved) walk.refusal = result.status || "";
-  if (result?.saved) {
+  // A page of rows chosen by Rust (the overview's setup chip) is Rust's to
+  // choose again: the saved row may no longer belong on it.
+  const fresh = result?.saved && S.walk === walk && S.route?.rows && S.routeAsk
+    ? await callRust("settings_view", { route: S.routeAsk }, "sample-settings.json") : null;
+  // Only while these steps are still on screen: an operator who has gone to
+  // another page stays there, with what they typed.
+  if (result?.saved && S.walk === walk) {
     S.walk = null;
+    S.page = "sources";
     S.editor = null;
-    S.catalog = false;
-    // A page of rows chosen by Rust (the overview's setup chip) is Rust's to
-    // choose again: the saved row may no longer belong on it.
-    if (S.route?.rows && S.routeAsk) {
-      const fresh = await callRust("settings_view", { route: S.routeAsk }, "sample-settings.json");
-      if (fresh?.connectionRoute) S.route = fresh.connectionRoute;
-    }
+    if (fresh?.connectionRoute) S.route = fresh.connectionRoute;
     // An account that is still there lands on its card, where its repos are
     // tracked; a removal lands on the list.
     if (picked.length && "row" in entry.walk) {
@@ -2409,10 +2478,14 @@ async function finishWalk(entry, control) {
       const saved = walk.entity
         ? rows.find(row => row.entityId === walk.entity)
         : rows.find(row => row.kind === walk.kind && !previous.has(row.id));
-      if (saved) S.editor = { ...saved, walk: undefined, card: true };
+      if (saved) {
+        S.page = `source:${saved.id}`;
+        S.editor = { ...saved, walk: undefined, card: true };
+      }
     }
   }
   apply(result);
+  if (result?.saved) revealCurrent();
 }
 
 /** The steps of a source that has any. A source with one configuration has
@@ -2492,7 +2565,7 @@ function walkEditor(entry) {
     : walkPartStep(part, walk, labels, advance, allowEarly, walkFolded(parts, walk)[part.id] || []);
 
   const cancel = button(labels.cancelLabel, "walk-cancel");
-  cancel.addEventListener("click", () => navigate(showConnections));
+  cancel.addEventListener("click", () => goTo("sources"));
   const actions = node("div", "row walk-actions");
   actions.appendChild(cancel);
   // A one-part source's steps are just Ready once Remove clears the picks.
@@ -2538,6 +2611,8 @@ function walkEditor(entry) {
   // moving focus then sends what they are typing into the wrong input.
   requestAnimationFrame(() => {
     if (page.contains(document.activeElement)) return;
+    // Chosen from the list, where the operator may be moving on by keyboard.
+    if ($s("settingsTabs").contains(document.activeElement)) return;
     page.querySelector("[data-walk-focus]")?.focus();
   });
   // OpenClaw's status and Device Pairing are live session state, not a step:
@@ -2572,8 +2647,6 @@ function connectionEditor() {
   const t = S.view.connections;
   const entry = S.editor;
   const current = entry.id ? t.rows.find(row => row.id === entry.id) : null;
-  // A removal returns a new persisted list; it cannot strand a stale editor.
-  if (entry.entityId && !current) { S.editor = null; return connectionsTab(t); }
   // An account's card is where its repos are tracked; every other editor of a
   // source with steps is the steps. A row that carries its own steps (an
   // account's) opens those, and a source with one configuration opens the
@@ -2584,8 +2657,6 @@ function connectionEditor() {
     : current?.walk ? current
     : t.catalog.find(item => item.kind === entry.kind && item.walk);
   if (stepped) return walkEditor(stepped);
-  const back = button(t.backLabel, "connection-back");
-  back.addEventListener("click", () => navigate(showConnections));
   const heading = node("div", "connection-heading row");
   const title = node("div", "stack");
   title.append(node("h2", null, current?.title || entry.title),
@@ -2613,73 +2684,74 @@ function connectionEditor() {
   } else if (entry.kind === "local" && current) {
     content = localEditor(t, current);
   }
-  return [back, heading, ...content];
+  return [heading, ...content];
 }
 
 function renderBody() {
   const body = $s("settingsBody");
-  body.dataset.tab = S.tab;
-  if (S.tab === "connections") {
-    body.replaceChildren(...(S.editor ? connectionEditor() : connectionsTab(S.view.connections)));
-    return;
-  }
-  const build = {
-    general: generalTab,
-    accounts: accountsTab,
-    hosts: hostsTab,
-    services: servicesTab,
-    about: aboutTab,
-  }[S.tab];
-  body.replaceChildren(...(build ? build(S.view[S.tab]) : []));
+  const { general } = S.view;
+  const pages = {
+    refresh: () => [cadenceIndexGroup(general.cadences)],
+    window: () => [windowSizeGroup(general.windowSize), layoutBreakpointsGroup(general.layoutBreakpoints)],
+    privacy: () => [crashReportingGroup(general.crashReporting)],
+    about: () => aboutTab(S.view.about),
+  };
+  body.dataset.page = S.page.startsWith("source:") ? "source" : S.page;
+  const build = pages[S.page] || (S.editor ? connectionEditor : () => connectionsTab(S.view.connections));
+  body.replaceChildren(...build());
 }
 
 function render() {
+  // A removal answers with a list that no longer has this source: its page is
+  // gone with it, and a stale editor cannot stay behind.
+  if (S.page.startsWith("source:") && !sourceRow(S.page)) {
+    S.page = "sources";
+    S.editor = null;
+    S.walk = null;
+  }
   $s("settingsTitle").textContent = S.view.title;
   $s("settingsClose").textContent = S.view.closeLabel;
   $s("settingsStatus").textContent = S.status;
   // Every answer carries it, whichever tab is open, so ticking the box shows
   // the readout at once; the overview's reads take over once Settings closes.
   paintWindowSize(S.view.general?.windowSize?.readout ?? null);
-  renderTabs();
+  renderNav();
   renderBody();
 }
 
 // MARK: open / close
 
-async function openSettings(tab) {
-  const route = tab && typeof tab === "object" && typeof tab.source === "string" ? tab : null;
+/** How far down the view behind Settings was, for when it comes back. */
+let overviewScroll = 0;
+
+/** Opens Settings at a route Rust resolves (`{source, scope}`), or at All
+ *  sources. */
+async function openSettings(asked) {
+  const route = typeof asked?.source === "string" ? asked : null;
   const chooseRoute = () => {
-    S.tab = S.view.tabs.some(t => t.id === tab) ? tab : "connections";
-    S.editor = null;
-    S.walk = null;
-    S.catalog = false;
-    S.route = route ? S.view.connectionRoute : null;
-    S.routeAsk = route;
-    // Aggregate tiles don't identify one account/host/provider to edit. Their
-    // links land on Sources so the operator can choose the right one.
-    const kinds = { azure: "azure", openclaw: "openclaw", services: "services" };
-    const kind = kinds[tab];
-    if (kind) {
-      const entry = S.view.connections.rows.find(r => r.kind === kind) ||
-        S.view.connections.catalog.find(r => r.kind === kind);
-      if (entry) S.editor = { ...entry };
-    }
-    const target = S.route?.editor;
-    if (target) {
-      const entry = [...S.view.connections.rows, ...S.view.connections.catalog]
-        .find(item => item.kind === target.kind && (!target.entityId || item.entityId === target.entityId));
-      if (entry) S.editor = { ...entry, ...(target.kind === "account" ? { walk: undefined, card: true } : {}) };
-      if (target.kind === "unattributed") S.editor = { kind: target.kind, title: S.view.connections.unattributedLabel };
-    }
-    S.status = "";
-    S.probe = null;
-    S.change = null;
+    // A certificate offered for trust must not outlive the visit that fetched
+    // it. `showPage` drops a probe's answer for the same reason.
     S.pair = {};
     S.repair = new Set();
     S.unpaired = new Set();
-    S.search = {};
-    S.openRepos = new Set();
-    render();
+    S.routeAsk = route;
+    const resolved = route ? S.view.connectionRoute : null;
+    const target = resolved?.editor;
+    const { rows, catalog, unattributedLabel } = S.view.connections;
+    const matches = item => item.kind === target.kind && (!target.entityId || item.entityId === target.entityId);
+    // One source means its page; several, or none this route can name, means
+    // All sources filtered to them.
+    const row = target && rows.find(matches);
+    if (row) showPage(`source:${row.id}`, { route: resolved });
+    else if (target?.kind === "unattributed") {
+      showPage("sources", { route: resolved, editor: { kind: target.kind, title: unattributedLabel } });
+    } else {
+      const blank = target && !target.entityId && catalog.find(matches);
+      if (blank) showPage("add-source", { route: resolved, editor: { ...blank } });
+      else showPage("sources", { route: resolved });
+    }
+    // The gear asks for no page in particular.
+    if (!route) showPane("list");
   };
   if (settingsOpen) {
     navigate(async () => {
@@ -2694,21 +2766,14 @@ async function openSettings(tab) {
   if (!view) return;
   S.view = view;
   chooseRoute();
-  S.status = "";
-  // A probe answer must not outlive the session that ran it: reopening
-  // Settings would otherwise show a component picker for an address nobody
-  // just typed. The same goes for a certificate offered for trust.
-  S.probe = null;
-  S.change = null;
-  S.pair = {};
-  S.repair = new Set();
-  S.unpaired = new Set();
+  overviewScroll = scrollY;
   settingsOpen = true;
   // dashboard.js hides whichever view is on screen; this file does not know
   // which that is.
   document.dispatchEvent(new CustomEvent("solador:settings", { detail: true }));
   $s("settings").hidden = false;
-  render();
+  scrollTo(0, 0);
+  revealCurrent();
   // The group renders from the payload above; this keeps it current while a
   // download runs. Stopped again on close, so a cockpit nobody is configuring
   // has no timer of its own.
@@ -2726,6 +2791,8 @@ async function finishCloseSettings() {
   $s("settingsConfirm").hidden = true;
   // ...and puts it back.
   document.dispatchEvent(new CustomEvent("solador:settings", { detail: false }));
+  // Before the reads below: a slow one must not move a page already in use.
+  scrollTo(0, overviewScroll);
   // Repaint at the real width now rather than up to a poll interval late: the
   // cockpit measured zero while it was hidden.
   await refreshCockpit();
@@ -2739,17 +2806,35 @@ function closeSettings() {
   navigate(finishCloseSettings);
 }
 
+// Escape leaves Settings, asking first as Done does; on that question it keeps
+// the edit. On `window`, so the dashboard's own Escape has already run and seen
+// Settings open: one press must not also close the Full view underneath.
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !settingsOpen) return;
+  const question = $s("settingsConfirm");
+  // Unlike Done or Cancel, Escape is easily pressed by accident, so ticks made in
+  // a source's steps count as unsaved too.
+  if (question.hidden) navigate(finishCloseSettings, { ticks: true });
+  else question.querySelector(".primary").click();
+});
+
 // The toolbar's Settings button is the overview's (dashboard.js builds it), so
 // it is found by its action rather than bound at load.
 document.addEventListener("click", (event) => {
   if (event.target.closest('.db-chrome [data-action="settings"]')) openSettings();
 });
 $s("settingsClose").addEventListener("click", closeSettings);
+// The page stays as it is behind the list, typed text included: only choosing
+// another page leaves it, and that asks.
+$s("settingsBack").addEventListener("click", () => {
+  showPane("list");
+  currentItem()?.focus();
+});
 
 window.soladorSettings = { open: openSettings };
 
 // Test-only introspection, matching app.js's `window.__SOLADOR_TEST__`:
 // read-only, and no production behaviour depends on it.
-window.__SOLADOR_SETTINGS_TEST__ = { open: openSettings, close: closeSettings, tab: () => S.tab };
+window.__SOLADOR_SETTINGS_TEST__ = { open: openSettings, close: closeSettings, page: () => S.page };
 
 })();

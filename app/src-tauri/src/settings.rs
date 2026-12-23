@@ -1450,16 +1450,13 @@ pub fn view(
         plan_lines,
         part_reads: _,
     } = store;
+    let connections = connections_section(store, stored, openclaw);
     json!({
         "title": OPEN_LABEL,
         "openLabel": OPEN_LABEL,
         "closeLabel": "Done",
-        "tabs": [
-            { "id": "connections", "title": SOURCES_LABEL },
-            { "id": "general", "title": "Preferences" },
-            { "id": "about", "title": "About", "badge": updates["badge"].clone() },
-        ],
-        "connections": connections_section(store, stored, openclaw),
+        "nav": nav_section(&connections, &updates),
+        "connections": connections,
         "general": general_tab(settings, tiles, crash),
         "accounts": accounts_tab(accounts, repos, stored),
         "hosts": hosts_tab(
@@ -1624,7 +1621,7 @@ pub fn connection_route(route: &ConnectionRoute, data: &store::StoreData) -> Val
         "help":"Choose the source that supplies this tile. Tile names and placement stay on the overview."})
 }
 
-/// The Sources tab's title and its page's heading. Named once, because a tile
+/// The settings list's Sources heading and All sources' own. Named once, because a tile
 /// with nothing added sends the operator here by this name.
 ///
 /// **Only the words are "source".** The code keeps `connection` for this
@@ -2355,7 +2352,6 @@ fn connections_section(
         "rows": rows,
         "empty": "Add a source to start monitoring.",
         "addLabel": ADD_SOURCE_LABEL,
-        "backLabel": "← Sources",
         "allLabel": "All sources",
         "catalogHeading": ADD_SOURCE_LABEL,
         "catalogHelp": "One source can feed several tiles.",
@@ -2391,6 +2387,67 @@ fn connections_section(
         "unsavedHelp": "This editor has unsaved changes.",
         "keepLabel": "Keep editing", "discardLabel": "Discard changes",
         "hostNameLabel": "Source name", "hostAddressLabel": "Address", "hostPortLabel": "Agent port",
+    })
+}
+
+/// The settings window's left list: every page there is, grouped, in order.
+///
+/// Built from the Sources page's own payload (`connections`), so the list and
+/// that page cannot disagree about which sources exist or what they need. A
+/// source's page id is `source:` and its row id.
+fn nav_section(connections: &Value, updates: &Value) -> Value {
+    let rows = connections["rows"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let item = |row: &Value| {
+        // Several of a kind go by their own names. A source there is only one
+        // of goes by its title: its identity is an org slug or an address.
+        let named = !row["entityId"].is_null() && row["identity"].as_str() != Some("");
+        json!({
+            "page": format!("source:{}", row["id"].as_str().unwrap_or_default()),
+            "title": if named { &row["identity"] } else { &row["title"] },
+            "status": row["status"],
+        })
+    };
+    let mut grouped = Vec::new();
+    let mut sections = Vec::new();
+    for group in connections["groups"].as_array().into_iter().flatten() {
+        let ids = group["rows"].as_array().map_or(&[][..], Vec::as_slice);
+        let items: Vec<Value> = ids
+            .iter()
+            .filter_map(|id| rows.iter().find(|r| r["id"] == *id))
+            .map(item)
+            .collect();
+        grouped.extend(ids);
+        sections.push(json!({"id": group["id"], "heading": group["heading"], "items": items}));
+    }
+    // A row no group names is still a source, as it is on the Sources page.
+    let rest: Vec<Value> = rows
+        .iter()
+        .filter(|r| !grouped.contains(&&r["id"]))
+        .map(item)
+        .collect();
+    if !rest.is_empty() {
+        sections.push(json!({"id": "", "heading": "", "items": rest}));
+    }
+    let attention = connections["attentionCount"]
+        .as_str()
+        .filter(|count| !count.is_empty());
+    json!({
+        "label": OPEN_LABEL,
+        "backLabel": format!("\u{2190} {OPEN_LABEL}"),
+        "groups": [
+            {"id": "sources", "heading": SOURCES_LABEL, "sections": sections, "items": [
+                {"page": "add-source", "title": ADD_SOURCE_LABEL},
+                {"page": "sources", "title": "All sources", "badge": attention},
+            ]},
+            {"id": "app", "heading": "App", "sections": [], "items": [
+                {"page": "refresh", "title": "Refresh rates"},
+                {"page": "window", "title": "Window"},
+                {"page": "privacy", "title": "Privacy"},
+                {"page": "about", "title": "About", "badge": updates["badge"]},
+            ]},
+        ],
     })
 }
 
@@ -2441,7 +2498,7 @@ fn window_size_section(settings: &Settings) -> Value {
 /// Whether the page floats its window size, and what it calls it: `null` when
 /// the operator has not asked for it.
 ///
-/// Carried by both `dashboard_view` and the Preferences tab, so the readout
+/// Carried by both `dashboard_view` and the settings payload, so the readout
 /// appears the moment its box is ticked and stays right once Settings closes.
 /// The numbers are not here: only the page can measure itself.
 pub(crate) fn window_size_readout(settings: &Settings) -> Value {
@@ -4313,7 +4370,7 @@ fn openclaw_tab(facts: &openclaw::SettingsFacts) -> Value {
     })
 }
 
-/// The About tab's links: the one list both the payload and the opener read.
+/// The About page's links: the one list both the payload and the opener read.
 ///
 /// `about_tab` renders it and [`open_about_link`] resolves an index against it,
 /// so the link a click opens is the link that was drawn, and the webview never
@@ -4330,7 +4387,7 @@ const ABOUT_LINKS: [(&str, &str); 3] = [
     ),
 ];
 
-/// What the About tab says when a link index names nothing.
+/// What the About page says when a link index names nothing.
 const ABOUT_LINK_UNKNOWN: &str = "That link is not one of About's links, so nothing was opened.";
 
 /// What it says when the system could not open a real link.
@@ -4349,9 +4406,9 @@ pub fn open_about_link(index: usize, open: impl FnOnce(&str) -> bool) -> Result<
     }
 }
 
-/// `updates` is `crate::update::view(...)` — the live half of this tab, built
+/// `updates` is `crate::update::view(...)` — the live half of this page, built
 /// from `App::update` rather than from any store section, exactly as
-/// [`CrashFacts`] carries the live half of General.
+/// [`CrashFacts`] carries the live half of Privacy.
 ///
 /// It rides the settings payload *and* has its own `update_status` command:
 /// this is what the tab renders from when it opens, and the command is what

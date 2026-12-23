@@ -1353,7 +1353,10 @@
    (`#settingsClose`). The framed panel is what sits under it. */
 #settings > .topbar { gap:11px; }
 #settings { gap:0; background:transparent; }
-#settings > .settings-shell { margin-top:5px; background:var(--panel); border:0; border-radius:12px; overflow:hidden; }
+#settings > .settings-shell { margin-top:5px; background:var(--panel); border:0; border-radius:12px;
+  /* Not `hidden`: that makes this the list's scroll container, and the list
+     then leaves with the page instead of sticking. */
+  overflow:clip; }
 #settingsTitle { font:500 18px/1.3 -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif; }
 #settingsClose, #fullView .btn { font-size:13px; font-weight:400; min-height:32px; padding:7px 10px; }
 /* Focus lands on the view itself when a tile's Full view opens; it is a place to

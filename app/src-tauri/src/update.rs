@@ -164,7 +164,7 @@ pub fn before_exit(handle: &tauri::AppHandle) {
     }
 }
 
-/// The About tab's badge while an update is waiting.
+/// The About page's badge while an update is waiting.
 pub const WAITING_BADGE: &str = "Update";
 
 /// The Settings gear's accessible name and tooltip while an update is waiting.
@@ -304,7 +304,7 @@ impl UpdateState {
     }
 }
 
-/// The Updates group, as the About tab paints it.
+/// The Updates group, as the About page paints it.
 ///
 /// `current` is `settings::VERSION` — `None` on a build whose CalVer could not
 /// be derived. It is passed rather than read here so this stays a pure function
@@ -600,7 +600,7 @@ mod tests {
         }
     }
 
-    /// The payload the About tab paints: one sentence, no buttons, no notes.
+    /// The payload the About page paints: one sentence, no buttons, no notes.
     #[test]
     fn a_build_with_nothing_to_replace_renders_its_own_payload() {
         let mut state = UpdateState::new();

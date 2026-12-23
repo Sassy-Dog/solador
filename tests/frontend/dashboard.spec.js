@@ -3196,7 +3196,7 @@ test("a cadence link's input stays in view when the preview fills above it, with
   await openDashboard(page, baseURL);
   await page.evaluate(() => { document.querySelector(".db-inspector").style.overflowAnchor = "none"; });
   await action(page, "settings").click();
-  await page.locator('.tab[data-tab="general"]').click();
+  await page.locator('.nav-item[data-page="refresh"]').click();
   await page.evaluate(() => { window.__HOLD_PREVIEW__ = true; });
   await page.locator('.cadence-row[data-cadence="github"] .open-configure').nth(1).click();
   await expect.poll(() => page.evaluate(() => typeof window.__RELEASE_PREVIEW__)).toBe("function");
@@ -3404,8 +3404,8 @@ test("details reach the tile's Full view and its source's settings", async ({
   await action(page, "manage").click();
   await expect(page.locator("#settings")).toBeVisible();
   await expect(
-    page.locator('#settings .tab[data-tab="connections"]'),
-  ).toHaveAttribute("data-active", "true");
+    page.locator('#settings .nav-item[data-page="sources"]'),
+  ).toHaveAttribute("aria-current", "page");
   await expect(page.locator('#settings .connection-row[data-kind="account"]').first()).toBeVisible();
   await expect(page.locator("#dashboardOverview")).toBeHidden();
   await page.locator("#settingsClose").click();
