@@ -1559,11 +1559,32 @@ fn a_replaced_binary_is_seen_and_an_untouched_one_is_not() {
     assert!(!running.replaced());
     // As `update` does it: a new file renamed over the path.
     let next = dir.path().join("next");
-    write(&next, "new");
+    // Another length, so it is seen where a file's stamp has no inode: there the
+    // two writes can carry one modification time.
+    write(&next, "newer");
     std::fs::rename(&next, &path).unwrap();
     assert!(running.replaced());
     std::fs::remove_file(&path).unwrap();
     assert!(running.replaced(), "gone is replaced too");
+}
+
+/// A release of the same size and modification time: only the inode differs.
+#[cfg(unix)]
+#[test]
+fn a_replacement_of_the_same_size_and_time_is_seen_by_its_inode() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, next) = (dir.path().join("solador-agent"), dir.path().join("next"));
+    let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    for (file, text) in [(&path, "old"), (&next, "new")] {
+        write(file, text);
+        let open = std::fs::OpenOptions::new().write(true).open(file).unwrap();
+        open.set_modified(then).unwrap();
+    }
+    let running = Executable::at(path.clone());
+    std::fs::rename(&next, &path).unwrap();
+    let meta = std::fs::metadata(&path).unwrap();
+    assert_eq!((meta.len(), meta.modified().unwrap()), (3, then));
+    assert!(running.replaced());
 }
 
 // ---- the real binary ------------------------------------------------------
