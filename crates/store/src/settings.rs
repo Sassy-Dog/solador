@@ -82,7 +82,7 @@ pub const DEFAULT_WIDE_BREAKPOINT_PX: u16 = 1360;
 ///
 /// Each tile can save its own width (`tiny`, `small`, `medium`, `large`,
 /// `xlarge`, `wide`) per breakpoint. Stored in `Settings` (Settings →
-/// Preferences); hand-edited invalid values read back via [`Self::sanitized`],
+/// Window); hand-edited invalid values read back via [`Self::sanitized`],
 /// while IPC saves validate with [`Self::validate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -945,14 +945,14 @@ pub struct Settings {
     /// limit windows. Off by default, like the other plan-limits opt-ins.
     pub antigravity_plan_usage_enabled: bool,
     /// Float the window's size (CSS px) at the top of the page, for an operator
-    /// describing the breakpoints they want. Settings → Preferences.
+    /// describing the breakpoints they want. Settings → Window.
     ///
     /// Off by default: it is a tool for talking about layout, not part of the
     /// cockpit. No field-level serde default, so [`Settings::default`] is the
     /// one place the answer lives.
     pub show_window_size: bool,
     /// Editable CSS-px cutoffs separating the three overview layout breakpoints
-    /// (`compact`, `standard`, `wide`). Settings → Preferences.
+    /// (`compact`, `standard`, `wide`). Settings → Window.
     pub layout_breakpoints: LayoutBreakpoints,
     /// Read Claude Code's local logs for this machine's token rollups.
     ///
@@ -1338,7 +1338,7 @@ mod tests {
     }
 
     /// Every store written before the window-size readout existed opens
-    /// without it, and a tick in Preferences survives the file.
+    /// without it, and a tick in Settings survives the file.
     #[test]
     fn a_store_file_without_the_window_size_key_shows_no_readout() {
         for stored in [r#"{}"#, r#"{"crash_reporting_enabled":true}"#] {

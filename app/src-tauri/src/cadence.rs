@@ -177,7 +177,7 @@ fn first_visible<'a>(tiles: &'a [OverviewTile], source: &str) -> Option<&'a Over
     tiles.iter().find(|t| !t.hidden && t.source == source)
 }
 
-/// Settings -> Preferences' read-only index of every poll cadence (#858): one
+/// Settings -> Refresh rates' read-only index of every poll cadence (#858): one
 /// row per [`PanelInterval::ALL`], in that order, each with its name, its
 /// [`status`], and per source in [`source_ids`] a link to the first visible tile
 /// of that source in layout order (`tiles` is the overview's, hidden ones

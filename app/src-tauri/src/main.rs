@@ -2761,7 +2761,7 @@ async fn run_update_install(app: Arc<App>) {
 /// Guards the Updates surface's counterpart to [`FIRST_REQUEST`].
 static FIRST_UPDATE_REQUEST: std::sync::Once = std::sync::Once::new();
 
-/// The Updates group, polled by the About tab.
+/// The Updates group, polled by the About page.
 ///
 /// A command the frontend asks, not an event Rust pushes: there is not one
 /// `emit` in this file, and an updater is no reason to introduce the first.
@@ -2820,7 +2820,7 @@ fn update_install(state: tauri::State<'_, Arc<App>>) -> Value {
     update::view(&updates, settings::VERSION)
 }
 
-/// Open one of the About tab's links in the default browser (#870).
+/// Open one of the About page's links in the default browser (#870).
 ///
 /// The webview sends an **index**, never a URL: `settings::open_about_link`
 /// resolves it against the list `about_tab` renders, and an index outside it
@@ -5816,7 +5816,7 @@ fn settings_set_crash_reporting(enabled: bool, state: tauri::State<'_, Arc<App>>
     settings_response(&state, status)
 }
 
-/// The Preferences box that floats the window's size over the page. Saves on
+/// The Window page's box that floats the window's size over the page. Saves on
 /// the spot; the readout itself rides `settings_view` and `dashboard_view`
 /// (`settings::window_size_readout`).
 #[tauri::command]
@@ -7886,7 +7886,7 @@ fn dump_containers_showcase() -> Value {
 /// which no dump reaches: `a_machines_tile_with_no_card_says_so_in_its_full_view`
 /// covers that.
 ///
-/// `overflow` is the General tab's preference, so `--tabs` at a stacked width
+/// `overflow` is the tile's host overflow, so `--tabs` at a stacked width
 /// dumps the tab bar — the one host-grid rendering no other fixture reaches.
 fn dump_cockpit(available: f64, hosts: usize, overflow: HostOverflowMode) -> Value {
     let cards = vec![
@@ -8710,7 +8710,7 @@ fn run_dump(args: &[String]) -> bool {
     if let Some(path) = dump_flag_path(args, "--dump-cockpit", "sample-cockpit.json") {
         // 3 * 900 + 2 * 16 — exactly the width three cards need side by side.
         let default_width = 3.0 * HOST_CARD_MIN_WIDTH + 2.0 * SPACING;
-        // `--tabs` is the General tab's `Show as tabs`, not a width: it only
+        // `--tabs` is the tile's `Show as tabs`, not a width: it only
         // changes the payload where the cards were going to stack anyway, so
         // it is dumped alongside `--width` rather than instead of it.
         let overflow = if args.iter().any(|arg| arg == "--tabs") {

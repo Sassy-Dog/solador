@@ -296,7 +296,7 @@ fn actions_url_is_the_only_shape_the_granted_scope_admits() {
     }
 
     for refused in [
-        // The About tab's links: the webview's scope still refuses them. They
+        // The About page's links: the webview's scope still refuses them. They
         // open from Rust through `open_about_link` instead (#870).
         "https://github.com/acme/widget",
         "https://github.com/acme/widget/issues",

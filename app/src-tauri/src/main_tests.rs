@@ -4547,7 +4547,7 @@ fn dashboard_view_never_scopes() {
     assert_eq!(rows.len(), 2, "this machine and the remote");
 }
 
-/// The overview carries the window-size readout only while Preferences
+/// The overview carries the window-size readout only while Settings
 /// asks for it: the page has nothing else to go on once Settings closes.
 #[test]
 fn dashboard_view_carries_the_window_size_readout_only_when_asked() {

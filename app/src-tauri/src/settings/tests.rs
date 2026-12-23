@@ -728,7 +728,7 @@ fn the_watched_workflow_field_round_trips_through_its_text() {
     assert_eq!(workflows_text(&repo), "release.yml, deploy.yml");
 }
 
-// MARK: the General tab
+// MARK: the App pages
 
 #[test]
 fn the_picker_labels_match_the_original_display_names() {
@@ -2621,7 +2621,7 @@ fn the_general_tab_shows_the_stored_values_and_the_offered_choices() {
     let (settings, hosts, repos, stored) = sample();
     let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
     let general = &vm["general"];
-    // The shared Refresh Interval is gone from Preferences (#615): each
+    // The shared Refresh Interval is gone from Settings (#615): each
     // source's cadence is in its tile's Configure, and this says so.
     assert!(general["refreshInterval"].is_null());
     assert!(general["cadenceNote"].is_null());
@@ -2629,7 +2629,7 @@ fn the_general_tab_shows_the_stored_values_and_the_offered_choices() {
         general["cadences"]["rows"].as_array().map(Vec::len),
         Some(store::settings::PanelInterval::ALL.len())
     );
-    // CPU core rows and Row spacing left Preferences for each tile's
+    // CPU core rows and Row spacing left Settings for each tile's
     // Configure (#647); nothing here may offer them, or it would write a
     // setting nothing reads.
     for gone in ["coreRowSpan", "rowGapPx", "hostOverflow", "saveLabel"] {
@@ -2640,7 +2640,7 @@ fn the_general_tab_shows_the_stored_values_and_the_offered_choices() {
 
 // MARK: - crash reporting
 
-/// The General tab's crash section, for one combination of stored toggle
+/// The Privacy page's crash section, for one combination of stored toggle
 /// and live facts.
 fn crash_section(enabled: bool, crash: CrashFacts) -> Value {
     let settings = Settings {
@@ -3572,7 +3572,7 @@ fn the_about_tab_names_the_app_and_its_version() {
     assert_eq!(vm["about"]["links"].as_array().expect("links").len(), 3);
 }
 
-/// The About tab's badge is Rust's, and present only while an update is
+/// The About page's badge is Rust's, and present only while an update is
 /// waiting (#866).
 #[test]
 fn the_about_tab_is_badged_only_while_an_update_is_waiting() {
@@ -3599,7 +3599,7 @@ fn the_about_tab_is_badged_only_while_an_update_is_waiting() {
     state.installed();
     assert_eq!(badge_of(crate::update::view(&state, None)), Value::Null);
 }
-/// The Updates group rides the settings payload, so the About tab renders
+/// The Updates group rides the settings payload, so the About page renders
 /// complete the moment it opens rather than blank until the first
 /// `update_status` poll lands.
 #[test]

@@ -1621,7 +1621,7 @@ pub fn connection_route(route: &ConnectionRoute, data: &store::StoreData) -> Val
         "help":"Choose the source that supplies this tile. Tile names and placement stay on the overview."})
 }
 
-/// The Sources tab's title and its page's heading. Named once, because a tile
+/// The settings list's Sources heading and All sources' own. Named once, because a tile
 /// with nothing added sends the operator here by this name.
 ///
 /// **Only the words are "source".** The code keeps `connection` for this
@@ -2498,7 +2498,7 @@ fn window_size_section(settings: &Settings) -> Value {
 /// Whether the page floats its window size, and what it calls it: `null` when
 /// the operator has not asked for it.
 ///
-/// Carried by both `dashboard_view` and the Preferences tab, so the readout
+/// Carried by both `dashboard_view` and the settings payload, so the readout
 /// appears the moment its box is ticked and stays right once Settings closes.
 /// The numbers are not here: only the page can measure itself.
 pub(crate) fn window_size_readout(settings: &Settings) -> Value {
@@ -4370,7 +4370,7 @@ fn openclaw_tab(facts: &openclaw::SettingsFacts) -> Value {
     })
 }
 
-/// The About tab's links: the one list both the payload and the opener read.
+/// The About page's links: the one list both the payload and the opener read.
 ///
 /// `about_tab` renders it and [`open_about_link`] resolves an index against it,
 /// so the link a click opens is the link that was drawn, and the webview never
@@ -4387,7 +4387,7 @@ const ABOUT_LINKS: [(&str, &str); 3] = [
     ),
 ];
 
-/// What the About tab says when a link index names nothing.
+/// What the About page says when a link index names nothing.
 const ABOUT_LINK_UNKNOWN: &str = "That link is not one of About's links, so nothing was opened.";
 
 /// What it says when the system could not open a real link.
@@ -4406,9 +4406,9 @@ pub fn open_about_link(index: usize, open: impl FnOnce(&str) -> bool) -> Result<
     }
 }
 
-/// `updates` is `crate::update::view(...)` — the live half of this tab, built
+/// `updates` is `crate::update::view(...)` — the live half of this page, built
 /// from `App::update` rather than from any store section, exactly as
-/// [`CrashFacts`] carries the live half of General.
+/// [`CrashFacts`] carries the live half of Privacy.
 ///
 /// It rides the settings payload *and* has its own `update_status` command:
 /// this is what the tab renders from when it opens, and the command is what

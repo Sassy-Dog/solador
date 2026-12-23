@@ -77,7 +77,7 @@ async function stubIpc(page, cockpit, settings, probe, updates, discover, search
             // and the search over what it found.
             if (command === "settings_discover_repos") return window.__discoverRepos__(args);
             if (command === "settings_search_repos") return window.__searchRepos__(args);
-            // The three updater commands answer in the About tab's own
+            // The three updater commands answer in the About page's own
             // `about.updates` shape — not `{status, settings}` — because an
             // update check is not a settings mutation and nothing is
             // persisted. A test that wants a different state passes one.
@@ -791,7 +791,7 @@ test("every text and password field in Settings opts out of system capitalizatio
   expect(checked).toBeGreaterThan(10);
 });
 
-test("General holds no view settings: they moved to each tile's Configure (#647)", async ({ page, baseURL }) => {
+test("Settings holds no view settings: they moved to each tile's Configure (#647)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   await tab(page, "window").click();
   const g = settings.general;
@@ -832,7 +832,7 @@ test("Settings no longer carries the panel poll cadences (#614)", async ({ page,
 // The overview's Configure sheet, which a cadence link opens.
 const SHEET = ".db-inspector";
 
-test("Preferences lists all nine cadences in Rust's words, and a cadence with no tile has no link (#858)", async ({ page, baseURL }) => {
+test("Refresh rates lists all nine cadences in Rust's words, and a cadence with no tile has no link (#858)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   await tab(page, "refresh").click();
   const index = settings.general.cadences;
@@ -887,7 +887,7 @@ test("a cadence link from a tile's Full view returns to the overview first (#858
 test("a cadence link asks before leaving an unsaved Settings editor (#858)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   await tab(page, "refresh").click();
-  // Preferences has no editor of its own, and leaving another tab already asks,
+  // Refresh rates has no editor of its own, and leaving another page already asks,
   // so the dirty state `navigate` reads is planted: a typed, unsaved password.
   await page.evaluate(() => {
     const typed = document.createElement("input");
@@ -1012,12 +1012,12 @@ test("the window-size toggle saves on the spot, and the readout follows Rust's a
   ]);
 });
 
-test("a Preferences answer carrying the readout places it in Settings' top bar", async ({ page, baseURL }) => {
+test("a settings answer carrying the readout places it in Settings' top bar", async ({ page, baseURL }) => {
   await openSettings(page, baseURL, undefined, undefined, undefined, (settings) => {
     settings.general.windowSize.value = true;
     settings.general.windowSize.readout = { label: "Window size" };
   });
-  // Whichever tab is open: the answer carries it, not the Preferences tab.
+  // Whichever page is open: the answer carries it, not the Window page.
   const pill = page.locator("#settings > .topbar .window-size");
   await expect(pill).toBeVisible();
   await expect(pill).toHaveAttribute("title", "Window size");
@@ -1908,7 +1908,7 @@ test("the retired GitHub tab is gone and the account's organizations are edited 
 
 // The group labels moved to the GitHub Runners tile's Configure: one editor, beside
 // the groups it changes. A second copy here would be two homes for one list.
-test("preferences no longer edits runner group labels", async ({ page, baseURL }) => {
+test("Settings no longer edits runner group labels", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   await tab(page, "window").click();
   expect(settings.general.runnerGroupLabels).toBeUndefined();
@@ -4080,9 +4080,9 @@ test("a failed update check does not render as being up to date", async ({ page,
  * seconds must not leave it frozen — and only while it is open. Rust never
  * pushes; there is not one `emit` in the shell.
  */
-test("the Updates group is polled only while the About tab is showing", async ({ page, baseURL }) => {
+test("the Updates group is polled only while the About page is showing", async ({ page, baseURL }) => {
   await openSettings(page, baseURL);
-  // Settings opens on General. Nothing should be asking about updates yet.
+  // Settings opens on All sources. Nothing should be asking about updates yet.
   await page.waitForTimeout(1800);
   expect(await calls(page, "update_status")).toEqual([]);
 
@@ -5064,8 +5064,8 @@ test("About's tab has no badge when no update is waiting, and follows a re-check
   await expect(badge).toHaveText(navItem(settings, "about").badge);
 });
 
-test.describe("Preferences checkboxes and About's links (#870)", () => {
-  test("each Preferences checkbox sits beside its label, not across the field", async ({ page, baseURL }) => {
+test.describe("App page checkboxes and About's links (#870)", () => {
+  test("each checkbox sits beside its label, not across the field", async ({ page, baseURL }) => {
     await openSettings(page, baseURL);
     for (const [on, id] of [["privacy", "general-crash-reporting"], ["window", "general-window-size"]]) {
       await tab(page, on).click();

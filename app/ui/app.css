@@ -505,7 +505,7 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
   background:none; border:0; border-radius:4px; padding:4px 12px;
   cursor:pointer; white-space:nowrap; }
 .ctx-item:hover, .ctx-item:focus-visible { background:var(--line); }
-/* Preferences → Show the window size (app.js). Rendered next to the top-right
+/* Settings → Window → Show the window size (app.js). Rendered next to the top-right
    controls in the active top bar, and click-through so dragging the macOS title
    bar over it still drags the window. */
 .window-size { flex:none; pointer-events:none; padding:2px 8px;
@@ -924,7 +924,7 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
    explanation below it. Brighter than `.help` because it is the sentence that
    changes, and the one an operator checks. */
 .crash-status { color:var(--ink); font-weight:600; }
-/* Preferences' read-only cadence index (#858): a name, Rust's status sentence
+/* Refresh rates' read-only cadence index (#858): a name, Rust's status sentence
    and its link(s) on one wrapping line per cadence. */
 .cadence-rows { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
 .cadence-row { display:flex; align-items:center; gap:4px 12px; flex-wrap:wrap; }

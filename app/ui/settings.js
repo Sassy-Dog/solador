@@ -384,7 +384,7 @@ function renderNav() {
   $s("settingsBack").textContent = nav.backLabel;
 }
 
-/** Preferences -> the read-only index of every poll cadence (#858). Rust names
+/** Refresh rates -> the read-only index of every poll cadence (#858). Rust names
  *  the rows, the wording and each link; this paints them. Nothing here edits a
  *  cadence: a link closes Settings and opens the owning tile's Configure at it. */
 function cadenceIndexGroup(c) {
@@ -423,7 +423,7 @@ function openCadence(link) {
   });
 }
 
-/** Preferences → Show the window size. Saves on `change`, like the crash box:
+/** Window → Show the window size. Saves on `change`, like the crash box:
  *  it changes only what is painted, so there is no draft to hold. The readout
  *  itself is painted by `render`, from whatever Rust answered. */
 function windowSizeGroup(w) {
@@ -437,7 +437,7 @@ function windowSizeGroup(w) {
   return box;
 }
 
-/** Preferences → Layout Breakpoints: editable CSS-px cutoffs separating
+/** Window → Layout Breakpoints: editable CSS-px cutoffs separating
  *  Compact, Standard and Wide overview tiers. Rust validates range and gap. */
 function layoutBreakpointsGroup(bp) {
   const box = group(bp.heading);
@@ -1600,7 +1600,7 @@ function openclawPairing(t) {
   return pairing;
 }
 
-/** How often the About tab re-asks Rust where the update stands.
+/** How often the About page re-asks Rust where the update stands.
  *
  *  Only while that tab is open, and only in Tauri. The check itself runs once
  *  at launch and once per press of the button below -- this timer is a *read*,
