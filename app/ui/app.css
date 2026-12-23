@@ -99,7 +99,7 @@ html { scroll-padding-top:calc(var(--titlebar-height, 40px) + var(--note-height,
    the same reason.
 
    It scrolls sideways rather than wrapping (`.tabs` wraps by default, which is
-   right in the Settings sheet where the bar owns its row). Wrapping here would
+   right for a bar that owns its row). Wrapping here would
    put the overflow tabs on a second line — which is the line moving the bar
    onto the title row just reclaimed, and it would reappear precisely in the
    narrow window the tabs mode exists to serve. Scrolling keeps the topbar the
@@ -804,7 +804,7 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .settings-nav { flex-direction:column; flex-wrap:nowrap; align-items:stretch; gap:18px;
   overflow-y:auto; overscroll-behavior:contain;
   padding:20px 12px 20px 0; border-right:1px solid var(--line); position:sticky;
-  top:0; align-self:start; height:calc(100vh - var(--titlebar-height, 40px) - 34px); min-height:280px; }
+  top:var(--titlebar-height, 40px); align-self:start; height:calc(100vh - var(--titlebar-height, 40px) - 34px); min-height:280px; }
 .settings-nav .btn { display:flex; align-items:center; text-align:left; gap:8px;
   width:100%; min-height:30px; background:transparent; border-color:transparent; color:var(--muted); }
 .settings-nav .nav-item[aria-current="page"] { background:var(--panelAlt); color:var(--ink); border-color:transparent; }

@@ -449,6 +449,109 @@ test("a long list scrolls by itself and keeps the app pages reachable", { tag: "
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });
 
+/** The list's marked entry is inside the list's own visible band, and on screen. */
+async function expectMarkedInSight(page) {
+  await expect(currentPage(page)).toBeInViewport({ ratio: 0.9 });
+  expect(await currentPage(page).evaluate((el) => {
+    const at = el.getBoundingClientRect(), box = el.closest("#settingsTabs").getBoundingClientRect();
+    return at.top >= box.top && at.bottom <= box.bottom;
+  })).toBe(true);
+}
+
+test("the list stays on screen while a long page scrolls", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1028, height: 600 });
+  await openSettings(page, baseURL, undefined, undefined, undefined, manyHosts);
+  await page.evaluate(() => scrollTo(0, 600));
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(600);
+  const [list, bar] = [await page.locator("#settingsTabs").boundingBox(), await page.locator("#settings > .topbar").boundingBox()];
+  expect(list.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
+  expect(list.y + list.height).toBeLessThanOrEqual(600);
+  await expect(page.locator('.nav-item[data-page="add-source"]')).toBeInViewport();
+});
+
+test("a tile's link to one host brings its entry into sight, and the gear brings back All sources", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1028, height: 700 });
+  await openSettings(page, baseURL, undefined, undefined, undefined, (settings) => {
+    manyHosts(settings);
+    settings.connectionRoute = { ...settings.connectionRoute, rows: null, editor: { kind: "host", entityId: "many-39" } };
+  });
+  await page.locator("#settingsClose").click();
+  await expect(page.locator("#settings")).toBeHidden();
+  await page.evaluate(() => window.__SOLADOR_SETTINGS_TEST__.open({ source: "hosts", scope: "many-39" }));
+  await expect(currentPage(page)).toHaveAttribute("data-page", "source:host:many-39");
+  await expectMarkedInSight(page);
+  await page.locator("#settingsClose").click();
+  await page.locator(SETTINGS_BUTTON).click();
+  await expect(currentPage(page)).toHaveAttribute("data-page", "sources");
+  await expectMarkedInSight(page);
+});
+
+test("a host just added is brought into sight in a long list", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1028, height: 700 });
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, manyHosts);
+  const next = structuredClone(settings);
+  const host = next.connections.rows.find((r) => r.id === "host:many-39");
+  next.connections.rows.push({ ...host, id: "host:fresh", entityId: "fresh", identity: "fresh" });
+  next.nav.groups[0].sections.find((g) => g.items.some((i) => i.page === "source:host:many-39"))
+    .items.push({ page: "source:host:fresh", title: "fresh", status: host.status });
+  await addConnection(page, "host");
+  await page.locator("#host-name").fill("fresh");
+  await page.locator("#host-address").fill("127.0.0.1");
+  await page.locator("#host-token").fill("t");
+  await answerWith(page, next);
+  await page.locator("#settingsBody").getByRole("button", { name: settings.hosts.add.buttonLabel, exact: true }).click();
+  await expect(currentPage(page)).toHaveAttribute("data-page", "source:host:fresh");
+  await expectMarkedInSight(page);
+});
+
+for (const outcome of ["saves", "fails"]) {
+  test(`a Finish that ${outcome} late leaves the page moved to, and what was typed there, alone`, async ({ page, baseURL }) => {
+    const settings = await openSettings(page, baseURL);
+    const host = settings.connections.rows.find((r) => r.kind === "host");
+    await page.evaluate(() => {
+      const { invoke } = window.__TAURI__.core;
+      window.__TAURI__.core.invoke = async (command, args) => {
+        if (command !== "settings_save_source") return invoke(command, args);
+        const fails = await new Promise((resolve) => { window.__ANSWER_SAVE__ = resolve; });
+        if (fails) throw new Error("IPC unavailable");
+        return invoke(command, args);
+      };
+    });
+    await page.locator('.nav-item[data-page="source:sentry"]').click();
+    await expect(page.locator(".walk")).toBeVisible();
+    while (!(await page.locator(".walk-finish").isVisible())) await next(page);
+    await page.locator(".walk-finish").click();
+    await page.locator(`.nav-item[data-page="source:${host.id}"]`).click();
+    await page.locator("#host-edit-name").fill("renamed");
+    await page.evaluate((fails) => window.__ANSWER_SAVE__(fails), outcome === "fails");
+    await expect(page.locator("#settingsStatus")).not.toHaveText("");
+    await expect(currentPage(page)).toHaveAttribute("data-page", `source:${host.id}`);
+    await expect(page.locator("#host-edit-name")).toHaveValue("renamed");
+  });
+}
+
+test("Escape asks before it drops a part ticked in a source's steps", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await addConnection(page, "openai");
+  await pick(page, "api").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settings")).toBeVisible();
+  await expect(pick(page, "api").locator("input")).toBeChecked();
+});
+
+test("choosing a source with steps keeps keyboard focus on the list", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  const item = page.locator('.nav-item[data-page="source:sentry"]');
+  await item.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".walk")).toBeVisible();
+  // Past the frame the steps take focus in.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(item).toBeFocused();
+});
+
 test("a long source name is cut on one line and given whole in its title", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openSettings(page, baseURL, undefined, undefined, undefined, manyHosts);
   const item = (n) => page.locator(`.nav-item[data-page="source:host:many-${n}"]`);

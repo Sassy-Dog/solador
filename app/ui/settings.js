@@ -303,8 +303,9 @@ async function mutate(command, args, submitted = []) {
     $s("settingsStatus").textContent = S.status;
     return;
   }
+  let created;
   if (result?.settings && editor && S.editor === editor && !editor.entityId) {
-    const created = result.settings.connections.rows.find(row =>
+    created = result.settings.connections.rows.find(row =>
       row.kind === editor.kind && !previous.has(row.id));
     if (created) {
       S.page = `source:${created.id}`;
@@ -318,6 +319,7 @@ async function mutate(command, args, submitted = []) {
     }
   }
   apply(result);
+  if (created) revealCurrent();
 }
 
 // MARK: rendering
@@ -326,6 +328,16 @@ async function mutate(command, args, submitted = []) {
 const narrow = matchMedia("(max-width:800px)");
 
 const currentItem = () => $s("settingsTabs").querySelector('[aria-current="page"]');
+
+/** Scrolls the list, and only the list, to the marked entry when it is out of
+ *  sight: the page can be opened from somewhere other than the list. Measures,
+ *  so it does nothing while Settings or the list is hidden. */
+function revealCurrent() {
+  const list = $s("settingsTabs"), item = currentItem();
+  if (!item) return;
+  const box = list.getBoundingClientRect(), at = item.getBoundingClientRect();
+  if (at.top < box.top || at.bottom > box.bottom) list.scrollTop += at.top - box.top - box.height / 2;
+}
 
 /** In a narrow window, which of the two is on screen: `list` or `page`. */
 function showPane(pane) {
@@ -1806,12 +1818,12 @@ function disclosure(className, summary, ...content) {
 
 // Navigation never serializes a draft or a password. Keep the current DOM
 // alive until the operator either returns to it or explicitly discards it.
-function navigate(next) {
+function navigate(next, { ticks = false } = {}) {
   const dirty = unappliedEdits().length > 0 ||
     Array.from(document.querySelectorAll('#settings input[type="password"]')).some(el => el.value) ||
     // A key typed in a walk lives in `walk.secret` once its step is left, and
     // so does a value typed into one of its inputs.
-    Boolean(S.walk?.secret) || walkInputsEdited(S.walk);
+    Boolean(S.walk?.secret) || walkInputsEdited(S.walk) || ticks && walkPicksEdited(S.walk);
   if (!dirty) { next(); return; }
   // The question sits above the page it is about, which the list may be hiding.
   showPane("page");
@@ -1855,11 +1867,7 @@ function showPage(page, { route = null, editor = null } = {}) {
   showPane("page");
   render();
   if (settingsOpen) scrollTo(0, 0);
-  // An entry opened from elsewhere may be out of the list's sight.
-  const list = $s("settingsTabs"), item = currentItem();
-  if (!item) return;
-  const box = list.getBoundingClientRect(), at = item.getBoundingClientRect();
-  if (at.top < box.top || at.bottom > box.bottom) list.scrollTop += at.top - box.top - box.height / 2;
+  revealCurrent();
 }
 
 /** `showPage`, asking first when something on this page is unsaved. */
@@ -1992,6 +2000,7 @@ function startWalk(entry) {
   // A source whose parts are all set up together (GitHub's token and
   // organizations) has nothing to pick: the alternative to Finish is Remove.
   const fixed = entry.walk.pick === false;
+  const on = parts.filter(part => fixed || part.on || parts.length === 1).map(part => part.id);
   return {
     kind: entry.kind,
     // The row these steps are for, so a draft is never carried onto another
@@ -1999,7 +2008,8 @@ function startWalk(entry) {
     // account that has no row until Finish.
     entity: entry.entityId ?? null,
     pick: !fixed,
-    picked: new Set(parts.filter(part => fixed || part.on || parts.length === 1).map(part => part.id)),
+    picked: new Set(on),
+    pickedStart: new Set(on),
     // Rust says so when a source can exist with every part off (Sentry's token
     // alone); otherwise a source is added when one of its parts is on.
     added: entry.walk.added ?? parts.some(part => part.on),
@@ -2119,6 +2129,11 @@ function walkCanFinish(entryWalk, walk) {
 /** Whether a typed value differs from what the steps opened with. */
 const walkInputsEdited = walk =>
   Boolean(walk) && Object.keys(walk.inputs).some(id => walk.inputs[id] !== walk.inputsStart[id]);
+
+/** Whether the ticked parts differ from what the steps opened with. A removal
+ *  (nothing ticked) is not work to lose: it is one press to ask for again. */
+const walkPicksEdited = walk => Boolean(walk) && walk.picked.size > 0 &&
+  (walk.picked.size !== walk.pickedStart.size || [...walk.picked].some(id => !walk.pickedStart.has(id)));
 
 /** One typed, non-secret value. It lives in the draft, so it survives Back and
  *  Next, and goes to Rust only at Finish. A blank one Next refused carries
@@ -2439,21 +2454,23 @@ async function finishWalk(entry, control) {
   } catch {
     control.disabled = false;
     S.status = S.view.connections.saveFailed;
-    // Repaint so the walk shows no refusal beside the failure.
-    render();
+    // Repaint so the walk shows no refusal beside the failure. The operator may
+    // be on another page by now, with something typed there.
+    renderKeepingEdits();
     return;
   }
   if (result && !result.saved) walk.refusal = result.status || "";
-  if (result?.saved) {
+  // A page of rows chosen by Rust (the overview's setup chip) is Rust's to
+  // choose again: the saved row may no longer belong on it.
+  const fresh = result?.saved && S.walk === walk && S.route?.rows && S.routeAsk
+    ? await callRust("settings_view", { route: S.routeAsk }, "sample-settings.json") : null;
+  // Only while these steps are still on screen: an operator who has gone to
+  // another page stays there, with what they typed.
+  if (result?.saved && S.walk === walk) {
     S.walk = null;
     S.page = "sources";
     S.editor = null;
-    // A page of rows chosen by Rust (the overview's setup chip) is Rust's to
-    // choose again: the saved row may no longer belong on it.
-    if (S.route?.rows && S.routeAsk) {
-      const fresh = await callRust("settings_view", { route: S.routeAsk }, "sample-settings.json");
-      if (fresh?.connectionRoute) S.route = fresh.connectionRoute;
-    }
+    if (fresh?.connectionRoute) S.route = fresh.connectionRoute;
     // An account that is still there lands on its card, where its repos are
     // tracked; a removal lands on the list.
     if (picked.length && "row" in entry.walk) {
@@ -2468,6 +2485,7 @@ async function finishWalk(entry, control) {
     }
   }
   apply(result);
+  if (result?.saved) revealCurrent();
 }
 
 /** The steps of a source that has any. A source with one configuration has
@@ -2593,6 +2611,8 @@ function walkEditor(entry) {
   // moving focus then sends what they are typing into the wrong input.
   requestAnimationFrame(() => {
     if (page.contains(document.activeElement)) return;
+    // Chosen from the list, where the operator may be moving on by keyboard.
+    if ($s("settingsTabs").contains(document.activeElement)) return;
     page.querySelector("[data-walk-focus]")?.focus();
   });
   // OpenClaw's status and Device Pairing are live session state, not a step:
@@ -2753,6 +2773,7 @@ async function openSettings(asked) {
   document.dispatchEvent(new CustomEvent("solador:settings", { detail: true }));
   $s("settings").hidden = false;
   scrollTo(0, 0);
+  revealCurrent();
   // The group renders from the payload above; this keeps it current while a
   // download runs. Stopped again on close, so a cockpit nobody is configuring
   // has no timer of its own.
@@ -2791,7 +2812,9 @@ function closeSettings() {
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !settingsOpen) return;
   const question = $s("settingsConfirm");
-  if (question.hidden) closeSettings();
+  // Unlike Done or Cancel, Escape is easily pressed by accident, so ticks made in
+  // a source's steps count as unsaved too.
+  if (question.hidden) navigate(finishCloseSettings, { ticks: true });
   else question.querySelector(".primary").click();
 });
 

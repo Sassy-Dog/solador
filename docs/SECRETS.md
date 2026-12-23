@@ -157,7 +157,7 @@ keychain for that build and locks it again on exit.
 `crates/crashreport` (#309) carries the Sentry SDK and installs a panic hook —
 but **only** when both of these are true, checked in this order:
 
-1. The operator has ticked **Settings → General → Crash Reporting**. It is off
+1. The operator has ticked **Settings → Privacy → Crash Reporting**. It is off
    in a fresh store and off in every store written before the feature existed.
    The toggle is the *only* opt-in: a DSN being compiled in is not consent, a
    release build is not consent, and neither ever becomes consent.
@@ -166,7 +166,7 @@ but **only** when both of these are true, checked in this order:
 Anything else — including "the setting could not be read" — starts no client,
 installs no panic hook, and reaches no network code. Turning the toggle **off**
 takes effect immediately; turning it **on** takes effect at the next launch, and
-the Settings tab says which of those states it is in rather than implying the
+that page says which of those states it is in rather than implying the
 switch did more than it did.
 
 `SENTRY_DSN` is read at **compile** time, and a `SENTRY_DSN` in your shell at

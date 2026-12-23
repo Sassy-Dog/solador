@@ -222,7 +222,7 @@ If you only take one idea from this repository, take that one.
 
 **No telemetry, no analytics, ever.** Nothing is collected about how you use it.
 
-**Crash reporting is off until you turn it on** in Settings → General. With it
+**Crash reporting is off until you turn it on** in Settings → Privacy. With it
 off there is no client, no panic hook and no network path at all. Turn it on and
 a crash is rebuilt from an allow-list of named fields before it leaves: host
 addresses, host names, tokens, absolute paths, source lines and local variables
