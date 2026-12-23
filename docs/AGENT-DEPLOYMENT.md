@@ -67,6 +67,8 @@
   inferred from staging. See the `update`/`rollback` bullet below for the
   mechanism. Exit 0 means
   *staged* on install, not serving.
+  A plain `--uninstall` is refused before any change while the rendered daemon
+  plist or the sign-in helper's plist is there.
   `--uninstall --system-daemon` removes the user files and prints the root
   `bootout`/remove step. `agent/README.md`'s "Running as a system daemon under a
   service user" is the procedure; `lib_test.sh` records `launchctl` and `sudo`

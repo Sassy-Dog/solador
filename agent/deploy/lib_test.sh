@@ -8948,17 +8948,12 @@ STUB
         || pass "--uninstall --system-daemon --purge removes the env file"
     INSTALL_STDIN="sysd-tok-MUST-NOT-BE-PRINTED
 " run_install "$home" --system-daemon
-    # negative controls: a plain --uninstall needs the gui domain (and refuses
-    # without one), and with one it prints no root step.
-    reset_argv_logs
-    run_install "$home" --uninstall
-    assert_eq "negative control: plain --uninstall refuses without a gui domain" "1" "$INSTALL_STATUS"
+    # a plain --uninstall of a daemon install is refused, with a gui domain or
+    # without one (the control for this refusal is in the --login-user cases).
     reset_argv_logs
     STUB_LAUNCHCTL_DOMAIN_EXIT=0 run_install "$home" --uninstall
-    case "$(cat "$INSTALL_OUT")" in
-        *"launchctl bootout system/"*) fail "negative control: a plain --uninstall prints no root step" "it did" ;;
-        *) pass "negative control: a plain --uninstall prints no root step" ;;
-    esac
+    assert_eq "plain --uninstall of a daemon install is refused" "1" "$INSTALL_STATUS"
+    assert_output_has "that refusal names --uninstall --system-daemon" "$(cat "$INSTALL_OUT")" "--uninstall --system-daemon"
 
     rm -f "$STUBS/sudo"
     unset SOLADOR_AGENT_RELEASE STUB_CURL_BODY STUB_UNAME_S STUB_UNAME_M STUB_SW_VERS STUB_LAUNCHCTL_DOMAIN_EXIT
@@ -9201,6 +9196,11 @@ print("ok" if ok else "mismatch: " + repr(d))
 PY
 }
 
+# home_snapshot <dir>: every file under it with a checksum, to assert "nothing changed".
+home_snapshot() {
+    ( cd "$1" && find . -type f -exec cksum {} + | sort -k3 )
+}
+
 test_install_login_user() {
     local home="$TMP/home-login" env_file dplist hplist handoff out uid sudo_log="$TMP/sudo-argv-login"
     if [ "$HAVE_MINISIGN" != true ]; then
@@ -9281,6 +9281,40 @@ STUB
     # ---- uninstall: helper and hand-off go, the token and pairing stay ----
     printf 'key\n' > "$home/.config/solador-agent.tls.key"
     printf 'crt\n' > "$home/.config/solador-agent.tls.crt"
+
+    # ---- a plain --uninstall is refused before anything changes ----
+    local before flag
+    before="$(home_snapshot "$home")"
+    for flag in "" --purge; do
+        reset_argv_logs
+        STUB_LAUNCHCTL_LOADED_EXIT=0 run_install "$home" --uninstall $flag
+        assert_eq "plain --uninstall $flag of a --login-user install is refused" "1" "$INSTALL_STATUS"
+        assert_output_has "it names the command to use [$flag]" "$(cat "$INSTALL_OUT")" "--uninstall --system-daemon"
+        assert_eq "it changes no file [$flag]" "$before" "$(home_snapshot "$home")"
+        assert_empty "it calls no launchctl [$flag]" "$(cat "$STUB_LAUNCHCTL_ARGV")"
+    done
+    # Either plist alone is enough.
+    mv "$dplist" "$TMP/login-dplist"
+    reset_argv_logs
+    run_install "$home" --uninstall --purge
+    assert_eq "the helper plist alone refuses a plain --uninstall" "1" "$INSTALL_STATUS"
+    mv "$TMP/login-dplist" "$dplist"
+    mv "$hplist" "$TMP/login-hplist"
+    reset_argv_logs
+    run_install "$home" --uninstall --purge
+    assert_eq "the daemon plist alone refuses a plain --uninstall" "1" "$INSTALL_STATUS"
+    # Negative control: the same home without either plist is uninstalled.
+    local plain_home="$TMP/home-login-plain"
+    rm -rf "$plain_home"
+    cp -Rp "$home" "$plain_home"
+    rm -f "$plain_home/.config/app.solador.agent.daemon.plist"
+    reset_argv_logs
+    run_install "$plain_home" --uninstall --purge
+    assert_eq "negative control: without the plists a plain --uninstall --purge runs" "0" "$INSTALL_STATUS"
+    [ -e "$plain_home/.config/solador-agent.env" ] \
+        && fail "negative control: it purges the env file" "still there" \
+        || pass "negative control: it purges the env file"
+    mv "$TMP/login-hplist" "$hplist"
     reset_argv_logs
     STUB_LAUNCHCTL_LOADED_EXIT=0 run_install "$home" --uninstall --system-daemon
     assert_eq "--uninstall --system-daemon of a --login-user install succeeds" "0" "$INSTALL_STATUS"

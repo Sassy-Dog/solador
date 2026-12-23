@@ -1447,7 +1447,9 @@ it created, is user-owned):
 
 Its refusals run in this order, each untouched: **root** first (same reason
 `--enable-timer` refuses it), then an **unsupported platform** (this script
-supports Linux/systemd and macOS/launchd, named as such), then the
+supports Linux/systemd and macOS/launchd, named as such), then a **daemon
+install** (the rendered LaunchDaemon plist or the sign-in helper's plist is
+there: use `--uninstall --system-daemon`), then the
 **service manager being unreachable**
 (`systemctl --user show-environment` on Linux, the `gui/<uid>` domain on
 macOS — the same check the install path makes: a `sudo -u`/`su` session, or
@@ -1579,18 +1581,26 @@ window. `install.sh --login-user` runs **one agent identity in two processes**:
 It is **Running as a system daemon under a service user**, below, run as your
 login instead: the same files, root step, updates and refusals, plus the helper.
 
+**Before you remove anything:** with plan limits on, this mode needs an agent
+release that has the sign-in helper (#962), and the installer refuses an older
+one. That includes a plan choice already in the env file. If the install step
+below is refused, `./deploy/install.sh` puts the per-user agent back with the
+same token and pairing.
+
 **Set up**, signed in as that user, never with `sudo`:
 
 ```bash
 ./deploy/install.sh --uninstall          # only if the per-user agent is installed. NOT --purge:
                                          # the token and TLS keypair stay, so the pairing does too
-./deploy/install.sh --login-user --plan-usage=claude,codex    # leave --plan-usage out for metrics only
+./deploy/install.sh --login-user --plan-usage=claude,codex    # =off for metrics only
 # as an administrator: the line that step printed
 sudo install -o root -g wheel -m 644 ~/.config/app.solador.agent.daemon.plist /Library/LaunchDaemons/app.solador.agent.plist && sudo launchctl bootstrap system /Library/LaunchDaemons/app.solador.agent.plist
 ./deploy/install.sh --login-user --verify
 ```
 
-The installer loads the helper itself when you are signed in at the desktop;
+An earlier plan choice stays in the env file, so leaving `--plan-usage` out keeps
+it, helper and all; metrics only needs `--plan-usage=off`. The installer loads the
+helper itself when you are signed in at the desktop;
 otherwise it starts at your next sign-in. `--enable-timer` works as in service
 user mode. A later run needs `--login-user` again (`--system-daemon` alone is
 refused while the helper is installed). The agent reads its env file only when

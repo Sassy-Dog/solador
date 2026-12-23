@@ -115,7 +115,8 @@
 # your session, reads the plans and leaves the figures for the daemon, which
 # serves them. --plan-usage=off removes it. A re-run must say --login-user again
 # (plain --system-daemon is refused while the helper is installed).
-# `--uninstall --system-daemon` (or --login-user) removes it with the rest.
+# `--uninstall --system-daemon` (or --login-user) removes it with the rest; a
+# plain --uninstall of a daemon install is refused.
 #
 # Exit status in --system-daemon mode, where 0 does NOT mean "serving": install
 # exit 0 = STAGED, not running (root's step, then --verify, are still owed);
@@ -170,6 +171,8 @@
 # Refusals run in this order and each is untouched:
 # root (same reason --enable-timer refuses it); then an unsupported platform
 # (this script supports Linux/systemd and macOS/launchd, named as such);
+# then --system-daemon off macOS; then a plain --uninstall where a daemon
+# install's rendered plist or the sign-in helper's plist is present;
 # then the service manager being unreachable (same reachability check the
 # install path makes — a sudo -u/su session, say); then the update
 # transaction lock (<bin>.update.lock) — this whole section is skipped
@@ -207,7 +210,8 @@
 #   0  uninstalled, or already clean (a second run is a no-op). Earned only
 #      when every service-manager call the reachability check let through
 #      succeeded and every file that should be gone is.
-#   1  refused: root, an unsupported platform, the manager unreachable, the
+#   1  refused: root, an unsupported platform, a plain --uninstall of a daemon
+#      install, the manager unreachable, the
 #      update lock held or uncheckable (neither flock(1) nor perl, the lock
 #      file could not be opened, or perl could not reopen fd 9), a hostile
 #      SOLADOR_AGENT_LAUNCHD_LABEL. Nothing is changed, except that an empty
@@ -928,6 +932,16 @@ run_uninstall() {
     if [ "$SYSTEM_DAEMON" = true ] && [ "$OS" != "Darwin" ]; then
         echo "ERROR: --system-daemon is macOS only (a LaunchDaemon); this is $OS. On Linux the" >&2
         echo "       user unit with linger already starts at boot. Nothing has been changed." >&2
+        return 1
+    fi
+    # A plain --uninstall over a daemon install (--system-daemon or
+    # --login-user) would remove the launcher and binary from under a job only
+    # root can unload, and never print that step; --purge would take the token
+    # and keypair with them (#962).
+    if [ "$SYSTEM_DAEMON" != true ] && { [ -e "$DAEMON_PLIST_DST" ] || [ -e "$HELPER_PLIST_DST" ]; }; then
+        echo "ERROR: this is a --system-daemon or --login-user install. Use:" >&2
+        echo "       $RERUN_CMD --uninstall --system-daemon" >&2
+        echo "       (add --purge to delete the token and TLS keypair too). Nothing has been changed." >&2
         return 1
     fi
 
