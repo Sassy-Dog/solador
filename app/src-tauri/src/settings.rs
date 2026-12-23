@@ -921,8 +921,7 @@ pub struct OverviewTile {
     pub title: String,
     pub source: String,
     /// Hidden from the overview. A hidden tile still counts for a source's
-    /// "Add a tile" offer, but it has no Configure to open from the cadence
-    /// index (#858).
+    /// "Add a tile" offer; the cadence index prefers one that is shown (#858).
     pub hidden: bool,
 }
 
@@ -1459,7 +1458,7 @@ pub fn view(
         "closeLabel": "Done",
         "nav": nav_section(tiles_group, &connections, &updates),
         "connections": connections,
-        "general": general_tab(settings, tiles, crash),
+        "general": general_tab(settings, tiles, &fed, crash),
         "accounts": accounts_tab(accounts, repos, stored),
         "hosts": hosts_tab(
             hosts,
@@ -2379,7 +2378,7 @@ fn connections_section(
             "checkHelp": "Reads with what is saved, not what is typed here.",
         },
         "unattributedLabel": "Repositories needing an account",
-        "layoutHelp": "Tile names, scope, placement and views are in each tile\u{2019}s Configure.",
+        "layoutHelp": "Tile names, scope, placement and views are on each tile\u{2019}s own page, under Tiles.",
         "advancedLabel": "Advanced options",
         "replaceLabel": "Replace…", "addCredentialLabel": "Add credential…",
         "cancelLabel": "Cancel", "saveLabel": "Save changes",
@@ -2454,11 +2453,16 @@ fn nav_section(tiles_group: Value, connections: &Value, updates: &Value) -> Valu
     })
 }
 
-fn general_tab(settings: &Settings, tiles: &[OverviewTile], crash: CrashFacts) -> Value {
+fn general_tab(
+    settings: &Settings,
+    tiles: &[OverviewTile],
+    fed: &[&str],
+    crash: CrashFacts,
+) -> Value {
     json!({
         // Where each poll cadence is, and its value (#858). Read-only: a cadence
-        // is edited in the Configure of the tile it feeds, which each row opens.
-        "cadences": crate::cadence::index(settings, tiles),
+        // is edited on the page of a tile it feeds, which each row opens.
+        "cadences": crate::cadence::index(settings, tiles, fed),
         "crashReporting": crash_reporting_section(settings, crash),
         "windowSize": window_size_section(settings),
         "layoutBreakpoints": layout_breakpoints_section(settings),
@@ -3496,7 +3500,7 @@ fn local_remove_help() -> String {
 /// the dashboard's own words, so the two cannot drift.
 fn local_help() -> String {
     format!(
-        "Samples this computer every second and lists its local containers. Container group rules live in the Containers tile\u{2019}s Configure. Hidden volumes live in the {} tile\u{2019}s Configure, under {}.",
+        "Samples this computer every second and lists its local containers. Container group rules are on the Containers tile\u{2019}s page, and hidden volumes on the {} tile\u{2019}s page, under {}.",
         group_heading("hosts"),
         crate::dashboard::HIDDEN_VOLUMES_LABEL,
     )
@@ -3990,7 +3994,6 @@ pub(crate) fn rules_section(rules: &[ContainerGroupRule], hosts: &[Host]) -> Val
         "heading": "Container Group Rules",
         // Saved on the click and outside the dashboard's undo history, because
         // the list is not one tile's: rule 4 of "Where a setting lives".
-        "shared": "Shared \u{b7} saved immediately \u{b7} applies everywhere containers appear: every Containers tile and its Full view.",
         "firstMatch": "Order is the contract: the first rule that matches a container decides what happens to it, so a Hide rule above a Collapse rule changes what the panel shows.",
         "addLabel": "Add Rule",
         "deleteLabel": "Delete",

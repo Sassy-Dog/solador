@@ -1,9 +1,9 @@
-//! The poll cadence controls in a tile's Configure (#614, #615).
+//! The poll cadence controls on a tile's settings page (#614, #615).
 //!
 //! A cadence belongs to the source, not to a tile, so the control is shared by
 //! every tile of that source, and its Detail and Full view. A source can feed more than one
 //! kind of tile: GitHub's single poll fills Repos and Runners alike, so its one
-//! cadence is offered, identically, in both tiles' Configure. It says so, and saves on the
+//! cadence is offered, identically, on both tiles' pages. It says so, and saves on the
 //! click through `panel_interval_save` / `panel_interval_clear`, outside the
 //! tile's Apply and the dashboard's undo history. The floor and its reason are
 //! Rust's sentences; the webview paints them and decides nothing.
@@ -24,7 +24,7 @@ use store::settings::{interval_label, PanelInterval, Settings};
 use crate::settings::OverviewTile;
 
 /// The dashboard sources a cadence feeds. Exhaustive, so a new settable panel
-/// cannot be added without stating which tiles' Configure host its control.
+/// cannot be added without stating which tiles' pages host its control.
 ///
 /// A list, because one poll can fill several kinds of tile: `github_loop`'s one
 /// pass is both the Repos tile and the GitHub Runners tile, one plan poll reads
@@ -146,7 +146,7 @@ fn tiles_sentence(titles: &[&str]) -> String {
 const SPEND_SENTENCE: &str = " A cadence on a metered source is a spend decision, so a value below the floor is refused rather than rounded up.";
 
 /// Whether a cadence is a choice or the default, and its value, in one
-/// sentence. The Configure control and the Settings index both say it, so both
+/// sentence. The page's control and the Settings index both say it, so both
 /// call this: the two cannot drift.
 ///
 /// It distinguishes the two states a bare number cannot: an override that
@@ -172,20 +172,28 @@ pub(crate) fn status(settings: &Settings, panel: PanelInterval) -> String {
 /// so no row.
 const HOST_NOTE: &str = "Host metrics poll every second regardless \u{2014} that cadence is the charts\u{2019} time axis.";
 
-/// The first visible tile of `source`, in layout order.
-fn first_visible<'a>(tiles: &'a [OverviewTile], source: &str) -> Option<&'a OverviewTile> {
-    tiles.iter().find(|t| !t.hidden && t.source == source)
+/// The settings page of `source`, and what it is called.
+fn page_of(tiles: &[OverviewTile], fed: &[&str], source: &str) -> Option<(String, String)> {
+    let mut own = tiles.iter().filter(|t| t.source == source);
+    let hidden = own.clone().next();
+    if let Some(tile) = own.find(|t| !t.hidden).or(hidden) {
+        return Some((format!("tile:{}", tile.id), tile.title.clone()));
+    }
+    fed.contains(&source).then(|| {
+        (
+            format!("tile-type:{source}"),
+            source_title(source).to_owned(),
+        )
+    })
 }
 
 /// Settings -> Refresh rates' read-only index of every poll cadence (#858): one
 /// row per [`PanelInterval::ALL`], in that order, each with its name, its
-/// [`status`], and per source in [`source_ids`] a link to the first visible tile
-/// of that source in layout order (`tiles` is the overview's, hidden ones
-/// included so they can be skipped). A cadence none of whose sources has a
-/// visible tile carries a sentence instead of a link; it is never given another
-/// place to be edited. A cadence is still edited only in the owning tile's
-/// Configure.
-pub fn index(settings: &Settings, tiles: &[OverviewTile]) -> Value {
+/// [`status`], and per source in [`source_ids`] a link to a settings page that
+/// has the field: the first tile of that source on the dashboard, else the first
+/// hidden one, else the type's own page if `fed` says something feeds it. A
+/// cadence with no page says why. A cadence is still edited only there.
+pub fn index(settings: &Settings, tiles: &[OverviewTile], fed: &[&str]) -> Value {
     let rows: Vec<Value> = PanelInterval::ALL
         .into_iter()
         .map(|panel| {
@@ -193,14 +201,13 @@ pub fn index(settings: &Settings, tiles: &[OverviewTile]) -> Value {
             let name = spec.label;
             let links: Vec<Value> = source_ids(panel)
                 .iter()
-                .filter_map(|source| first_visible(tiles, source))
-                .map(|tile| {
+                .filter_map(|source| page_of(tiles, fed, source))
+                .map(|(page, title)| {
                     json!({
-                        "tile": tile.id,
-                        "source": tile.source,
-                        "cadence": spec.key,
-                        "label": format!("Configure {}", tile.title),
-                        "ariaLabel": format!("Configure {}: {name}", tile.title),
+                        "page": page,
+                        "focus": format!("cadence:{}", spec.key),
+                        "label": format!("Configure {title}"),
+                        "ariaLabel": format!("Configure {title}: {name}"),
                     })
                 })
                 .collect();
@@ -209,10 +216,7 @@ pub fn index(settings: &Settings, tiles: &[OverviewTile]) -> Value {
                     .iter()
                     .map(|id| source_title(id))
                     .collect();
-                format!(
-                    "No {} tile is on the overview, so there is no Configure to open for it.",
-                    titles.join(" or ")
-                )
+                format!("No source for {} is set up yet.", titles.join(" or "))
             });
             json!({
                 "id": spec.key,
@@ -225,7 +229,7 @@ pub fn index(settings: &Settings, tiles: &[OverviewTile]) -> Value {
         .collect();
     json!({
         "heading": "Poll cadences",
-        "help": "Each cadence is edited in the Configure of the tile it feeds. This list only shows them; a link opens that tile\u{2019}s Configure at its cadence.",
+        "help": "Each cadence is changed on the settings page of a tile it feeds. This list only shows them; a link opens that page at its cadence.",
         "rows": rows,
         "hostNote": HOST_NOTE,
     })
@@ -248,7 +252,8 @@ pub(crate) fn section_for(
     json!({
         "id": spec.key,
         "heading": "Poll cadence",
-        "shared": format!("Shared \u{b7} saved immediately \u{b7} applies to {} and their Full views.", tiles_sentence(titles)),
+        // Said only where one cadence moves more than the type its page is for.
+        "shared": (titles.len() > 1).then(|| format!("Applies to {}.", tiles_sentence(titles))),
         "label": label_for(panel, source_id),
         // The saved cadence in `interval_label`'s own words: what the text input
         // holds, and what the typed text is compared with (#860).
@@ -261,7 +266,6 @@ pub(crate) fn section_for(
             spec.floor_reason,
             if spec.metered { SPEND_SENTENCE } else { "" },
         ),
-        "applyLabel": "Save cadence now",
         "resetLabel": "Use default",
     })
 }
@@ -318,7 +322,7 @@ mod tests {
         );
     }
 
-    /// Each tile's Configure carries the polls that feed it, in
+    /// Each tile's page carries the polls that feed it, in
     /// [`PanelInterval::ALL`]'s order. None overwrites another, which is what a
     /// single `cadence` key did.
     #[test]
@@ -360,10 +364,7 @@ mod tests {
         };
         let plan = section("aiUsage", "plan_usage");
         assert_eq!(plan["valueText"], "10 minutes");
-        assert!(plan["shared"]
-            .as_str()
-            .unwrap()
-            .contains("applies to every AI Usage tile and"));
+        assert!(plan["shared"].is_null(), "it moves this type alone");
         // The metered pass moves the Usage tile and the AI Usage tile alike.
         let metered = section("aiUsage", "usage_providers");
         // The same cadence (key, value, floor, shared note), worded per tile.
@@ -399,7 +400,7 @@ mod tests {
         assert_eq!(sections[0]["valueText"], json!("5 minutes"));
         assert_eq!(
             sections[0]["shared"],
-            json!("Shared \u{b7} saved immediately \u{b7} applies to every GitHub Repos tile and every GitHub Runners tile and their Full views.")
+            json!("Applies to every GitHub Repos tile and every GitHub Runners tile.")
         );
     }
 
@@ -437,7 +438,6 @@ mod tests {
             let help = s["help"].as_str().unwrap();
             assert!(help.contains(&interval_label(spec.floor_secs)), "{help}");
             assert!(help.contains(spec.floor_reason), "{help}");
-            assert!(s["shared"].as_str().unwrap().contains("every Tile tile"));
         }
     }
 
@@ -556,7 +556,7 @@ mod tests {
         );
     }
 
-    /// Actions billing hosts its cadence in its own tile's Configure, at the
+    /// Actions billing hosts its cadence on its own tile's page, at the
     /// hour and the five-minute floor the store declares.
     #[test]
     fn actions_billing_hosts_its_cadence_at_an_hour_with_a_five_minute_floor() {
@@ -617,21 +617,21 @@ mod tests {
             .unwrap()
     }
 
-    fn link_tiles(row: &Value) -> Vec<String> {
+    fn link_pages(row: &Value) -> Vec<String> {
         row["links"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|l| l["tile"].as_str().unwrap().to_owned())
+            .map(|l| l["page"].as_str().unwrap().to_owned())
             .collect()
     }
 
     /// #858: nine rows in `PanelInterval::ALL` order, Actions billing among
-    /// them; a row's link is the first visible tile of each owning source; a
-    /// source with only hidden tiles or none yields no link and a sentence; the
-    /// host-metrics line is still said.
+    /// them; a row links to the first tile on the dashboard of each owning
+    /// source, then to a hidden one, then to the type's own page when something
+    /// feeds it; with none of those it says so. The host-metrics line is still said.
     #[test]
-    fn the_index_has_every_cadence_and_links_the_first_visible_tile_of_each_source() {
+    fn the_index_has_every_cadence_and_links_a_page_of_each_source() {
         let tiles = [
             tile("gh-hidden", "Hidden Repos", "ghWorkflows", true),
             tile("gh-a", "Repos A", "ghWorkflows", false),
@@ -641,7 +641,7 @@ mod tests {
             tile("billing", "Actions billing", "actionsBilling", false),
             tile("services-hidden", "Services", "services", true),
         ];
-        let listed = index(&Settings::default(), &tiles);
+        let listed = index(&Settings::default(), &tiles, &["hosts", "containers"]);
         let keys: Vec<&str> = listed["rows"]
             .as_array()
             .unwrap()
@@ -655,36 +655,47 @@ mod tests {
         // GitHub: Repos has two visible tiles (the first visible one wins, the
         // hidden one before it is skipped); Runners has none.
         let github = row(&listed, "github");
-        assert_eq!(link_tiles(github), ["gh-a"]);
+        assert_eq!(link_pages(github), ["tile:gh-a"]);
         assert!(github["note"].is_null());
-        assert_eq!(github["links"][0]["cadence"], "github");
-        // Metered usage: the Usage tile is hidden, so only AI Usage links.
-        assert_eq!(link_tiles(row(&listed, "usage_providers")), ["ai"]);
-        assert_eq!(link_tiles(row(&listed, "actions_billing")), ["billing"]);
-        // No Containers tile at all: no link, and Rust's sentence says so.
+        assert_eq!(github["links"][0]["focus"], "cadence:github");
+        assert_eq!(github["links"][0]["label"], "Configure Repos A");
+        // A hidden tile has a page too, so Usage links beside AI Usage.
+        assert_eq!(
+            link_pages(row(&listed, "usage_providers")),
+            ["tile:usage-hidden", "tile:ai"]
+        );
+        assert_eq!(
+            link_pages(row(&listed, "services")),
+            ["tile:services-hidden"]
+        );
+        assert_eq!(
+            link_pages(row(&listed, "actions_billing")),
+            ["tile:billing"]
+        );
+        // No Containers tile, but something feeds one: its type's page.
         let containers = row(&listed, "containers");
-        assert!(containers["links"].as_array().unwrap().is_empty());
-        assert!(containers["note"]
-            .as_str()
-            .unwrap()
-            .contains("Containers / VMs"));
-        // Only a hidden tile of its source: the same.
-        let services = row(&listed, "services");
-        assert!(services["links"].as_array().unwrap().is_empty());
-        assert!(services["note"].is_string());
+        assert_eq!(link_pages(containers), ["tile-type:containers"]);
+        assert_eq!(
+            containers["links"][0]["label"],
+            "Configure Containers / VMs"
+        );
+        // Neither: no link, and Rust's sentence says so.
+        let azure = row(&listed, "azure_cost");
+        assert!(azure["links"].as_array().unwrap().is_empty());
+        assert_eq!(azure["note"], "No source for Azure Cost is set up yet.");
         assert!(listed["hostNote"]
             .as_str()
             .unwrap()
             .starts_with("Host metrics poll every second"));
     }
 
-    /// #858: the index's wording is the Configure control's, for the same
+    /// #858: the index's wording is the page control's, for the same
     /// panel and settings, set or default.
     #[test]
-    fn the_index_value_wording_is_the_configure_controls() {
+    fn the_index_value_wording_is_the_page_controls() {
         let mut settings = Settings::default();
         settings.set_panel_interval_secs(PanelInterval::AzureCost, 6 * 3600);
-        let listed = index(&settings, &[]);
+        let listed = index(&settings, &[], &[]);
         for panel in PanelInterval::ALL {
             assert_eq!(
                 row(&listed, panel.spec().key)["status"],

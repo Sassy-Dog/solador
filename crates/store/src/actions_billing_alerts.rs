@@ -55,7 +55,7 @@ fn folded(names: impl IntoIterator<Item = String>) -> Vec<String> {
 }
 
 impl ActionsBillingAlerts {
-    /// Strict, for a save from Configure: `spikeMultiple` (a number above 1),
+    /// Strict, for a save from the settings page: `spikeMultiple` (a number above 1),
     /// `spikeFloorMinutes` (a whole number, at least 1) and `selfHostedRepos`
     /// (text: names separated by commas or line breaks; blank is an empty list).
     ///
@@ -130,7 +130,7 @@ impl ActionsBillingAlerts {
         }
     }
 
-    /// The list as one line of text, as the Configure field shows it.
+    /// The list as one line of text, as the settings field shows it.
     #[must_use]
     pub fn self_hosted_text(&self) -> String {
         self.self_hosted_repos.join(", ")

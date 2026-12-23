@@ -2658,7 +2658,7 @@ fn the_general_tab_shows_the_stored_values_and_the_offered_choices() {
     let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
     let general = &vm["general"];
     // The shared Refresh Interval is gone from Settings (#615): each
-    // source's cadence is in its tile's Configure, and this says so.
+    // source's cadence is on its tile's page, and this says so.
     assert!(general["refreshInterval"].is_null());
     assert!(general["cadenceNote"].is_null());
     assert_eq!(
@@ -3818,7 +3818,7 @@ fn this_machine_help_names_where_hidden_volumes_live_in_the_dashboards_words() {
     let part = catalog_entry(&vm, "local")["walk"]["parts"][0].clone();
     let help = part["help"].as_str().unwrap();
     // The words are the dashboard's own, read from the labels it ships to
-    // the Configure page, so renaming the setting there fails here.
+    // the tile's page, so renaming the setting there fails here.
     let setting = crate::dashboard::labels()["hiddenVolumes"]
         .as_str()
         .unwrap()
@@ -3830,9 +3830,7 @@ fn this_machine_help_names_where_hidden_volumes_live_in_the_dashboards_words() {
         .map(|(_, title)| *title)
         .unwrap();
     assert!(
-        help.contains(&format!(
-            "{machines} tile\u{2019}s Configure, under {setting}"
-        )),
+        help.contains(&format!("{machines} tile\u{2019}s page, under {setting}")),
         "the help does not point at the Machines tile's setting"
     );
 }

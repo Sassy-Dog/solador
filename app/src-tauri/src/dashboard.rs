@@ -1491,23 +1491,15 @@ mod detail_table_tests;
 /// What a tile's Full view says until the tile's own first reading arrives.
 pub(crate) const FULL_LOADING: &str = "Waiting for this tile\u{2019}s first reading\u{2026}";
 
-/// The page of a tile's Configure that holds the tile's own settings (#647). It
-/// is not a view, so it is not in [`TILE_VIEWS`]; the switch lists it first.
-pub(crate) const OWN_PAGE: &str = "tile";
-
-/// The view whose Configure page Edit opens from inside a tile's Full view.
-pub(crate) const FULL_VIEW: &str = "full";
-
-/// The views a tile can open, in the order they are offered. These are also
-/// the pages of its Configure switch, so Configure itself is not one of them.
-pub(crate) const TILE_VIEWS: [(&str, &str); 2] = [("detail", "Detail"), (FULL_VIEW, "Full view")];
+/// The views a tile can open, in the order they are offered.
+pub(crate) const TILE_VIEWS: [(&str, &str); 2] = [("detail", "Detail"), ("full", "Full view")];
 
 /// What the tile's View menu offers after its views: Configure, so a setting is
 /// one pick from the overview, with no Edit mode first (#820). Not a view of
 /// the readings, so it is not a page of Configure's own switch.
 pub(crate) const CONFIGURE_ACTION: (&str, &str) = ("configure", "Configure");
 
-/// The Machines tile's Configure setting that lists a machine's volumes, said
+/// The Machines page's setting that lists a machine's volumes, said
 /// as `labels.hiddenVolumes`. One value because Settings → Sources points at it
 /// by name (`settings::local_help`), and a renamed label must rename both.
 pub(crate) const HIDDEN_VOLUMES_LABEL: &str = "Volumes shown";
@@ -2086,32 +2078,17 @@ fn owner_groups(
     }
 }
 
-/// Same scope and truncation rules as a saved tile, using cached readings only.
-pub fn preview(tile: &DashboardTile, snapshot: &Value) -> Result<Value, String> {
-    preview_at_width_bp(tile, snapshot, None, store::LayoutBreakpoints::default())
-}
-
-/// [`preview`] sized for the current overview width and breakpoints.
-pub fn preview_at_width_bp(
-    tile: &DashboardTile,
-    snapshot: &Value,
-    overview_width: Option<f64>,
-    breakpoints: store::LayoutBreakpoints,
-) -> Result<Value, String> {
-    validate(&DashboardLayout {
-        revision: 0,
-        legacy_detail_views: Default::default(),
-        tiles: vec![tile.clone()],
-    })?;
+/// `tile` drawn from the readings already in `snapshot`, for a dumped fixture.
+/// `None` when the snapshot has no such source.
+pub fn tile_from_snapshot(tile: &DashboardTile, snapshot: &Value) -> Option<Value> {
     let source = list(snapshot, "sources")
         .iter()
-        .find(|s| s["id"] == tile.source)
-        .ok_or("That tile type is not available.")?;
-    Ok(tile_view_at_width_bp(
+        .find(|s| s["id"] == tile.source)?;
+    Some(tile_view_at_width_bp(
         tile,
         source,
-        overview_width,
-        breakpoints,
+        None,
+        store::LayoutBreakpoints::default(),
     ))
 }
 
@@ -2339,46 +2316,6 @@ fn presets() -> Value {
     ])
 }
 
-/// What a Configure says about its four ways of saving (#852): the tile's own
-/// **Apply** saves this tile and Undo takes it back; a shared control saves
-/// apart from it, on its own button (cadence, machine thresholds, a group
-/// label's Add) or as soon as it changes (container rules, the group labels'
-/// list actions, billing alerts, volume ticks), and Undo never takes it back.
-const APPLY_NOTE: &str = "Apply saves this tile\u{2019}s settings from any page, and Undo takes them back. A setting marked shared saves apart from Apply: on its own button, or as soon as you change it (container rules, group label lists, billing alerts, volume ticks). Undo does not take a shared setting back.";
-
-/// Shown inside a shared section whose typed value is not saved when the
-/// tile's Apply is pressed. It names no button: the section's own may read
-/// Save cadence now, Save thresholds now or Add.
-const UNAPPLIED_SHARED: &str = "This section has a change that is not saved yet, and the tile\u{2019}s Apply does not save it. Save it with this section\u{2019}s own button, or clear it, then Apply the tile.";
-
-/// Heads the group of settings every tile of a source shares (#849). They save
-/// apart from the tile's Apply, which the note under the tile's own fields
-/// explains; the group says whose they are.
-const SHARED_HEADING: &str = "Shared with every {source} tile: saved apart from Apply";
-
-/// Sources whose view pages hold two fields or fewer in all (#849): their
-/// Configure shows those fields on the tile's own page with no switch. Derived
-/// from `pageFields`, so a view or field added there needs no list kept here.
-fn single_page_sources(page_fields: &Value) -> Vec<&'static str> {
-    SOURCES
-        .iter()
-        .filter(|(id, _)| {
-            let count = page_fields
-                .as_object()
-                .into_iter()
-                .flat_map(|pages| pages.values())
-                .flat_map(|fields| fields.as_array().into_iter().flatten())
-                .filter(|f| match f["sources"].as_array() {
-                    None => true,
-                    Some(only) => only.iter().any(|s| s == id),
-                })
-                .count();
-            count <= 2
-        })
-        .map(|(id, _)| *id)
-        .collect()
-}
-
 /// The settings list's **Tiles** group: a page per tile on the dashboard in its
 /// order, then the hidden ones, then one per type that has no tile although a
 /// source in `fed` feeds it. `fed` is `None` until the credentials have been
@@ -2475,70 +2412,15 @@ fn page_sections() -> Value {
     ])
 }
 
-/// The words and structure of a tile's Configure switch (#647): which pages it
-/// has, which view settings each page holds and for which sources, and the
-/// label, range and help of each. The pages are `TILE_VIEWS` behind **This
-/// tile**, so a view added there appears in the View menu and here together;
-/// the frontend lays out what this hands it and composes no sentence.
+/// The words and structure of a tile's settings page.
 fn configure() -> Value {
-    let mut pages = vec![json!({"id":OWN_PAGE,"label":"This tile"})];
-    pages.extend(
-        TILE_VIEWS
-            .iter()
-            .map(|(id, label)| json!({"id":id,"label":label})),
-    );
-    let page_fields = json!({
-        "detail": [{"field":"detailView","sources":null}],
-        "full": [
-            {"field":"coreRowSpan","sources":["hosts"]},
-            {"field":"hostOverflow","sources":["hosts"]},
-            {"field":"runnerFullView","sources":["ghRunners"]},
-            {"field":"rowGapPx","sources":null},
-        ],
-    });
-    let table_list = json!([{"id":"table","label":"Table"},{"id":"list","label":"List"}]);
     json!({
         "sections": page_sections(),
         "previewHeading": "Preview",
         "otherViewsHeading": "Other views",
+        // Heads what every tile of a source shares. `{source}` is its title.
         "sharedByHeading": "Every {source} tile",
         "sharedNote": "Saved as you change it. Undo does not cover these.",
-        "switchLabel": "Settings for",
-        "everyViewHeading": "Every view of this tile",
-        // Heads the settings every tile of a source shares, laid out after the
-        // tile's own (#849). `{source}` is the source's title, filled in by the
-        // frontend. A section shared across two sources names its tiles itself.
-        "sharedHeading": SHARED_HEADING,
-        "singlePageSources": single_page_sources(&page_fields),
-        "applyNote": APPLY_NOTE,
-        "pages": pages,
-        // The page that holds the tile's own fields, and the page Edit opens
-        // from inside a tile's Full view. Both name an entry of `pages`.
-        "ownPage": OWN_PAGE,
-        "editFromFullPage": FULL_VIEW,
-        // Which settings each view page holds. `sources` is null for every
-        // source. `This tile` holds the settings the editor already shows.
-        "pageFields": page_fields,
-        "detailView": {"label":"Detail layout","options":table_list,"help":"Whether this tile\u{2019}s Detail lists its rows as a table or as a list."},
-        "runnerFullView": {"label":"Full view layout","options":table_list,"help":"Whether this tile\u{2019}s Full view lists runners as a table or as a list. Detail has its own choice."},
-        // On This tile's page rather than one view's: the overview tile and
-        // its Full view both follow it. Only the sources listed show it.
-        "repoLayout": {
-            "label":"Layout",
-            "options":[{"id":REPO_LAYOUTS[0],"label":"Cards"},{"id":REPO_LAYOUTS[1],"label":"Sections"}],
-            "help":"Cards gives each owner its own box; Sections lists every owner in one table. The tile and its Full view both use it.",
-            "sources":["ghWorkflows"],
-        },
-        "coreRowSpan": {"label":"CPU core rows","min":CORE_ROW_SPAN_RANGE.start(),"max":CORE_ROW_SPAN_RANGE.end(),"help":"How many rows tall the per-core CPU grid is on every host card in this tile\u{2019}s Full view."},
-        "hostOverflow": {
-            "label":"When host cards don\u{2019}t fit",
-            "options":[
-                {"id":"stack","label":crate::settings::host_overflow_label(HostOverflowMode::Stack)},
-                {"id":"tabs","label":crate::settings::host_overflow_label(HostOverflowMode::Tabs)},
-            ],
-            "help":"What this tile\u{2019}s Full view does when the window is too narrow to show host cards side by side.",
-        },
-        "rowGapPx": {"label":"Row spacing (px)","min":ROW_GAP_PX_RANGE.start(),"max":ROW_GAP_PX_RANGE.end(),"help":"Space between two rows of the same list in this tile\u{2019}s views. 0 sits them flush, which is the default: it decides how many rows fit on screen."},
     })
 }
 
@@ -2603,45 +2485,15 @@ pub(crate) fn labels() -> Value {
         ("later", "Move later"),
         ("move", "Move"),
         ("close", "Close"),
-        ("apply", "Apply"),
-        ("discard", "Discard"),
-        ("discardPrompt", "Discard changes to {title}?"),
-        ("unappliedShared", UNAPPLIED_SHARED),
         ("warningAcknowledged", "Warning acknowledged. Critical alerts remain enabled."),
         ("warningAcknowledgementCleared", "Acknowledgement cleared. Warnings need attention again."),
         ("warningAcknowledgementFailed", "Could not save the warning acknowledgement. Your previous choice is still active."),
         ("duplicate", "Duplicate tile"),
-        ("name", "Tile name"),
-        ("scope", "Show"),
-        ("presentation", "Presentation"),
         ("width", "Width"),
-        ("rowSpan", "Height"),
-        ("rowSpan1", "1 row"),
-        ("rowSpan2", "2 rows"),
-        ("rowLimit", "Rows to show"),
-        ("auto", "Automatic"),
-        ("all", "All"),
-        ("runnerView", "Runner view"),
-        ("list", "Individual runners"),
-        ("grouped", "By OS, architecture and group labels"),
-        ("showDisk", "Disk strip"),
-        ("diskShown", "Show"),
-        ("diskHidden", "Hide"),
-        ("selectedRepos", "Repositories in this tile"),
-        ("reposHint", "Leave all unchecked to include every repo in this scope, including new repos."),
         ("ascending", "Ascending"),
         ("descending", "Descending"),
-        ("position", "Position"),
-        ("positionCurrent", "Keep current position"),
         ("positionStart", "At the beginning"),
-        ("positionEnd", "At the end"),
         ("positionAfter", "After {title}"),
-        ("placementPreview", "Dashboard placement"),
-        (
-            "placementHint",
-            "Preview the order and widths. Your tile is highlighted.",
-        ),
-        ("positionMissing", "Position no longer available"),
         (
             "positionUnavailable",
             "That tile is no longer visible. Choose another position.",
@@ -2663,11 +2515,11 @@ pub(crate) fn labels() -> Value {
         ("editBreakpoint", "Sizing for {label} ({range})."),
         ("catalog", "Add a tile"),
         ("presets", "Start with a preset"),
-        ("presetsHint", "Customize its name, scope and placement before adding."),
+        ("presetsHint", "Each is added to the end of the dashboard, and its settings open."),
         ("allSources", "All tiles"),
         (
             "catalogHint",
-            "Choose what to monitor, then set this tile's scope and size.",
+            "Choose what to monitor. The tile is added and its settings open.",
         ),
         ("restore", "Restore"),
         ("restored", "Tile restored in its saved position."),
@@ -2688,15 +2540,6 @@ pub(crate) fn labels() -> Value {
         ("attentionMore", "+{count} more"),
         ("editScope", "Choose scope"),
         ("tilePreview", "Tile preview"),
-        (
-            "previewHint",
-            "Current readings · saves in your chosen position",
-        ),
-        ("previewLoading", "Updating preview…"),
-        (
-            "previewFailed",
-            "Preview unavailable. Your draft is still here.",
-        ),
         ("openRepo", "Open on GitHub"),
         ("saved", "Dashboard saved."),
         (
@@ -2720,10 +2563,6 @@ pub(crate) fn labels() -> Value {
         (
             "missingReading",
             "No current reading is available for this resource.",
-        ),
-        (
-            "scopeNote",
-            "This tile has its own scope; other tiles and sources are unchanged.",
         ),
     ];
     Value::Object(

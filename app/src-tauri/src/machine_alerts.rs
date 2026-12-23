@@ -129,14 +129,13 @@ fn persist(store: &mut store::Store, previous: MachineAlerts) -> Result<(), Stri
     Ok(())
 }
 
-/// The Machines tile's Configure section: the shared defaults, and one
-/// override editor per machine on the payload's cards.
+/// The machine limits on a Machines tile's settings page: the shared defaults,
+/// and each machine's own.
 ///
-/// The limits are not the tile's. They judge every Machines tile, its Detail and
-/// its Full view, so the section says it is shared and every edit saves on the
-/// click through `machine_save_alerts`, never with the tile's Apply. Attached to
-/// the Hosts payload by both `dashboard_view` and the `--dump-dashboard`
-/// fixture, so the two cannot differ.
+/// They are not the tile's: they judge every Machines tile, its Detail and its
+/// Full view, so they save through `machine_save_alerts`, never with the layout.
+/// Attached to the Hosts payload by both `dashboard_view` and the
+/// `--dump-dashboard` fixture, so the two cannot differ.
 pub fn attach(payload: &mut Value, alerts: &MachineAlerts) {
     let by_host: serde_json::Map<String, Value> = payload["hosts"]
         .as_array()
@@ -147,7 +146,6 @@ pub fn attach(payload: &mut Value, alerts: &MachineAlerts) {
         .collect();
     payload["machineAlerts"] = json!({
         "heading": "Machine alerts",
-        "shared": "Shared · saved immediately · applies to every Machines tile, its Detail and its Full view.",
         "allLabel": "All machines",
         "followLabel": "Follow all machines",
         "defaults": settings(alerts, None),
@@ -169,8 +167,6 @@ pub fn settings(alerts: &MachineAlerts, host_id: Option<&str>) -> Value {
         "shared": host_id.is_none(),
         "inherited": host_id.is_some_and(|id| !alerts.overrides.contains_key(id)),
         "defaults": alerts.defaults,
-        "useDefaultsLabel": "Use shared defaults",
-        "saveLabel": "Save thresholds now",
         "resetLabel": "Reset defaults",
         "min": 1, "max": 100,
         "fields": [
@@ -203,7 +199,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tile_section_is_marked_shared_and_carries_an_editor_per_card() {
+    fn the_tile_section_carries_the_shared_limits_and_every_cards() {
         let mut alerts = MachineAlerts::default();
         alerts.overrides.insert(
             "ubu-01".into(),
@@ -215,10 +211,6 @@ mod tests {
         let mut payload = readings();
         attach(&mut payload, &alerts);
         let section = &payload["machineAlerts"];
-        assert!(section["shared"]
-            .as_str()
-            .unwrap()
-            .starts_with("Shared · saved immediately"));
         assert_eq!(section["allLabel"], "All machines");
         assert_eq!(section["followLabel"], "Follow all machines");
         assert_eq!(section["defaults"]["hostId"], json!(null));

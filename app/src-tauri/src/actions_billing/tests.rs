@@ -798,10 +798,6 @@ fn the_section_carries_the_three_controls_with_their_saved_values() {
         self_hosted_repos: vec!["alpha".to_owned(), "beta".to_owned()],
     };
     let section = alerts_section(&alerts);
-    assert!(section["shared"]
-        .as_str()
-        .unwrap()
-        .contains("every Actions billing tile"));
     let fields = section["fields"].as_array().unwrap();
     let ids: Vec<&str> = fields.iter().map(|f| f["id"].as_str().unwrap()).collect();
     assert_eq!(

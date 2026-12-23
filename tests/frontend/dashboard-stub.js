@@ -246,14 +246,6 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
               }
               return project();
             }
-            if (command === "dashboard_preview") {
-              const preview = project(args.tile).tiles[0];
-              if (window.__HOLD_PREVIEW__) {
-                window.__HOLD_PREVIEW__ = false;
-                return await new Promise(resolve => { window.__RELEASE_PREVIEW__ = () => resolve(preview); });
-              }
-              return preview;
-            }
             if (command === "settings_view" && args?.route) return { ...fixtures.settings_view, connectionRoute: window.__SETTINGS_ROUTE__ };
             if (command === "dashboard_view") {
               window.dashboardReads += 1;

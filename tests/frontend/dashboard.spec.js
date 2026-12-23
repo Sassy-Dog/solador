@@ -196,13 +196,12 @@ test("dashboard toolbar icons keep accessible labels and keyboard tooltips throu
   await toolbar.getByRole("button", {name:"Settings", exact:true}).click();
   await page.locator('#settingsClose').click();
   await expect(page.locator('#fullView')).toBeVisible();
-  // Edit in a tile's Full view goes to that tile's Configure on the overview.
+  // Edit in a tile's Full view goes to that tile's settings page and back.
   await edit.focus();
   await edit.press('Enter');
-  await expect(page.locator('#dashboardOverview')).toBeVisible();
-  await expect(edit).toHaveAccessibleName('Done editing');
-  await toolbar.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(page.locator("#settings")).toBeVisible();
+  await expect(page.locator('#tilePage h2')).toHaveText('Machines');
+  await page.locator('#settingsClose').click();
+  await expect(page.locator('#fullView')).toBeVisible();
 });
 
 test("Fit window to tiles sends the measured content height from either view, and a failure sits under the toolbar", async ({ page, baseURL }) => {
@@ -828,20 +827,15 @@ test('a narrowed AI Usage tile\'s Detail paints the source\'s warnings, not its 
 
 test('a Machines tile can drop its Disk strip, and only Machines tiles offer it', async ({page,baseURL}) => {
   await openDashboard(page,baseURL);
-  await action(page,'edit').click();
-  await tile(page,'ghWorkflows').locator('[data-action="configure"]').click();
-  await expect(page.getByLabel('Disk strip',{exact:true})).toHaveCount(0);
-  await tile(page,'hosts').locator('[data-action="configure"]').click();
-  const option = page.getByLabel('Disk strip',{exact:true});
-  await expect(option).toHaveValue('true');
-  await option.selectOption('false');
-  await action(page,'apply').click();
+  await onTilePage(page,'ghWorkflows',(own) => expect(own.locator('#tile-showDisk')).toHaveCount(0));
+  await onTilePage(page,'hosts',async (own) => {
+    await expect(own.locator('#tile-showDisk')).toHaveValue('true');
+    await own.locator('#tile-showDisk').selectOption('false');
+  });
   expect((await savedLayout(page)).tiles.find(t => t.source === 'hosts').showDisk).toBe(false);
   expect((await savedLayout(page)).tiles.find(t => t.source === 'ghWorkflows').showDisk).toBe(true);
   await page.reload();
-  await action(page,'edit').click();
-  await tile(page,'hosts').locator('[data-action="configure"]').click();
-  await expect(page.getByLabel('Disk strip',{exact:true})).toHaveValue('false');
+  await onTilePage(page,'hosts',(own) => expect(own.locator('#tile-showDisk')).toHaveValue('false'));
 });
 
 test('the window-size readout sits next to the top-right icons without shifting the page, and leaves when turned off', async ({page,baseURL}) => {
@@ -1181,704 +1175,33 @@ test("delayed Detail view saves preserve keyboard focus without stealing it afte
 
 test("GitHub tile row limits and runner grouping are saved independently", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  await tile(page, "ghWorkflows").locator('[data-action="configure"]').click();
-  await page.getByLabel("Rows to show", { exact: true }).selectOption("all");
-  await action(page, "apply").click();
+  await onTilePage(page, "ghWorkflows", (own) => own.locator("#tile-rowLimit").selectOption("all"));
   expect((await savedLayout(page)).tiles.find(t => t.source === "ghWorkflows").rowLimit).toBe("all");
   await expect(tile(page,"ghWorkflows").locator('.db-item')).toHaveCount(6);
-  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
-  await page.getByLabel("Runner view", { exact: true }).selectOption("list");
-  await page.getByLabel("Rows to show", { exact: true }).selectOption("all");
-  await action(page, "apply").click();
+  await onTilePage(page, "ghRunners", async (own) => {
+    await own.locator("#tile-runnerView").selectOption("list");
+    await own.locator("#tile-rowLimit").selectOption("all");
+  });
   expect((await savedLayout(page)).tiles.find(t => t.source === "ghRunners").runnerView).toBe("list");
   await page.reload();
-  await action(page, "edit").click();
-  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
-  await expect(page.getByLabel("Runner view", { exact: true })).toHaveValue("list");
-  await expect(page.getByLabel("Rows to show", { exact: true })).toHaveValue("all");
+  await onTilePage(page, "ghRunners", async (own) => {
+    await expect(own.locator("#tile-runnerView")).toHaveValue("list");
+    await expect(own.locator("#tile-rowLimit")).toHaveValue("all");
+  });
 });
 
+// Opens a tile's settings page from its View menu, makes `change` there and
+// comes back with Done. `which` is the tile's type or its id.
+async function onTilePage(page, which, change) {
+  await page.locator(`#dashboardOverview :is([data-source="${which}"], [data-tile="${which}"]) .db-view-button`).click();
+  await page.getByRole("menuitem", { name: "Configure", exact: true }).click();
+  await expect(page.locator("#tilePage h2")).toBeVisible();
+  await change(page.locator("#tilePage"));
+  await page.locator("#settingsClose").click();
+  await expect(page.locator("#settings")).toBeHidden();
+}
 const commandArgs = (page, command) =>
   page.evaluate((c) => window.__CALLS__.filter(call => call.command === c).map(call => call.args), command);
-// A rule's Delete and a label's Remove ask first (#854): the first press only
-// turns the button into Rust's confirm wording; the second sends.
-async function pressTwice(button) {
-  await button.click();
-  await button.click();
-}
-async function configureRunners(page) {
-  await page.locator('#dashboardOverview [data-action="edit"]').click();
-  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
-  return page.locator("[data-group-labels]");
-}
-
-test("the GitHub Runners Configure lists group labels with counts and the shared note", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const editor = model.sources.find(s => s.id === "ghRunners").groupLabels;
-  const section = await configureRunners(page);
-  await expect(section.locator("legend")).toHaveText(editor.heading);
-  const row = section.locator('[data-group-label="runner-large"]');
-  await expect(row).toContainText("runner-large");
-  await expect(row).toContainText(editor.rows[0].carriers);
-  await expect(section).toContainText(editor.firstMatch);
-  await expect(section).toContainText("Shared · saved immediately · applies everywhere runners appear: every GitHub Runners tile and its Full view.");
-  await expect(section.locator('[data-action="group-label-seen"]')).toHaveText(editor.seen);  // The labels decide Detail's and Full's groups too, so a list tile shows them.
-  await page.getByLabel("Runner view", { exact: true }).selectOption("list");
-  await expect(section).toBeVisible();
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
-  // The Runner view change is unapplied, so leaving asks first (#852).
-  await page.locator(".db-discard").getByRole("button", { name: "Discard", exact: true }).click();
-  await expect(page.locator("[data-group-labels]")).toHaveCount(0);
-});
-
-test("group label buttons round-trip through Rust and save on the click", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureRunners(page);
-  const input = page.locator("#dashboard-group-label");
-  const add = section.locator('[data-action="group-label-add"]');
-  await expect(add).toBeDisabled();
-  await input.fill("gpu");
-  await expect(add).toBeEnabled();
-  await input.press("Enter");
-  await expect.poll(() => commandArgs(page, "runner_group_label_add"))
-    .toEqual([{ label: "gpu", width: expect.any(Number) }]);
-  await expect(input).toHaveValue("");
-  const names = section.locator(".db-group-label-name");
-  await expect(names).toHaveText(["runner-large", "gpu"]);
-  await expect(section.locator('[data-group-label="runner-large"] [data-direction="up"]')).toBeDisabled();
-  await expect(section.locator('[data-group-label="gpu"] [data-direction="down"]')).toBeDisabled();
-  await section.locator('[data-group-label="gpu"] [data-direction="up"]').click();
-  await expect.poll(() => commandArgs(page, "runner_group_label_move"))
-    .toEqual([{ label: "gpu", up: true, width: expect.any(Number) }]);
-  await expect(names).toHaveText(["gpu", "runner-large"]);
-  await section.locator('[data-action="group-label-seen"]', { hasText: "xcode-16" }).click();
-  await expect.poll(async () => (await commandArgs(page, "runner_group_label_add")).at(-1))
-    .toEqual({ label: "xcode-16", width: expect.any(Number) });
-  await pressTwice(section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]'));
-  await expect.poll(() => commandArgs(page, "runner_group_label_remove"))
-    .toEqual([{ label: "runner-large", width: expect.any(Number) }]);
-  await expect(names).toHaveText(["gpu", "xcode-16"]);
-  // Saved by Rust on the click: never part of the tile's Apply.
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-});
-
-test("a group label's Remove asks first, in Rust's words, and disarms when focus leaves (#854)", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const editor = model.sources.find(s => s.id === "ghRunners").groupLabels;
-  expect(editor.removeConfirmLabel).toBeTruthy();
-  const section = await configureRunners(page);
-  const remove = section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]');
-  await expect(remove).toHaveText(editor.removeLabel);
-  await remove.click();
-  await expect(remove).toHaveText(editor.removeConfirmLabel);
-  await expect(remove).toBeFocused();
-  expect(await commandArgs(page, "runner_group_label_remove")).toEqual([]);
-  // Focus away: the first wording is back and nothing was sent.
-  await page.locator("#dashboard-group-label").focus();
-  await expect(remove).toHaveText(editor.removeLabel);
-  expect(await commandArgs(page, "runner_group_label_remove")).toEqual([]);
-  // Armed again, a second press sends exactly one call.
-  await remove.click();
-  await expect(remove).toHaveText(editor.removeConfirmLabel);
-  await remove.click();
-  await expect.poll(() => commandArgs(page, "runner_group_label_remove"))
-    .toEqual([{ label: "runner-large", width: expect.any(Number) }]);
-  await expect(section.locator("[data-group-label]")).toHaveCount(0);
-});
-
-test("moving a group label to an end keeps keyboard focus in its row",async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureRunners(page);
-  await page.locator("#dashboard-group-label").fill("gpu");
-  await page.locator("#dashboard-group-label").press("Enter");
-  const names = section.locator(".db-group-label-name");
-  await expect(names).toHaveText(["runner-large", "gpu"]);
-  await section.locator('[data-group-label="gpu"] [data-direction="up"]').focus();
-  await page.keyboard.press("Enter");
-  await expect(names).toHaveText(["gpu", "runner-large"]);
-  // Its ↑ is now disabled, so focus moves to the row's ↓ rather than to <body>.
-  await expect(section.locator('[data-group-label="gpu"] [data-direction="down"]')).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(names).toHaveText(["runner-large", "gpu"]);
-  await expect(section.locator('[data-group-label="gpu"] [data-direction="up"]')).toBeFocused();
-});
-
-test("label edits keep the Configure draft and refresh the preview", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureRunners(page);
-  const previews = () => page.evaluate(() => window.__CALLS__.filter(c => c.command === "dashboard_preview").map(c => c.args.tile));
-  await page.locator("#dashboard-title").fill("Build fleet");
-  await page.locator("#dashboard-width").selectOption("wide");
-  await expect.poll(async () => (await previews()).at(-1)).toMatchObject({ title: "Build fleet", width: "wide" });
-  const before = (await previews()).length;
-  await pressTwice(section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]'));
-  await expect(section.locator("[data-group-label]")).toHaveCount(0);
-  await expect(page.locator("#dashboard-title")).toHaveValue("Build fleet");
-  await expect(page.locator("#dashboard-width")).toHaveValue("wide");
-  await expect.poll(async () => (await previews()).length).toBeGreaterThan(before);
-  expect((await previews()).at(-1)).toMatchObject({ title: "Build fleet", width: "wide" });
-});
-
-// A shared section's failure notice is the section's own (#623): a direct child
-// of it, visible, and never inside the control that was clicked or edited.
-async function expectNoticeBesideSection(section, message) {
-  const notice = section.locator(":scope > .db-action-error");
-  await expect(notice).toBeVisible();
-  await expect(notice).toHaveText(message);
-  await expect(section.locator("button .db-action-error, input .db-action-error, select .db-action-error")).toHaveCount(0);
-}
-
-test("a failed label save says so beside the section, for remove and add (#623)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await page.evaluate(() => { window.__FAIL_GROUP_LABEL__ = true; });
-  const section = await configureRunners(page);
-  await pressTwice(section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]'));
-  await expectNoticeBesideSection(section, "Could not save the group labels.");
-  await section.locator("#dashboard-group-label").fill("another");
-  await section.locator('[data-action="group-label-add"]').click();
-  await expectNoticeBesideSection(section, "Could not save the group labels.");
-  await expect(section.locator("[data-group-label]")).toHaveCount(1);
-  await page.evaluate(() => { window.__FAIL_GROUP_LABEL__ = false; });
-  await pressTwice(section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]'));
-  await expect(section.locator("[data-group-label]")).toHaveCount(0);
-  await expect(section.locator(".db-action-error")).toHaveCount(0);
-});
-
-async function configureContainers(page) {
-  // No Containers tile is on the default dashboard: add one, which opens its
-  // Configure on a draft. The rules are not the draft's, so nothing below
-  // presses Apply.
-  await page.locator('#dashboardOverview [data-action="edit"]').click();
-  await page.locator('#dashboardOverview [data-action="catalog"]').click();
-  await page.locator('[data-action="add"][data-id="containers"]').click();
-  return page.locator("[data-container-rules]");
-}
-
-test("the Containers Configure lists every rule field, Collapse-only ones only for Collapse, with the shared note (#613)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const t = model.sources.find(s => s.id === "containers").ruleEditor;
-  const section = await configureContainers(page);
-  await expect(section.locator("legend")).toHaveText(t.heading);
-  await expect(section).toContainText(t.firstMatch);
-  await expect(section).toContainText("Shared \u00b7 saved immediately \u00b7 applies everywhere containers appear: every Containers tile and its Full view.");
-  const rows = section.locator("[data-container-rule]");
-  await expect(rows).toHaveCount(t.rows.length);
-  for (const rule of t.rows) {
-    const row = section.locator(`[data-container-rule="${rule.index}"]`);
-    await expect(row.locator('[data-field="action"]')).toHaveValue(rule.action);
-    await expect(row.locator('[data-field="pattern"]')).toHaveValue(rule.pattern);
-    // Including the host that no longer exists: a picker missing its own
-    // selection renders blank, which would read as unscoped.
-    await expect(row.locator('[data-field="host"]')).toHaveValue(rule.host);
-    await expect(row.locator('[data-field="expected"]')).toHaveCount(rule.collapseOnly ? 1 : 0);
-    await expect(row.locator('[data-field="label"]')).toHaveCount(rule.collapseOnly ? 1 : 0);
-    if (rule.collapseOnly) await expect(row.locator('[data-field="expected"]')).toHaveValue(rule.expected);
-  }
-  expect(t.rows.some(r => r.collapseOnly)).toBe(true);
-  expect(t.rows.some(r => !r.collapseOnly)).toBe(true);
-  expect(t.rows.some(r => r.expected !== "")).toBe(true);
-  await expect(rows.first().locator('[data-field="action"] option')).toHaveText(t.actions.map(a => a.label));
-  // Only Containers carries it.
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
-  await expect(page.locator("[data-container-rules]")).toHaveCount(0);
-});
-
-test("a container rule edits one field at a time, adds and deletes, saving on the change and never through Apply (#613)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const t = model.sources.find(s => s.id === "containers").ruleEditor;
-  const section = await configureContainers(page);
-  const collapse = t.rows.find(r => r.collapseOnly && r.expected !== "");
-  expect(collapse, "the fixture must carry a collapse rule with a count").toBeTruthy();
-  const row = () => section.locator(`[data-container-rule="${collapse.index}"]`);
-  const width = expect.any(Number);
-
-  await row().locator('[data-field="pattern"]').fill("worker-*");
-  await row().locator('[data-field="pattern"]').blur();
-  await expect.poll(() => commandArgs(page, "container_rule_set"))
-    .toEqual([{ index: collapse.index, field: "pattern", value: "worker-*", width }]);
-  await expect(row().locator('[data-field="pattern"]')).toHaveValue("worker-*");
-  await row().locator('[data-field="expected"]').fill("6");
-  await row().locator('[data-field="expected"]').blur();
-  await row().locator('[data-field="host"]').selectOption("");
-  await row().locator('[data-field="action"]').selectOption("hide");
-  await expect.poll(async () => (await commandArgs(page, "container_rule_set")).map(a => [a.field, a.value]))
-    .toEqual([["pattern", "worker-*"], ["expected", "6"], ["host", ""], ["action", "hide"]]);
-  // Rust says a Hide rule has no aggregate, so the Collapse-only fields go.
-  await expect(row().locator('[data-field="expected"]')).toHaveCount(0);
-
-  const before = t.rows.length;
-  await section.locator('[data-action="container-rule-add"]').click();
-  await expect.poll(() => commandArgs(page, "container_rule_add")).toEqual([{ width }]);
-  await expect(section.locator("[data-container-rule]")).toHaveCount(before + 1);
-  await pressTwice(section.locator(`[data-container-rule="${collapse.index}"] [data-action="container-rule-remove"]`));
-  await expect.poll(() => commandArgs(page, "container_rule_remove")).toEqual([{ index: collapse.index, width }]);
-  await expect(section.locator("[data-container-rule]")).toHaveCount(before);
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-});
-
-test("a rule's Delete asks first, in Rust's words, and disarms when focus leaves (#854)", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const t = model.sources.find(s => s.id === "containers").ruleEditor;
-  expect(t.deleteConfirmLabel).toBeTruthy();
-  const section = await configureContainers(page);
-  const remove = section.locator('[data-container-rule="0"] [data-action="container-rule-remove"]');
-  await expect(remove).toHaveText(t.deleteLabel);
-  await remove.click();
-  await expect(remove).toHaveText(t.deleteConfirmLabel);
-  await expect(remove).toBeFocused();
-  expect(await commandArgs(page, "container_rule_remove")).toEqual([]);
-  // Focus away: the first wording is back and nothing was sent.
-  await section.locator('[data-action="container-rule-add"]').focus();
-  await expect(remove).toHaveText(t.deleteLabel);
-  expect(await commandArgs(page, "container_rule_remove")).toEqual([]);
-  // Armed again, a second press sends exactly one call.
-  await remove.click();
-  await expect(remove).toHaveText(t.deleteConfirmLabel);
-  await remove.click();
-  await expect.poll(() => commandArgs(page, "container_rule_remove"))
-    .toEqual([{ index: 0, width: expect.any(Number) }]);
-  await expect(section.locator("[data-container-rule]")).toHaveCount(t.rows.length - 1);
-});
-
-test("a failed container rule save says so beside the section (#613)",async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const t = model.sources.find(s => s.id === "containers").ruleEditor;
-  await page.evaluate(() => { window.__FAIL_CONTAINER_RULE__ = true; });
-  const section = await configureContainers(page);
-  await pressTwice(section.locator('[data-container-rule="0"] [data-action="container-rule-remove"]'));
-  await expectNoticeBesideSection(section, "Could not save the container rules.");
-  await expect(section.locator("[data-container-rule]")).toHaveCount(t.rows.length);
-  // An add anchors on the Add rule button: its label must stay its label.
-  await section.locator('[data-action="container-rule-add"]').click();
-  await expectNoticeBesideSection(section, "Could not save the container rules.");
-  await expect(section.locator('[data-action="container-rule-add"]')).toHaveAccessibleName(model.sources.find(x => x.id === "containers").ruleEditor.addLabel);
-  // A field edit anchors on the edited input, where a <p> is never rendered.
-  const pattern = section.locator('[data-container-rule="0"] [data-field="pattern"]');
-  await pattern.fill("edited-*");
-  await pattern.blur();
-  await expectNoticeBesideSection(section, "Could not save the container rules.");
-});
-
-test("a container rule moves up and down, the ends' arrows come from Rust's flags and focus follows the rule (#832)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const t = model.sources.find(s => s.id === "containers").ruleEditor;
-  const section = await configureContainers(page);
-  const patterns = () => section.locator('[data-field="pattern"]');
-  const arrow = (index, direction) => section.locator(`[data-container-rule="${index}"] [data-action="container-rule-move"][data-direction="${direction}"]`);
-  const order = t.rows.map(r => r.pattern);
-  expect(t.rows.length).toBeGreaterThan(2);
-  expect(await patterns().evaluateAll(els => els.map(e => e.value))).toEqual(order);
-  // Rust's flags and words, not the UI's.
-  expect(t.rows[0]).toMatchObject({ first: true, last: false });
-  expect(t.rows.at(-1)).toMatchObject({ first: false, last: true });
-  await expect(arrow(0, "up")).toBeDisabled();
-  await expect(arrow(0, "down")).toBeEnabled();
-  await expect(arrow(t.rows.length - 1, "down")).toBeDisabled();
-  await expect(arrow(0, "down")).toHaveAccessibleName(`${t.moveDownLabel} ${order[0]}`);
-  await expect(arrow(1, "up")).toHaveAccessibleName(`${t.moveUpLabel} ${order[1]}`);
-
-  await arrow(0, "down").click();
-  await expect.poll(() => commandArgs(page, "container_rule_move")).toEqual([{ index: 0, up: false, width: expect.any(Number) }]);
-  expect(await patterns().evaluateAll(els => els.map(e => e.value))).toEqual([order[1], order[0], ...order.slice(2)]);
-  // The moved rule is now row 1 and its ↓ still works, so focus stays on its ↓.
-  await expect(arrow(1, "down")).toBeFocused();
-  await expect(arrow(0, "up")).toBeDisabled();
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-
-  // Moving up to the top disables its ↑, so focus lands on its ↓ instead.
-  await arrow(1, "up").focus();
-  await page.keyboard.press("Enter");
-  await expect.poll(async () => (await commandArgs(page, "container_rule_move")).at(-1))
-    .toEqual({ index: 1, up: true, width: expect.any(Number) });
-  expect(await patterns().evaluateAll(els => els.map(e => e.value))).toEqual(order);
-  await expect(arrow(0, "down")).toBeFocused();
-
-  // Down to the very end: the ↓ is dead there, so focus goes to the ↑.
-  const last = t.rows.length - 1;
-  for (let at = 0; at < last; at++) {
-    await arrow(at, "down").focus();
-    await page.keyboard.press("Enter");
-    await expect(patterns().nth(at + 1)).toHaveValue(order[0]);
-  }
-  await expect(arrow(last, "down")).toBeDisabled();
-  await expect(arrow(last, "up")).toBeFocused();
-});
-
-test("a failed rule move says so beside the section and leaves the order alone (#832)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await page.evaluate(() => { window.__FAIL_CONTAINER_RULE__ = true; });
-  const section = await configureContainers(page);
-  const before = await section.locator('[data-field="pattern"]').evaluateAll(els => els.map(e => e.value));
-  await section.locator('[data-container-rule="0"] [data-direction="down"]').click();
-  await expectNoticeBesideSection(section, "Could not save the container rules.");
-  expect(await section.locator('[data-field="pattern"]').evaluateAll(els => els.map(e => e.value))).toEqual(before);
-});
-
-test("container rule rows line up under one header of Rust's labels and a Collapse row is one line (#832)", async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  const model = await openDashboard(page, baseURL);
-  const t = model.sources.find(s => s.id === "containers").ruleEditor;
-  const section = await configureContainers(page);
-  const head = section.locator(".db-rule-head");
-  await expect(head).toBeVisible();
-  await expect(head.locator("span")).toHaveText([t.actionLabel, t.patternLabel, "", t.labelLabel, t.expectedLabel, t.hostLabel, "", "", ""]);
-  const collapse = t.rows.find(r => r.collapseOnly), hide = t.rows.find(r => !r.collapseOnly);
-  expect(collapse && hide).toBeTruthy();
-  const box = (index, field) => section.locator(`[data-container-rule="${index}"] [data-field="${field}"]`).boundingBox();
-  const [cp, hp, ch, hh, ca, ha] = await Promise.all([box(collapse.index, "pattern"), box(hide.index, "pattern"),
-    box(collapse.index, "host"), box(hide.index, "host"), box(collapse.index, "action"), box(hide.index, "action")]);
-  // The same columns across rows of different actions.
-  expect(Math.abs(cp.x - hp.x)).toBeLessThan(1);
-  expect(Math.abs(cp.width - hp.width)).toBeLessThan(1);
-  expect(Math.abs(ch.x - hh.x)).toBeLessThan(1);
-  expect(Math.abs(ca.x - ha.x)).toBeLessThan(1);
-  // The header's columns are the rows' columns.
-  const heads = await head.locator("span").evaluateAll(els => els.map(e => e.getBoundingClientRect().x));
-  expect(Math.abs(heads[1] - cp.x)).toBeLessThan(1);
-  expect(Math.abs(heads[5] - ch.x)).toBeLessThan(1);
-  // One line: every control of a Collapse row shares a top, and nothing overflows the sheet.
-  const row = section.locator(`[data-container-rule="${collapse.index}"]`);
-  const tops = await row.locator("input, select, button").evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().y + e.getBoundingClientRect().height / 2)));
-  expect(new Set(tops).size).toBe(1);
-  expect(await row.evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
-  expect(await section.locator(".db-rule-row").first().evaluate(e => getComputedStyle(e).borderTopWidth)).toBe("1px");
-});
-
-test("the container rule header hides with no rules (#832)", async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await openDashboard(page, baseURL);
-  const section = await configureContainers(page);
-  await expect(section.locator(".db-rule-head")).toBeVisible();
-  const remove = section.locator('[data-action="container-rule-remove"]').first();
-  for (let left = await section.locator("[data-container-rule]").count(); left > 0; left--) {
-    await pressTwice(remove);
-    await expect(section.locator("[data-container-rule]")).toHaveCount(left - 1);
-  }
-  await expect(section.locator(".db-rule-head")).toBeHidden();
-  await expect(section.locator(".db-rules-empty")).toBeVisible();
-});
-
-test("a narrow sheet stacks the container rule rows instead of overflowing (#832)", async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 400, height: 900 });
-  await openDashboard(page, baseURL);
-  const section = await configureContainers(page);
-  await expect(section.locator(".db-rule-head")).toBeHidden();
-  const row = section.locator("[data-container-rule]").first();
-  expect(await row.evaluate(e => getComputedStyle(e).display)).toBe("flex");
-  expect(await section.evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
-});
-
-test("a refused expected count is shown beside the section in Rust's words and keeps the typed text (#832)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const t = model.sources.find(s => s.id === "containers").ruleEditor;
-  const section = await configureContainers(page);
-  const refusal = `Skipped \u2014 rule 1: ${t.expectedLabel} must be a positive whole number, or blank for no expectation.`;
-  await page.evaluate(message => { window.__REFUSE_CONTAINER_RULE__ = message; }, refusal);
-  const rule = t.rows.find(r => r.collapseOnly);
-  const expected = section.locator(`[data-container-rule="${rule.index}"] [data-field="expected"]`);
-  await expected.fill("abc");
-  await expected.blur();
-  await expectNoticeBesideSection(section, refusal);
-  await expect(expected).toHaveValue("abc");
-});
-
-async function configureMachines(page) {
-  await page.locator('#dashboardOverview [data-action="edit"]').click();
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
-  return page.locator("[data-machine-alerts]");
-}
-const machine = (section, id) => section.locator(`[data-machine="${id}"]`);
-const limit = (block, label) => block.getByLabel(label, { exact: true });
-
-test("the Machines Configure edits the shared limits, every machine's override and its volumes, and says they are shared", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const hosts = model.sources.find(s => s.id === "hosts");
-  const editor = hosts.machineAlerts;
-  const section = await configureMachines(page);
-  await expect(section.locator("legend")).toHaveText(editor.heading);
-  await expect(section).toContainText("Shared · saved immediately · applies to every Machines tile, its Detail and its Full view.");
-  const shared = machine(section, "defaults");
-  for (const field of editor.defaults.fields)
-    await expect(limit(shared, field.label)).toHaveValue(String(field.value));
-  for (const row of hosts.rows) {
-    const block = machine(section, row.id);
-    await expect(block.locator("h4")).toHaveText(row.label);
-    await expect(block.getByLabel("Use shared defaults", { exact: true })).toBeChecked();
-    await expect(limit(block, "RAM warning (%)")).toBeDisabled();
-    const mounts = [...(row.volumes || []).map(v => v.mount), ...(row.hiddenVolumes || [])].sort();
-    await expect(block.locator(".db-machine-mount")).toHaveText(mounts);
-  }
-  // Another tile's Configure has none of it. The sheet covers the tiles, so close it first.
-  await action(page, "close").click();
-  await tile(page, "ghWorkflows").locator('[data-action="configure"]').click();
-  await expect(page.locator("[data-machine-alerts]")).toHaveCount(0);
-});
-
-const configureFields = async (page) => {
-  await page.locator('#dashboardOverview [data-action="edit"]').click();
-  await tile(page, "services").locator('[data-action="configure"]').click();
-  const fields = page.locator("#dashboardForm .db-field:visible");
-  await expect(fields.first()).toBeVisible();
-  const sizes = await fields.evaluateAll((els) => els.map((el) => {
-    const box = el.getBoundingClientRect();
-    return { field: el.dataset.field, left: box.left, width: box.width, control: el.querySelector("input, select").getBoundingClientRect().height };
-  }));
-  expect(sizes.length).toBeGreaterThan(6);
-  return sizes;
-};
-const expectMenusMatchTextBoxes = (sizes) => {
-  const title = sizes.find((s) => s.field === "title").control;
-  for (const s of sizes) expect(Math.abs(s.control - title), `${s.field} is as tall as Tile name`).toBeLessThanOrEqual(1);
-};
-
-// The sheet is 440px whatever the window is, so its fields may not size
-// themselves to the window: four columns in it left each field 93px.
-for (const width of [1028, 1400]) {
-  test(`Configure's fields fit the side sheet at a ${width}px window, and its menus match its text boxes`, { tag: "@webkit" }, async ({ page, baseURL }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await openDashboard(page, baseURL);
-    const sizes = await configureFields(page);
-    for (const s of sizes) expect(s.width, `${s.field} is wide enough to read`).toBeGreaterThan(180);
-    expectMenusMatchTextBoxes(sizes);
-    // A view's heading has its row to itself, never a column beside a field.
-    const heads = await page.locator(".db-config-subhead:visible").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width - el.parentElement.getBoundingClientRect().width));
-    expect(heads.length).toBeGreaterThan(0);
-    for (const gap of heads) expect(Math.abs(gap)).toBeLessThanOrEqual(1);
-  });
-}
-
-test("Configure's fields stack one per row where the sheet is the whole window", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 540, height: 900 });
-  await openDashboard(page, baseURL);
-  const sizes = await configureFields(page);
-  for (const s of sizes) {
-    expect(Math.abs(s.left - sizes[0].left), `${s.field} starts its own row`).toBeLessThanOrEqual(1);
-    expect(s.width, `${s.field} fills its row`).toBeGreaterThan(400);
-  }
-});
-
-test("Configure's menus match its text boxes at a touch screen's larger text", { tag: "@webkit" }, async ({ browser, baseURL }) => {
-  const context = await browser.newContext({ viewport: { width: 1028, height: 900 }, hasTouch: true, isMobile: true });
-  try {
-    const page = await context.newPage();
-    await openDashboard(page, baseURL);
-    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
-    const sizes = await configureFields(page);
-    expect(sizes.find((s) => s.field === "title").control).toBeGreaterThan(40);
-    expectMenusMatchTextBoxes(sizes);
-  } finally {
-    await context.close();
-  }
-});
-
-test("Configure's checkboxes sit on the line of their labels", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 1028, height: 900 });
-  await openDashboard(page, baseURL);
-  const misplaced = (rows) => rows.evaluateAll((labels) => labels.filter((label) => {
-    const box = label.querySelector("input").getBoundingClientRect(), words = label.querySelector("span").getBoundingClientRect();
-    const middle = box.top + box.height / 2;
-    return !(box.right <= words.left && middle >= words.top && middle <= words.bottom);
-  }).map((label) => label.textContent));
-  const machines = (await configureMachines(page)).locator(".db-machine-inherit, .db-machine-volume");
-  expect(await machines.count()).toBeGreaterThan(4);
-  expect(await misplaced(machines)).toEqual([]);
-  await action(page, "close").click();
-  await tile(page, "ghWorkflows").locator('[data-action="configure"]').click();
-  const repos = page.locator(".db-repo-choices label");
-  expect(await repos.count()).toBeGreaterThan(1);
-  expect(await misplaced(repos)).toEqual([]);
-});
-
-test("shared limits, a machine's override and its reset save on the click, never with the tile's Apply", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const row = model.sources.find(s => s.id === "hosts").rows[0];
-  const section = await configureMachines(page);
-  const shared = machine(section, "defaults");
-  await limit(shared, "RAM warning (%)").fill("80");
-  await limit(shared, "RAM critical (%)").fill("95");
-  await shared.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(() => commandArgs(page, "machine_save_alerts")).toEqual([
-    { hostId: null, thresholds: expect.objectContaining({ ramWarning: 80, ramCritical: 95 }), width: expect.any(Number) },
-  ]);
-  // A machine that follows the shared limits shows the new ones.
-  await expect(limit(machine(section, row.id), "RAM warning (%)")).toHaveValue("80");
-  const block = machine(section, row.id);
-  await block.getByLabel("Use shared defaults", { exact: true }).uncheck();
-  await limit(block, "RAM warning (%)").fill("50");
-  await limit(block, "RAM critical (%)").fill("60");
-  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(async () => (await commandArgs(page, "machine_save_alerts")).at(-1)).toEqual(
-    { hostId: row.id, thresholds: expect.objectContaining({ ramWarning: 50, ramCritical: 60 }), width: expect.any(Number) },
-  );
-  await expect(block.getByLabel("Use shared defaults", { exact: true })).not.toBeChecked();
-  await block.getByLabel("Use shared defaults", { exact: true }).check();
-  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(async () => (await commandArgs(page, "machine_save_alerts")).at(-1))
-    .toEqual({ hostId: row.id, thresholds: null, width: expect.any(Number) });
-  await shared.getByRole("button", { name: "Reset defaults", exact: true }).click();
-  await expect.poll(async () => (await commandArgs(page, "machine_save_alerts")).at(-1))
-    .toEqual({ hostId: null, thresholds: null, width: expect.any(Number) });
-  await expect(limit(shared, "RAM warning (%)")).toHaveValue("70");
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-});
-
-test("saving one machine's limits keeps another machine's unsaved draft", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const [first, second] = model.sources.find(s => s.id === "hosts").rows;
-  const section = await configureMachines(page);
-  const other = machine(section, second.id);
-  await other.getByLabel("Use shared defaults", { exact: true }).uncheck();
-  await limit(other, "RAM warning (%)").fill("42");
-  const block = machine(section, first.id);
-  await block.getByLabel("Use shared defaults", { exact: true }).uncheck();
-  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(1);
-  await expect(limit(other, "RAM warning (%)")).toHaveValue("42");
-  await expect(other.getByLabel("Use shared defaults", { exact: true })).not.toBeChecked();
-});
-
-test("saving the shared limits keeps a machine's unsaved draft", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const [, second] = model.sources.find(s => s.id === "hosts").rows;
-  const section = await configureMachines(page);
-  const other = machine(section, second.id);
-  await other.getByLabel("Use shared defaults", { exact: true }).uncheck();
-  await limit(other, "RAM warning (%)").fill("42");
-  const shared = machine(section, "defaults");
-  await limit(shared, "RAM warning (%)").fill("80");
-  await limit(shared, "RAM critical (%)").fill("95");
-  await shared.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(1);
-  await shared.getByRole("button", { name: "Reset defaults", exact: true }).click();
-  await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(2);
-  await expect(other.getByLabel("Use shared defaults", { exact: true })).not.toBeChecked();
-  await expect(limit(other, "RAM warning (%)")).toHaveValue("42");
-  await expect(limit(other, "RAM warning (%)")).toBeEnabled();
-});
-
-test("an invalid unsaved limit holds the tile's Apply, and the block's own button still gates it (#852)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const section = await configureMachines(page);
-  const shared = machine(section, "defaults");
-  await limit(shared, "RAM warning (%)").fill("150");
-  await page.locator("#dashboard-title").fill("Machines now");
-  await action(page, "apply").click();
-  await expect(shared.locator(".db-action-error")).toHaveText(model.labels.unappliedShared);
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-  expect(await commandArgs(page, "machine_save_alerts")).toEqual([]);
-  // Reopened, the block's own button is still what gates a limit.
-  await page.locator(".db-inspector").getByRole("button", { name: "Close", exact: true }).click();
-  await page.locator(".db-discard").getByRole("button", { name: "Discard", exact: true }).click();
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
-  await limit(machine(page.locator("[data-machine-alerts]"), "defaults"), "RAM warning (%)").fill("150");
-  await machine(page.locator("[data-machine-alerts]"), "defaults").getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  expect(await commandArgs(page, "machine_save_alerts")).toEqual([]);
-});
-
-test("a refused limits save says so beside the machine and keeps the draft", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await page.evaluate(() => { window.__FAIL_ALERTS__ = true; });
-  const section = await configureMachines(page);
-  const shared = machine(section, "defaults");
-  await limit(shared, "RAM warning (%)").fill("99");
-  await shared.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect(section.locator(".db-action-error")).toHaveText("Could not save the machine alert limits.");
-  await expect(limit(shared, "RAM warning (%)")).toHaveValue("99");
-});
-
-test("the Configure volume list hides and shows a mount through the same command as the Disk strip", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const row = model.sources.find(s => s.id === "hosts").rows.find(r => (r.volumes || []).length);
-  const mount = row.volumes[0].mount;
-  const section = await configureMachines(page);
-  const box = () => machine(section, row.id).locator(`input[data-mount="${mount}"]`);
-  await expect(box()).toBeChecked();
-  await box().click();
-  await expect.poll(() => commandArgs(page, "machine_set_volume_hidden"))
-    .toEqual([{ hostId: row.id, mount, hidden: true, width: expect.any(Number) }]);
-  await expect(box()).not.toBeChecked();
-  await box().click();
-  await expect.poll(async () => (await commandArgs(page, "machine_set_volume_hidden")).at(-1))
-    .toEqual({ hostId: row.id, mount, hidden: false, width: expect.any(Number) });
-  await expect(box()).toBeChecked();
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-});
-
-test("a refused volume save puts the tick back", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const row = model.sources.find(s => s.id === "hosts").rows.find(r => (r.volumes || []).length);
-  const mount = row.volumes[0].mount;
-  await page.evaluate(() => { window.__FAIL_VOLUME__ = true; });
-  const section = await configureMachines(page);
-  const box = machine(section, row.id).locator(`input[data-mount="${mount}"]`);
-  await box.click();
-  await expect(section.locator(".db-action-error")).toHaveText("Could not save the hidden volumes.");
-  await expect(box).toBeChecked();
-});
-
-test("ticking a volume, or a poll adding and removing a mount, keeps the machine's typed limits (#620)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const hosts = model.sources.find(s => s.id === "hosts");
-  const row = hosts.rows.find(r => (r.volumes || []).length);
-  const mount = row.volumes[0].mount;
-  const section = await configureMachines(page);
-  const block = machine(section, row.id);
-  await block.getByLabel("Use shared defaults", { exact: true }).uncheck();
-  await limit(block, "RAM warning (%)").fill("42");
-  // A poll that brings a mount (removable media) and one that takes it away.
-  const withUsb = hosts.rows.map(r => r.id === row.id
-    ? { ...r, volumes: [...r.volumes, { ...r.volumes[0], mount: "/Volumes/USB" }] }
-    : r);
-  await page.evaluate(next => window.__SET_SOURCE_ROWS__("hosts", next), withUsb);
-  await expect(block.locator('input[data-mount="/Volumes/USB"]')).toHaveCount(1);
-  await expect(limit(block, "RAM warning (%)")).toHaveValue("42");
-  await page.evaluate(next => window.__SET_SOURCE_ROWS__("hosts", next), hosts.rows);
-  await expect(block.locator('input[data-mount="/Volumes/USB"]')).toHaveCount(0);
-  await expect(limit(block, "RAM warning (%)")).toHaveValue("42");
-  // Ticking a volume repaints the list from Rust's answer, not the limits.
-  await block.locator(`input[data-mount="${mount}"]`).click();
-  await expect.poll(() => commandArgs(page, "machine_set_volume_hidden")).toHaveLength(1);
-  await expect(block.locator(`input[data-mount="${mount}"]`)).not.toBeChecked();
-  await expect(limit(block, "RAM warning (%)")).toHaveValue("42");
-  await expect(limit(block, "RAM warning (%)")).toBeEnabled();
-  await expect(block.getByLabel("Use shared defaults", { exact: true })).not.toBeChecked();
-});
-
-test("after a shared save, unticking Use shared defaults prefills the new defaults, and a ticked machine shows them (#620)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const [first, second] = model.sources.find(s => s.id === "hosts").rows;
-  const section = await configureMachines(page);
-  const shared = machine(section, "defaults");
-  const inheriting = machine(section, first.id);
-  // The second machine holds a saved override, then ticks the box locally.
-  const overridden = machine(section, second.id);
-  await overridden.getByLabel("Use shared defaults", { exact: true }).uncheck();
-  await limit(overridden, "RAM warning (%)").fill("50");
-  await limit(overridden, "RAM critical (%)").fill("60");
-  await overridden.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(1);
-  await overridden.getByLabel("Use shared defaults", { exact: true }).check();
-  await limit(shared, "RAM warning (%)").fill("80");
-  await limit(shared, "RAM critical (%)").fill("95");
-  await shared.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(2);
-  await expect(limit(overridden, "RAM warning (%)")).toHaveValue("80");
-  await expect(limit(overridden, "RAM warning (%)")).toBeDisabled();
-  await inheriting.getByLabel("Use shared defaults", { exact: true }).uncheck();
-  await expect(limit(inheriting, "RAM warning (%)")).toHaveValue("80");
-  await expect(limit(inheriting, "RAM critical (%)")).toHaveValue("95");
-  // Apply sends what is shown: nothing for the ticked block, 80/95 for the unticked.
-  await overridden.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(async () => (await commandArgs(page, "machine_save_alerts")).at(-1))
-    .toEqual({ hostId: second.id, thresholds: null, width: expect.any(Number) });
-  await inheriting.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(async () => (await commandArgs(page, "machine_save_alerts")).at(-1))
-    .toEqual({ hostId: first.id, thresholds: expect.objectContaining({ ramWarning: 80, ramCritical: 95 }), width: expect.any(Number) });
-  await overridden.getByLabel("Use shared defaults", { exact: true }).uncheck();
-  await expect(limit(overridden, "RAM warning (%)")).toBeEnabled();
-});
-
 // Several 1s polls: every render calls refreshDefaults on a kept block.
 // Counts dashboard_view only: the 1s cockpit poll and OpenClaw's 2s poll go
 // through the same stub and would satisfy a count of every call without a
@@ -1888,171 +1211,6 @@ const afterRepaints = async (page) => {
   const start = await count();
   await expect.poll(count, { timeout: 8000 }).toBeGreaterThanOrEqual(start + 2);
 };
-
-test("a focused machine limit keeps focus across dashboard reads, and slow typing keeps every key (#747)", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureMachines(page);
-  const field = limit(machine(section, "defaults"), "RAM critical (%)");
-  await field.focus();
-  await expect(field).toBeFocused();
-  // No render that changes nothing may move a block: a removal, even one that
-  // re-inserts the node, is what hands focus to <body> (#747).
-  await page.evaluate(() => {
-    window.__BLOCK_REMOVALS__ = 0;
-    new MutationObserver((records) => {
-      for (const r of records) window.__BLOCK_REMOVALS__ += r.removedNodes.length;
-    }).observe(document.querySelector(".db-machine-blocks"), { childList: true });
-  });
-  await afterRepaints(page);
-  expect(await page.evaluate(() => window.__BLOCK_REMOVALS__)).toBe(0);
-  await expect(field).toBeFocused();
-  // One key per read: each key lands on the field, not on <body>.
-  await field.fill("");
-  const reads = () => page.evaluate(() => window.__CALLS__.filter(c => c.command === "dashboard_view").length);
-  for (const key of ["9", "5"]) {
-    const before = await reads();
-    await page.keyboard.press(key);
-    // Reads are serialized: read +2 cannot begin until read +1 has painted.
-    await expect.poll(reads, { timeout: 8000 }).toBeGreaterThanOrEqual(before + 2);
-  }
-  await expect(field).toHaveValue("95");
-  await expect(field).toBeFocused();
-});
-
-test("a focused machine limit keeps focus and its typed value when another machine block is added or removed, and a focused shared-defaults checkbox keeps focus when its own block is rebuilt (#747)", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const hosts = model.sources.find(s => s.id === "hosts");
-  const [first, second] = hosts.rows;
-  const section = await configureMachines(page);
-  const block = machine(section, first.id);
-  await block.getByLabel("Use shared defaults", { exact: true }).uncheck();
-  const field = limit(block, "RAM warning (%)");
-  await field.fill("42");
-  await field.focus();
-  // Removing another machine changes the set of blocks: replaceChildren runs.
-  const without = hosts.rows.filter(r => r.id !== second.id);
-  await page.evaluate(next => window.__SET_SOURCE_ROWS__("hosts", next), without);
-  await expect(machine(section, second.id)).toHaveCount(0);
-  await expect(field).toBeFocused();
-  await expect(field).toHaveValue("42");
-  await page.evaluate(next => window.__SET_SOURCE_ROWS__("hosts", next), hosts.rows);
-  await expect(machine(section, second.id)).toHaveCount(1);
-  await expect(field).toBeFocused();
-  await expect(field).toHaveValue("42");
-  // A changed label changes the block's signature: the block itself is rebuilt
-  // (from its saved state, so it follows the defaults again) and the focused
-  // shared-defaults checkbox is found again in it.
-  const toggle = () => machine(section, first.id).getByLabel("Use shared defaults", { exact: true });
-  await toggle().focus();
-  const renamed = hosts.rows.map(r => r.id === first.id ? { ...r, label: `${r.label} renamed` } : r);
-  await page.evaluate(next => window.__SET_SOURCE_ROWS__("hosts", next), renamed);
-  await expect(machine(section, first.id).locator("h4")).toContainText("renamed");
-  await expect(toggle()).toBeFocused();
-});
-
-test("a focused limit field of a machine with a saved override keeps focus when its own block is rebuilt (#747)", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const hosts = model.sources.find(s => s.id === "hosts");
-  const [first] = hosts.rows;
-  const section = await configureMachines(page);
-  const block = machine(section, first.id);
-  await block.getByLabel("Use shared defaults", { exact: true }).uncheck();
-  await limit(block, "RAM warning (%)").fill("50");
-  await limit(block, "RAM critical (%)").fill("60");
-  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(1);
-  const field = () => limit(machine(section, first.id), "RAM warning (%)");
-  await expect(field()).toBeEnabled();
-  await field().focus();
-  const before = await field().evaluate(el => (window.__OLD__ = el, el.id));
-  const renamed = hosts.rows.map(r => r.id === first.id ? { ...r, label: `${r.label} renamed` } : r);
-  await page.evaluate(next => window.__SET_SOURCE_ROWS__("hosts", next), renamed);
-  await expect(machine(section, first.id).locator("h4")).toContainText("renamed");
-  // The block was rebuilt, not kept: the old node is gone.
-  expect(await page.evaluate(() => window.__OLD__.isConnected)).toBe(false);
-  await expect(field()).toHaveAttribute("id", before);
-  await expect(field()).toBeFocused();
-});
-
-test("a focused volume checkbox keeps focus when a poll adds or removes a mount (#747)", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const hosts = model.sources.find(s => s.id === "hosts");
-  const row = hosts.rows.find(r => (r.volumes || []).length);
-  const mount = row.volumes[0].mount;
-  const section = await configureMachines(page);
-  const box = machine(section, row.id).locator(`input[data-mount="${mount}"]`);
-  await box.focus();
-  await expect(box).toBeFocused();
-  const withUsb = hosts.rows.map(r => r.id === row.id
-    ? { ...r, volumes: [...r.volumes, { ...r.volumes[0], mount: "/Volumes/USB" }] }
-    : r);
-  await page.evaluate(next => window.__SET_SOURCE_ROWS__("hosts", next), withUsb);
-  await expect(machine(section, row.id).locator('input[data-mount="/Volumes/USB"]')).toHaveCount(1);
-  await expect(box).toBeFocused();
-  await page.evaluate(next => window.__SET_SOURCE_ROWS__("hosts", next), hosts.rows);
-  await expect(machine(section, row.id).locator('input[data-mount="/Volumes/USB"]')).toHaveCount(0);
-  await expect(box).toBeFocused();
-});
-
-test("a saved override equal to a default keeps its stored value when the defaults move under an unsaved tick (#623)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const [first] = model.sources.find(s => s.id === "hosts").rows;
-  const section = await configureMachines(page);
-  const block = machine(section, first.id);
-  const toggle = block.getByLabel("Use shared defaults", { exact: true });
-  const shared = machine(section, "defaults");
-  const cpuDefault = await limit(shared, "CPU warning (%)").inputValue();
-  // B saves an override whose CPU warning equals the shared default.
-  await toggle.uncheck();
-  await limit(block, "RAM warning (%)").fill("50");
-  await limit(block, "RAM critical (%)").fill("60");
-  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(1);
-  await expect(limit(block, "RAM warning (%)")).toHaveValue("50");
-  // Tick, unsaved; then the shared CPU warning moves.
-  await toggle.check();
-  const moved = String(Number(cpuDefault) + 10);
-  await limit(shared, "CPU warning (%)").fill(moved);
-  await shared.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(2);
-  await expect(limit(block, "CPU warning (%)")).toHaveValue(moved);
-  await afterRepaints(page);
-  await toggle.uncheck();
-  await expect(limit(block, "CPU warning (%)")).toHaveValue(cpuDefault);
-  await expect(limit(block, "RAM warning (%)")).toHaveValue("50");
-});
-
-test("a typed limit survives tick, a repaint and untick (#620)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const [first] = model.sources.find(s => s.id === "hosts").rows;
-  const block = machine(await configureMachines(page), first.id);
-  const toggle = block.getByLabel("Use shared defaults", { exact: true });
-  await toggle.uncheck();
-  await limit(block, "RAM warning (%)").fill("42");
-  await toggle.check();
-  await afterRepaints(page);
-  await toggle.uncheck();
-  await expect(limit(block, "RAM warning (%)")).toHaveValue("42");
-});
-
-test("a saved override survives a local tick, a repaint and untick, and Apply sends it (#620)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const [first] = model.sources.find(s => s.id === "hosts").rows;
-  const block = machine(await configureMachines(page), first.id);
-  const toggle = block.getByLabel("Use shared defaults", { exact: true });
-  await toggle.uncheck();
-  await limit(block, "RAM warning (%)").fill("50");
-  await limit(block, "RAM critical (%)").fill("60");
-  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(() => commandArgs(page, "machine_save_alerts")).toHaveLength(1);
-  await toggle.check();
-  await afterRepaints(page);
-  await toggle.uncheck();
-  await expect(limit(block, "RAM warning (%)")).toHaveValue("50");
-  await block.getByRole("button", { name: "Save thresholds now", exact: true }).click();
-  await expect.poll(async () => (await commandArgs(page, "machine_save_alerts")).at(-1)).toEqual(
-    { hostId: first.id, thresholds: expect.objectContaining({ ramWarning: 50, ramCritical: 60 }), width: expect.any(Number) });
-});
 
 test("a fresh dashboard groups GitHub Runners by OS and architecture, and an added GitHub Runners tile starts grouped with List one click away", async ({ page, baseURL }) => {
   const original = await openDashboard(page, baseURL);
@@ -2086,20 +1244,17 @@ test("repo column sorts save direction, survive refresh, and support the keyboar
 
 test("repo selections persist and filter the tile and its Details", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
-  await action(page,"edit").click();
-  await tile(page,"ghWorkflows").locator('[data-action="configure"]').click();
-  await page.getByLabel("acme/pipe-fitting", {exact:true}).check();
-  await page.getByLabel("acme/widget", {exact:true}).check();
-  await page.getByLabel("Rows to show", {exact:true}).selectOption("all");
-  await action(page,"apply").click();
+  await onTilePage(page, "ghWorkflows", async (own) => {
+    await own.getByLabel("acme/pipe-fitting", {exact:true}).check();
+    await own.getByLabel("acme/widget", {exact:true}).check();
+    await own.locator("#tile-rowLimit").selectOption("all");
+  });
   expect((await savedLayout(page)).tiles.find(t => t.source === "ghWorkflows").selectedRepos).toEqual(["acme/pipe-fitting","acme/widget"]);
   await expect(tile(page,"ghWorkflows").locator('.db-item-name')).toHaveText(["pipe-fitting","widget"]);
   await openDetail(page, "ghWorkflows");
   await expect(page.locator('.db-detail-resource')).toHaveCount(2);
   await page.reload();
-  await action(page,"edit").click();
-  await tile(page,"ghWorkflows").locator('[data-action="configure"]').click();
-  await expect(page.getByLabel("acme/widget", {exact:true})).toBeChecked();
+  await onTilePage(page, "ghWorkflows", (own) => expect(own.getByLabel("acme/widget", {exact:true})).toBeChecked());
 });
 
 test("Rust expanded view renders sorted repos, grouped runners and live meters at narrow and wide sizes", async ({ page, baseURL }) => {
@@ -2406,36 +1561,16 @@ test("a vanished group in Full shows the empty-group message", async ({ page, ba
   expect(errors).toEqual([]);
 });
 
-test("repo checklist reconciles new readings without discarding the Configure draft", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await action(page,"edit").click();
-  await tile(page,"ghWorkflows").locator('[data-action="configure"]').click();
-  await page.getByLabel("acme/widget",{exact:true}).check();
-  await page.getByLabel("Tile name",{exact:true}).fill("Chosen repos");
-  await page.evaluate(() => { window.__SETTINGS_ROUTE__ = {editor:null,kinds:["account"]}; });
-  await action(page,"manage").click();
-  await expect(page.locator("#settings")).toBeVisible();
-  const rows = model.sources.find(s=>s.id==="ghWorkflows").rows;
-  await page.evaluate(rows=>window.__SET_SOURCE_ROWS__("ghWorkflows",rows),[...rows,{...rows[0],id:"acme/new-repo",label:"new-repo"}]);
-  await page.locator("#settingsClose").click();
-  await expect(page.getByLabel("acme/new-repo",{exact:true})).toBeVisible();
-  await expect(page.getByLabel("acme/widget",{exact:true})).toBeChecked();
-  await expect(page.getByLabel("Tile name",{exact:true})).toHaveValue("Chosen repos");
-  await page.getByLabel("acme/new-repo",{exact:true}).check();
-  await action(page,"apply").click();
-  expect((await savedLayout(page)).tiles.find(t=>t.source==="ghWorkflows").selectedRepos).toEqual(["acme/widget","acme/new-repo"]);
-});
-
 test("hidden library previews the saved scope and restores the original slot", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const original = await openDashboard(page, baseURL);
   await action(page, "edit").click();
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
   const title = '<img src=x onerror="alert(1)"> $& Remote';
-  await page.locator("#dashboard-title").fill(title);
-  await page.locator("#dashboard-scope").selectOption("remote");
-  await page.locator("#dashboard-width").selectOption("wide");
-  await action(page, "apply").click();
+  await onTilePage(page, "hosts", async (own) => {
+    await own.locator("#tile-title").fill(title);
+    await own.locator("#tile-scope").selectOption("remote");
+    await own.locator("#tile-width").selectOption("wide");
+  });
   const configured = (await savedLayout(page)).tiles[0];
   await tile(page, "hosts").locator('[data-action="hide"]').click();
   await tile(page, "ghRunners").locator('[data-action="hide"]').click();
@@ -2465,31 +1600,22 @@ test("removing a visible tile keeps source alerts, persists, and Undo restores i
   await page.setViewportSize({ width: 1024, height: 500 });
   const original = await openDashboard(page, baseURL);
   await action(page, "edit").click();
-  await tile(page, "ghWorkflows").locator('[data-action="configure"]').click();
-  await expect(page.locator(".db-removal")).toContainText("keeps its source and monitoring");
-  await action(page, "remove").click();
-  // The stub writes localStorage synchronously inside the click, so these
-  // waits do not fix a late write. After each of the three saves they turn a
-  // save that never landed into a named failure, and tell the candidates for
-  // #751 apart: a dashboard_save count poll fails if no save reached the stub
-  // (a busy or missing-tile drop, or a click that never reached the handler;
-  // only a trace tells those apart), a savedLayout poll fails if the save was
-  // sent but rejected, and the post-reload count fails if the reloaded page
-  // did not see the write.
+  const remove = (own) => own.locator('[data-do="remove"]').click();
+  await onTilePage(page, "ghWorkflows", remove);
+  // A save count tells a save that was never sent from one that was refused (#751).
   await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
-  await expect.poll(async () => (await savedLayout(page))?.tiles).toEqual(original.layout.tiles.filter(t => t.source !== "ghWorkflows"));
+  expect((await savedLayout(page)).tiles).toEqual(original.layout.tiles.filter(t => t.source !== "ghWorkflows"));
   await expect(tile(page, "ghWorkflows")).toHaveCount(0);
-  await expect(action(page, "undo")).toBeFocused();
-  await expect(action(page, "undo")).toBeInViewport({ ratio: 1 });
+  // There is no tile to go back to, so focus is on the toolbar.
+  await expect(action(page, "edit")).toBeFocused();
   await expect(page.locator(".db-attention-items button")).toHaveText(original.attention.map(a => a.label));
   await action(page, "undo").click();
   await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(2);
-  await expect.poll(async () => (await savedLayout(page))?.tiles).toEqual(original.layout.tiles);
-  await tile(page, "ghWorkflows").locator('[data-action="configure"]').click();
-  await action(page, "remove").click();
+  await expect.poll(async () => (await savedLayout(page)).tiles).toEqual(original.layout.tiles);
+  await onTilePage(page, "ghWorkflows", remove);
   await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(3);
-  await expect.poll(async () => (await savedLayout(page))?.tiles.some(t => t.source === "ghWorkflows")).toBe(false);
   await page.reload();
+  await expect(tile(page, "hosts")).toBeVisible();
   await expect(tile(page, "ghWorkflows")).toHaveCount(0);
   await expect(page.locator(".db-grid .db-tile")).toHaveCount(4);
 });
@@ -2544,8 +1670,7 @@ test("removing the final tile retains the empty dashboard and its independent al
   const original = await openDashboard(page, baseURL);
   await action(page, "edit").click();
   for (const t of original.layout.tiles) {
-    await page.locator(`[data-tile="${t.id}"] [data-action="configure"]`).click();
-    await action(page, "remove").click();
+    await onTilePage(page, t.source, (own) => own.locator('[data-do="remove"]').click());
   }
   await expect(page.locator(".db-grid .db-empty")).toBeVisible();
   await expect(page.locator(".db-attention-items button")).toHaveText(original.attention.map(a => a.label));
@@ -2554,99 +1679,35 @@ test("removing the final tile retains the empty dashboard and its independent al
   await action(page, "edit").click();
   await action(page, "catalog").click();
   await page.locator('[data-action="preset"][data-id="remote-machines"]').click();
-  await expect(page.locator(".db-placement-tile")).toHaveCount(1);
-  await action(page, "apply").click();
+  await page.locator("#settingsClose").click();
   await expect(page.locator(".db-grid .db-tile")).toHaveCount(1);
 });
 
-test("presets open scoped drafts, can be customized, and never save on selection or Return", async ({ page, baseURL }) => {
+test("each preset adds a scoped tile and opens its page", async ({ page, baseURL }) => {
   const original = await openDashboard(page, baseURL);
   await action(page, "edit").click();
   for (const preset of original.presets) {
     await action(page, "catalog").click();
     await page.locator(`[data-action="preset"][data-id="${preset.id}"]`).click();
-    await expect(page.locator("#dashboard-title")).toHaveValue(preset.tile.title);
-    await expect(page.locator("#dashboard-scope")).toHaveValue(preset.tile.scope);
-    await expect(page.locator("#dashboard-width")).toHaveValue(preset.tile.width);
-    await expect(page.locator(".db-preview-tile .db-tile-title")).toHaveText(preset.tile.title);
+    await expect(page.locator("#tile-title")).toHaveValue(preset.tile.title);
+    await expect(page.locator("#tile-scope")).toHaveValue(preset.tile.scope);
+    await expect(page.locator("#tile-width")).toHaveValue(preset.tile.width);
+    const own = page.locator("#tilePage .tile-preview");
+    await expect(own.locator(".db-tile-title")).toHaveText(preset.tile.title);
     const rows = original.sources.find(s => s.id === preset.tile.source).rows.filter(r => preset.tile.scope === "attention" ? r.attention : r.scopes.includes(preset.tile.scope));
     if (preset.tile.runnerView === "grouped") {
-      // Group rows are Rust's (the IPC double serves the fixture's own groups; scope filtering of them is Rust-tested).
-      await expect(page.locator(".db-preview-tile .db-item-name")).toHaveText(["LINUX · ARM64", "MACOS · ARM64"]); // the double does not scope-filter group rows
-      await expect(page.getByLabel("Runner view", { exact: true })).toHaveValue("grouped");
+      // Group rows are Rust's; the double serves the fixture's own, which it does not scope.
+      await expect(own.locator(".db-item-name")).toHaveText(["LINUX · ARM64", "MACOS · ARM64"]);
+      await expect(page.locator("#tile-runnerView")).toHaveValue("grouped");
     } else {
-      await expect(page.locator(".db-preview-tile .db-item-name")).toHaveText(rows.slice(0, preset.tile.source === "hosts" ? 4 : 5).map(r => r.label));
+      await expect(own.locator(".db-item-name")).toHaveText(rows.slice(0, preset.tile.source === "hosts" ? 4 : 5).map(r => r.label));
     }
-    await page.locator("#dashboard-scope").press("Enter");
-    expect(await savedLayout(page)).toBeNull();
-    await action(page, "close").click();
+    await page.locator("#settingsClose").click();
   }
-  await action(page, "catalog").click();
-  await page.locator('[data-action="preset"][data-id="linux-runners"]').click();
-  await page.locator("#dashboard-title").fill("Build runners");
-  await page.locator("#dashboard-presentation").selectOption("detailed");
-  await page.locator("#dashboard-position").selectOption("start");
-  await action(page, "apply").click();
-  const saved = (await savedLayout(page)).tiles[0];
-  expect(saved).toMatchObject({ title:"Build runners", source:"ghRunners", scope:"LINUX", presentation:"detailed", hidden:false });
-  expect(saved.id).not.toBe("draft");
-  await action(page, "undo").click();
-  expect((await savedLayout(page)).tiles).toEqual(original.layout.tiles);
-});
-
-test("tile placement previews an insertion without moving saved tiles, then persists and undoes it", async ({ page, baseURL }) => {
-  const original = await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  await action(page, "catalog").click();
-  await page.locator('[data-action="add"][data-id="hosts"]').click();
-  await page.getByLabel("Position", { exact: true }).selectOption("after:overview-ghWorkflows");
-  await page.locator("#dashboard-title").fill("Build machines");
-  await page.locator("#dashboard-width").selectOption("wide");
-  await expect(page.locator('.db-placement-tile[aria-current="true"]')).toHaveAttribute("data-width", "wide");
-  const order = ["Machines", "GitHub Repos", "Build machines", "GitHub Runners", "Service Health", "Sentry Crons"];
-  await expect(page.locator(".db-placement-title")).toHaveText(order);
-  await expect(page.locator(".db-grid .db-tile-title")).toHaveText(original.tiles.map(t => t.title));
-  expect(await savedLayout(page)).toBeNull();
-  await action(page, "apply").click();
-  await expect(page.locator(".db-grid .db-tile-title")).toHaveText(order);
-  expect((await savedLayout(page)).tiles[2].title).toBe("Build machines");
-  await expect(page.getByRole("button", {name:"Configure Build machines",exact:true})).toBeFocused();
-  await page.reload();
-  await expect(page.locator(".db-grid .db-tile-title")).toHaveText(order);
-  await action(page, "edit").click();
-  await page.getByRole("button", {name:"Configure Build machines",exact:true}).click();
-  await page.getByLabel("Position", { exact: true }).selectOption("start");
-  await action(page, "apply").click();
-  await expect(page.locator(".db-grid .db-tile-title").first()).toHaveText("Build machines");
-  await action(page, "undo").click();
-  await expect(page.locator(".db-grid .db-tile-title")).toHaveText(order);
-});
-
-test("keeping a position retains hidden slots and a missing destination requires another choice", async ({ page, baseURL }) => {
-  const original = await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  await tile(page, "ghWorkflows").locator('[data-action="hide"]').click();
-  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
-  await page.locator("#dashboard-title").fill("Build runners");
-  await expect(page.locator(".db-placement-tile")).toHaveCount(4);
-  await action(page, "apply").click();
-  expect((await savedLayout(page)).tiles.map(t => t.id)).toEqual(original.layout.tiles.map(t => t.id));
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
-  await page.getByLabel("Position", { exact: true }).selectOption("after:overview-services");
-  await page.evaluate(() => {
-    const next = JSON.parse(localStorage.getItem("test-dashboard"));
-    next.tiles.find(t => t.source === "services").hidden = true;
-    next.revision++;
-    window.__SET_LAYOUT__(next);
-  });
-  await expect(tile(page, "services")).toHaveCount(0);
-  await expect(page.locator(".db-placement-error")).toHaveText("That tile is no longer visible. Choose another position.");
-  const saves = await page.evaluate(() => window.__CALLS__.filter(c => c.command === "dashboard_save").length);
-  await action(page, "apply").click();
-  expect(await page.evaluate(() => window.__CALLS__.filter(c => c.command === "dashboard_save").length)).toBe(saves);
-  await page.getByLabel("Position", { exact: true }).selectOption("end");
-  await action(page, "apply").click();
-  expect((await savedLayout(page)).tiles.at(-1).source).toBe("hosts");
+  const added = (await savedLayout(page)).tiles.slice(original.layout.tiles.length);
+  expect(added.map((t) => t.title)).toEqual(original.presets.map((p) => p.tile.title));
+  expect(new Set(added.map((t) => t.id)).size, "each has an id of its own").toBe(added.length);
+  expect(added.some((t) => t.id === "draft")).toBe(false);
 });
 
 test.beforeEach(async ({ page }) => {
@@ -2741,55 +1802,6 @@ test("hidden tiles survive reopening, keep alerts, and can be restored", async (
   expect((await savedLayout(page)).revision).toBe(2);
 });
 
-test("adding a tile waits for its name, scope and size before saving", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  await action(page, "catalog").click();
-  await page.locator('[data-action="add"][data-id="hosts"]').click();
-  await expect(page.locator("#dashboardForm")).toBeVisible();
-  expect(await savedLayout(page)).toBeNull();
-  await expect(page.locator(".db-grid > .db-tile")).toHaveCount(5);
-  await page.locator("#dashboard-title").fill("Remote build machines");
-  await page.locator("#dashboard-scope").selectOption("remote");
-  await page.locator("#dashboard-width").selectOption("wide");
-  await expect(page.locator(".db-preview-tile")).toHaveAttribute("data-width", "wide");
-  await expect(page.locator(".db-preview-tile .db-tile-title")).toHaveText("Remote build machines");
-  await expect(page.locator(".db-preview-tile .db-item")).toHaveCount(3);
-  await page.locator("#dashboard-scope").press("Enter");
-  expect(await savedLayout(page)).toBeNull();
-  await action(page, "apply").click();
-  expect((await savedLayout(page)).tiles.at(-1)).toMatchObject({
-    title: "Remote build machines", source: "hosts", scope: "remote", width: "wide",
-  });
-  await expect(page.locator(".db-grid > .db-tile")).toHaveCount(6);
-  await action(page, "catalog").click();
-  await page.locator('[data-action="add"][data-id="usage"]').click();
-  await action(page, "close").click();
-  expect((await savedLayout(page)).tiles).toHaveLength(6);
-});
-
-test("a source detour keeps a new tile's draft and returns to its preview", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await page.evaluate(() => {
-    window.__SETTINGS_ROUTE__ = { editor: { kind: "local", entityId: null }, kinds: ["local"] };
-  });
-  await action(page, "edit").click();
-  await action(page, "catalog").click();
-  await page.locator('[data-action="add"][data-id="hosts"]').click();
-  await page.locator("#dashboard-title").fill("My workstation");
-  await page.locator("#dashboard-scope").selectOption("local");
-  await page.getByLabel("Position", { exact: true }).selectOption("start");
-  await action(page, "manage").click();
-  await expect(page.locator("#settingsBody .connection-heading h2")).toHaveText("This machine");
-  expect(await page.evaluate(() => window.__CALLS__.find(c => c.command === "settings_view").args)).toEqual({route:{source:"hosts",scope:"local"}});
-  await page.locator("#settingsClose").click();
-  await expect(page.locator("#dashboard-title")).toHaveValue("My workstation");
-  await expect(page.locator("#dashboard-scope")).toHaveValue("local");
-  await expect(page.getByLabel("Position", { exact: true })).toHaveValue("start");
-  await expect(page.locator(".db-preview-tile .db-item")).toHaveCount(1);
-  expect(await savedLayout(page)).toBeNull();
-});
-
 test("resource details open their editor while aggregate links show only relevant sources", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL);
   await page.evaluate(() => { window.__SETTINGS_ROUTE__ = {editor:null,kinds:["account"],heading:"GitHub sources",help:"Choose a source."}; });
@@ -2828,127 +1840,6 @@ test("Manage source on a Usage row opens Neon's, Sentry's or Vercel's steps, not
     await page.locator("#settingsClose").click();
     await action(page, "close").click();
   }
-});
-
-test("a late preview cannot replace a newer scope choice", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
-  await expect(page.locator(".db-preview-tile .db-item")).toHaveCount(4);
-  await page.evaluate(() => { window.__HOLD_PREVIEW__ = true; });
-  await page.locator("#dashboard-scope").selectOption("remote");
-  await expect.poll(() => page.evaluate(() => typeof window.__RELEASE_PREVIEW__)).toBe("function");
-  await page.locator("#dashboard-scope").selectOption("local");
-  await expect(page.locator(".db-preview-tile .db-item")).toHaveCount(1);
-  await page.evaluate(() => window.__RELEASE_PREVIEW__());
-  await expect(page.locator(".db-preview-tile .db-item")).toHaveCount(1);
-  await expect(page.locator(".db-preview-tile .db-tile-note")).toContainText("This machine");
-  expect(await savedLayout(page)).toBeNull();
-});
-
-// #858: WebKit has no scroll anchoring, so the preview filling above the shared
-// group pushes the cadence input out of the sheet. Chromium is made to behave
-// the same by turning its anchoring off on the sheet.
-test("a cadence link's input stays in view when the preview fills above it, without scroll anchoring (#858)", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 1024, height: 720 });
-  await openDashboard(page, baseURL);
-  await page.evaluate(() => { document.querySelector(".db-inspector").style.overflowAnchor = "none"; });
-  await action(page, "settings").click();
-  await page.locator('.nav-item[data-page="refresh"]').click();
-  await page.evaluate(() => { window.__HOLD_PREVIEW__ = true; });
-  await page.locator('.cadence-row[data-cadence="github"] .open-configure').nth(1).click();
-  await expect.poll(() => page.evaluate(() => typeof window.__RELEASE_PREVIEW__)).toBe("function");
-  const input = page.locator("#dashboard-cadence-github");
-  await expect(input).toBeFocused();
-  await page.evaluate(() => window.__RELEASE_PREVIEW__());
-  await expect(page.locator(".db-preview-tile")).toBeVisible();
-  await expect(input).toBeFocused();
-  await expect.poll(async () => {
-    const [box, sheet] = await Promise.all([input.boundingBox(), page.locator(".db-inspector").boundingBox()]);
-    // A pixel of slack for sub-pixel layout.
-    return box.y >= sheet.y - 1 && box.y + box.height <= sheet.y + sheet.height + 1;
-  }).toBe(true);
-});
-
-test("a duplicate has an independent scope, width and draft that polling preserves", async ({
-  page,
-  baseURL,
-}) => {
-  await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
-  await action(page, "duplicate").click();
-  await expect(page.locator(".db-tile")).toHaveCount(5);
-  await page.locator("#dashboard-title").fill("Remote machines only");
-  await page.locator("#dashboard-scope").selectOption("remote");
-  await page.locator("#dashboard-width").selectOption("wide");
-  await page.locator("#dashboard-presentation").selectOption("detailed");
-  const reads = await page.evaluate(
-    () => window.__CALLS__.filter((c) => c.command === "dashboard_view").length,
-  );
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          window.__CALLS__.filter((c) => c.command === "dashboard_view").length,
-      ),
-    )
-    .toBeGreaterThan(reads);
-  await expect(page.locator("#dashboard-title")).toHaveValue(
-    "Remote machines only",
-  );
-  await page.locator("#dashboard-title").press("Enter");
-  await expect(page.locator("#dashboardInspector")).toBeVisible();
-  await action(page, "apply").click();
-  await expect(page.locator("#dashboardInspector")).toBeHidden();
-  const layout = await savedLayout(page),
-    duplicate = layout.tiles[1];
-  expect(duplicate).toMatchObject({
-    title: "Remote machines only",
-    scope: "remote",
-    width: "wide",
-    presentation: "detailed",
-  });
-  expect(layout.tiles[0]).toMatchObject({
-    scope: "all",
-    width: "medium",
-    presentation: "summary",
-  });
-  expect(duplicate.id).not.toBe(layout.tiles[0].id);
-  const copied = page.locator(`[data-tile="${duplicate.id}"]`);
-  await expect(copied.locator('[data-action="row"][data-id="local"]')).toHaveCount(0);
-  await expect(tile(page, "hosts").locator('[data-action="row"][data-id="local"]')).toHaveCount(1);
-  await expect(copied).toHaveAttribute("data-width", "wide");
-});
-
-test("a failed save retains the old layout and the editable draft", async ({
-  page,
-  baseURL,
-}) => {
-  await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
-  await page.locator("#dashboard-title").fill("My machines");
-  await page.getByLabel("Position", { exact: true }).selectOption("end");
-  await page.evaluate(() => {
-    window.__FAIL_SAVE__ = true;
-  });
-  await action(page, "apply").click();
-  await expect(page.locator(".db-live-note")).toHaveText(
-    "Could not save the dashboard: disk unavailable.",
-  );
-  await expect(page.locator("#dashboard-title")).toHaveValue("My machines");
-  await expect(page.locator("#dashboard-title")).toBeEnabled();
-  await expect(page.getByLabel("Position", { exact: true })).toHaveValue("end");
-  await expect(tile(page, "hosts").locator("h2")).toHaveText("Machines");
-  await expect(action(page, "undo")).toBeDisabled();
-  expect(await savedLayout(page)).toBeNull();
-  await page.evaluate(() => {
-    window.__FAIL_SAVE__ = false;
-  });
-  await action(page, "apply").click();
-  await expect(tile(page, "hosts").locator("h2")).toHaveText("My machines");
-  expect((await savedLayout(page)).tiles.at(-1).source).toBe("hosts");
 });
 
 test("keyboard ordering, undo and dragging persist the visible order", async ({
@@ -3298,13 +2189,13 @@ test("a chip for a source with no tile opens the trouble panel with Add tile", a
   const { trouble } = chipTarget(model, "containers");
   await chip(page, "Containers").click();
   await expect(inspector(page)).toHaveAttribute("data-kind", "trouble");
+  await expect(inspector(page)).toHaveAccessibleName(trouble.title);
   await expect(inspector(page).locator("h3")).toHaveText(trouble.title);
   await expect(inspector(page)).toContainText(trouble.intro);
   for (const item of trouble.items) await expect(inspector(page)).toContainText(item.label);
   await expect(inspector(page).getByRole("button", { name: "Detail" })).toHaveCount(0);
   await inspector(page).getByRole("button", { name: trouble.add.label, exact: true }).click();
-  await expect(inspector(page)).toHaveAttribute("data-kind", "configure");
-  await expect(page.locator("#dashboard-title")).toHaveValue("Containers / VMs");
+  await expect(page.locator("#tilePage h2")).toHaveText("Containers / VMs");
   await expect(page.locator("#fullView")).toBeHidden();
 });
 
@@ -3716,16 +2607,13 @@ test("narrow layouts wrap tiles and render saved names as text", async ({
 }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
   const title = '<img src=x onerror="alert(1)"> $& Long machine name';
-  await page.locator("#dashboard-title").fill(title);
-  await expect(page.locator('.db-placement-tile[aria-current="true"] .db-placement-title')).toHaveText(title);
-  await expect(page.locator(".db-placement-tile img")).toHaveCount(0);
-  const previewXs = await page.locator(".db-placement-tile").evaluateAll(els => els.map(el => el.getBoundingClientRect().x));
-  expect(new Set(previewXs).size).toBe(1);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
-  await action(page, "apply").click();
+  await onTilePage(page, "hosts", async (own) => {
+    await own.locator("#tile-title").fill(title);
+    await own.locator("#tile-title").press("Tab");
+    await expect(own.locator(".db-tile-title")).toHaveText(title);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  });
   await expect(tile(page, "hosts").locator("h2")).toHaveText(title);
   await expect(tile(page, "hosts").locator("img")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
@@ -3735,8 +2623,8 @@ test("narrow layouts wrap tiles and render saved names as text", async ({
     .locator(".db-tile")
     .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().x));
   expect(new Set(xs).size).toBe(1);
-  await tile(page, "ghWorkflows").locator('[data-action="configure"]').click();
-  await expect(page.locator('#dashboard-position option[value="after:overview-hosts"]')).toHaveText(`After ${title}`);
+  await onTilePage(page, "ghWorkflows", (own) =>
+    expect(own.locator('#tile-position option[value="after:overview-hosts"]')).toHaveText(`After ${title}`));
 });
 
 test("repo rows carry issues, ready and PRs on the row, in summary and in detail", async ({
@@ -3786,10 +2674,7 @@ test("repo rows carry issues, ready and PRs on the row, in summary and in detail
   expect(status.x).toBeGreaterThanOrEqual(counts.x + counts.width);
   await expect(item("acme/pipe-fitting").locator(".db-value")).toHaveText("Running");
   // Detailed adds the remaining columns beneath, without repeating the three.
-  await action(page, "edit").click();
-  await repos.locator('[data-action="configure"]').click();
-  await page.locator("#dashboard-presentation").selectOption("detailed");
-  await action(page, "apply").click();
+  await onTilePage(page, "ghWorkflows", (own) => own.locator("#tile-presentation").selectOption("detailed"));
   const row = item("acme/pipe-fitting").locator("xpath=..");
   await expect(row.locator(".db-extra-metrics .db-muted")).toHaveText(["REMOTE", "LOCAL", "WT", "JOBS", "LONGEST"]);
   await expect(row.locator(".db-row-counts")).toHaveCount(1);
@@ -3856,124 +2741,8 @@ test("a repo waiting on approval reads Waiting, pulses, and opens GitHub at Rust
   expect(await opened()).toHaveLength(1);
 });
 
-// The poll cadences moved from Settings into the Configure of the tile(s) they
-// feed (#614, #615). Nine sources carry them: AI Usage three (its Claude
-// rollups, plan limits and the metered providers' API spend), Usage its metered
-// providers, which both tiles share, and GitHub's one on both its Repos and
-// GitHub Runners tiles; Machines carries none.
 const CADENCE_SOURCES = ["containers", "ghWorkflows", "ghRunners", "services", "aiUsage", "usage", "azureCost", "actionsBilling", "sentryCrons"];
 const cadencesOf = (model, id) => model.sources.find(s => s.id === id).cadences;
-async function configureCadence(page, source, panel = null) {
-  await page.locator('#dashboardOverview [data-action="edit"]').click();
-  await page.locator('#dashboardOverview [data-action="catalog"]').click();
-  await page.locator(`[data-action="add"][data-id="${source}"]`).click();
-  return page.locator(panel ? `[data-cadence="${panel}"]` : "[data-cadence]");
-}
-
-test("each source's Configure shows its poll cadence with the floor, the reason and the shared note (#614)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  expect(CADENCE_SOURCES.every(id => cadencesOf(model, id)?.length)).toBe(true);
-  expect(cadencesOf(model, "hosts")).toBeUndefined();
-  expect(cadencesOf(model, "aiUsage").map(c => c.id).sort()).toEqual(["claude_rollups", "plan_usage", "usage_providers"]);
-  expect(cadencesOf(model, "usage").map(c => c.id)).toEqual(["usage_providers"]);
-  expect(cadencesOf(model, "ghWorkflows").map(c => c.id)).toEqual(["github"]);
-  expect(cadencesOf(model, "ghRunners").map(c => c.id)).toEqual(["github"]);
-  expect(cadencesOf(model, "services").map(c => c.id)).toEqual(["services"]);
-  expect(cadencesOf(model, "actionsBilling").map(c => c.id)).toEqual(["actions_billing"]);
-  const cadences = CADENCE_SOURCES.flatMap(id => cadencesOf(model, id).map(c => [id, c]));
-  expect(cadences.some(([, c]) => c.configured) && cadences.some(([, c]) => !c.configured),
-    "the fixture needs both renderings").toBe(true);
-  for (const [id, c] of cadences) {
-    const section = await configureCadence(page, id, c.id);
-    await expect(page.locator("[data-cadence]")).toHaveCount(cadencesOf(model, id).length);
-    await expect(section.locator("legend")).toHaveText(c.heading);
-    await expect(section.locator("input")).toHaveValue(c.valueText);
-    expect(c.valueText, "words, not seconds").toMatch(/^\d+ (second|minute|hour)s?$/);
-    expect(c.label).not.toContain("(seconds)");
-    await expect(section.locator("input")).toHaveAttribute("type", "text");
-    await expect(section.locator(".db-cadence-status")).toHaveText(c.status);
-    await expect(section.locator(".db-cadence-help")).toHaveText(c.help);
-    await expect(section.locator(".db-cadence-shared")).toHaveText(c.shared);
-    await expect(section.locator(".db-cadence-shared")).toContainText("applies to every");
-    await expect(section.locator('[data-action="cadence-reset"]')).toBeEnabled({ enabled: c.configured });
-    await page.reload();
-  }
-  await page.locator('#dashboardOverview [data-action="edit"]').click();
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
-  await expect(page.locator("[data-cadence]")).toHaveCount(0);
-});
-
-async function configureBilling(page) {
-  await configureCadence(page, "actionsBilling");
-  return page.locator("[data-billing-alerts]");
-}
-
-test("the Actions billing tile's Configure has Billing alerts with Rust's controls, values and shared note (#770)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const editor = model.sources.find(s => s.id === "actionsBilling").billingAlerts;
-  expect(editor.fields.map(f => f.id)).toEqual(["spikeMultiple", "spikeFloorMinutes", "selfHostedRepos"]);
-  const section = await configureBilling(page);
-  await expect(section).toHaveCount(1);
-  await expect(section.locator("legend")).toHaveText(editor.heading);
-  await expect(section.locator(".db-billing-shared")).toHaveText(editor.shared);
-  await expect(section.locator(".db-billing-shared")).toContainText("applies to every Actions billing tile");
-  await expect(section.locator(".db-billing-help")).toHaveText(editor.help);
-  for (const f of editor.fields) {
-    const input = section.locator(`input[data-field="${f.id}"]`);
-    await expect(input).toHaveValue(String(f.value));
-    await expect(section.locator(`label[for="dashboard-billing-${f.id}"]`)).toHaveText(f.label);
-  }
-  await page.reload();
-  await page.locator('#dashboardOverview [data-action="edit"]').click();
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
-  await expect(page.locator("[data-billing-alerts]")).toHaveCount(0);
-});
-
-test("a Billing alerts change saves on the change through actions_billing_save_alerts, never through the tile's Apply (#770)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureBilling(page);
-  const multiple = section.locator('input[data-field="spikeMultiple"]');
-  await multiple.fill("5");
-  await multiple.press("Tab");
-  await expect.poll(() => commandArgs(page, "actions_billing_save_alerts")).toHaveLength(1);
-  const [sent] = await commandArgs(page, "actions_billing_save_alerts");
-  expect(sent).toEqual({
-    alerts: { spikeMultiple: 5, spikeFloorMinutes: expect.any(Number), selfHostedRepos: expect.any(String) },
-    width: expect.any(Number),
-  });
-  const repos = section.locator('input[data-field="selfHostedRepos"]');
-  await repos.fill("alpha, beta");
-  await repos.press("Tab");
-  await expect.poll(async () => (await commandArgs(page, "actions_billing_save_alerts")).at(-1)?.alerts)
-    .toEqual({ spikeMultiple: 5, spikeFloorMinutes: sent.alerts.spikeFloorMinutes, selfHostedRepos: "alpha, beta" });
-  await expect(repos).toHaveValue("alpha, beta");
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-});
-
-test("a refused Billing alerts value shows the refusal beside the section and keeps what was typed (#770)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureBilling(page);
-  const multiple = section.locator('input[data-field="spikeMultiple"]');
-  await multiple.fill("1");
-  await multiple.press("Tab");
-  const error = page.locator("[data-billing-alerts] > .db-action-error");
-  await expect(error).toBeVisible();
-  await expect(error).toContainText("spike multiple");
-  await expect(multiple).toHaveValue("1");
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-});
-
-test("a typed Billing alerts value survives the dashboard's repaint (#770)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureBilling(page);
-  const floor = section.locator('input[data-field="spikeFloorMinutes"]');
-  await floor.fill("777");
-  const reads = () => page.evaluate(() => window.__CALLS__.filter(c => c.command === "dashboard_view").length);
-  const before = await reads();
-  await expect.poll(reads, { timeout: 8000 }).toBeGreaterThan(before + 1);
-  await expect(floor).toHaveValue("777");
-});
-
 test("a shared cadence is labelled per tile and only a metered one carries the spend sentence (#859)", async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const find = (source, id) => cadencesOf(model, source).find(c => c.id === id);
@@ -3985,195 +2754,6 @@ test("a shared cadence is labelled per tile and only a metered one carries the s
       expect(c.help.includes("spend decision"), c.id).toBe(!unmetered.has(c.id));
     }
   }
-});
-
-test("a valid cadence saves through panel_interval_save on the click, never through the tile's Apply (#614)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const [c] = cadencesOf(model, "containers");
-  const section = await configureCadence(page, "containers");
-  await section.locator("input").fill("45 minutes");
-  await section.locator('[data-action="cadence-apply"]').click();
-  await expect.poll(() => commandArgs(page, "panel_interval_save"))
-    .toEqual([{ panel: c.id, text: "45 minutes", width: expect.any(Number) }]);
-  await expect(section.locator(".db-cadence-status")).toHaveText("Set to 45 minutes.");
-  await section.locator('[data-action="cadence-reset"]').click();
-  await expect.poll(() => commandArgs(page, "panel_interval_clear"))
-    .toEqual([{ panel: c.id, width: expect.any(Number) }]);
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-});
-
-test("a below-floor cadence is refused with the floor's reason, not clamped, and the typed value stays (#614)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const [c] = cadencesOf(model, "azureCost");
-  const section = await configureCadence(page, "azureCost");
-  await section.locator("input").fill("30 seconds");
-  await section.locator('[data-action="cadence-apply"]').click();
-  // Beside the section, never inside the button it came from.
-  const error = page.locator("[data-cadence] > .db-action-error");
-  await expect(error).toBeVisible();
-  await expect(error).toContainText("below the 1 minute floor");
-  await expect(error).toContainText(c.help);
-  await expect(page.locator("[data-cadence] button .db-action-error")).toHaveCount(0);
-  // The button reads its own verb, not the tile's "Apply"; its accessible name
-  // adds the cadence it applies, so the two are never the same control by name.
-  const apply = section.locator('[data-action="cadence-apply"]');
-  await expect(apply).toHaveText(c.applyLabel);
-  await expect(apply).toHaveAccessibleName(`${c.applyLabel} ${c.label}`);
-  // Not clamped to the floor, and the saved state is untouched.
-  await expect(section.locator("input")).toHaveValue("30 seconds");
-  await expect(section.locator(".db-cadence-status")).toHaveText(c.status);
-});
-
-test("a typed cadence survives the dashboard's repaint (#614)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureCadence(page, "containers");
-  await section.locator("input").fill("77 minutes");
-  const reads = () => page.evaluate(() => window.__CALLS__.filter(c => c.command === "dashboard_view").length);
-  const before = await reads();
-  await expect.poll(reads, { timeout: 8000 }).toBeGreaterThan(before + 1);
-  await expect(section.locator("input")).toHaveValue("77 minutes");
-});
-
-test("a 6 hour cadence shows as words (not 21600), and typing 15 minutes sends that text and reads back as 15 minutes (#860)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const [c] = cadencesOf(model, "azureCost");
-  const section = await configureCadence(page, "azureCost");
-  expect(c.valueText).toBe("6 hours");
-  await expect(section.locator("input")).toHaveValue("6 hours");
-  await section.locator("input").fill("15 minutes");
-  await section.locator('[data-action="cadence-apply"]').click();
-  await expect.poll(() => commandArgs(page, "panel_interval_save"))
-    .toEqual([{ panel: c.id, text: "15 minutes", width: expect.any(Number) }]);
-  await expect(section.locator(".db-cadence-status")).toHaveText("Set to 15 minutes.");
-  await expect(section.locator("input")).toHaveValue("15 minutes");
-});
-
-test("a typed cadence is sent as typed, and text that is not a duration is refused in Rust's words (#860)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const model = await openDashboard(page, baseURL);
-  const [c] = cadencesOf(model, "containers");
-  const section = await configureCadence(page, "containers");
-  const sent = [];
-  for (const typed of ["", "1.5 hours", "-5 minutes", "900"]) {
-    sent.push({ panel: "containers", text: typed, width: expect.any(Number) });
-    await section.locator("input").fill(typed);
-    await section.locator('[data-action="cadence-apply"]').click();
-    await expect.poll(() => commandArgs(page, "panel_interval_save")).toEqual(sent);
-    await expect(page.locator("[data-cadence] > .db-action-error")).toContainText("such as 90 seconds, 15 minutes or 4 hours");
-    // Refused: the field keeps what was typed, the status is untouched, and
-    // nothing was saved.
-    await expect(section.locator("input")).toHaveValue(typed);
-    await expect(section.locator(".db-cadence-status")).toHaveText(c.status);
-    await expect(section.locator(".db-cadence-status")).not.toContainText("Set to");
-  }
-});
-
-test("saving the value in another spelling takes Rust's words back into the box and releases the tile's Apply (#860)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await configureRunners(page);
-  const section = page.locator('[data-cadence="github"]');
-  await section.locator("input").fill("2 minutes");
-  await section.locator('[data-action="cadence-apply"]').click();
-  await expect(section.locator(".db-cadence-status")).toHaveText("Set to 2 minutes.");
-  // The same seconds, spelled short: Rust's words do not change, so the box
-  // must be refilled by the save itself.
-  await section.locator("input").fill("2m");
-  await section.locator('[data-action="cadence-apply"]').click();
-  await expect.poll(() => commandArgs(page, "panel_interval_save")).toHaveLength(2);
-  await expect(section.locator("input")).toHaveValue("2 minutes");
-  await tileApply(page).click();
-  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
-});
-
-// Proves only the webview half: a huge duration is sent as typed and a thrown
-// refusal is shown. The IPC double types the sentence by hand, so the wording is
-// guarded by the Rust tests `a_cadence_above_the_largest_storable_is_refused_in_rusts_words`
-// and `a_typed_cadence_is_read_as_a_duration` (app/src-tauri/src/main.rs); only
-// the IPC hop itself (the `text` argument reaching the command) is covered by
-// the manual smoke checklist.
-test("a cadence over u32::MAX is sent as typed and a thrown refusal is shown (#649)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureCadence(page, "containers");
-  for (const typed of ["99999999999 hours", "10000000000 seconds"]) {
-    await section.locator("input").fill(typed);
-    await section.locator('[data-action="cadence-apply"]').click();
-    await expect.poll(async () => (await commandArgs(page, "panel_interval_save")).at(-1).text).toBe(typed);
-    const error = page.locator("[data-cadence] > .db-action-error");
-    await expect(error).toContainText("largest cadence that can be stored");
-  }
-  await expect(section.locator(".db-cadence-status")).not.toContainText("Set to");
-});
-
-test("a draft is replaced by the saved value when the saved cadence changes under it (#623)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureCadence(page, "containers");
-  await section.locator("input").fill("45 minutes");
-  await section.locator('[data-action="cadence-apply"]').click();
-  await expect(section.locator(".db-cadence-status")).toHaveText("Set to 45 minutes.");
-  await section.locator("input").fill("77 minutes");
-  await section.locator('[data-action="cadence-reset"]').click();
-  await expect(section.locator(".db-cadence-status")).toHaveText("Using the default.");
-  await expect(section.locator("input")).toHaveValue("45 minutes");
-});
-
-test("a failed cadence save says so beside the section, keeps the typed value and the status (#614)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const [c] = cadencesOf(model, "containers");
-  await page.evaluate(() => { window.__FAIL_CADENCE__ = true; });
-  const section = await configureCadence(page, "containers");
-  await section.locator("input").fill("45 minutes");
-  await section.locator('[data-action="cadence-apply"]').click();
-  await expectNoticeBesideSection(section, "Could not save the poll cadence.");
-  await expect(section.locator("input")).toHaveValue("45 minutes");
-  await expect(section.locator(".db-cadence-status")).toHaveText(c.status);
-});
-
-test("one GitHub cadence is on both of its tiles, and a save from either moves both (#615)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const [repos] = cadencesOf(model, "ghWorkflows");
-  const [runners] = cadencesOf(model, "ghRunners");
-  expect(runners).toEqual(repos);
-  expect(repos.shared).toContain("every GitHub Repos tile and every GitHub Runners tile");
-  for (const [saveIn, readIn] of [["ghWorkflows", "ghRunners"], ["ghRunners", "ghWorkflows"]]) {
-    await page.goto(baseURL);
-    const section = await configureCadence(page, saveIn, "github");
-    await section.locator("input").fill("11 minutes");
-    await section.locator('[data-action="cadence-apply"]').click();
-    await expect.poll(() => commandArgs(page, "panel_interval_save"))
-      .toEqual([{ panel: "github", text: "11 minutes", width: expect.any(Number) }]);
-    await expect(section.locator(".db-cadence-status")).toHaveText("Set to 11 minutes.");
-    // The other tile, opened in the same session, now carries the same value:
-    // one key, not a copy per tile.
-    await page.locator('#dashboardOverview [data-action="catalog"]').click();
-    await page.locator(`[data-action="add"][data-id="${readIn}"]`).click();
-    const other = page.locator('[data-cadence="github"]');
-    await expect(other).toHaveCount(1);
-    await expect(other.locator("input")).toHaveValue("11 minutes");
-    await expect(other.locator(".db-cadence-status")).toHaveText("Set to 11 minutes.");
-  }
-});
-
-test("the AI Usage tile's cadences each save, and refuse, on their own box", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const cadence = id => cadencesOf(model, "aiUsage").find(c => c.id === id);
-  const rollups = cadence("claude_rollups");
-  const plans = cadence("plan_usage");
-  await configureCadence(page, "aiUsage");
-  await expect(page.locator("[data-cadence]")).toHaveCount(3);
-  const rollupBox = page.locator(`[data-cadence="${rollups.id}"]`);
-  const planBox = page.locator(`[data-cadence="${plans.id}"]`);
-  // Enter applies the box it was pressed in, not the first one on the page.
-  await planBox.locator("input").fill("10 minutes");
-  await planBox.locator("input").press("Enter");
-  await expect.poll(() => commandArgs(page, "panel_interval_save"))
-    .toEqual([{ panel: plans.id, text: "10 minutes", width: expect.any(Number) }]);
-  await expect(planBox.locator(".db-cadence-status")).toHaveText("Set to 10 minutes.");
-  await expect(rollupBox.locator(".db-cadence-status")).toHaveText(rollups.status);
-  // A refusal lands beside the box it came from, never its neighbour.
-  await planBox.locator("input").fill("30 seconds");
-  await planBox.locator('[data-action="cadence-apply"]').click();
-  await expect(planBox.locator(":scope > .db-action-error")).toContainText("below the 1 minute floor");
-  await expect(rollupBox.locator(".db-action-error")).toHaveCount(0);
 });
 
 const viewItems = (page, source) => tile(page, source).getByRole("menuitem");
@@ -4426,19 +3006,6 @@ test("a view the frontend cannot open is not painted", async ({ page, baseURL })
   await expect(page.getByRole("menuitem", { name: "Chart" })).toHaveCount(0);
 });
 
-test("View → Configure opens that tile's Configure from the overview in one pick", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL, false, healthyRepos);
-  const configure = model.tiles[0].views.find((v) => v.id === "configure");
-  expect(configure?.label).toBeTruthy();
-  await expect(page.locator("#dashboardInspector")).toBeHidden();
-  await viewButton(page, "ghWorkflows").click();
-  await page.getByRole("menuitem", { name: configure.label, exact: true }).click();
-  await expect(page.locator("#dashboardInspector")).toBeVisible();
-  await expect(page.locator("#dashboardInspector").getByLabel("Tile name")).toHaveValue(HEALTHY.title);
-  await expect(viewItems(page, "ghWorkflows")).toHaveCount(0);
-  await expect(tile(page, "ghWorkflows").locator('[data-action="configure"]')).toBeVisible();
-});
-
 test("View → Configure does not turn editing on in the sample preview", async ({ page }) => {
   // No `window.__TAURI__` stub: the page loads Rust's sample dump, where Edit is disabled.
   await page.goto("/index.html");
@@ -4509,332 +3076,7 @@ test("the View menu of a bottom-row tile stays inside a fitted window and adds n
   expect(await scrollHeight()).toBe(before);
 });
 
-// --- A tile's Configure configures every view (#647) -------------------------
-
-const editTile = async (page, id) => {
-  await page.locator('#dashboardOverview [data-action="edit"]').click();
-  await page.locator(`[data-tile="${id}"] [data-action="configure"]`).click();
-};
-const pageButton = (page, label) => page.locator(".db-config-switch").getByRole("button", { name: label, exact: true });
-const configPage = (page, id) => page.locator(`.db-config-page[data-page="${id}"]`);
 const savedTile = async (page, id) => (await savedLayout(page)).tiles.find((t) => t.id === id);
-
-test("Configure's switch lists This tile and every view Rust names, one page each", async ({ page, baseURL }) => {
-  // A view Rust adds appears in the switch and gets its page without the
-  // frontend changing: the payload grows a third view here.
-  const model = await openDashboard(page, baseURL, false, (view) => {
-    view.configure.pages.push({ id: "extra", label: "Extra view" });
-    view.configure.pageFields.extra = [{ field: "rowGapPx", sources: null }];
-  });
-  await editTile(page, "overview-hosts");
-  const labels = model.configure.pages.map((p) => p.label);
-  expect(labels.slice(0, 3)).toEqual(["This tile", "Detail", "Full view"]);
-  await expect(page.locator(".db-config-switch")).toHaveAttribute("aria-label", model.configure.switchLabel);
-  await expect(page.locator(".db-config-switch button")).toHaveText(labels);
-  // Settings for every view sit above the switch, not on a page.
-  const above = page.locator(".db-every-view");
-  await expect(above.getByLabel("Tile name")).toBeVisible();
-  await expect(above.getByLabel("Show", { exact: true })).toBeVisible();
-  await expect(page.locator(".db-config-switch").getByLabel("Tile name")).toHaveCount(0);
-  // This tile is first and showing; the others are not.
-  await expect(pageButton(page, "This tile")).toHaveAttribute("aria-pressed", "true");
-  await expect(configPage(page, "tile")).toBeVisible();
-  await expect(configPage(page, "detail")).toBeHidden();
-  await expect(configPage(page, "tile").getByLabel("Presentation")).toBeVisible();
-  // Detail: the Table/List choice.
-  await pageButton(page, "Detail").click();
-  await expect(pageButton(page, "Detail")).toHaveAttribute("aria-pressed", "true");
-  await expect(configPage(page, "detail")).toBeVisible();
-  await expect(configPage(page, "tile")).toBeHidden();
-  await expect(configPage(page, "detail").getByLabel(model.configure.detailView.label)).toBeVisible();
-  // Full view: a Machines tile's core rows, overflow and row spacing.
-  await pageButton(page, "Full view").click();
-  const full = configPage(page, "full");
-  await expect(full).toBeVisible();
-  for (const field of ["coreRowSpan", "hostOverflow", "rowGapPx"])
-    await expect(full.getByLabel(model.configure[field].label)).toBeVisible();
-  await expect(full.getByLabel(model.configure.runnerFullView.label)).toHaveCount(0);
-  await expect(full.getByText(model.configure.coreRowSpan.help)).toBeVisible();
-  // The added view's page.
-  await pageButton(page, "Extra view").click();
-  await expect(configPage(page, "extra").locator('[data-field="rowGapPx"]')).toBeVisible();
-  await expect(full).toBeHidden();
-});
-
-test("each source's Full view page holds only the settings that apply to it", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await editTile(page, "overview-ghRunners");
-  await pageButton(page, "Full view").click();
-  const full = configPage(page, "full");
-  await expect(full.getByLabel(model.configure.runnerFullView.label)).toBeVisible();
-  await expect(full.getByLabel(model.configure.rowGapPx.label)).toBeVisible();
-  await expect(full.getByLabel(model.configure.coreRowSpan.label)).toHaveCount(0);
-  await expect(full.getByLabel(model.configure.hostOverflow.label)).toHaveCount(0);
-  await page.locator('#dashboardOverview [data-action="close"]').click();
-  await page.locator('[data-tile="overview-ghWorkflows"] [data-action="configure"]').click();
-  // A single-page source has no switch: its Full view field is on the page.
-  await expect(page.locator(".db-config-switch button")).toHaveCount(0);
-  await expect(full.getByLabel(model.configure.rowGapPx.label)).toBeVisible();
-  await expect(full.getByLabel(model.configure.runnerFullView.label)).toHaveCount(0);
-  await expect(full.getByLabel(model.configure.coreRowSpan.label)).toHaveCount(0);
-});
-
-test("Apply saves the tile's own settings from any page", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await editTile(page, "overview-hosts");
-  await pageButton(page, "Full view").click();
-  const full = configPage(page, "full");
-  await full.getByLabel(model.configure.coreRowSpan.label).fill("3");
-  await full.getByLabel(model.configure.hostOverflow.label).selectOption("tabs");
-  await full.getByLabel(model.configure.rowGapPx.label).fill("4");
-  await pageButton(page, "Detail").click();
-  await configPage(page, "detail").getByLabel(model.configure.detailView.label).selectOption("list");
-  // Apply on the Detail page saves the Full view page's values too.
-  await page.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect.poll(() => savedTile(page, "overview-hosts")).toMatchObject({
-    coreRowSpan: 3, hostOverflow: "tabs", rowGapPx: 4, detailView: "list",
-  });
-  // Other tiles are untouched.
-  expect(await savedTile(page, "overview-ghRunners")).toMatchObject({ coreRowSpan: 2, hostOverflow: "stack", rowGapPx: 0, detailView: "table" });
-});
-
-test("a GitHub Runners tile's Full view and Detail choices save separately", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await editTile(page, "overview-ghRunners");
-  await pageButton(page, "Full view").click();
-  await configPage(page, "full").getByLabel(model.configure.runnerFullView.label).selectOption("list");
-  await page.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect.poll(() => savedTile(page, "overview-ghRunners")).toMatchObject({ runnerFullView: "list", detailView: "table" });
-});
-
-// The browser enforces the `min`/`max` Rust authors into the field; the IPC
-// stub never runs Rust, so Rust's own refusal (`layout_from_ipc`) is covered by
-// `an_out_of_range_view_setting_over_ipc_is_refused_not_clamped`, not here.
-test("an out-of-range view setting is stopped by the field's Rust-authored min/max and nothing is saved", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await editTile(page, "overview-hosts");
-  await pageButton(page, "Full view").click();
-  const input = configPage(page, "full").getByLabel(model.configure.coreRowSpan.label);
-  await expect(input).toHaveAttribute("min", String(model.configure.coreRowSpan.min));
-  await expect(input).toHaveAttribute("max", String(model.configure.coreRowSpan.max));
-  await input.fill(String(model.configure.coreRowSpan.max + 1));
-  await page.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect(input).toBeFocused();
-  // Nothing may have been sent; give a wrongly sent save time to arrive first.
-  await expect.poll(() => commandArgs(page, "dashboard_save"), { timeout: 1000 }).toEqual([]);
-  await page.waitForTimeout(300);
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-});
-
-test("Apply with an invalid value on another page switches to that page instead of failing silently", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await editTile(page, "overview-hosts");
-  await pageButton(page, "Full view").click();
-  const input = configPage(page, "full").getByLabel(model.configure.coreRowSpan.label);
-  await input.fill(String(model.configure.coreRowSpan.max + 1));
-  await pageButton(page, "This tile").click();
-  await expect(configPage(page, "full")).toBeHidden();
-  await page.getByRole("button", { name: "Apply", exact: true }).click();
-  // The page that owns the invalid control is shown, with that control focused.
-  await expect(configPage(page, "full")).toBeVisible();
-  await expect(configPage(page, "tile")).toBeHidden();
-  await expect(pageButton(page, "Full view")).toHaveAttribute("aria-pressed", "true");
-  await expect(input).toBeFocused();
-  expect(await input.evaluate((el) => el.validity.valid)).toBe(false);
-  await page.waitForTimeout(300);
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-});
-
-test("Configure reads the page Edit-from-a-Full-view opens from Rust's payload", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL, false, (view) => {
-    view.configure.editFromFullPage = "detail";
-  });
-  await tile(page, "ghRunners").getByRole("button", { name: "View", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Full view", exact: true }).click();
-  await page.locator('.db-chrome [data-action="edit"]').click();
-  await expect(pageButton(page, "Detail")).toHaveAttribute("aria-pressed", "true");
-  await expect(configPage(page, "detail")).toBeVisible();
-  await expect(configPage(page, "full")).toBeHidden();
-});
-
-test("Configure reads which page holds the tile's own fields from Rust's payload", async ({ page, baseURL }) => {
-  // The own page is not first here: a frontend that assumes pages[0] puts the
-  // tile's own fields on the wrong page.
-  await openDashboard(page, baseURL, false, (view) => {
-    const own = view.configure.pages.find((p) => p.id === view.configure.ownPage);
-    view.configure.pages = [...view.configure.pages.filter((p) => p !== own), own];
-  });
-  await editTile(page, "overview-hosts");
-  await expect(pageButton(page, "This tile")).toHaveAttribute("aria-pressed", "true");
-  await expect(configPage(page, "tile").locator('[data-field="width"]')).toBeVisible();
-  await expect(configPage(page, "detail").locator('[data-field="width"]')).toHaveCount(0);
-});
-
-// --- Configure leads with the tile's own settings (#849) ----------------------
-
-// Every shared fieldset, in document order, after the tile's own controls.
-const SHARED_FIELDSETS = ".db-machine-alerts, .db-billing-alerts, .db-group-labels, .db-cadence, .db-rules";
-const follows = (page, first, second) =>
-  page.evaluate(([a, b]) => !!(document.querySelector(a).compareDocumentPosition(document.querySelector(b)) & Node.DOCUMENT_POSITION_FOLLOWING), [first, second]);
-
-test("a Machines tile's Configure puts its Width, Apply and Remove tile above every shared fieldset, within one screen", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await editTile(page, "overview-hosts");
-  const sheet = page.locator('.db-inspector[data-kind="configure"]');
-  await expect(page.locator(SHARED_FIELDSETS).first()).toBeVisible();
-    for (const own of ['[data-field="width"]', '[data-action="apply"]', '[data-action="remove"]']) {
-    // Before every shared fieldset, not just the first.
-    expect(await page.evaluate(([own, sel]) => {
-      const o = document.querySelector(own);
-      return [...document.querySelectorAll(sel)].every((f) => !!(o.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING));
-    }, [own, SHARED_FIELDSETS]), own).toBe(true);
-    // Within one screen of the sheet's top.
-    const box = await page.locator(own).first().evaluate((el) => {
-      const top = el.closest(".db-inspector").getBoundingClientRect();
-      const r = el.getBoundingClientRect();
-      return { fromTop: r.top - top.top, height: top.height };
-    });
-    expect(box.fromTop, own).toBeLessThan(box.height);
-  }
-  // The shared group is headed with Rust's sentence, with this source's title.
-  const heading = model.configure.sharedHeading.replace("{source}", "Machines");
-  await expect(sheet.locator(".db-shared-group > h3")).toHaveText(heading);
-  await expect(sheet.locator(".db-shared-group").locator(SHARED_FIELDSETS).first()).toBeVisible();
-});
-
-test("a Repos tile's Configure lists its repository checklist above the shared group", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await editTile(page, "overview-ghWorkflows");
-  await expect(page.locator(".db-repo-selection")).toBeVisible();
-  expect(await follows(page, ".db-repo-selection", ".db-shared-group")).toBe(true);
-  expect(await follows(page, ".db-placement-preview", ".db-shared-group")).toBe(true);
-  expect(await follows(page, ".db-preview", ".db-shared-group")).toBe(true);
-  expect(await follows(page, '[data-action="apply"]', ".db-shared-group")).toBe(true);
-  // The checklist stays in the tile's own group, not the shared one.
-  await expect(page.locator(".db-shared-group .db-repo-selection")).toHaveCount(0);
-  await expect(page.locator(".db-every-view .db-repo-selection")).toBeVisible();
-});
-
-test("only Machines and GitHub Runners get a Configure switch; every other source lists its view fields on the tile's page", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  expect([...model.configure.singlePageSources].sort()).toEqual(model.sources.map((s) => s.id).filter((id) => !["hosts", "ghRunners"].includes(id)).sort());
-  // Containers has no tile on the default dashboard: its Add draft is the Configure.
-  await configureContainers(page);
-  await expect(page.locator(".db-config-switch button")).toHaveCount(0);
-  const own = page.locator("#dashboardForm");
-  await expect(own.getByLabel(model.configure.detailView.label)).toBeVisible();
-  await expect(own.getByLabel(model.configure.rowGapPx.label)).toBeVisible();
-  await expect(own.getByLabel("Presentation")).toBeVisible();
-  // Rust's page labels head the two groups.
-  await expect(own.locator(".db-config-subhead")).toHaveText(model.configure.pages.filter((p) => p.id !== model.configure.ownPage).map((p) => p.label));
-});
-
-test("a tile with no Configure switch saves its Detail and Full view fields on Apply", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await editTile(page, "overview-services");
-  const own = page.locator("#dashboardForm");
-  await own.getByLabel(model.configure.detailView.label).selectOption("list");
-  await own.getByLabel(model.configure.rowGapPx.label).fill("5");
-  await page.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect.poll(() => savedTile(page, "overview-services")).toMatchObject({ detailView: "list", rowGapPx: 5 });
-});
-
-test("Edit from a single-page source's Full view lands on its Row spacing field", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await tile(page, "services").getByRole("button", { name: "View", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Full view", exact: true }).click();
-  await expect(page.locator("#fullView")).toBeVisible();
-  await page.locator('.db-chrome [data-action="edit"]').click();
-  await expect(page.locator("#dashboardForm")).toBeVisible();
-  await expect(page.locator(".db-config-switch button")).toHaveCount(0);
-  await expect(page.locator("#dashboardForm").getByLabel(model.configure.rowGapPx.label)).toBeFocused();
-});
-
-test("the Presentation select offers Summary and Detailed and saves detailed", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await editTile(page, "overview-hosts");
-  const select = page.locator("#dashboardForm").getByLabel("Presentation");
-  await expect(select.locator("option")).toHaveText(["Summary", "Detailed"]);
-  expect(model.labels.detailed).toBe("Detailed");
-  await select.selectOption("detailed");
-  await page.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect.poll(() => savedTile(page, "overview-hosts")).toMatchObject({ presentation: "detailed" });
-});
-
-test("Edit inside a tile's Full view opens that tile's Configure on its Full view page", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await tile(page, "ghRunners").getByRole("button", { name: "View", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Full view", exact: true }).click();
-  await expect(page.locator("#fullView")).toBeVisible();
-  await page.locator('.db-chrome [data-action="edit"]').click();
-  await expect(page.locator("#dashboardOverview")).toBeVisible();
-  await expect(page.locator("#dashboardForm")).toBeVisible();
-  await expect(page.locator("#dashboard-title")).toHaveValue("GitHub Runners");
-  await expect(pageButton(page, "Full view")).toHaveAttribute("aria-pressed", "true");
-  await expect(configPage(page, "full")).toBeVisible();
-  await expect(configPage(page, "tile")).toBeHidden();
-});
-
-const openFullThenEdit = async (page, id) => {
-  await tile(page, id).getByRole("button", { name: "View", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Full view", exact: true }).click();
-  await expect(page.locator("#fullView")).toBeVisible();
-  await page.locator('.db-chrome [data-action="edit"]').click();
-  await expect(page.locator("#dashboardForm")).toBeVisible();
-};
-
-test("Apply from a Configure opened in a tile's Full view returns to that Full view (#851)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await openFullThenEdit(page, "hosts");
-  await configPage(page, "full").getByLabel(model.configure.rowGapPx.label).fill("6");
-  await page.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect.poll(() => savedTile(page, "overview-hosts")).toMatchObject({ rowGapPx: 6 });
-  await expect(page.locator("#fullView")).toBeVisible();
-  await expect(page.locator("#fullView")).toHaveAttribute("data-full-tile", "overview-hosts");
-  // The saved value is painted in the Full view, not only stored.
-  await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--row-gap"))).toBe("6px");
-  await expect(page.locator("#dashboardOverview")).toBeHidden();
-  await expect(page.locator("#dashboardForm")).toHaveCount(0);
-  // Not left in edit mode: the Full view had none.
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#dashboardOverview")).toBeVisible();
-  await expect(action(page, "edit")).toHaveAttribute("aria-pressed", "false");
-});
-
-test("Apply from a Configure opened on the overview stays on the overview (#851)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await editTile(page, "overview-hosts");
-  await page.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect(page.locator("#dashboardForm")).toHaveCount(0);
-  await expect(page.locator("#dashboardOverview")).toBeVisible();
-  await expect(page.locator("#fullView")).toBeHidden();
-});
-
-test("a rejected save from a Configure opened in a Full view keeps it open and does not navigate (#851)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await openFullThenEdit(page, "hosts");
-  await page.evaluate(() => { window.__FAIL_SAVE__ = true; });
-  await page.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect(page.locator("#dashboardForm")).toBeVisible();
-  await expect(page.locator("#dashboardOverview")).toBeVisible();
-  await expect(page.locator("#fullView")).toBeHidden();
-});
-
-test("Close on a Configure opened in a Full view stays on the overview (#851)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await openFullThenEdit(page, "hosts");
-  await page.locator('#dashboardOverview [data-action="close"]').click();
-  await expect(page.locator("#dashboardForm")).toHaveCount(0);
-  await expect(page.locator("#dashboardOverview")).toBeVisible();
-  await expect(page.locator("#fullView")).toBeHidden();
-});
-
-test("Edit on the overview still opens Configure on This tile", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await editTile(page, "overview-ghRunners");
-  await expect(pageButton(page, "This tile")).toHaveAttribute("aria-pressed", "true");
-  await expect(configPage(page, "tile")).toBeVisible();
-});
 
 test("a tile's Detail follows its own Table/List and the in-Detail toggle writes that value", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL, false, (view) => {
@@ -4873,7 +3115,7 @@ test("the settled panel names head the overview tiles, the Add-tile picker and a
     await expect(page.locator(`[data-action="add"][data-id="${id}"] strong`)).toHaveText(name);
   }
   await page.locator('[data-action="add"][data-id="ghRunners"]').click();
-  await expect(page.locator("#dashboard-title")).toHaveValue("GitHub Runners");
+  await expect(page.locator("#tile-title")).toHaveValue("GitHub Runners");
 });
 
 test("a GitHub Runners tile's Full view is headed by the whole name 'GitHub Runners' (#665)", async ({ page, baseURL }) => {
@@ -4958,10 +3200,7 @@ test("a half-width Repos tile's cards keep owner and repo names whole", async ({
 
 test("a Sections tile lists owners in name order with totals in the count slots", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL, "owners");
-  await action(page, "edit").click();
-  await repoTile(page, "repos-all").locator('[data-action="configure"]').click();
-  await page.getByLabel("Layout", { exact: true }).selectOption("sections");
-  await action(page, "apply").click();
+  await onTilePage(page, "repos-all", (own) => own.locator("#tile-repoLayout").selectOption("sections"));
   expect((await savedLayout(page)).tiles.find((t) => t.id === "repos-all").repoLayout).toBe("sections");
   const all = repoTile(page, "repos-all");
   await expect(all.locator(".db-owner-card")).toHaveCount(0);
@@ -5091,190 +3330,7 @@ test(`the Actions billing spike row's value is not truncated at the tile's min_w
 });
 }
 
-// Configure is a fixed side sheet (#850): the page does not jump (a tile already
-// in view leaves scrollY alone), the tile stays in view vertically, and the sheet is headed with the tile's title.
-const sheet = (page) => page.locator('#dashboardInspector[data-kind="configure"]');
-const inView = (locator) =>
-  locator.evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    return r.bottom > 0 && r.top < window.innerHeight;
-  });
-
-test("Configure on a tile below the fold opens a fixed edge sheet, headed with the tile's title, and leaves the page where it was", async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 1280, height: 520 });
-  await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  const last = page.locator(".db-tile").last();
-  await last.scrollIntoViewIfNeeded();
-  await last.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 60));
-  const scrollY = await page.evaluate(() => window.scrollY);
-  expect(scrollY).toBeGreaterThan(0);
-  await last.locator('[data-action="configure"]').click();
-  await expect(sheet(page)).toBeVisible();
-  expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
-  expect(await inView(last)).toBe(true);
-  const name = await page.locator("#dashboard-title").inputValue();
-  await expect(sheet(page).locator(".db-inspector-head h3")).toHaveText(name);
-  await expect(sheet(page)).toHaveAttribute("aria-label", name);
-  const box = await sheet(page).boundingBox();
-  const viewport = page.viewportSize();
-  // On the edge away from its tile (#886): this tile is in the right column.
-  expect(box.x === 0 || box.x + box.width === viewport.width).toBe(true);
-  const bar = await page.locator(".db-chrome").boundingBox();
-  expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
-  await page.mouse.wheel(0, 200);
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(0);
-  expect(await sheet(page).boundingBox()).toEqual(box);
-  await expect(page.locator("#dashboard-title")).toBeFocused();
-});
-
-test("two tiles of one source are told apart by the sheet's heading", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
-  const first = await sheet(page).locator(".db-inspector-head h3").innerText();
-  await expect(page.locator("#dashboard-title")).toHaveValue(first);
-  await action(page, "duplicate").click();
-  await page.locator("#dashboard-title").fill("Remote machines only");
-  const second = await sheet(page).locator(".db-inspector-head h3").innerText();
-  expect(second).not.toBe(first);
-});
-
-test("opening the Configure sheet does not change the width the grid is laid out at", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const widths = () =>
-    page.evaluate(() => window.__CALLS__.filter((c) => c.command === "dashboard_view").map((c) => c.args?.width));
-  await action(page, "edit").click();
-  const reads = (await widths()).length;
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
-  await expect(sheet(page)).toBeVisible();
-  const grid = await page.locator("#dashboardOverview .db-grid").boundingBox();
-  await page.locator("#dashboard-title").fill("Wider check");
-  await expect.poll(async () => (await widths()).length).toBeGreaterThan(reads);
-  const all = await widths();
-  expect(new Set(all.filter((w) => w !== undefined)).size).toBe(1);
-  expect(await page.locator("#dashboardOverview .db-grid").boundingBox()).toMatchObject({ width: grid.width });
-});
-
-test("the Configure sheet scrolls on its own when it is taller than the window", async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 1280, height: 420 });
-  await openDashboard(page, baseURL);
-  await configureMachines(page);
-  const scrolls = await sheet(page).evaluate((el) => el.scrollHeight > el.clientHeight);
-  expect(scrolls).toBe(true);
-  const scrollY = await page.evaluate(() => window.scrollY);
-  await sheet(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  expect(await sheet(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-  expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
-});
-
-test("below the narrowest breakpoint the Configure sheet is full width", async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 560, height: 800 });
-  await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  await tile(page, "hosts").locator('[data-action="configure"]').click();
-  const box = await sheet(page).boundingBox();
-  expect(box).toMatchObject({ x: 0, width: 560 });
-});
-
-// #886: the sheet docks on the side away from its tile. Tiles are found by where
-// they render, not by name, so the spec follows whatever the fixture lays out.
-async function tileBoxes(page) {
-  return page.locator(".db-tile").evaluateAll((els) =>
-    els.map((el) => {
-      const r = el.getBoundingClientRect();
-      return { id: el.dataset.tile, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-    }),
-  );
-}
-const overlaps = (a, b) => a.x < b.right && a.x + a.width > b.left;
-async function openOnSide(page, baseURL, side) {
-  await page.setViewportSize({ width: 1024, height: 800 });
-  await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  const boxes = await tileBoxes(page);
-  const found = boxes.find((b) => (side === "right" ? b.left > 1024 / 2 : b.right <= 1024 - 440) && b.right - b.left < 1024 / 2 + 1);
-  expect(found, `a ${side}-column tile at 1024px`).toBeTruthy();
-  const el = page.locator(`[data-tile="${found.id}"]`);
-  await el.scrollIntoViewIfNeeded();
-  await el.locator('[data-action="configure"]').click();
-  await expect(sheet(page)).toBeVisible();
-  return el;
-}
-
-test("Configure docks away from its tile: left for a right-column tile, right for a left-column tile (#886)", async ({ page, baseURL }) => {
-  const right = await openOnSide(page, baseURL, "right");
-  await expect(sheet(page)).toHaveAttribute("data-dock", "left");
-  const box = await sheet(page).boundingBox();
-  expect(box.x).toBe(0);
-  const tileBox = await right.boundingBox();
-  expect(overlaps(box, { left: tileBox.x, right: tileBox.x + tileBox.width })).toBe(false);
-  const bar = await page.locator(".db-chrome").boundingBox();
-  expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
-  expect(await sheet(page).evaluate((el) => getComputedStyle(el).borderRightWidth)).toBe("1px");
-
-  const left = await openOnSide(page, baseURL, "left");
-  await expect(sheet(page)).not.toHaveAttribute("data-dock", /.+/);
-  const rbox = await sheet(page).boundingBox();
-  expect(rbox.x + rbox.width).toBe(1024);
-  const lbox = await left.boundingBox();
-  expect(overlaps(rbox, { left: lbox.x, right: lbox.x + lbox.width })).toBe(false);
-});
-
-test("the Configure sheet keeps its side while open, even when the window change moves its tile (#886)", async ({ page, baseURL }) => {
-  const right = await openOnSide(page, baseURL, "right");
-  await expect(sheet(page)).toHaveAttribute("data-dock", "left");
-  const before = await sheet(page).boundingBox();
-  const at = await right.boundingBox();
-  // Width and Position are form fields: they repaint the preview in the sheet
-  // and move the grid's tile only on Apply, which closes the sheet. Narrowing
-  // the window is what moves a tile while the sheet is open (the 800px
-  // container query), and the dashboard's own 1s poll supplies the repaint the
-  // dock assertions need. `reads` is taken after the resize, so the awaited
-  // read happened at the new width.
-  const calls = () => page.evaluate(() => window.__CALLS__.filter((c) => c.command === "dashboard_view").length);
-  await page.setViewportSize({ width: 700, height: 800 });
-  const reads = await calls();
-  await expect.poll(calls, { timeout: 5000 }).toBeGreaterThan(reads);
-  await expect.poll(async () => (await right.boundingBox()).x, { message: "the tile moved" }).not.toBe(at.x);
-  await expect(sheet(page)).toHaveAttribute("data-dock", "left");
-  expect((await sheet(page).boundingBox()).x).toBe(before.x);
-});
-
-test("Add tile and a Wide tile keep the Configure sheet on the right edge, and below 560px it is full width (#886)", async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 1024, height: 800 });
-  await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  await action(page, "catalog").click();
-  await page.locator('[data-action="preset"][data-id="linux-runners"]').click();
-  await expect(sheet(page)).toBeVisible();
-  await expect(sheet(page)).not.toHaveAttribute("data-dock", /.+/);
-  const draft = await sheet(page).boundingBox();
-  expect(draft.x + draft.width).toBe(1024);
-  await page.locator('#dashboardInspector [data-action="close"]').click();
-
-  // A Wide tile spans both sheet strips: neither side clears it, so the right edge stays.
-  const wide = (await tileBoxes(page)).find((b) => b.left < 440 && b.right > 1024 - 440);
-  expect(wide, "a Wide tile at 1024px").toBeTruthy();
-  await page.locator(`[data-tile="${wide.id}"]`).scrollIntoViewIfNeeded();
-  await page.locator(`[data-tile="${wide.id}"] [data-action="configure"]`).click();
-  await expect(sheet(page)).not.toHaveAttribute("data-dock", /.+/);
-  const wbox = await sheet(page).boundingBox();
-  expect(wbox.x + wbox.width).toBe(1024);
-});
-
-test("below 560px the Configure sheet is full width even for a right-column tile (#886)", async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 540, height: 800 });
-  await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  const last = page.locator(".db-tile").last();
-  await last.scrollIntoViewIfNeeded();
-  await last.locator('[data-action="configure"]').click();
-  await expect(sheet(page)).not.toHaveAttribute("data-dock", /.+/);
-  expect(await sheet(page).boundingBox()).toMatchObject({ x: 0, width: 540 });
-});
-
-test("a successful save, hide and remove paint their message visibly and the next action clears it", async ({ page, baseURL }) => {
+test("a hide and an Undo paint their message visibly and the next action clears it", async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const note = page.locator(".db-action-note");
   const live = page.locator(".db-live-note");
@@ -5289,24 +3345,11 @@ test("a successful save, hide and remove paint their message visibly and the nex
   await expect(live).toHaveAttribute("aria-live", "polite");
   await expect(note.locator("xpath=ancestor-or-self::*[@aria-live or @role='status' or @role='alert']")).toHaveCount(0);
 
-  await tile(page, "ghWorkflows").locator('[data-action="configure"]').click();
-  await action(page, "remove").click();
-  await expect(note).toHaveText(model.labels.removed);
-  await expect(live).toHaveText(model.labels.removed);
-  await expect(note).toBeInViewport({ ratio: 1 });
-  await expect(page.locator(".db-action-error")).toHaveCount(0);
-
   await action(page, "undo").click();
   await expect(note).toHaveText(model.labels.saved);
   await action(page, "catalog").click();
   await expect(note).toHaveCount(0);
   await expect(live).toHaveText("");
-  await page.locator('[data-action="preset"][data-id="linux-runners"]').click();
-  await action(page, "apply").click();
-  await expect(note).toHaveText(model.labels.saved);
-  // Apply scrolls to the saved tile; the note must still be on screen.
-  await expect(note).toBeInViewport({ ratio: 1 });
-  await expect(live).toHaveText(model.labels.saved);
   expect(page.dashboardErrors).toEqual([]);
 });
 
@@ -5323,17 +3366,6 @@ test("a visible success notice does not suppress the cockpit failure line", asyn
   await expect(page.locator(".db-action-note")).toHaveCount(0);
 });
 
-test("Apply from a Configure opened in a Full view still shows the saved note", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await openFullThenEdit(page, "hosts");
-  await configPage(page, "full").getByLabel(model.configure.rowGapPx.label).fill("6");
-  await page.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect(page.locator("#fullView")).toBeVisible();
-  await expect(page.locator(".db-action-note")).toHaveText(model.labels.saved);
-  await expect(page.locator(".db-action-note")).toBeInViewport({ ratio: 1 });
-  await expect(page.locator(".db-live-note")).toHaveText(model.labels.saved);
-});
-
 test("Remove from Hidden tiles still shows the removed note", async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   await action(page, "edit").click();
@@ -5344,28 +3376,6 @@ test("Remove from Hidden tiles still shows the removed note", async ({ page, bas
   await expect(page.locator(".db-action-note")).toHaveText(model.labels.removed);
   await expect(page.locator(".db-action-note")).toBeInViewport({ ratio: 1 });
   await expect(page.locator(".db-live-note")).toHaveText(model.labels.removed);
-});
-
-test("the success note does not cover the tile Apply scrolls to", async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 1024, height: 820 });
-  const model = await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  await action(page, "catalog").click();
-  await page.locator('[data-action="preset"][data-id="linux-runners"]').click();
-  await page.locator("#dashboard-position").selectOption("start");
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  await action(page, "apply").click();
-  const note = page.locator(".db-action-note");
-  await expect(note).toHaveText(model.labels.saved);
-  const focused = page.locator('.db-grid [data-action="configure"]:focus');
-  await expect(focused).toHaveCount(1);
-  const box = await note.boundingBox();
-  expect((await focused.boundingBox()).y).toBeGreaterThanOrEqual(box.y + box.height - 0.5);
-  expect((await focused.locator("xpath=ancestor::*[@data-tile][1]").boundingBox()).y).toBeGreaterThanOrEqual(box.y + box.height - 0.5);
-  // Settings hides the note and nothing repaints it there, so it must not keep padding the page.
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(page.locator("#settings")).toBeVisible();
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--note-height").trim())).toBe("");
 });
 
 test("an arrow keeps focus on the moved tile's arrow, then the other arrow at the end (#869)", async ({ page, baseURL }) => {
@@ -5438,293 +3448,6 @@ test("the edit strip's width control saves one width change and Undo restores it
   await expect(group.getByRole("button", { name: shortLabel[target.width], exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
-// #852: one Apply per Configure, and an unapplied edit asks before it is lost.
-const tileApply = (page) => inspector(page).getByRole("button", { name: "Apply", exact: true });
-const prompt = (page) => page.locator(".db-discard");
-const savedTitle = async (page, source) => (await savedLayout(page)).tiles.find((t) => t.source === source).title;
-
-test("the tile's Apply holds a typed cadence instead of dropping it, then saves once it is saved (#852)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await configureRunners(page);
-  const section = page.locator('[data-cadence="github"]');
-  await section.locator("input").fill("11 minutes");
-  await tileApply(page).click();
-  await expect(section.locator("> .db-action-error")).toHaveText(model.labels.unappliedShared);
-  await expect(inspector(page)).toBeVisible();
-  await expect(section.locator("input")).toHaveValue("11 minutes");
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-  expect(await commandArgs(page, "panel_interval_save")).toEqual([]);
-  await section.locator('[data-action="cadence-apply"]').click();
-  await expect.poll(() => commandArgs(page, "panel_interval_save")).toHaveLength(1);
-  await expect(section.locator(".db-cadence-status")).toContainText("Set to");
-  await tileApply(page).click();
-  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
-  await expect(inspector(page)).toBeHidden();
-});
-
-test("the tile's Apply holds an unsaved Machines limit, and saves once it is put back (#852)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const section = await configureMachines(page);
-  const shared = machine(section, "defaults");
-  const field = limit(shared, "CPU warning (%)");
-  const saved = await field.inputValue();
-  await field.fill(String(Number(saved) - 1));
-  await tileApply(page).click();
-  await expect(shared.locator(".db-action-error")).toHaveText(model.labels.unappliedShared);
-  await expect(inspector(page)).toBeVisible();
-  await expect(field).toHaveValue(String(Number(saved) - 1));
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-  expect(await commandArgs(page, "machine_save_alerts")).toEqual([]);
-  // Putting the saved value back is not an unsaved change.
-  await field.fill(saved);
-  await tileApply(page).click();
-  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
-});
-
-test("the tile's Apply holds text left in the group-label box, and saves once it is cleared (#852)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const section = await configureRunners(page);
-  await page.locator("#dashboard-group-label").fill("runner-large");
-  await tileApply(page).click();
-  await expect(section.locator(".db-action-error")).toHaveText(model.labels.unappliedShared);
-  await expect(inspector(page)).toBeVisible();
-  await expect(page.locator("#dashboard-group-label")).toHaveValue("runner-large");
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-  expect(await commandArgs(page, "runner_group_label_add")).toEqual([]);
-  await page.locator("#dashboard-group-label").fill("");
-  await tileApply(page).click();
-  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
-});
-
-test("a Configure has exactly one button named Apply, and the shared saves say what they save (#852)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL, false, withAiUsageTile);
-  await action(page, "edit").click();
-  await tile(page, "aiUsage").locator('[data-action="configure"]').click();
-  await expect(tileApply(page)).toHaveCount(1);
-  const saves = page.locator('[data-cadence] [data-action="cadence-apply"]');
-  await expect(saves).toHaveCount(3);
-  for (const label of await saves.allTextContents()) expect(label).toBe("Save cadence now");
-  await expect(inspector(page)).toContainText(model.configure.applyNote);
-});
-
-const EXITS = [
-  ["Close", (page) => inspector(page).getByRole("button", { name: "Close", exact: true }).click()],
-  ["Escape", (page) => page.locator("#dashboard-title").press("Escape")],
-  ["Done editing", (page) => action(page, "edit").click()],
-  ["another tile's Configure", (page) => tile(page, "hosts").locator('[data-action="configure"]').click()],
-];
-
-async function editRunnersThenLeave(page, baseURL, leave) {
-  const model = await openDashboard(page, baseURL);
-  const before = model.layout.tiles.find((t) => t.source === "ghRunners").title;
-  await configureRunners(page);
-  await page.locator("#dashboard-title").fill("Renamed runners");
-  await leave(page);
-  await expect(prompt(page)).toContainText(`Discard changes to ${before}?`);
-  await expect(inspector(page)).toBeVisible();
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-  return before;
-}
-
-for (const [how, leave] of EXITS) {
-  test(`${how} on an edited Configure asks first, and Discard continues without saving (#852)`, async ({ page, baseURL }) => {
-    const before = await editRunnersThenLeave(page, baseURL, leave);
-    await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
-    expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-    if (how === "another tile's Configure") await expect(inspector(page).locator("h3").first()).toHaveText("Machines");
-    else await expect(inspector(page)).toBeHidden();
-    // Reopened, the Configure holds the title it was opened on, not the edit.
-    if (how === "Done editing") await configureRunners(page);
-    else await tile(page, "ghRunners").locator('[data-action="configure"]').click();
-    await expect(page.locator("#dashboard-title")).toHaveValue(before);
-  });
-
-  test(`${how} on an edited Configure asks first, and Apply saves then continues (#852)`, async ({ page, baseURL }) => {
-    await editRunnersThenLeave(page, baseURL, leave);
-    await prompt(page).getByRole("button", { name: "Apply", exact: true }).click();
-    await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
-    expect(await savedTitle(page, "ghRunners")).toBe("Renamed runners");
-    if (how === "another tile's Configure") await expect(inspector(page).locator("h3").first()).toHaveText("Machines");
-    else await expect(inspector(page)).toBeHidden();
-  });
-}
-
-test("Escape on the discard question keeps the edit and the Configure (#852)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await configureRunners(page);
-  await page.locator("#dashboard-title").fill("Renamed runners");
-  await page.locator("#dashboard-title").press("Escape");
-  await expect(prompt(page)).toBeVisible();
-  await prompt(page).getByRole("button", { name: "Apply", exact: true }).press("Escape");
-  await expect(prompt(page)).toHaveCount(0);
-  await expect(inspector(page)).toBeVisible();
-  await expect(page.locator("#dashboard-title")).toHaveValue("Renamed runners");
-});
-
-for (const source of ["hosts", "ghWorkflows", "ghRunners"]) {
-  test(`an untouched ${source} Configure closes with no prompt (#852)`, async ({ page, baseURL }) => {
-    await openDashboard(page, baseURL);
-    await action(page, "edit").click();
-    await tile(page, source).locator('[data-action="configure"]').click();
-    await expect(inspector(page)).toBeVisible();
-    await inspector(page).getByRole("button", { name: "Close", exact: true }).click();
-    await expect(prompt(page)).toHaveCount(0);
-    await expect(inspector(page)).toBeHidden();
-  });
-}
-
-test("an untouched Add-tile draft closes with no prompt, an edited one asks (#852)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await action(page, "edit").click();
-  await action(page, "catalog").click();
-  await page.locator('[data-action="add"][data-id="services"]').click();
-  await expect(page.locator("#dashboardForm")).toBeVisible();
-  await inspector(page).getByRole("button", { name: "Close", exact: true }).click();
-  await expect(prompt(page)).toHaveCount(0);
-  await expect(inspector(page)).toBeHidden();
-  await action(page, "catalog").click();
-  await page.locator('[data-action="add"][data-id="services"]').click();
-  await page.locator("#dashboard-title").fill("Another name");
-  await inspector(page).getByRole("button", { name: "Close", exact: true }).click();
-  await expect(prompt(page)).toBeVisible();
-});
-
-test("a typed cadence equal to the saved words is not unapplied (#860)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  await configureRunners(page);
-  const section = page.locator('[data-cadence="github"]');
-  const saved = cadencesOf(model, "ghRunners")[0].valueText;
-  await section.locator("input").fill(saved);
-  await tileApply(page).click();
-  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
-  expect(await commandArgs(page, "panel_interval_save")).toEqual([]);
-});
-
-test("emptying a typed cadence lets the tile's Apply save (#852)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await configureRunners(page);
-  const section = page.locator('[data-cadence="github"]');
-  await section.locator("input").fill("11 minutes");
-  await tileApply(page).click();
-  await expect(section.locator("> .db-action-error")).toBeVisible();
-  await section.locator("input").fill("");
-  await tileApply(page).click();
-  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
-  expect(await commandArgs(page, "panel_interval_save")).toEqual([]);
-});
-
-test("emptying an invalid limit lets the tile's Apply save (#852)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureMachines(page);
-  const field = limit(machine(section, "defaults"), "RAM warning (%)");
-  await field.fill("150");
-  await tileApply(page).click();
-  await expect(machine(section, "defaults").locator(".db-action-error")).toBeVisible();
-  await field.fill("");
-  await tileApply(page).click();
-  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
-  expect(await commandArgs(page, "machine_save_alerts")).toEqual([]);
-});
-
-test("View → Configure on another tile asks before replacing an edited Configure (#852)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await configureRunners(page);
-  await page.locator("#dashboard-title").fill("Renamed runners");
-  await viewButton(page, "hosts").click();
-  await page.getByRole("menuitem", { name: "Configure", exact: true }).click();
-  await expect(prompt(page)).toBeVisible();
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-  await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
-  await expect(inspector(page).locator("h3").first()).toHaveText("Machines");
-});
-
-test("an edit-strip control and Undo ask before they close an edited Configure (#852)", async ({ page, baseURL }) => {
-  const model = await openDashboard(page, baseURL);
-  const runnersWidth = model.layout.tiles.find((t) => t.source === "ghRunners").width;
-  expect(runnersWidth).not.toBe("wide");
-  // One saved change, so Undo is live.
-  await configureMachines(page);
-  await page.locator("#dashboard-title").fill("Machines now");
-  await tileApply(page).click();
-  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
-  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
-  await page.locator("#dashboard-title").fill("Renamed runners");
-  await tile(page, "ghRunners").locator('[data-action="width"][data-width="wide"]').click();
-  await expect(prompt(page)).toBeVisible();
-  expect(await commandArgs(page, "dashboard_save")).toHaveLength(1);
-  await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
-  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(2);
-  // The replayed strip button saved the width, and nothing of the discarded rename.
-  const widened = await savedLayout(page);
-  expect(widened.tiles.find((t) => t.source === "ghRunners")).toMatchObject({ width: "wide", title: model.layout.tiles.find((t) => t.source === "ghRunners").title });
-  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
-  await page.locator("#dashboard-title").fill("Renamed runners");
-  await action(page, "undo").click();
-  await expect(prompt(page)).toBeVisible();
-  expect(await commandArgs(page, "dashboard_save")).toHaveLength(2);
-  await prompt(page).getByRole("button", { name: "Discard", exact: true }).click();
-  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(3);
-  // Undo took back the last saved step (the width), not the Machines rename before it.
-  const undone = (await savedLayout(page)).tiles;
-  expect(undone.find((t) => t.source === "ghRunners").width).toBe(runnersWidth);
-  expect(undone.find((t) => t.source === "hosts").title).toBe("Machines now");
-});
-
-test("Undo's question offers no Apply, so Enter cannot revert the edit it would save (#852)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await configureMachines(page);
-  await page.locator("#dashboard-title").fill("Machines now");
-  await tileApply(page).click();
-  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(1);
-  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
-  await page.locator("#dashboard-title").fill("Renamed runners");
-  await action(page, "undo").click();
-  await expect(prompt(page)).toBeVisible();
-  await expect(prompt(page).getByRole("button", { name: "Apply", exact: true })).toHaveCount(0);
-  await expect(prompt(page).getByRole("button", { name: "Discard", exact: true })).toBeFocused();
-  // Escape keeps the edit; the tile's own Apply then saves it, and it stays.
-  await prompt(page).press("Escape");
-  await expect(page.locator("#dashboard-title")).toHaveValue("Renamed runners");
-  await tileApply(page).click();
-  await expect.poll(() => commandArgs(page, "dashboard_save")).toHaveLength(2);
-  const tiles = (await savedLayout(page)).tiles;
-  expect(tiles.find((t) => t.source === "ghRunners").title).toBe("Renamed runners");
-  expect(tiles.find((t) => t.source === "hosts").title).toBe("Machines now");
-});
-
-test("an edited Configure refuses a tile drag-drop instead of closing over the edit (#852)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await configureRunners(page);
-  await page.locator("#dashboard-title").fill("Renamed runners");
-  await tile(page, "ghRunners").locator(".db-drag").dragTo(tile(page, "hosts").locator(".db-drag"));
-  expect(await commandArgs(page, "dashboard_save")).toEqual([]);
-  await expect(inspector(page)).toBeVisible();
-  await expect(page.locator("#dashboard-title")).toHaveValue("Renamed runners");
-});
-
-test("the discard question and the unapplied-shared sentence scroll into view in a scrolled sheet (#852)", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureMachines(page);
-  // The previews sit above the shared group and fill in after the sheet opens:
-  // let them take their height before the sheet is scrolled.
-  const previewSettled = () => expect(page.locator(".db-preview-grid")).not.toHaveAttribute("aria-busy", "true");
-  await previewSettled();
-  await page.locator("#dashboard-title").fill("Machines now");
-  // The sheet really overflows, and is scrolled away from the prompt's place.
-  await inspector(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  expect(await inspector(page).evaluate((el) => [el.scrollHeight > el.clientHeight, el.scrollTop > 0])).toEqual([true, true]);
-  await page.locator("#dashboard-title").press("Escape");
-  await expect(prompt(page)).toBeInViewport({ ratio: 1 });
-  await prompt(page).getByRole("button", { name: "Apply", exact: true }).press("Escape");
-  await limit(machine(section, "defaults"), "CPU warning (%)").fill("1");
-  await previewSettled();
-  await inspector(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  expect(await inspector(page).evaluate((el) => el.scrollTop > 0)).toBe(true);
-  await tileApply(page).click();
-  // Flush against the sheet's edge, to within a fraction of a pixel.
-  await expect(machine(section, "defaults").locator(".db-action-error")).toBeInViewport({ ratio: 0.99 });
-});
-
 // A tile's warnings link to its source (#845). The warning text is Rust's own,
 // off the stale Usage fixture (`--dump-usage --stale`); the button's words and
 // action are the `warningAction` Rust's `tile_view` sends, which the overview
@@ -5783,38 +3506,6 @@ test("a row-less tile whose card carries no warnings paints the source's sentenc
   const own = tile(page, "sentryCrons");
   await expect(own.getByText(sentence)).toHaveCount(1);
   await expect(own.locator(".db-warning-action")).toHaveCount(0);
-});
-
-// WebKit (the macOS webview) clears focus on a mousedown over a button, even
-// the focused one. Chromium does not, so replay that order by hand on the
-// second press (#854): an armed button must still send exactly one call.
-async function webkitSecondPress(button) {
-  await button.evaluate((el) => {
-    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
-    el.dispatchEvent(down);
-    if (!down.defaultPrevented) document.activeElement?.blur();
-    el.click();
-  });
-}
-
-test("a rule's armed Delete survives WebKit's mousedown and deletes once (#854)", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureContainers(page);
-  const remove = section.locator('[data-container-rule="0"] [data-action="container-rule-remove"]');
-  await remove.click();
-  await webkitSecondPress(remove);
-  await expect.poll(() => commandArgs(page, "container_rule_remove"))
-    .toEqual([{ index: 0, width: expect.any(Number) }]);
-});
-
-test("a label's armed Remove survives WebKit's mousedown and removes once (#854)", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  const section = await configureRunners(page);
-  const remove = section.locator('[data-group-label="runner-large"] [data-action="group-label-remove"]');
-  await remove.click();
-  await webkitSecondPress(remove);
-  await expect.poll(() => commandArgs(page, "runner_group_label_remove"))
-    .toEqual([{ label: "runner-large", width: expect.any(Number) }]);
 });
 
 /**
@@ -6043,11 +3734,8 @@ test("a 2-row tile spans two grid rows and packs shorter tiles beside it", async
   expect(boxes[3].top).toBeLessThan(boxes[0].bottom);
   expect(boxes[0].height).toBeGreaterThan(boxes[1].height * 1.4);
 
-  // Configure persists Height = 2 rows on a tile.
-  await action(page, "edit").click();
-  await gridTiles.nth(1).locator('[data-action="configure"]').click();
-  await page.locator("#dashboardForm select[name='rowSpan']").selectOption("2");
-  await page.locator("#dashboardForm [data-action='apply']").click();
+  // Its page persists Height = 2 rows.
+  await onTilePage(page, await gridTiles.nth(1).getAttribute("data-source"), (own) => own.locator("#tile-rowSpan").selectOption("2"));
   await expect.poll(async () => (await savedLayout(page))?.tiles.filter((t) => !t.hidden)[1]?.rowSpan).toBe(2);
 });
 
@@ -6094,14 +3782,12 @@ test("All 6 per-breakpoint tile widths (1/4 through Full), compact Runners, and 
   await expect(page.locator(".db-editbar-hint")).toContainText("Standard");
   await action(page, "catalog").click();
   await page.locator('[data-action="add"][data-id="azureCost"]').click();
-  await action(page, "apply").click();
+  await page.locator("#settingsClose").click();
   const cost = page.locator('.db-tile[data-source="azureCost"]');
   await expect(cost.locator(".db-cost-card .db-meter-pace")).toHaveCount(1);
   await expect(cost.locator(".db-cost-svg rect")).toHaveCount(20);
   // Switching Runners to Detailed reveals the full breakdown under each group.
-  await tile(page, "ghRunners").locator('[data-action="configure"]').click();
-  await page.locator("#dashboard-presentation").selectOption("detailed");
-  await action(page, "apply").click();
+  await onTilePage(page, "ghRunners", (own) => own.locator("#tile-presentation").selectOption("detailed"));
   await expect(tile(page, "ghRunners").locator(".db-row-description")).toHaveCount(2);
 
   // Set Service Health to Tiny (1/4) at Standard (1028px) and Azure Cost to Large (2/3) then X-Large (3/4).

@@ -23,7 +23,7 @@
      `.card`, `.panel` and `.group`, which separate their own children by 10 —
      and the panel that renders 21+ rows got taller for it, which the cockpit
      cannot afford on a screen whose whole job is fitting rows in. So the number
-     is the OPERATOR's now (each tile's `row_gap_px`, in its Configure), and the
+     is the OPERATOR's now (each tile's `row_gap_px`, on its settings page), and the
      answer shipped in an untouched store is 0: flush.
 
      The value therefore ARRIVES FROM RUST, as `rowGapPx` on the tile in
@@ -826,6 +826,9 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .settings-content .group + .group { border-top:1px solid var(--line); padding-top:18px; }
 .settings-content .help { font-size:11px; line-height:1.55; }
 .settings-content .input { min-width:0; width:100%; min-height:34px; }
+/* WebKit draws a menu at 20px whatever its padding or least height, so a menu is
+   given a text box's height outright. */
+.settings-content select.input { height:34px; }
 .settings-content .field { gap:6px; }
 .settings-content .btn { min-height:31px; font-weight:500; }
 .settings .primary { background:var(--ink); color:var(--panel); border-color:var(--ink); }

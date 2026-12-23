@@ -626,14 +626,13 @@ fn alert_rows(
     rows
 }
 
-/// Configure's **Billing alerts** section. Shared by every Actions billing tile,
+/// The settings page's **Billing alerts** section. Shared by every Actions billing tile,
 /// so it says so and every change saves on its own, never with the tile's Apply.
 /// Every string is made here; the frontend only paints.
 #[must_use]
 pub fn alerts_section(alerts: &ActionsBillingAlerts) -> Value {
     json!({
         "heading": "Billing alerts",
-        "shared": "Shared \u{b7} saved immediately \u{b7} applies to every Actions billing tile, its Detail and its Full view.",
         "help": "A repo's day is a spike when it has at least the floor in hosted minutes and more than the multiple times its average over the 7 days before that day. The newest day in the usage report (which may still be partial) and the day before it are checked, so a flag clears by itself after about two days. A repo on the self-hosted list (the bare repo name as the usage report gives it, not owner/repo) is flagged when it has any hosted macOS minutes on those two days; an empty list turns that rule off. Each tripped rule is a red row and raises Needs Attention; no desktop notification is sent. A change saves when you leave the field.",
         "fields": [
             {"id": "spikeMultiple", "kind": "number", "step": "any",
@@ -649,7 +648,7 @@ pub fn alerts_section(alerts: &ActionsBillingAlerts) -> Value {
     })
 }
 
-/// Saves the Billing alerts from Configure. Refuses in one sentence per case and
+/// Saves the Billing alerts from the settings page. Refuses in one sentence per case and
 /// writes nothing; a failed write restores what was there.
 ///
 /// # Errors

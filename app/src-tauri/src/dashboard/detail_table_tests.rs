@@ -152,17 +152,18 @@ fn repo_layout_is_cards_or_sections_on_repos_tiles_only() {
 }
 
 #[test]
-fn configure_defines_the_repo_layout_choice() {
-    let c = configure();
-    let ids: Vec<&str> = c["repoLayout"]["options"]
+fn the_page_offers_the_repo_layout_on_repos_tiles_only() {
+    let sections = page_sections();
+    let field = sections
         .as_array()
         .unwrap()
         .iter()
-        .map(|o| o["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids, ["cards", "sections"]);
-    assert_eq!(c["repoLayout"]["label"], "Layout");
-    assert_eq!(c["repoLayout"]["sources"], json!(["ghWorkflows"]));
+        .flat_map(|s| s["fields"].as_array().unwrap())
+        .find(|f| f["id"] == "repoLayout")
+        .unwrap();
+    let values: Vec<&Value> = list(field, "options").iter().map(|o| &o["value"]).collect();
+    assert_eq!(values, ["cards", "sections"]);
+    assert_eq!(field["sources"], json!(["ghWorkflows"]));
 }
 
 #[test]
@@ -188,58 +189,6 @@ fn a_tile_carries_its_view_settings_to_the_page() {
     let tile = tiles.iter().find(|t| t["source"] == "hosts").unwrap();
     assert_eq!(tile["coreRowSpan"], 2);
     assert_eq!(tile["hostOverflow"], "stack");
-}
-
-/// The Configure switch is the View menu's views (`TILE_VIEWS`, not
-/// `CONFIGURE_ACTION`) behind **This tile**, so a view added to `TILE_VIEWS`
-/// is in both without touching either control.
-#[test]
-fn configure_pages_are_this_tile_then_every_tile_view() {
-    let configure = configure();
-    let ids: Vec<&str> = configure["pages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["id"].as_str().unwrap())
-        .collect();
-    let want: Vec<&str> = std::iter::once("tile")
-        .chain(TILE_VIEWS.iter().map(|(id, _)| *id))
-        .collect();
-    assert_eq!(ids, want);
-    // The two pages the frontend must not hard-code are named, and are pages.
-    assert_eq!(configure["ownPage"], "tile");
-    assert_eq!(configure["editFromFullPage"], "full");
-    assert_eq!(
-        configure["sharedHeading"],
-        "Shared with every {source} tile: saved apart from Apply"
-    );
-    for key in ["ownPage", "editFromFullPage"] {
-        assert!(ids.contains(&configure[key].as_str().unwrap()), "{key}");
-    }
-    // Every page that holds settings is a page, and names a field with words.
-    for (page, fields) in configure["pageFields"].as_object().unwrap() {
-        assert!(ids.contains(&page.as_str()), "{page}");
-        for field in fields.as_array().unwrap() {
-            let name = field["field"].as_str().unwrap();
-            assert!(!configure[name].is_null(), "{name} has no label");
-        }
-    }
-}
-
-/// Only Machines and GitHub Runners have enough view fields to need the
-/// switch; every other source shows them on the tile's own page (#849).
-#[test]
-fn exactly_hosts_and_gh_runners_are_multi_page() {
-    let single: Vec<String> = configure()["singlePageSources"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| s.as_str().unwrap().to_owned())
-        .collect();
-    for (id, _) in SOURCES {
-        let multi = ["hosts", "ghRunners"].contains(&id);
-        assert_eq!(single.iter().any(|s| s == id), !multi, "{id}");
-    }
 }
 
 /// "Source" is what Settings calls a thing that feeds a tile, so a tile's

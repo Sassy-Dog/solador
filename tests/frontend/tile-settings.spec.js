@@ -556,3 +556,286 @@ test("rules line up whatever their kind, and a narrow page keeps its margin", { 
   expect(gap).toBeGreaterThanOrEqual(12);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+// Ways in from the dashboard, and the way back.
+const card = (page, id) => page.locator(`#dashboardOverview [data-tile="${id}"]`);
+const view = async (page, id, name) => {
+  await card(page, id).getByRole("button", { name: "View", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+};
+const heading = (page) => page.locator("#tilePage h2");
+const done = (page) => page.locator("#settingsClose").click();
+
+test("every way in opens the page, and the dashboard has no Configure sheet", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await view(page, "overview-ghWorkflows", "Configure");
+  await expect(heading(page)).toHaveText("GitHub Repos");
+  await expect(currentEntry(page)).toHaveAttribute("data-page", REPOS);
+  await done(page);
+  // It did not turn editing on.
+  await expect(page.locator('.db-chrome [data-action="edit"]')).toHaveAttribute("aria-pressed", "false");
+  await page.locator('.db-chrome [data-action="edit"]').click();
+  await card(page, "overview-services").locator('[data-action="configure"]').click();
+  await expect(heading(page)).toHaveText("Service Health");
+  await done(page);
+  await expect(page.locator('.db-chrome [data-action="edit"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#dashboardForm, .db-inspector:visible")).toHaveCount(0);
+});
+
+test("Done returns to the tile it was opened from", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1028, height: 420 });
+  await openDashboard(page, baseURL);
+  const last = "overview-sentryCrons", button = card(page, last).getByRole("button", { name: "View", exact: true });
+  await view(page, last, "Configure");
+  await page.locator("#tile-rowSpan").selectOption("2");
+  await done(page);
+  await expect(button).toBeFocused();
+  await expect(button).toBeInViewport();
+  // Escape is the same way out, and a reading does not move focus on.
+  await view(page, last, "Configure");
+  await expect(heading(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
+  await page.waitForTimeout(1200);
+  await expect(button).toBeFocused();
+});
+
+test("Edit in a Full view opens the page, and Done returns to that view", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await view(page, "overview-services", "Full view");
+  await expect(page.locator("#fullView")).toBeVisible();
+  await page.locator('.db-chrome [data-action="edit"]').click();
+  await expect(heading(page)).toHaveText("Service Health");
+  await page.locator("#tile-title").fill("Vendors");
+  await done(page);
+  await expect(page.locator("#fullView")).toBeVisible();
+  await expect(page.locator("#servicesTitle")).toHaveText("Vendors");
+  await expect(page.locator('.db-chrome [data-action="edit"]')).toHaveAttribute("aria-pressed", "false");
+  // Removed from its page, there is no view to go back to.
+  await page.locator('.db-chrome [data-action="edit"]').click();
+  await page.locator('#tilePage [data-do="remove"]').click();
+  await expect(entry(page, "tile-type:services")).toHaveAttribute("aria-current", "page");
+  await done(page);
+  await expect(page.locator("#dashboardOverview")).toBeVisible();
+  await expect(page.locator("#fullView")).toBeHidden();
+});
+
+test("adding a tile saves it at the end, and Undo removes it", async ({ page, baseURL }) => {
+  const model = await openDashboard(page, baseURL);
+  const catalog = async () => {
+    await page.locator('.db-chrome [data-action="edit"]').click();
+    await page.locator('.db-chrome [data-action="catalog"], [data-action="catalog"]').first().click();
+  };
+  await catalog();
+  await page.locator('.db-inspector [data-action="add"][data-id="containers"]').click();
+  await expect(heading(page)).toHaveText("Containers / VMs");
+  expect((await saves(page)).at(-1).map((t) => t.source)).toEqual([...model.layout.tiles.map((t) => t.source), "containers"]);
+  await expect(undo(page)).toHaveText("Undo adding Containers / VMs");
+  await undo(page).click();
+  await expect(currentEntry(page)).toHaveAttribute("data-page", "tile-type:containers");
+  expect((await saves(page)).at(-1)).toHaveLength(model.layout.tiles.length);
+  await done(page);
+  // A preset the same way; closing comes back to the new tile.
+  await page.locator('[data-action="catalog"]').first().click();
+  const preset = model.presets[0];
+  await page.locator(`.db-inspector [data-action="preset"][data-id="${preset.id}"]`).click();
+  await expect(page.locator("#tile-title")).toHaveValue(preset.tile.title);
+  const added = (await saves(page)).at(-1).at(-1);
+  expect(added).toMatchObject({ source: preset.tile.source, scope: preset.tile.scope });
+  await done(page);
+  await expect(card(page, added.id).getByRole("button", { name: "View", exact: true })).toBeFocused();
+  await expect(page.locator(".db-inspector")).toBeHidden();
+});
+
+test("a tile that could not be added says why and opens nothing", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await page.locator('.db-chrome [data-action="edit"]').click();
+  await page.locator('[data-action="catalog"]').first().click();
+  await page.evaluate(() => { window.__REFUSE_SAVE__ = "Could not save the dashboard."; });
+  await page.locator('.db-inspector [data-action="add"][data-id="containers"]').click();
+  await expect(page.locator("#dashboardOverview")).toContainText("Could not save the dashboard.");
+  await expect(page.locator("#settings")).toBeHidden();
+});
+
+test("a refresh rate link opens the page at its field", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await page.locator('.db-chrome [data-action="settings"]').click();
+  const link = (key) => page.locator(`.cadence-row[data-cadence="${key}"] .open-tile`);
+  await entry(page, "refresh").click();
+  await link("github").first().click();
+  await expect(currentEntry(page)).toHaveAttribute("data-page", REPOS);
+  await expect(page.locator("#tile-cadence-github")).toBeFocused();
+  await expect(page.locator("#tile-cadence-github")).toBeInViewport();
+  // A type with no tile has a page too.
+  await entry(page, "refresh").click();
+  await link("containers").click();
+  await expect(currentEntry(page)).toHaveAttribute("data-page", "tile-type:containers");
+  await expect(page.locator("#tile-cadence-containers")).toBeFocused();
+});
+
+// Kept from the Configure sheet's specs (tmp/step2-specs.md lists them all).
+test("the runners page lists labels, who carries them, and those seen", async ({ page, baseURL }) => {
+  const model = await openPage(page, baseURL, RUNNERS);
+  const g = model.sources.find((s) => s.id === "ghRunners").groupLabels;
+  const rows = page.locator("[data-group-label]");
+  await expect(rows).toHaveCount(g.rows.length);
+  await expect(rows.first()).toContainText(g.rows[0].label);
+  await expect(rows.first()).toContainText(g.rows[0].carriers);
+  const seen = page.locator('[data-do="label-seen"]');
+  await expect(seen).toHaveText(g.seen);
+  await seen.first().click();
+  await expect.poll(() => lastCall(page, "runner_group_label_add")).toMatchObject({ label: g.seen[0] });
+  await expect(rows).toHaveCount(g.rows.length + 1);
+  // At an end the arrow pressed is off, so its other arrow takes focus.
+  const added = page.locator(`[data-group-label="${g.seen[0]}"]`);
+  await added.locator('[data-do="up"]').click();
+  await expect(added.locator('[data-do="up"]')).toBeDisabled();
+  await expect(added.locator('[data-do="down"]')).toBeFocused();
+});
+
+test("a change to a list that fails says so and changes nothing", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, RUNNERS);
+  await page.evaluate(() => { window.__FAIL_GROUP_LABEL__ = window.__FAIL_CONTAINER_RULE__ = true; });
+  const labels = page.locator("[data-group-label]"), remove = labels.first().locator('[data-do="label-remove"]');
+  await remove.click();
+  await remove.click();
+  await expect(page.locator('.tile-group-labels [role="alert"]')).toHaveText("Could not save the group labels.");
+  await expect(labels).toHaveCount(1);
+  await entry(page, "tile-type:containers").click();
+  const why = page.locator('.tile-container-rules > [role="alert"]'), rows = page.locator("[data-rule]"), before = await rows.count();
+  await page.locator('[data-do="rule-add"]').click();
+  await expect(why).toHaveText("Could not save the container rules.");
+  await rows.first().locator('[data-do="down"]').click();
+  await expect(why).toHaveText("Could not save the container rules.");
+  await expect(rows).toHaveCount(before);
+  await expect(rows.first().locator('[data-do="down"]')).toBeFocused();
+});
+
+test("a rule shows the fields its action has, and no rules says so", async ({ page, baseURL }) => {
+  const model = await openPage(page, baseURL, "tile-type:containers");
+  const { rows } = model.sources.find((s) => s.id === "containers").ruleEditor;
+  for (const rule of rows)
+    expect(await page.locator(`[data-rule="${rule.index}"] [data-rule-field]`).evaluateAll((els) => els.map((el) => el.dataset.ruleField)))
+      .toEqual(rule.collapseOnly ? ["action", "pattern", "label", "expected", "host"] : ["action", "pattern", "host"]);
+  await expect(page.locator('[data-rule="0"] [data-rule-field="host"]')).toHaveValue(rows[0].host);
+  const empty = page.getByText(model.labels.noContainerRules);
+  await expect(empty).toBeHidden();
+  for (let left = rows.length; left; left--) {
+    const remove = page.locator('[data-rule="0"] [data-do="rule-remove"]');
+    await remove.click();
+    await remove.click();
+    await expect(page.locator("[data-rule]")).toHaveCount(left - 1);
+  }
+  await expect(empty).toBeVisible();
+});
+
+test("a refused expected count keeps what was typed", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, "tile-type:containers");
+  await page.evaluate(() => { window.__REFUSE_CONTAINER_RULE__ = "Skipped: a whole number, or blank."; });
+  const expected = page.locator('[data-rule="0"] [data-rule-field="expected"]');
+  await expected.fill("abc");
+  await expected.press("Enter");
+  await expect(page.locator('[data-rule="0"] [role="alert"]')).toHaveText("Skipped: a whole number, or blank.");
+  await expect(expected).toHaveValue("abc");
+});
+
+test("a volume tick keeps focus when a reading adds a mount", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  const model = await openPage(page, baseURL, HOSTS);
+  await page.locator("#tile-volumes-machine").selectOption("ubu-01");
+  const ticks = page.locator(".tile-volumes input");
+  await ticks.nth(1).focus();
+  const mount = await ticks.nth(1).getAttribute("value");
+  const hosts = structuredClone(model.sources.find((s) => s.id === "hosts"));
+  hosts.rows.find((r) => r.id === "ubu-01").volumes.unshift({ ...hosts.rows.find((r) => r.id === "ubu-01").volumes[0], mount: "/aaa" });
+  await page.evaluate((sources) => window.__SET_DASHBOARD__({ sources }), model.sources.map((s) => (s.id === "hosts" ? hosts : s)));
+  await expect(ticks).toHaveCount(4);
+  await expect(page.locator(`.tile-volumes input[value="${mount}"]`)).toBeFocused();
+});
+
+for (const touch of [false, true])
+  test(`menus and text boxes are the same height${touch ? " at touch size" : ""}`, { tag: "@webkit" }, async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ hasTouch: touch, viewport: { width: 1028, height: 900 } }), page = await context.newPage();
+    await openPage(page, baseURL, RUNNERS);
+    const height = (id) => page.locator(id).evaluate((el) => el.getBoundingClientRect().height);
+    expect(Math.abs(await height("#tile-scope") - await height("#tile-title"))).toBeLessThanOrEqual(1);
+    await context.close();
+  });
+
+test("a position after a tile that has gone is refused", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  await page.evaluate(() => {
+    window.__BEFORE__ = window.__LAYOUT__();
+    const next = window.__LAYOUT__();
+    next.revision += 1;
+    next.tiles = next.tiles.filter((t) => t.id !== "overview-services");
+    window.__SET_LAYOUT__(next);
+  });
+  // Chosen before the reading that says it has gone.
+  const answer = await page.evaluate(() => window.soladorDashboard.editTile("overview-hosts", "position", "after:overview-services"));
+  expect(answer.ok).toBe(false);
+  expect(answer.error).toBeTruthy();
+  expect(await page.evaluate(() => window.__LAYOUT__().tiles[0].id)).toBe("overview-hosts");
+});
+
+test("every type of tile shows its refresh rates", async ({ page, baseURL }) => {
+  const model = await openPage(page, baseURL, HOSTS);
+  const pages = await page.locator(".nav-item").evaluateAll((els) => els.map((el) => el.dataset.page));
+  for (const s of model.sources) {
+    const id = [`tile:overview-${s.id}`, `tile-type:${s.id}`].find((p) => pages.includes(p));
+    if (!id) continue;
+    await entry(page, id).click();
+    await expect(entry(page, id)).toHaveAttribute("aria-current", "page");
+    expect(await page.locator("[data-cadence]").evaluateAll((els) => els.map((el) => el.dataset.cadence))).toEqual((s.cadences || []).map((c) => c.id));
+    for (const c of s.cadences || []) {
+      await expect(page.locator(`[data-cadence="${c.id}"]`)).toContainText(c.help);
+      await expect(page.locator(`#tile-cadence-${c.id}`)).toHaveValue(c.valueText);
+    }
+  }
+});
+
+test("AI Usage saves each of its rates on its own", async ({ page, baseURL }) => {
+  const model = await openPage(page, baseURL, HOSTS);
+  await page.evaluate(() => {
+    const next = window.__LAYOUT__();
+    next.revision += 1;
+    next.tiles.push({ ...next.tiles[0], id: "ai", source: "aiUsage", title: "AI Usage" });
+    window.__SET_LAYOUT__(next);
+  });
+  await entry(page, "tile:ai").click();
+  const [first, , plans] = model.sources.find((s) => s.id === "aiUsage").cadences;
+  await page.locator(`#tile-cadence-${plans.id}`).fill("10 minutes");
+  await page.locator(`#tile-cadence-${plans.id}`).press("Enter");
+  await expect.poll(() => calls(page, "panel_interval_save").then((all) => all.map((c) => [c.panel, c.text]))).toEqual([[plans.id, "10 minutes"]]);
+  await expect(page.locator(`[data-cadence="${plans.id}"]`)).toContainText("Set to 10 minutes.");
+  await expect(page.locator(`[data-cadence="${first.id}"]`)).toContainText(first.status);
+  await page.locator(`#tile-cadence-${plans.id}`).fill("30 seconds");
+  await page.locator(`#tile-cadence-${plans.id}`).press("Enter");
+  await expect(page.locator(`[data-cadence="${plans.id}"] [role="alert"]`)).toContainText("below the 1 minute floor");
+  await expect(page.locator(`[data-cadence="${first.id}"] [role="alert"]`)).toHaveCount(0);
+});
+
+test("one GitHub rate is on both of its tiles", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, REPOS);
+  await page.locator("#tile-cadence-github").fill("5 minutes");
+  await page.locator("#tile-cadence-github").press("Enter");
+  await expect(page.locator('[data-cadence="github"]')).toContainText("Set to 5 minutes.");
+  await entry(page, RUNNERS).click();
+  await expect(page.locator("#tile-cadence-github")).toHaveValue("5 minutes");
+});
+
+test("a runners tile keeps its Detail and Full view choices apart", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, RUNNERS);
+  await page.locator("#tile-runnerFullView").selectOption("list");
+  await expect.poll(async () => (await saves(page)).at(-1)?.find((t) => t.source === "ghRunners"))
+    .toMatchObject({ runnerFullView: "list", detailView: "table" });
+});
+
+test("a number outside Rust's range is refused in its field", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  await page.evaluate(() => { window.__REFUSE_SAVE__ = "Row spacing must be 0 to 40."; });
+  await page.locator("#tile-rowGapPx").fill("999");
+  await page.locator("#tile-rowGapPx").press("Enter");
+  await expect(page.locator('[data-field="rowGapPx"] [role="alert"]')).toHaveText("Row spacing must be 0 to 40.");
+  // Sent as typed, never clamped here.
+  expect((await calls(page, "dashboard_save")).at(-1).layout.tiles.find((t) => t.id === "overview-hosts").rowGapPx).toBe(999);
+});

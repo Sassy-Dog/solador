@@ -487,7 +487,7 @@ $s("settingsUndo").addEventListener("click", async () => {
 
 /** Refresh rates -> the read-only index of every poll cadence (#858). Rust names
  *  the rows, the wording and each link; this paints them. Nothing here edits a
- *  cadence: a link closes Settings and opens the owning tile's Configure at it. */
+ *  cadence: a link opens the page of the tile it feeds, at its field. */
 function cadenceIndexGroup(c) {
   const box = group(c.heading);
   box.classList.add("cadence-index");
@@ -498,10 +498,10 @@ function cadenceIndexGroup(c) {
     item.dataset.cadence = row.id;
     item.append(node("span", "lbl cadence-name", row.name), node("span", "help cadence-status", row.status));
     for (const link of row.links) {
-      const open = button(link.label, "open-configure");
+      const open = button(link.label, "open-tile");
       open.setAttribute("aria-label", link.ariaLabel);
-      open.dataset.tile = link.tile;
-      open.addEventListener("click", () => openCadence(link));
+      open.dataset.page = link.page;
+      open.addEventListener("click", () => goTo(link.page, { focus: link.focus }));
       item.append(open);
     }
     if (row.note) item.append(node("span", "help cadence-note", row.note));
@@ -509,19 +509,6 @@ function cadenceIndexGroup(c) {
   }
   box.append(rows, help(c.hostNote));
   return box;
-}
-
-/** Closes Settings and opens the tile's Configure at the cadence. It goes
- *  through `navigate`, so an unsaved editor asks first. When the dashboard
- *  cannot open a Configure (a save in flight, or no Tauri), Settings stays. */
-function openCadence(link) {
-  const dashboard = () => window.soladorDashboard;
-  if (!dashboard()?.canConfigure(link.tile)) return;
-  navigate(async () => {
-    if (!dashboard()?.canConfigure(link.tile)) return;
-    await finishCloseSettings();
-    await dashboard().openCadence(link.tile, link.cadence);
-  });
 }
 
 /** Window → Show the window size. Saves on `change`, like the crash box:
@@ -1994,13 +1981,22 @@ function showPage(page, { route = null, editor = null } = {}) {
 }
 
 /** `showPage`, asking first when something on this page is unsaved. */
-function goTo(page, options) {
+function goTo(page, options = {}) {
   navigate(() => {
     showPage(page, options);
     // What was pressed went with the last page. A source's steps then move
     // focus on to the control to use first.
-    focusHeading();
+    focusSetting(options.focus);
   });
+}
+
+/** Moves to one setting of a tile's page, by its field's id or as
+ *  `cadence:<key>`; to the page's heading without one. */
+function focusSetting(setting) {
+  const at = setting && document.getElementById(`tile-${setting.replace(":", "-")}`);
+  if (!at) { focusHeading(); return; }
+  at.focus({ preventScroll: true });
+  at.scrollIntoView({ block: "center" });
 }
 
 /** Opens `entry`'s editor on the page it belongs to: its own once it is saved,
@@ -2868,8 +2864,11 @@ function render() {
 /** How far down the view behind Settings was, for when it comes back. */
 let overviewScroll = 0;
 
-/** Opens Settings at a route Rust resolves (`{source, scope}`), or at All
- *  sources. */
+/** The tile whose page Settings was opened at, to go back to. */
+let openedFor = null;
+
+/** Opens Settings at a route Rust resolves (`{source, scope}`), at a page and
+ *  one of its settings (`{page, focus}`), or at All sources. */
 async function openSettings(asked) {
   const route = typeof asked?.source === "string" ? asked : null;
   const chooseRoute = () => {
@@ -2879,6 +2878,7 @@ async function openSettings(asked) {
     S.repair = new Set();
     S.unpaired = new Set();
     S.routeAsk = route;
+    if (asked?.page) { showPage(asked.page); return; }
     const resolved = route ? S.view.connectionRoute : null;
     const target = resolved?.editor;
     const { rows, catalog, unattributedLabel } = S.view.connections;
@@ -2910,6 +2910,7 @@ async function openSettings(asked) {
   if (!view) return;
   S.view = view;
   chooseRoute();
+  openedFor = asked?.page?.startsWith("tile:") ? asked.page.slice("tile:".length) : null;
   overviewScroll = scrollY;
   settingsOpen = true;
   // dashboard.js hides whichever view is on screen; this file does not know
@@ -2918,6 +2919,7 @@ async function openSettings(asked) {
   $s("settings").hidden = false;
   scrollTo(0, 0);
   revealCurrent();
+  if (asked?.page) focusSetting(asked.focus);
   // The group renders from the payload above; this keeps it current while a
   // download runs. Stopped again on close, so a cockpit nobody is configuring
   // has no timer of its own.
@@ -2939,6 +2941,7 @@ async function finishCloseSettings() {
   document.dispatchEvent(new CustomEvent("solador:settings", { detail: false }));
   // Before the reads below: a slow one must not move a page already in use.
   scrollTo(0, overviewScroll);
+  if (openedFor) window.soladorDashboard.returnTo(openedFor);
   // Repaint at the real width now rather than up to a poll interval late: the
   // cockpit measured zero while it was hidden.
   await refreshCockpit();

@@ -14,61 +14,6 @@ fn configured_tile(source: &str, options: Value) -> DashboardTile {
     serde_json::from_value(value).unwrap()
 }
 
-/// #852: "Apply" is the tile's button alone. Every shared save names what it
-/// saves and when, and no sentence here hard-codes a button name that could
-/// change.
-#[test]
-fn only_the_tiles_button_is_called_apply() {
-    let labels = labels();
-    let apply = labels["apply"].as_str().unwrap();
-    let cadence = crate::cadence::section_for(
-        &store::Settings::default(),
-        store::settings::PanelInterval::ALL[0],
-        Some("containers"),
-        &["T"],
-    );
-    let thresholds = crate::machine_alerts::settings(&Default::default(), None);
-    assert_eq!(cadence["applyLabel"], "Save cadence now");
-    assert_eq!(thresholds["saveLabel"], "Save thresholds now");
-    for shared in [&cadence["applyLabel"], &thresholds["saveLabel"]] {
-        assert_ne!(shared.as_str().unwrap(), apply);
-        assert!(!shared.as_str().unwrap().eq_ignore_ascii_case("apply"));
-    }
-    assert_eq!(labels["discard"], "Discard");
-    assert!(labels["discardPrompt"]
-        .as_str()
-        .unwrap()
-        .contains("{title}"));
-    // Generic on purpose: it must stay true under any shared button's name.
-    let shared = labels["unappliedShared"].as_str().unwrap();
-    for name in ["Save cadence now", "Save thresholds now"] {
-        assert!(!shared.contains(name), "{name}");
-    }
-}
-
-/// The note is true of all four save models it names (#852).
-#[test]
-fn the_apply_note_names_all_four_save_models() {
-    let note = configure()["applyNote"].as_str().unwrap().to_owned();
-    // The tile's own Apply, undoable.
-    assert!(note.starts_with("Apply saves this tile"));
-    assert!(note.contains("Undo takes them back"));
-    // A shared control's own button.
-    assert!(note.contains("on its own button"));
-    // What saves as soon as it changes, by name.
-    for on_change in [
-        "container rules",
-        "group label lists",
-        "billing alerts",
-        "volume ticks",
-    ] {
-        assert!(note.contains(on_change), "{on_change}");
-    }
-    // None of the shared ones is undone.
-    assert!(note.contains("Undo does not take a shared setting back"));
-    assert!(!note.contains("when you click them"));
-}
-
 #[test]
 fn repo_selection_and_numeric_sort_happen_before_the_row_limit() {
     // One owner, so the sort is visible across every row.
@@ -1273,22 +1218,6 @@ fn filtered_empty_tiles_do_not_reuse_an_unrelated_source_message() {
 }
 
 #[test]
-fn preview_uses_saved_tile_rules_without_mutating_the_dashboard() {
-    let snapshot = crate::dump_dashboard();
-    let before = snapshot.clone();
-    let mut tile = default_layout().tiles.remove(0);
-    tile.scope = "remote".into();
-    tile.width = "wide".into();
-    let preview = preview(&tile, &snapshot).unwrap();
-    assert_eq!(preview["width"], "wide");
-    assert_eq!(list(&preview, "rows").len(), 3);
-    assert!(list(&preview, "rows").iter().all(|r| r["id"] != "local"));
-    assert_eq!(snapshot, before);
-    tile.scope = "invalid".into();
-    assert!(super::preview(&tile, &snapshot).is_err());
-}
-
-#[test]
 fn hiding_duplicating_or_removing_tiles_cannot_change_attention() {
     let baseline = crate::dump_dashboard();
     let payload = crate::dump_crons(crate::crons::Fixture::Alerting, false);
@@ -1350,7 +1279,7 @@ fn presets_are_valid_scoped_drafts_and_do_not_create_measured_states() {
         let tile: DashboardTile = serde_json::from_value(preset["tile"].clone()).unwrap();
         assert!(!tile.hidden);
         assert_ne!(tile.scope, "all");
-        let projected = preview(&tile, &snapshot).unwrap();
+        let projected = tile_from_snapshot(&tile, &snapshot).unwrap();
         assert!(!list(&projected, "rows").is_empty());
         for row in list(&projected, "rows") {
             if tile.runner_view == "grouped" {
@@ -1360,7 +1289,7 @@ fn presets_are_valid_scoped_drafts_and_do_not_create_measured_states() {
                 assert!(in_scope(row, &tile.scope));
             }
         }
-        let empty = preview(&tile, &unmeasured).unwrap();
+        let empty = tile_from_snapshot(&tile, &unmeasured).unwrap();
         assert!(list(&empty, "rows").is_empty());
         assert_ne!(empty["empty"], "No attention items in available readings.");
     }

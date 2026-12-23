@@ -1087,7 +1087,7 @@ test("every text and password field in Settings opts out of system capitalizatio
   expect(checked).toBeGreaterThan(10);
 });
 
-test("Settings holds no view settings: they moved to each tile's Configure (#647)", async ({ page, baseURL }) => {
+test("Settings holds no view settings: they are on each tile's page (#647)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   await tab(page, "window").click();
   const g = settings.general;
@@ -1112,7 +1112,7 @@ test("Settings holds no view settings: they moved to each tile's Configure (#647
 test("Settings no longer carries the panel poll cadences (#614)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   await tab(page, "refresh").click();
-  // They live in each tile's Configure now; see dashboard.spec.js. Settings
+  // They live on each tile's page; see tile-settings.spec.js. This page
   // only lists them (#858), and nothing in that list can edit one.
   expect(settings.general.panelIntervals).toBeUndefined();
   await expect(page.locator(".cadence-item")).toHaveCount(0);
@@ -1121,14 +1121,11 @@ test("Settings no longer carries the panel poll cadences (#614)", async ({ page,
   const buttons = page.locator(".cadence-index button");
   expect(await buttons.count()).toBeGreaterThan(0);
   for (const cls of await buttons.evaluateAll((all) => all.map((b) => b.className))) {
-    expect(cls).toContain("open-configure");
+    expect(cls).toContain("open-tile");
   }
 });
 
-// The overview's Configure sheet, which a cadence link opens.
-const SHEET = ".db-inspector";
-
-test("Refresh rates lists all nine cadences in Rust's words, and a cadence with no tile has no link (#858)", async ({ page, baseURL }) => {
+test("Refresh rates lists all nine cadences in Rust's words, and one with no page has no link (#858)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   await tab(page, "refresh").click();
   const index = settings.general.cadences;
@@ -1139,45 +1136,15 @@ test("Refresh rates lists all nine cadences in Rust's words, and a cadence with 
   for (const [i, row] of index.rows.entries()) {
     await expect(rows.nth(i).locator(".cadence-name")).toHaveText(row.name);
     await expect(rows.nth(i).locator(".cadence-status")).toHaveText(row.status);
-    await expect(rows.nth(i).locator(".open-configure")).toHaveCount(row.links.length);
+    await expect(rows.nth(i).locator(".open-tile")).toHaveCount(row.links.length);
   }
-  // The sample layout has no Containers tile: the row says so and has no link.
-  const containers = page.locator('.cadence-row[data-cadence="containers"]');
-  await expect(containers.locator(".open-configure")).toHaveCount(0);
-  await expect(containers.locator(".cadence-note")).toHaveText(
-    index.rows.find((r) => r.id === "containers").note
-  );
+  // Nothing in the sample feeds an Azure Cost tile: the row says so.
+  const none = index.rows.find((r) => !r.links.length);
+  expect(none, "the fixture must carry a cadence with no page").toBeTruthy();
+  await expect(page.locator(`.cadence-row[data-cadence="${none.id}"] .cadence-note`)).toHaveText(none.note);
   // GitHub has two owning tiles, so two links.
-  await expect(page.locator('.cadence-row[data-cadence="github"] .open-configure')).toHaveCount(2);
+  await expect(page.locator('.cadence-row[data-cadence="github"] .open-tile')).toHaveCount(2);
   await expect(page.getByText(index.hostNote)).toBeVisible();
-});
-
-test("a cadence link closes Settings and opens that tile's Configure with the cadence focused (#858)", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  await openSettings(page, baseURL);
-  await tab(page, "refresh").click();
-  await page.locator('.cadence-row[data-cadence="github"] .open-configure').first().click();
-  await expect(page.locator("#settings")).toBeHidden();
-  await expect(page.locator(SHEET)).toBeVisible();
-  await expect(page.locator(SHEET)).toHaveAttribute("data-kind", "configure");
-  await expect(page.locator(`${SHEET} h3`).first()).toHaveText("GitHub Repos");
-  const input = page.locator("#dashboard-cadence-github");
-  await expect(input).toBeFocused();
-  await expect(input).toBeInViewport();
-});
-
-test("a cadence link from a tile's Full view returns to the overview first (#858)", async ({ page, baseURL }) => {
-  await openSettings(page, baseURL);
-  await page.locator("#settingsClose").click();
-  await expect(page.locator("#settings")).toBeHidden();
-  await openTileFull(page, "hosts", "overview-hosts");
-  await page.locator(SETTINGS_BUTTON).click();
-  await expect(page.locator("#settings")).toBeVisible();
-  await tab(page, "refresh").click();
-  await page.locator('.cadence-row[data-cadence="services"] .open-configure').click();
-  await expect(page.locator("#settings")).toBeHidden();
-  await expect(page.locator("#fullView")).toBeHidden();
-  await expect(page.locator(SHEET)).toHaveAttribute("data-kind", "configure");
-  await expect(page.locator("#dashboard-cadence-services")).toBeFocused();
 });
 
 test("a cadence link asks before leaving an unsaved Settings editor (#858)", async ({ page, baseURL }) => {
@@ -1191,42 +1158,14 @@ test("a cadence link asks before leaving an unsaved Settings editor (#858)", asy
     typed.value = "typed-but-unsaved";
     document.querySelector("#settings").append(typed);
   });
-  await page.locator('.cadence-row[data-cadence="services"] .open-configure').click();
+  await page.locator('.cadence-row[data-cadence="services"] .open-tile').click();
   await expect(page.locator("#settingsConfirm h2")).toHaveText(settings.connections.unsavedHeading);
   await expect(page.locator("#settings")).toBeVisible();
-  await expect(page.locator(SHEET)).toBeHidden();
   await page.locator("#settingsConfirm .primary").click();
   await expect(page.locator("#settings")).toBeVisible();
-  await page.locator('.cadence-row[data-cadence="services"] .open-configure').click();
+  await page.locator('.cadence-row[data-cadence="services"] .open-tile').click();
   await page.locator("#settingsConfirm .discard").click();
-  await expect(page.locator("#settings")).toBeHidden();
-  await expect(page.locator("#dashboard-cadence-services")).toBeFocused();
-});
-
-test("a cadence link asks before discarding an edited Configure it would replace (#858, #890)", async ({ page, baseURL }) => {
-  await openSettings(page, baseURL);
-  await page.locator("#settingsClose").click();
-  await page.locator('[data-tile="overview-ghWorkflows"]').getByRole("button", { name: "View", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Configure", exact: true }).click();
-  await page.locator("#dashboard-title").fill("Renamed, not applied");
-  await page.locator(SETTINGS_BUTTON).click();
-  await tab(page, "refresh").click();
-  await page.locator('.cadence-row[data-cadence="services"] .open-configure').click();
-  await expect(page.locator("#settings")).toBeHidden();
-  // Not replaced yet: the dashboard's own question comes first.
-  await expect(page.locator(".db-discard")).toBeVisible();
-  await expect(page.locator("#dashboard-title")).toHaveValue("Renamed, not applied");
-  await page.locator('.db-discard [data-action="discard-confirm"]').click();
-  await expect(page.locator("#dashboard-cadence-services")).toBeFocused();
-});
-
-test("a cadence link leaves Settings open when the dashboard cannot open a Configure (#858)", async ({ page, baseURL }) => {
-  await openSettings(page, baseURL);
-  await tab(page, "refresh").click();
-  await page.evaluate(() => { delete window.__TAURI__; });
-  await page.locator('.cadence-row[data-cadence="services"] .open-configure').click();
-  await expect(page.locator("#settings")).toBeVisible();
-  await expect(page.locator(SHEET)).toBeHidden();
+  await expect(page.locator("#tile-cadence-services")).toBeFocused();
 });
 
 test("the crash-reporting toggle saves on the spot and paints Rust's sentence", async ({
@@ -1912,7 +1851,7 @@ test("the Sources badge shows the payload's attention count and the host editor 
   await expect(page.locator(".connection-heading .connection-state")).toHaveText(WORDS);
 });
 
-test("Settings carries no machine alert limits or volume list: they moved to the Machines tile's Configure (#612)", async ({ page, baseURL }) => {
+test("Settings carries no machine alert limits or volume list: they are on the Machines tile's page (#612)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   await tab(page, "window").click();
   await expect(page.locator(".machine-alerts")).toHaveCount(0);
@@ -2012,7 +1951,7 @@ test("Add Host names the terminal route that pairs a host over ssh (#865)", asyn
 
 test("Sources no longer hosts the container group rules editor (#613)", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
-  // The editor moved to the Containers tile's Configure; the payload no longer
+  // The editor is on the Containers tile's page; the payload no longer
   // carries it, so nothing here can render a second copy.
   expect(settings.hosts.rules).toBeUndefined();
   await openConnection(page, "local");
@@ -2202,7 +2141,7 @@ test("the retired GitHub tab is gone and the account's organizations are edited 
   expect(await calls(page, "settings_set_account_org")).toEqual([]);
 });
 
-// The group labels moved to the GitHub Runners tile's Configure: one editor, beside
+// The group labels are on the GitHub Runners tile's page: one editor, beside
 // the groups it changes. A second copy here would be two homes for one list.
 test("Settings no longer edits runner group labels", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);

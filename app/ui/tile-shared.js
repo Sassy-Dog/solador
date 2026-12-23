@@ -424,7 +424,7 @@
     reset.setAttribute("aria-label", `${c.resetLabel} ${c.label}`);
     line.append(input, reset);
     wrap.append(label, line, status);
-    const box = group("tile-cadence", c.heading, wrap, why, node("p", "help", c.help));
+    const box = group("tile-cadence", c.heading, wrap, why, node("p", "help", c.help), ...(c.shared ? [node("p", "help", c.shared)] : []));
     box.dataset.cadence = id;
     return {
       node: box,
