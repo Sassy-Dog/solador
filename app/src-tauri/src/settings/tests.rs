@@ -884,6 +884,99 @@ fn the_payload_carries_every_tab_the_window_shows() {
     }
 }
 
+/// The pages the settings list names in one group, in the order it paints them.
+fn nav_pages(items: &Value) -> Vec<&str> {
+    items
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|i| i["page"].as_str().expect("page"))
+        .collect()
+}
+
+#[test]
+fn the_nav_lists_every_source_once_in_the_sources_page_order() {
+    let (settings, hosts, repos, stored) = sample();
+    let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
+    let sources = &vm["nav"]["groups"][0];
+    assert_eq!(sources["id"], "sources");
+    let listed: Vec<&str> = sources["sections"]
+        .as_array()
+        .expect("sections")
+        .iter()
+        .flat_map(|section| nav_pages(&section["items"]))
+        .collect();
+    let rows: Vec<String> = vm["connections"]["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|r| format!("source:{}", r["id"].as_str().expect("id")))
+        .collect();
+    assert!(rows.len() > 2, "the sample has sources to list");
+    assert_eq!(listed, rows);
+}
+
+#[test]
+fn the_nav_names_the_fixed_pages_in_order() {
+    let vm = empty_view();
+    let groups = &vm["nav"]["groups"];
+    assert_eq!(nav_pages(&groups[0]["items"]), ["add-source", "sources"]);
+    assert_eq!(
+        nav_pages(&groups[1]["items"]),
+        ["refresh", "window", "privacy", "about"]
+    );
+}
+
+/// Several hosts would all read "Remote host", so each goes by its own name. A
+/// source there is one of goes by its title: its identity is an org or a URL.
+#[test]
+fn the_nav_names_a_source_by_its_own_name_only_where_there_can_be_several() {
+    let (settings, hosts, repos, stored) = sample();
+    let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
+    let title_of = |page: String| {
+        vm["nav"]["groups"][0]["sections"]
+            .as_array()
+            .expect("sections")
+            .iter()
+            .flat_map(|section| section["items"].as_array().expect("items"))
+            .find(|item| item["page"] == json!(page))
+            .map(|item| item["title"].clone())
+    };
+    assert_eq!(
+        title_of(format!("source:host:{}", hosts[0].id)),
+        Some(json!("ubu-01"))
+    );
+    assert_eq!(title_of("source:sentry".into()), Some(json!("Sentry")));
+}
+
+#[test]
+fn a_source_no_group_names_is_still_in_the_nav() {
+    let status = row_status("Configured", false);
+    let connections = json!({
+        "attentionCount": "",
+        "groups": [{"id": "hosts", "heading": "Machines", "rows": ["local"]}],
+        "rows": [
+            {"id": "local", "title": "This machine", "status": status},
+            {"id": "new", "title": "New kind", "status": status},
+        ],
+    });
+    let nav = nav_section(&connections, &no_updates());
+    let sections = nav["groups"][0]["sections"].as_array().expect("sections");
+    assert_eq!(sections.len(), 2);
+    assert_eq!(sections[1]["heading"], "");
+    assert_eq!(nav_pages(&sections[1]["items"]), ["source:new"]);
+}
+
+#[test]
+fn the_nav_counts_the_sources_that_need_attention() {
+    let badge = |count: &str| {
+        let connections = json!({"attentionCount": count, "groups": [], "rows": []});
+        nav_section(&connections, &no_updates())["groups"][0]["items"][1]["badge"].clone()
+    };
+    assert_eq!(badge("2"), "2");
+    assert_eq!(badge(""), Value::Null);
+}
+
 #[test]
 fn host_edits_preserve_identity_credentials_scope_and_monitoring_choices() {
     let mut host = Host::new("before", "old.example");
@@ -3488,6 +3581,9 @@ fn the_about_tab_is_badged_only_while_an_update_is_waiting() {
         );
         let tabs = vm["tabs"].as_array().expect("tabs").clone();
         let about = tabs.iter().find(|t| t["id"] == "about").expect("about");
+        let nav = &vm["nav"]["groups"][1]["items"][3];
+        assert_eq!(nav["page"], "about");
+        assert_eq!(nav["badge"], about["badge"]);
         about["badge"].clone()
     };
     assert_eq!(badge_of(no_updates()), Value::Null);

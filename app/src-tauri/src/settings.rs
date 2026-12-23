@@ -1450,6 +1450,7 @@ pub fn view(
         plan_lines,
         part_reads: _,
     } = store;
+    let connections = connections_section(store, stored, openclaw);
     json!({
         "title": OPEN_LABEL,
         "openLabel": OPEN_LABEL,
@@ -1459,7 +1460,8 @@ pub fn view(
             { "id": "general", "title": "Preferences" },
             { "id": "about", "title": "About", "badge": updates["badge"].clone() },
         ],
-        "connections": connections_section(store, stored, openclaw),
+        "nav": nav_section(&connections, &updates),
+        "connections": connections,
         "general": general_tab(settings, tiles, crash),
         "accounts": accounts_tab(accounts, repos, stored),
         "hosts": hosts_tab(
@@ -2391,6 +2393,67 @@ fn connections_section(
         "unsavedHelp": "This editor has unsaved changes.",
         "keepLabel": "Keep editing", "discardLabel": "Discard changes",
         "hostNameLabel": "Source name", "hostAddressLabel": "Address", "hostPortLabel": "Agent port",
+    })
+}
+
+/// The settings window's left list: every page there is, grouped, in order.
+///
+/// Built from the Sources page's own payload (`connections`), so the list and
+/// that page cannot disagree about which sources exist or what they need. A
+/// source's page id is `source:` and its row id.
+fn nav_section(connections: &Value, updates: &Value) -> Value {
+    let rows = connections["rows"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let item = |row: &Value| {
+        // Several of a kind go by their own names. A source there is only one
+        // of goes by its title: its identity is an org slug or an address.
+        let named = !row["entityId"].is_null() && row["identity"].as_str() != Some("");
+        json!({
+            "page": format!("source:{}", row["id"].as_str().unwrap_or_default()),
+            "title": if named { &row["identity"] } else { &row["title"] },
+            "status": row["status"],
+        })
+    };
+    let mut grouped = Vec::new();
+    let mut sections = Vec::new();
+    for group in connections["groups"].as_array().into_iter().flatten() {
+        let ids = group["rows"].as_array().map_or(&[][..], Vec::as_slice);
+        let items: Vec<Value> = ids
+            .iter()
+            .filter_map(|id| rows.iter().find(|r| r["id"] == *id))
+            .map(item)
+            .collect();
+        grouped.extend(ids);
+        sections.push(json!({"id": group["id"], "heading": group["heading"], "items": items}));
+    }
+    // A row no group names is still a source, as it is on the Sources page.
+    let rest: Vec<Value> = rows
+        .iter()
+        .filter(|r| !grouped.contains(&&r["id"]))
+        .map(item)
+        .collect();
+    if !rest.is_empty() {
+        sections.push(json!({"id": "", "heading": "", "items": rest}));
+    }
+    let attention = connections["attentionCount"]
+        .as_str()
+        .filter(|count| !count.is_empty());
+    json!({
+        "label": OPEN_LABEL,
+        "backLabel": format!("\u{2190} {OPEN_LABEL}"),
+        "groups": [
+            {"id": "sources", "heading": SOURCES_LABEL, "sections": sections, "items": [
+                {"page": "add-source", "title": ADD_SOURCE_LABEL},
+                {"page": "sources", "title": "All sources", "badge": attention},
+            ]},
+            {"id": "app", "heading": "App", "sections": [], "items": [
+                {"page": "refresh", "title": "Refresh rates"},
+                {"page": "window", "title": "Window"},
+                {"page": "privacy", "title": "Privacy"},
+                {"page": "about", "title": "About", "badge": updates["badge"]},
+            ]},
+        ],
     })
 }
 
