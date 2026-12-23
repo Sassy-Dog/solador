@@ -34,7 +34,7 @@ const rgb = (hex) => {
 const RED = "#e0614f";
 const AMBER = "#e0a03a";
 const MUTED = "#8090ac";
-const GREEN_DIM = "#2f7a5c";
+const GREEN_DIM = "#3d9b76";
 
 async function gotoWithCrons(page, baseURL, payload) {
   const cockpit = await fixture(baseURL, "sample-cockpit.json");

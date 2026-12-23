@@ -1957,6 +1957,81 @@ test("the Machines Configure edits the shared limits, every machine's override a
   await expect(page.locator("[data-machine-alerts]")).toHaveCount(0);
 });
 
+const configureFields = async (page) => {
+  await page.locator('#dashboardOverview [data-action="edit"]').click();
+  await tile(page, "services").locator('[data-action="configure"]').click();
+  const fields = page.locator("#dashboardForm .db-field:visible");
+  await expect(fields.first()).toBeVisible();
+  const sizes = await fields.evaluateAll((els) => els.map((el) => {
+    const box = el.getBoundingClientRect();
+    return { field: el.dataset.field, left: box.left, width: box.width, control: el.querySelector("input, select").getBoundingClientRect().height };
+  }));
+  expect(sizes.length).toBeGreaterThan(6);
+  return sizes;
+};
+const expectMenusMatchTextBoxes = (sizes) => {
+  const title = sizes.find((s) => s.field === "title").control;
+  for (const s of sizes) expect(Math.abs(s.control - title), `${s.field} is as tall as Tile name`).toBeLessThanOrEqual(1);
+};
+
+// The sheet is 440px whatever the window is, so its fields may not size
+// themselves to the window: four columns in it left each field 93px.
+for (const width of [1028, 1400]) {
+  test(`Configure's fields fit the side sheet at a ${width}px window, and its menus match its text boxes`, { tag: "@webkit" }, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openDashboard(page, baseURL);
+    const sizes = await configureFields(page);
+    for (const s of sizes) expect(s.width, `${s.field} is wide enough to read`).toBeGreaterThan(180);
+    expectMenusMatchTextBoxes(sizes);
+    // A view's heading has its row to itself, never a column beside a field.
+    const heads = await page.locator(".db-config-subhead:visible").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width - el.parentElement.getBoundingClientRect().width));
+    expect(heads.length).toBeGreaterThan(0);
+    for (const gap of heads) expect(Math.abs(gap)).toBeLessThanOrEqual(1);
+  });
+}
+
+test("Configure's fields stack one per row where the sheet is the whole window", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 540, height: 900 });
+  await openDashboard(page, baseURL);
+  const sizes = await configureFields(page);
+  for (const s of sizes) {
+    expect(Math.abs(s.left - sizes[0].left), `${s.field} starts its own row`).toBeLessThanOrEqual(1);
+    expect(s.width, `${s.field} fills its row`).toBeGreaterThan(400);
+  }
+});
+
+test("Configure's menus match its text boxes at a touch screen's larger text", { tag: "@webkit" }, async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ viewport: { width: 1028, height: 900 }, hasTouch: true, isMobile: true });
+  try {
+    const page = await context.newPage();
+    await openDashboard(page, baseURL);
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    const sizes = await configureFields(page);
+    expect(sizes.find((s) => s.field === "title").control).toBeGreaterThan(40);
+    expectMenusMatchTextBoxes(sizes);
+  } finally {
+    await context.close();
+  }
+});
+
+test("Configure's checkboxes sit on the line of their labels", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1028, height: 900 });
+  await openDashboard(page, baseURL);
+  const misplaced = (rows) => rows.evaluateAll((labels) => labels.filter((label) => {
+    const box = label.querySelector("input").getBoundingClientRect(), words = label.querySelector("span").getBoundingClientRect();
+    const middle = box.top + box.height / 2;
+    return !(box.right <= words.left && middle >= words.top && middle <= words.bottom);
+  }).map((label) => label.textContent));
+  const machines = (await configureMachines(page)).locator(".db-machine-inherit, .db-machine-volume");
+  expect(await machines.count()).toBeGreaterThan(4);
+  expect(await misplaced(machines)).toEqual([]);
+  await action(page, "close").click();
+  await tile(page, "ghWorkflows").locator('[data-action="configure"]').click();
+  const repos = page.locator(".db-repo-choices label");
+  expect(await repos.count()).toBeGreaterThan(1);
+  expect(await misplaced(repos)).toEqual([]);
+});
+
 test("shared limits, a machine's override and its reset save on the click, never with the tile's Apply", async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
   const row = model.sources.find(s => s.id === "hosts").rows[0];

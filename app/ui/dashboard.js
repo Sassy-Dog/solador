@@ -2070,7 +2070,6 @@
             selectField("rowSpan", L("rowSpan"), [{ value: "1", label: L("rowSpan1") }, { value: "2", label: L("rowSpan2") }], String(t.rowSpan || 1)),
           );
           const placement = selectField("position", L("position"), [], "");
-          placement.classList.add("db-position-field");
           body.append(placement);
           if (["ghWorkflows", "ghRunners"].includes(t.source))
             body.append(selectField("rowLimit", L("rowLimit"), ["auto", "5", "10", "20", "50", "all"].map(value => ({value, label:L(value) || value})), t.rowLimit || "auto"));

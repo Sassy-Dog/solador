@@ -327,7 +327,8 @@ input ended below the sheet). Both passed the Chromium suite.
 `test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. The selection
 rule for the focus half: a refresh-focus spec focuses an element, waits for a
 `dashboard_view` read from the 1 s interval, then asserts focus. Tagged today
-(30 specs; the width loop in `status-layout.spec.js` counts as two):
+(37 specs; the width loops in `status-layout.spec.js` and `dashboard.spec.js`
+count as two each):
 
 - the #854 armed Delete / Remove specs (the real-press ones and the two that
   replay WebKit's event order by hand);
@@ -355,6 +356,13 @@ rule for the focus half: a refresh-focus spec focuses an element, waits for a
   exceeds its `clientWidth`, and that the card has no sideways overflow. The
   reason's visibility and ellipsis styling are asserted only in the untagged,
   Chromium-only spec for the Claude Code row;
+- seven settings-layout specs, run in the engine the macOS app renders in. In
+  Configure: the fields' width and the menus' height at 1028px and 1400px, one
+  field per row at 540px, the menus' height at a touch screen's 16px text
+  (WebKit ignores a `<select>`'s vertical padding, so Chromium cannot catch a
+  short menu), and each checkbox on its label's line.
+  In Settings: a wrapped crash-reporting status shown whole, and the gap between
+  a host's token row and its Save;
 - the three #957 press specs: a press held across the 1 s repaint (dragged off,
   and released on the button), a Space press whose focus moves away, and a
   release that is never reported;
@@ -374,8 +382,7 @@ unchanged, `app/ui` untouched):
   not focus a clicked button.
 - "hidden library previews the saved scope and restores the original slot":
   fails under WebKit at its click-then-`toBeFocused()` step
-  (`expect(locator).toBeFocused() failed`, `dashboard.spec.js:2578`), before
-  the read it also covers.
+  (`expect(locator).toBeFocused() failed`), before the read it also covers.
 - "overview stays anchored through status and attention transitions" at 375px
   (`status-layout.spec.js`, the `bounds(...)` `toEqual(before)` after a failed
   refresh, line 94, `expect(received).toEqual(expected)`): a geometry difference

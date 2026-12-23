@@ -667,7 +667,7 @@
 #dashboardOverview .db-repo-selection { grid-column: 1 / -1; min-width: 0; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
 #dashboardOverview .db-repo-selection legend { font-size: 12px; }
 #dashboardOverview .db-repo-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 8px; margin-top: 10px; }
-#dashboardOverview .db-repo-choices label { flex-direction: row; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+#dashboardOverview .db-repo-choices label { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 #dashboardOverview .db-repo-choices input { flex: none; }
 /* The runner group labels: the repo selection's frame, one row per label. */
 #dashboardOverview .db-group-labels { grid-column: 1 / -1; min-width: 0; display: grid; gap: 8px; border: 1px solid var(--db-line); border-radius: 5px; padding: 10px; }
@@ -748,7 +748,7 @@
 #dashboardOverview .db-machine-block:first-child { border-top: 0; padding-top: 0; }
 #dashboardOverview .db-machine-block h4, #dashboardOverview .db-machine-block h5 { margin: 0; font-size: 12px; }
 #dashboardOverview .db-machine-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; }
-#dashboardOverview .db-machine-inherit, #dashboardOverview .db-machine-volume { display: flex; flex-direction: row; align-items: center; gap: 8px; font-size: 12px; }
+#dashboardOverview .db-machine-inherit, #dashboardOverview .db-machine-volume { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 #dashboardOverview .db-machine-inherit input, #dashboardOverview .db-machine-volume input { flex: none; }
 #dashboardOverview .db-machine-mount { overflow-wrap: anywhere; }
 #dashboardOverview .db-machine-volumes { display: grid; gap: 4px; }
@@ -901,15 +901,18 @@
   font-size: 14px;
   font-weight: 500;
 }
+/* Two columns, whatever the window's width: these sit in the side sheet, which
+   is 440px (or 640px) on every window, so a column count taken from the
+   overview's width would squeeze them. One column only where the sheet is the
+   whole width, below. */
 #dashboardOverview .db-fields {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
+/* Words only, no layout: a field's label is a block over its control, and a
+   checkbox's label is a row that its own rule lays out. */
 #dashboardOverview .db-fields label {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
   font-size: 11px;
   color: var(--db-muted);
 }
@@ -925,6 +928,10 @@
   color: var(--db-text);
   font-size: 12px;
 }
+/* WebKit ignores a menu's vertical padding, which left it 20px beside a 36px
+   text box. This is a text box's own height (its line, 16px of padding and 2px
+   of border), so it follows the larger text of a touch screen. */
+#dashboardOverview .db-field > select { height: calc(1.5em + 18px); }
 #dashboardOverview .db-form-actions {
   display: flex;
   gap: 8px;
@@ -1015,9 +1022,6 @@
 #dashboardOverview .db-removal { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--db-line); padding-top: 14px; margin-top: 16px; }
 #dashboardOverview .db-removal-note { margin-top: 10px; }
 :is(#dashboardOverview, .db-chrome) button.db-remove { color: var(--db-red); background: transparent; }
-#dashboardOverview .db-position-field { grid-column: span 2; }
-#dashboardOverview .db-fields > [data-field="title"],
-#dashboardOverview .db-fields > [data-field="scope"] { grid-column: span 2; }
 #dashboardOverview .db-placement-preview { margin-top: 16px; }
 #dashboardOverview .db-placement-grid { list-style: none; padding: 0; margin: 10px 0 0; gap: 6px; }
 #dashboardOverview .db-placement-tile {
@@ -1074,13 +1078,6 @@
   grid-column: span 12;
   text-align: center;
 }
-@container dashboard (max-width:800px) {
-  #dashboardOverview .db-fields {
-    grid-template-columns: 1fr 1fr;
-  }
-  #dashboardOverview .db-fields > [data-field="title"],
-  #dashboardOverview .db-fields > [data-field="scope"] { grid-column: auto; }
-}
 @container dashboard (max-width:560px) {
   #dashboardOverview .db-hidden-library { grid-template-columns: minmax(0, 1fr); }
   #dashboardOverview .db-hidden-list { max-height: 240px; }
@@ -1100,7 +1097,6 @@
   #dashboardOverview .db-fields {
     grid-template-columns: 1fr;
   }
-  #dashboardOverview .db-position-field { grid-column: auto; }
   .db-chrome .db-sample {
     display: none;
   }
@@ -1440,7 +1436,7 @@
 #dashboardOverview .db-config-pagesbox { margin-bottom:14px; }
 #dashboardOverview .db-config-switch { width:fit-content; margin:4px 0 6px; }
 #dashboardOverview .db-config-page[hidden] { display:none; }
-#dashboardOverview .db-config-subhead { margin:10px 0 0; font-weight:600; color:var(--db-text); }
+#dashboardOverview .db-config-subhead { grid-column:1 / -1; margin:10px 0 0; font-weight:600; color:var(--db-text); }
 /* What every tile of the source shares: after the tile's own settings and Apply. */
 #dashboardOverview .db-shared-group { border-top:1px solid var(--db-line); padding-top:14px; margin-top:16px; }
 #dashboardOverview .db-shared-group > h3 { margin:0 0 8px; }

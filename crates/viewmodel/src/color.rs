@@ -20,7 +20,7 @@ pub const PANEL: u32 = 0x000B_1020;
 pub const PANEL_ALT: u32 = 0x0013_1B30;
 pub const LINE: u32 = 0x001C_2B4A;
 pub const GREEN: u32 = 0x004E_C98A;
-pub const GREEN_DIM: u32 = 0x002F_7A5C;
+pub const GREEN_DIM: u32 = 0x003D_9B76;
 pub const AMBER: u32 = 0x00E0_A03A;
 pub const RED: u32 = 0x00E0_614F;
 pub const MUTED: u32 = 0x0080_90AC;
@@ -211,6 +211,42 @@ mod tests {
     fn green_dim_is_darker_than_green() {
         let lum = |c: u32| ((c >> 16) & 0xFF) + ((c >> 8) & 0xFF) + (c & 0xFF);
         assert!(lum(GREEN_DIM) < lum(GREEN));
+    }
+
+    /// It is also the colour of small text ("Operational", "up to date"), so it
+    /// has to be readable (WCAG AA, 4.5:1) on every surface it is drawn on: the
+    /// two here and the overview's `--db-panel` / `--db-raised` (dashboard.css).
+    #[test]
+    fn green_dim_is_readable_on_every_surface() {
+        let lum = |c: u32| {
+            let channel = |shift: u32| {
+                let v = f64::from((c >> shift) & 0xFF) / 255.0;
+                if v <= 0.03928 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        };
+        let css = include_str!("../../../app/ui/dashboard.css");
+        let overview = |token: &str| {
+            let at = css
+                .find(token)
+                .unwrap_or_else(|| panic!("{token} is missing from dashboard.css"));
+            let value = css[at + token.len()..].trim_start();
+            u32::from_str_radix(&value[1..7], 16)
+                .unwrap_or_else(|_| panic!("{token} is not a six-digit hex colour"))
+        };
+        for surface in [
+            PANEL,
+            PANEL_ALT,
+            overview("--db-panel:"),
+            overview("--db-raised:"),
+        ] {
+            let ratio = (lum(GREEN_DIM) + 0.05) / (lum(surface) + 0.05);
+            assert!(ratio >= 4.5, "{ratio:.2}:1 on {}", hex(surface));
+        }
     }
 
     #[test]
