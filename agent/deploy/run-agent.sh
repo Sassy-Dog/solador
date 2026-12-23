@@ -13,7 +13,15 @@
 #
 #   <launcher> <path-to-solador-agent> <path-to-solador-agent.env> <log file> update
 #
-# The fourth argument is a positive allow-list of exactly one word. With it the
+# and, only on a `install.sh --login-user` host with plan limits on, in
+# app.solador.agent.plans.plist's as:
+#
+#   <launcher> <path-to-solador-agent> <path-to-solador-agent.env> <log file> plans
+#
+# The fourth argument is a positive allow-list of two words. With `plans` the
+# launcher runs `solador-agent plans-helper`, the sign-in helper in the user's
+# login session, exporting only what that reads from the env file: never the
+# bearer token. With `update` the
 # launcher runs `solador-agent update` behind the scheduling guard described
 # at the bottom of this file, and does NOT export the env file — the updater
 # reads it by itself, under the same rules, and the token then reaches one
@@ -55,7 +63,7 @@ log() {
 }
 
 # Three arguments is the metrics service; four, the last of which must be
-# the word `update`, is the updater. Anything else — a different word, a
+# the word `update` or `plans`, is the updater or the sign-in helper. Anything else — a different word, a
 # fifth argument — is refused, not read as "probably the metrics service":
 # a plist that got here with the wrong shape is a plist somebody edited.
 mode=agent
@@ -64,13 +72,15 @@ case "$#" in
     4)
         if [ "$4" = "update" ]; then
             mode=update
+        elif [ "$4" = "plans" ]; then
+            mode=plans
         else
-            log "usage: $0 <solador-agent binary> <env file> <log file> [update] — got '$4', which is not 'update'"
+            log "usage: $0 <solador-agent binary> <env file> <log file> [update|plans] — got '$4', which is not 'update' or 'plans'"
             exit 2
         fi
         ;;
     *)
-        log "usage: $0 <solador-agent binary> <env file> <log file> [update]"
+        log "usage: $0 <solador-agent binary> <env file> <log file> [update|plans]"
         exit 2
         ;;
 esac
@@ -252,9 +262,16 @@ while IFS= read -r line || [ -n "$line" ]; do
             ;;
         SOLADOR_AGENT_TOKEN=* | SOLADOR_AGENT_BIND=* | SOLADOR_AGENT_PORT=* | \
         SOLADOR_AGENT_TLS=* | SOLADOR_AGENT_REQUIRE_TAILNET=* | \
-        SOLADOR_AGENT_PLAN_USAGE=* | \
+        SOLADOR_AGENT_PLAN_USAGE=* | SOLADOR_AGENT_PLAN_HELPER=* | \
         SOLADOR_AGENT_SKIP_FSTYPES=* | RUST_LOG=*)
             key="${line%%=*}"
+            # The sign-in helper opens no port and answers no request.
+            if [ "$mode" = plans ]; then
+                case "$key" in
+                    SOLADOR_AGENT_PLAN_USAGE | SOLADOR_AGENT_PLAN_HELPER | RUST_LOG) ;;
+                    *) continue ;;
+                esac
+            fi
             value="${line#*=}"
             # Trim surrounding whitespace.
             value="${value#"${value%%[![:space:]]*}"}"
@@ -293,6 +310,11 @@ export SOLADOR_AGENT_CONFIG_DIR
 # $HOME. The only use of $HOME in this file.
 if [ -n "${HOME:-}" ]; then
     export PATH="$PATH:$HOME/.docker/bin:$HOME/.orbstack/bin:$HOME/.rd/bin"
+fi
+
+if [ "$mode" = plans ]; then
+    log "starting $bin plans-helper (launcher pid $$)"
+    exec "$bin" plans-helper
 fi
 
 # A dated launch boundary, so a crash loop of the agent's own undated fatal

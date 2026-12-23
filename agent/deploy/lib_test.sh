@@ -2440,7 +2440,8 @@ FIXTURES="$TMP/fixtures"
 DEPLOY_SOURCE_FILES="install.sh lib.sh run-agent.sh solador-agent.service \
     app.solador.agent.plist solador-agent-update.service \
     solador-agent-update.timer app.solador.agent.update.plist update-guard.sh \
-    app.solador.agent.daemon.plist app.solador.agent.update.daemon.plist"
+    app.solador.agent.daemon.plist app.solador.agent.update.daemon.plist \
+    app.solador.agent.plans.plist"
 
 # Lay out a copy of agent/deploy plus the given public key as
 # agent/release-signing-key.pub.
@@ -2486,6 +2487,7 @@ if [ "\$1" = "tls-fingerprint" ]; then
 fi
 if [ "\$1" = "--help" ]; then
     printf '  SOLADOR_AGENT_PLAN_USAGE\n'
+    printf '  SOLADOR_AGENT_PLAN_HELPER\n'
     # A write nobody reads any more kills this stub, unless it was started with
     # SIGPIPE ignored, as some CI runners start a step. Then printf only reports the
     # failure, and going on to exit 0 would hide it.
@@ -2508,6 +2510,18 @@ make_pre_plans_fixture() {
     local f
     f="$(make_fixture "$1" "$2" -)"
     sed -i.bak 's/SOLADOR_AGENT_PLAN_USAGE/SOLADOR_AGENT_PORT/' "$f"
+    rm -f "$f.bak"
+    sign_fixture "$f" "$3"
+    printf '%s\n' "$f"
+}
+
+# make_pre_helper_fixture <version> <triple> <seckey>: make_fixture's agent as it
+# was before the sign-in helper (#962): its --help names plan limits and not
+# SOLADOR_AGENT_PLAN_HELPER.
+make_pre_helper_fixture() {
+    local f
+    f="$(make_fixture "$1" "$2" -)"
+    sed -i.bak 's/SOLADOR_AGENT_PLAN_HELPER/SOLADOR_AGENT_PORT/' "$f"
     rm -f "$f.bak"
     sign_fixture "$f" "$3"
     printf '%s\n' "$f"
@@ -6240,6 +6254,23 @@ STUB
         pass "the launcher never evaluates the env file as shell"
     fi
     assert_file_has "the launcher reports an unrecognised line by number" "$STDERR" "unrecognised line 7"
+
+    # The sign-in helper (#962): `plans` runs plans-helper with the plan keys
+    # and never the token.
+    local helper_probe="$TMP/launcher-helper-probe" helper_env="$TMP/launcher-helper.env"
+    cat > "$helper_probe" <<'STUB'
+#!/bin/sh
+printf 'ARGV=%s TOKEN=%s BIND=%s USAGE=%s HELPER=%s LOG=%s\n' "$*" "${SOLADOR_AGENT_TOKEN:-<unset>}" \
+    "${SOLADOR_AGENT_BIND:-<unset>}" "${SOLADOR_AGENT_PLAN_USAGE:-<unset>}" "${SOLADOR_AGENT_PLAN_HELPER:-<unset>}" "${RUST_LOG:-<unset>}"
+STUB
+    chmod +x "$helper_probe"
+    printf 'SOLADOR_AGENT_TOKEN=tok-helper\nSOLADOR_AGENT_BIND=127.0.0.1\nSOLADOR_AGENT_PLAN_USAGE=claude\nSOLADOR_AGENT_PLAN_HELPER=1\nRUST_LOG=info\n' > "$helper_env"
+    run_launcher "$helper_probe" "$helper_env" "$log" plans
+    assert_eq "the launcher's plans mode runs the helper without the token" \
+        "ARGV=plans-helper TOKEN=<unset> BIND=<unset> USAGE=claude HELPER=1 LOG=info" "$(cat "$INSTALL_OUT")"
+    run_launcher "$helper_probe" "$helper_env" "$log"
+    assert_eq "negative control: the service's own start has the token and no argument" \
+        "ARGV= TOKEN=tok-helper BIND=127.0.0.1 USAGE=claude HELPER=1 LOG=info" "$(cat "$INSTALL_OUT")"
     if grep -q "EVIL" "$STDERR"; then
         fail "the launcher never echoes the file's contents" "a line's text reached stderr"
     else
@@ -9143,6 +9174,202 @@ reset_standby_logs() {
     : > "$TMP/cargo-argv"
 }
 
+# ---- install.sh --login-user (#962) -------------------------------------------
+#
+# --system-daemon run as the operator's own login, plus the sign-in helper: a
+# per-user LaunchAgent with its own label. launchctl and sudo are the stubs, so
+# "what was loaded" is asserted on their recorded argv.
+
+# helper_plist_check <plist> <home>: the helper template's contract.
+helper_plist_check() {
+    python3 - "$@" <<'PY' 2>&1
+import plistlib, sys
+plist, home = sys.argv[1:3]
+with open(plist, "rb") as f:
+    d = plistlib.load(f)
+pa = d.get("ProgramArguments", [])
+ok = (
+    d.get("Label") == "app.solador.agent.plans"
+    and pa == [home + "/.local/bin/solador-agent-launchd", home + "/.local/bin/solador-agent",
+               home + "/.config/solador-agent.env", home + "/Library/Logs/solador-agent-plans.log", "plans"]
+    and d.get("LimitLoadToSessionType") == "Aqua"
+    and d.get("RunAtLoad") is True
+    and d.get("KeepAlive") is True
+    and "UserName" not in d
+)
+print("ok" if ok else "mismatch: " + repr(d))
+PY
+}
+
+test_install_login_user() {
+    local home="$TMP/home-login" env_file dplist hplist handoff out uid sudo_log="$TMP/sudo-argv-login"
+    if [ "$HAVE_MINISIGN" != true ]; then
+        skip_needs_minisign "install.sh --login-user"
+        return
+    fi
+    make_checkout "$TEST_KEY_DIR/a.pub"
+    rm -rf "$FIXTURES" "$home"
+    mkdir -p "$home"
+    make_fixture 2026.9.8 aarch64-apple-darwin "$TEST_KEY_DIR/a.key" >/dev/null
+    export SOLADOR_AGENT_RELEASE="v2026.9.8"
+    export STUB_CURL_BODY='{"status":"ok","hostname":"mac","version":"2026.9.8"}'
+    export STUB_UNAME_S=Darwin STUB_UNAME_M=arm64 STUB_SW_VERS=15.6
+    export STUB_TAILSCALE_IP="100.64.0.9"
+    export STUB_LAUNCHCTL_DOMAIN_EXIT=0 STUB_LAUNCHCTL_LOADED_EXIT=113
+    : > "$sudo_log"
+    cat > "$STUBS/sudo" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$sudo_log"
+exit 1
+STUB
+    chmod +x "$STUBS/sudo"
+    uid="$(id -u)"
+    env_file="$home/.config/solador-agent.env"
+    dplist="$home/.config/app.solador.agent.daemon.plist"
+    hplist="$home/Library/LaunchAgents/app.solador.agent.plans.plist"
+    handoff="$home/.config/solador-agent.plan-handoff.json"
+
+    # ---- plan limits on: the daemon is staged, the helper loaded ----
+    reset_argv_logs
+    INSTALL_STDIN="tok-login
+" run_install "$home" --login-user --plan-usage=claude
+    out="$(cat "$INSTALL_OUT")"
+    assert_eq "install.sh --login-user --plan-usage=claude succeeds" "0" "$INSTALL_STATUS"
+    assert_file_has "--login-user keeps the plan list" "$env_file" "SOLADOR_AGENT_PLAN_USAGE=claude"
+    assert_file_has "--login-user tells the daemon to read nothing" "$env_file" "SOLADOR_AGENT_PLAN_HELPER=1"
+    [ -f "$dplist" ] && pass "--login-user renders the LaunchDaemon plist" \
+        || fail "--login-user renders the LaunchDaemon plist" "$out"
+    [ -e "$home/Library/LaunchAgents/app.solador.agent.plist" ] \
+        && fail "--login-user renders no per-user agent" "found one" \
+        || pass "--login-user renders no per-user agent"
+    if command -v python3 >/dev/null 2>&1; then
+        assert_eq "the helper plist runs the launcher in plans mode, in the desktop session" \
+            "ok" "$(helper_plist_check "$hplist" "$home")"
+    else
+        skip "the helper plist carries the expected keys" "python3 not on PATH"
+    fi
+    assert_eq "the helper is the one job bootstrapped" "bootstrap gui/$uid $hplist" \
+        "$(grep '^bootstrap' "$STUB_LAUNCHCTL_ARGV")"
+    assert_empty "--login-user never runs sudo" "$(cat "$sudo_log")"
+    assert_output_has "--login-user prints the root step" "$out" "sudo launchctl bootstrap system /Library/LaunchDaemons/app.solador.agent.plist"
+    assert_output_has "--login-user names its own --verify" "$out" "--login-user --verify"
+
+    # ---- a re-run keeps it; without the flag it is refused ----
+    reset_argv_logs
+    INSTALL_STDIN="" run_install "$home" --login-user
+    assert_eq "a --login-user re-run succeeds" "0" "$INSTALL_STATUS"
+    assert_file_has "a --login-user re-run keeps the helper" "$env_file" "SOLADOR_AGENT_PLAN_HELPER=1"
+    cp "$env_file" "$TMP/login-env-before"
+    reset_argv_logs
+    INSTALL_STDIN="" run_install "$home" --system-daemon
+    assert_eq "--system-daemon over a --login-user install is refused" "1" "$INSTALL_STATUS"
+    assert_output_has "that refusal names --login-user" "$(cat "$INSTALL_OUT")" "--login-user"
+    cmp -s "$env_file" "$TMP/login-env-before" \
+        && pass "that refusal leaves the env file alone" \
+        || fail "that refusal leaves the env file alone" "changed"
+    reset_argv_logs
+    INSTALL_STDIN="" run_install "$home"
+    assert_eq "a per-user install over a --login-user install is refused" "1" "$INSTALL_STATUS"
+
+    # ---- --verify reports the helper and does not require it ----
+    printf '{}' > "$handoff"
+    reset_argv_logs
+    run_install "$home" --login-user --verify
+    assert_eq "--login-user --verify succeeds with the helper not loaded" "0" "$INSTALL_STATUS"
+    assert_output_has "--verify says the helper waits for a sign-in" "$(cat "$INSTALL_OUT")" "Plan helper: not loaded here"
+
+    # ---- uninstall: helper and hand-off go, the token and pairing stay ----
+    printf 'key\n' > "$home/.config/solador-agent.tls.key"
+    printf 'crt\n' > "$home/.config/solador-agent.tls.crt"
+    reset_argv_logs
+    STUB_LAUNCHCTL_LOADED_EXIT=0 run_install "$home" --uninstall --system-daemon
+    assert_eq "--uninstall --system-daemon of a --login-user install succeeds" "0" "$INSTALL_STATUS"
+    assert_file_has "uninstall stops the loaded helper" "$STUB_LAUNCHCTL_ARGV" "bootout gui/$uid/app.solador.agent.plans"
+    if [ -e "$hplist" ] || [ -e "$handoff" ]; then
+        fail "uninstall removes the helper and its hand-off" "still there"
+    else
+        pass "uninstall removes the helper and its hand-off"
+    fi
+    if [ -f "$env_file" ] && [ -f "$home/.config/solador-agent.tls.key" ] && [ -f "$home/.config/solador-agent.tls.crt" ]; then
+        pass "uninstall keeps the token and the TLS keypair"
+    else
+        fail "uninstall keeps the token and the TLS keypair" "one is gone"
+    fi
+    assert_empty "uninstall never runs sudo" "$(cat "$sudo_log")"
+
+    # ---- switching back: the per-user agent reads the plans itself again ----
+    reset_argv_logs
+    INSTALL_STDIN="" run_install "$home"
+    assert_eq "the default per-user install succeeds afterwards" "0" "$INSTALL_STATUS"
+    assert_file_has "switching back keeps the plan list" "$env_file" "SOLADOR_AGENT_PLAN_USAGE=claude"
+    if grep -q PLAN_HELPER "$env_file"; then
+        fail "switching back drops SOLADOR_AGENT_PLAN_HELPER" "kept"
+    else
+        pass "switching back drops SOLADOR_AGENT_PLAN_HELPER"
+    fi
+    # and over, from there: refused with the way to remove it that keeps the token
+    reset_argv_logs
+    INSTALL_STDIN="" run_install "$home" --login-user
+    assert_eq "--login-user is refused beside a per-user LaunchAgent" "1" "$INSTALL_STATUS"
+    assert_output_has "that refusal names --uninstall" "$(cat "$INSTALL_OUT")" "--uninstall"
+    assert_output_has "and says the token and pairing survive" "$(cat "$INSTALL_OUT")" "pairing survive"
+
+    # ---- plan limits off: no helper, no launchctl at all ----
+    rm -rf "$home"; mkdir -p "$home"
+    reset_argv_logs
+    INSTALL_STDIN="tok-login
+" run_install "$home" --login-user --enable-timer
+    assert_eq "--login-user without plan limits succeeds, with the update daemon too" "0" "$INSTALL_STATUS"
+    [ -e "$hplist" ] && fail "no plan limits, no helper" "found $hplist" || pass "no plan limits, no helper"
+    if grep -q PLAN_HELPER "$env_file"; then
+        fail "no plan limits, no SOLADOR_AGENT_PLAN_HELPER" "written"
+    else
+        pass "no plan limits, no SOLADOR_AGENT_PLAN_HELPER"
+    fi
+    assert_empty "no plan limits, no launchctl call" "$(cat "$STUB_LAUNCHCTL_ARGV")"
+
+    # ---- turned on with nobody at the desktop, then off ----
+    reset_argv_logs
+    STUB_LAUNCHCTL_DOMAIN_EXIT=1 INSTALL_STDIN="" run_install "$home" --login-user --plan-usage=codex
+    assert_eq "--login-user with no desktop session still installs the helper" "0" "$INSTALL_STATUS"
+    [ -f "$hplist" ] && pass "the helper plist is there for the next sign-in" \
+        || fail "the helper plist is there for the next sign-in" "missing"
+    assert_empty "nothing is bootstrapped without a session" "$(grep '^bootstrap' "$STUB_LAUNCHCTL_ARGV")"
+    printf '{}' > "$handoff"
+    reset_argv_logs
+    STUB_LAUNCHCTL_LOADED_EXIT=0 INSTALL_STDIN="" run_install "$home" --login-user --plan-usage=off
+    assert_eq "--login-user --plan-usage=off succeeds" "0" "$INSTALL_STATUS"
+    assert_file_has "off stops the loaded helper" "$STUB_LAUNCHCTL_ARGV" "bootout gui/$uid/app.solador.agent.plans"
+    if [ -e "$hplist" ] || [ -e "$handoff" ] || grep -q 'PLAN_HELPER\|PLAN_USAGE' "$env_file"; then
+        fail "off removes the helper, the hand-off and both keys" "something is left"
+    else
+        pass "off removes the helper, the hand-off and both keys"
+    fi
+
+    # ---- a release without the helper, and the other platform ----
+    make_pre_helper_fixture 2026.9.8 aarch64-apple-darwin "$TEST_KEY_DIR/a.key" >/dev/null
+    rm -rf "$home"; mkdir -p "$home"
+    reset_argv_logs
+    INSTALL_STDIN="tok-login
+" run_install "$home" --login-user --plan-usage=claude
+    assert_eq "--login-user with plans is refused for a release with no helper" "1" "$INSTALL_STATUS"
+    assert_output_has "that refusal says why" "$(cat "$INSTALL_OUT")" "SOLADOR_AGENT_PLAN_HELPER"
+    assert_untouched "a release with no helper changes nothing" "$home"
+    reset_argv_logs
+    INSTALL_STDIN="tok-login
+" run_install "$home" --login-user
+    assert_eq "negative control: the same release installs with plan limits off" "0" "$INSTALL_STATUS"
+    rm -rf "$home"; mkdir -p "$home"
+    reset_argv_logs
+    STUB_UNAME_S=Linux STUB_UNAME_M=x86_64 run_install "$home" --login-user
+    assert_eq "--login-user on Linux is refused" "1" "$INSTALL_STATUS"
+    assert_untouched "that refusal changes nothing" "$home"
+
+    rm -f "$STUBS/sudo"
+    unset SOLADOR_AGENT_RELEASE STUB_CURL_BODY STUB_UNAME_S STUB_UNAME_M STUB_SW_VERS
+    unset STUB_TAILSCALE_IP STUB_LAUNCHCTL_DOMAIN_EXIT STUB_LAUNCHCTL_LOADED_EXIT
+}
+
 # ---- install.sh --uninstall hardening (#464, part of #455) --------------------
 #
 # Branches and claims of the uninstall path that no other case reached: the
@@ -10713,6 +10940,7 @@ CASES="
         test_uninstall_hardening_linux
         test_uninstall_hardening_macos
         test_install_system_daemon
+        test_install_login_user
         test_standby_key_script
         test_deploy_script_invariants
         test_host_script_agrees_with_installer

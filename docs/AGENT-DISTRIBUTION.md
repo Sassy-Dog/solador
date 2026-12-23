@@ -1397,7 +1397,8 @@ the LaunchAgent's plus `UserName`/`GroupName` and `HOME` and
 `SOLADOR_AGENT_CONFIG_DIR` in `EnvironmentVariables`, with `ProgramArguments`
 still `[launcher, binary, env file, log file]` (the shape `update.rs` parses),
 the same label, `KeepAlive`, `RunAtLoad` and `ThrottleInterval`, and no
-`SessionCreate` (a service user has no keychain item the agent reads). What it deliberately omits: the post-install
+`SessionCreate` (a service user has no keychain item the agent reads, and with
+`--login-user`, #962, the sign-in helper does the reading). What it deliberately omits: the post-install
 `/v1/health` check and the TLS fingerprint, which need a running agent and so
 belong to the follow-up `--system-daemon --verify` (same user, after root's
 step). With `--enable-timer`, it also stages

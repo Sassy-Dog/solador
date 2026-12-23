@@ -98,9 +98,30 @@
   never in `agent/`. The read schedule is `solador-agent.plan-schedule.json`
   beside the env file, found through `SOLADOR_AGENT_CONFIG_DIR` as the
   certificate is, and `--uninstall` keeps it, `--purge` removes it, as it does the
-  certificate. It needs the per-user install: a `--system-daemon` service user
-  has no such sign-in, so that mode refuses every `--plan-usage` value but `off`
-  and keeps a key it finds with a warning. `agent/README.md`'s "Plan limits" is the operator's page.
+  certificate. It needs a login that signs in: the per-user install, or
+  `--login-user` below. A `--system-daemon` service user has no such sign-in, so
+  that mode refuses every `--plan-usage` value but `off` and keeps a key it finds
+  with a warning. `agent/README.md`'s "Plan limits" is the operator's page.
+- **`install.sh --login-user` is `--system-daemon` run as the operator's own
+  login, plus a sign-in helper (#962).** Two processes, one identity: the
+  LaunchDaemon alone owns the port, token, certificate and `/v1/*`; the helper
+  (`app.solador.agent.plans`, a `gui/<uid>` LaunchAgent,
+  `app.solador.agent.plans.plist`, `run-agent.sh`'s `plans` mode, which exports
+  no token) runs `solador-agent plans-helper`. A system-domain process cannot use
+  the login keychain, and a refusal parks the account until restart, so with
+  `SOLADOR_AGENT_PLAN_HELPER=1` the daemon takes `plans::follow`, which has no
+  `Machine` to read with. The one channel is
+  `solador-agent.plan-handoff.json` (`agent/src/handoff.rs`): `wire::PlanReport`
+  only, atomic, 0600, re-validated by `subscription::report::from_wire`, absolute
+  read times. Keep these: the helper is the sole writer of the hand-off and the
+  schedule; the schedule is saved **before** each request, and a new helper waits
+  out `INTERVAL_SECS` from the last attempt, which stands in for "the reader
+  starts only once the port is bound", since it has no port; the helper exits
+  when its binary is replaced (`update` restarts only the daemon). The env key
+  and the helper exist only while plan limits are on, and turning them off stops
+  the helper and removes the hand-off. A staged release whose `--help` does not
+  name the key is refused with nothing changed. Unlike `--system-daemon`, this
+  mode does call `launchctl`, for the helper alone, in the user's own domain.
 - **`agent/deploy/bootstrap.sh` is the checkout-free path onto `install.sh`
   (#434).** No `git clone` needed: it downloads the repository archive at a
   `main` commit (or a `--ref` confirmed, via GitHub's compare API, reachable

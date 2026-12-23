@@ -19,6 +19,14 @@
 //!   held here is the figures, the failure's kind and a one-way fingerprint, and
 //!   the log lines carry fixed words. [`PlansState`] has no `Debug`.
 //!
+//! # Two processes on a Mac installed with `install.sh --login-user`
+//!
+//! There the agent runs from boot in launchd's system domain, where the login
+//! keychain does not answer, so it reads nothing: [`follow`] copies what a
+//! helper left ([`crate::handoff`]) and `/v1/plans` answers from that. The
+//! helper ([`help`]) runs in the user's login session, is the only reader and
+//! the only writer of the schedule file.
+//!
 //! Whose figures they are, when the next read may be made and what a 429 or a
 //! refused keychain does are `subscription::account::Account`'s rules, the ones
 //! the cockpit follows. Nothing here decides any of them again; this module asks
@@ -36,7 +44,9 @@ use subscription::poller::Gate;
 use subscription::report::{to_wire, Report, Timed};
 use subscription::schedule::{self, Found, Schedule, Schedules};
 use subscription::statusline::{self, StatusLine};
-use subscription::{PlanErrorKind, Provider};
+use subscription::{PlanErrorKind, PlanUsage, Provider, WindowSpan};
+
+use crate::handoff;
 
 /// The env-file key that turns this on: a comma-separated list of `claude` and
 /// `codex`.
@@ -48,6 +58,13 @@ pub const INTERVAL_SECS: u64 = 900;
 /// How often the loop looks at who is signed in and at the status line, in
 /// seconds. A look sends nothing.
 pub const TICK_SECS: u64 = 60;
+
+/// The env-file key that says the figures come from the sign-in helper: `1` on a
+/// `--login-user` install with plan usage on.
+pub const HELPER_ENV_KEY: &str = "SOLADOR_AGENT_PLAN_HELPER";
+
+/// How often the agent looks at the helper's hand-off, in seconds.
+pub const FOLLOW_SECS: u64 = 5;
 
 /// The read schedule's file in the agent's config directory, named like the
 /// other files there because that directory is usually `~/.config`.
@@ -104,10 +121,7 @@ pub fn enabled_from(raw: Option<&str>) -> Vec<Provider> {
     }
     if !enabled.is_empty() {
         let names: Vec<&str> = enabled.iter().map(|provider| provider.id()).collect();
-        tracing::info!(
-            "plan usage: on for {}, read with this user's own sign-in",
-            names.join(", ")
-        );
+        tracing::info!("plan usage: on for {}", names.join(", "));
     }
     enabled
 }
@@ -192,9 +206,65 @@ impl Source {
     }
 }
 
+/// What the helper handed over, for an agent that reads no sign-in itself.
+struct Followed {
+    enabled: Vec<Provider>,
+    reports: Vec<Report>,
+}
+
+impl Followed {
+    /// The entry for each provider that is on: the helper's, or an empty one.
+    fn reports(&self, now: u64) -> Vec<Report> {
+        self.enabled
+            .iter()
+            .map(|&provider| {
+                let handed = self.reports.iter().find(|r| r.provider == provider);
+                let mut report = handed.cloned().unwrap_or(Report {
+                    provider,
+                    fingerprint: None,
+                    interval_secs: INTERVAL_SECS,
+                    reading: None,
+                    status_line: None,
+                    error: None,
+                });
+                report.status_line = report.status_line.and_then(|line| still_open(line, now));
+                report
+            })
+            .collect()
+    }
+}
+
+/// A handed-over status line without what has run out since the helper wrote it:
+/// the whole file after [`statusline::MAX_AGE_SECS`], and each window at its
+/// reset. The helper applies the same as it writes, and is not there to after a
+/// sign-out.
+fn still_open(line: Timed, now: u64) -> Option<Timed> {
+    if now.saturating_sub(line.read_at) > statusline::MAX_AGE_SECS {
+        return None;
+    }
+    let now_secs = i64::try_from(now).unwrap_or(i64::MAX);
+    let mut windows = line.usage.windows;
+    windows.retain(|window| match (window.resets_at, window.span) {
+        (Some(reset), _) => reset.timestamp() > now_secs,
+        (None, WindowSpan::Minutes(minutes)) => {
+            line.read_at.saturating_add(u64::from(minutes) * 60) > now
+        }
+        (None, WindowSpan::Unstated(_)) => true,
+    });
+    (!windows.is_empty()).then_some(Timed {
+        usage: PlanUsage {
+            windows,
+            ..line.usage
+        },
+        read_at: line.read_at,
+    })
+}
+
 #[derive(Default)]
 struct Inner {
     sources: Vec<Source>,
+    /// Set only by [`follow`]; `sources` is then empty, so nothing here reads.
+    followed: Option<Followed>,
     /// What the schedule file holds. `None` until it has been loaded.
     saved: Option<Schedules>,
     /// The last save failed, and the log has said so.
@@ -227,12 +297,13 @@ impl PlansState {
     /// read.
     #[must_use]
     pub fn report(&self, now: u64) -> wire::Plans {
-        let reports: Vec<Report> = self
-            .lock()
-            .sources
-            .iter()
-            .map(|source| source.report(now))
-            .collect();
+        let reports: Vec<Report> = {
+            let inner = self.lock();
+            match &inner.followed {
+                Some(followed) => followed.reports(now),
+                None => inner.sources.iter().map(|s| s.report(now)).collect(),
+            }
+        };
         wire::Plans {
             plans: reports.iter().map(|report| to_wire(report, now)).collect(),
         }
@@ -286,7 +357,7 @@ pub async fn tick<M: Machine>(
     restore(state, &dirs.schedule, now).await;
     for provider in providers {
         look(state, machine, dirs, provider, now).await;
-        read_if_due(state, machine, clients, provider, now).await;
+        read_if_due(state, machine, clients, provider, now, &dirs.schedule).await;
         persist(state, &dirs.schedule).await;
     }
 }
@@ -379,6 +450,7 @@ async fn read_if_due<M: Machine>(
     clients: &Clients,
     provider: Provider,
     now: u64,
+    schedule_path: &Path,
 ) {
     let begun = state.source(provider, |source| {
         let poller = source.account.poller_mut();
@@ -388,6 +460,9 @@ async fn read_if_due<M: Machine>(
     let Some((generation, refusal)) = begun.flatten() else {
         return;
     };
+    // Saved before the request, so a process that dies inside it still knows one
+    // was made. The helper holds its first read by this.
+    persist(state, schedule_path).await;
     let at = i64::try_from(now)
         .ok()
         .and_then(|secs| DateTime::from_timestamp(secs, 0))
@@ -515,6 +590,190 @@ async fn run<M: Machine>(
         if pass.await.is_err() {
             tracing::error!("plan usage: a pass stopped unexpectedly, trying again at the next");
         }
+    }
+}
+
+/// The state of an agent that reads no sign-in: it answers from the helper's
+/// hand-off at `handoff`, looked at now and every [`FOLLOW_SECS`]. It takes no
+/// [`Machine`], so it has no way to open a sign-in or the keychain, and it
+/// touches no file of the helper's but that one, which it only reads.
+///
+/// With none enabled nothing is started and nothing is opened.
+#[must_use]
+pub fn follow(enabled: Vec<Provider>, handoff: PathBuf) -> PlansState {
+    let enabled: Vec<Provider> = enabled.into_iter().filter(|p| is_read_here(*p)).collect();
+    let state = PlansState::default();
+    let start = !enabled.is_empty();
+    state.lock().followed = Some(Followed {
+        enabled,
+        reports: Vec::new(),
+    });
+    if start {
+        tracing::info!(
+            "plan usage: this process opens no sign-in; the figures come from the sign-in helper"
+        );
+        let mut unusable = false;
+        take_handoff(&state, handoff::load(&handoff), &mut unusable);
+        let shared = state.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(FOLLOW_SECS));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticker.tick().await;
+                let path = handoff.clone();
+                let found = tokio::task::spawn_blocking(move || handoff::load(&path))
+                    .await
+                    .unwrap_or(handoff::Found::Unusable);
+                take_handoff(&shared, found, &mut unusable);
+            }
+        });
+    }
+    state
+}
+
+/// Holds what one look at the hand-off found. A file that is gone or unusable
+/// leaves no figures; the log says when it turns unusable and when it is over.
+fn take_handoff(state: &PlansState, found: handoff::Found, unusable: &mut bool) {
+    let now_unusable = found == handoff::Found::Unusable;
+    if now_unusable && !*unusable {
+        tracing::warn!(
+            "plan usage: the sign-in helper's hand-off cannot be used; serving no figures"
+        );
+    } else if !now_unusable && *unusable {
+        tracing::info!("plan usage: the sign-in helper's hand-off is usable again");
+    }
+    *unusable = now_unusable;
+    let reports = match found {
+        handoff::Found::Reports(reports) => reports,
+        handoff::Found::Absent | handoff::Found::Unusable => Vec::new(),
+    };
+    if let Some(followed) = &mut state.lock().followed {
+        followed.reports = reports;
+    }
+}
+
+/// The executable this process was started from, so the helper can tell that
+/// `update` or `rollback` has put another in its place.
+pub struct Executable {
+    path: PathBuf,
+    started_as: Option<FileStamp>,
+}
+
+type FileStamp = (u64, u64, Option<SystemTime>);
+
+impl Executable {
+    #[must_use]
+    pub fn at(path: PathBuf) -> Self {
+        let started_as = file_stamp(&path);
+        Executable { path, started_as }
+    }
+
+    /// Whether another file, or none, is at the path now.
+    #[must_use]
+    pub fn replaced(&self) -> bool {
+        file_stamp(&self.path) != self.started_as
+    }
+}
+
+/// A file's identity: its inode, size and modification time.
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Some((inode, meta.len(), meta.modified().ok()))
+}
+
+/// How long a helper that has just started waits before its first pass: until
+/// every provider's last saved read is [`INTERVAL_SECS`] old.
+///
+/// The agent's own reader starts only once its port is bound, so a start the
+/// service manager keeps repeating sends nothing. The helper has no port, so it
+/// keeps the cadence across its own restarts instead: however often it is
+/// started, a vendor is asked once per interval. A time dated ahead of the clock
+/// is one no read could have left, and is ignored.
+#[must_use]
+pub fn first_read_delay(schedules: &Schedules, enabled: &[Provider], now: u64) -> Duration {
+    let newest = now.saturating_add(statusline::FUTURE_SKEW_SECS);
+    let due = enabled
+        .iter()
+        .filter_map(|&provider| schedules.get(provider).last_attempt)
+        .filter(|at| *at <= newest)
+        .map(|at| at.saturating_add(INTERVAL_SECS))
+        .max()
+        .unwrap_or(0);
+    Duration::from_secs(due.saturating_sub(now))
+}
+
+/// The sign-in helper: the reader and nothing else. After [`first_read_delay`],
+/// makes a pass `every` so often and writes what `/v1/plans` should answer to
+/// `handoff`. Returns when `replaced` says so, for launchd to start the new
+/// binary.
+///
+/// With nothing enabled it removes the schedule and the hand-off, then waits.
+#[allow(clippy::too_many_arguments)]
+pub async fn help<M: Machine>(
+    enabled: Vec<Provider>,
+    machine: Arc<M>,
+    clients: Clients,
+    dirs: Dirs,
+    handoff: PathBuf,
+    every: Duration,
+    clock: impl Fn() -> u64,
+    replaced: impl Fn() -> bool,
+) {
+    let state = PlansState::new(&enabled);
+    let providers = state.providers();
+    let delay = if providers.is_empty() {
+        forget(&dirs.schedule);
+        forget(&handoff);
+        Duration::ZERO
+    } else {
+        first_read_delay(&schedule::load_file(&dirs.schedule).0, &providers, clock())
+    };
+    if !delay.is_zero() {
+        tracing::info!(
+            "plan usage: read recently, reading again in {}s",
+            delay.as_secs()
+        );
+    }
+    let first_pass = tokio::time::Instant::now() + delay;
+    let around = Arc::new((clients, dirs));
+    let mut failing = false;
+    loop {
+        if replaced() {
+            tracing::info!("the agent binary was replaced; exiting so the new one is started");
+            return;
+        }
+        if !providers.is_empty() && tokio::time::Instant::now() >= first_pass {
+            let now = clock();
+            let (passed, machine) = (state.clone(), Arc::clone(&machine));
+            let around = Arc::clone(&around);
+            // A task of its own, so one that panics ends that pass and not the
+            // loop.
+            let pass = tokio::spawn(async move {
+                let (clients, dirs) = &*around;
+                tick(&passed, &machine, clients, dirs, now).await;
+            });
+            if pass.await.is_err() {
+                tracing::error!(
+                    "plan usage: a pass stopped unexpectedly, trying again at the next"
+                );
+            }
+            let at = clock();
+            let written = handoff::save(&handoff, state.report(at), at);
+            match &written {
+                Ok(()) if failing => tracing::info!("plan usage: the hand-off is saving again"),
+                Err(error) if !failing => tracing::warn!(
+                    "plan usage: could not write the hand-off for the agent ({})",
+                    error.kind()
+                ),
+                _ => {}
+            }
+            failing = written.is_err();
+        }
+        tokio::time::sleep(every).await;
     }
 }
 

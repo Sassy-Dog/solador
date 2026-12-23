@@ -87,7 +87,10 @@ its env file says so: `SOLADOR_AGENT_PLAN_USAGE=claude,codex`, unset by default,
 is that host's opt-in and has nothing to do with the app's. It uses the same code
 (`crates/subscription`), files, endpoints and rules: one read when it starts, one
 every 15 minutes after that, and one within a minute of another account signing
-in. A `429` puts an account's next read off, across a restart too. What
+in. A `429` puts an account's next read off, across a restart too. With
+`install.sh --login-user` (#962) a helper in the desktop session does that reading
+and waits out the 15 minutes across its restarts, and keeps the last figures in a
+0600 hand-off file for the daemon; the token and IDs never enter it. What
 differs is what leaves: the figures, the plan's name and the one-way hash are
 served at `GET /v1/plans` to whoever holds that agent's bearer token. The token,
 the IDs and the email are not. The hash and the read schedule are kept in

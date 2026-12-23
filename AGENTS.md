@@ -275,7 +275,8 @@ the security design.
   them too, only for a provider `SOLADOR_AGENT_PLAN_USAGE` names** (unset by
   default: nothing is opened, no task starts), and serves the figures and that
   fingerprint at `GET /v1/plans`, never a token or ID; a request never causes a
-  read. `agent/tests/plans.rs` holds all of that in place of a dependency ban, so
+  read. With `install.sh --login-user` only the sign-in helper reads; the daemon
+  takes its hand-off file (`agent/src/handoff.rs`) and opens no sign-in. `agent/tests/plans.rs` holds all of that in place of a dependency ban, so
   do not weaken it. A change
   that would write, refresh or rotate either sign-in needs the operator's
   explicit approval first: refreshing a shared OAuth token rotates it for the

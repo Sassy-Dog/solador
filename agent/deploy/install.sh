@@ -13,6 +13,8 @@
 #   ./deploy/install.sh --system-daemon     # macOS: stage everything as the SERVICE USER, render a LaunchDaemon plist, print the root step (#506)
 #   ./deploy/install.sh --system-daemon --enable-timer # ...also stage a separate daily update LaunchDaemon
 #   ./deploy/install.sh --system-daemon --verify      # ...then, once root has loaded it: the /v1/health check
+#   ./deploy/install.sh --login-user        # macOS: the same daemon, run as YOUR OWN login, which may also report plan limits (#962)
+#   ./deploy/install.sh --login-user --plan-usage=claude,codex  # ...read by a helper LaunchAgent once you sign in
 #   ./deploy/install.sh --uninstall --system-daemon   # remove that user's files, print the root bootout step
 #   ./deploy/install.sh --help
 #
@@ -36,7 +38,7 @@
 # serve them at /v1/plans. LIST is claude, codex or claude,codex. Off by
 # default: without it, no sign-in is ever opened. Not with --uninstall or
 # --verify, and --system-daemon takes only off, because a service user has no
-# such sign-in. A release too old to report plan limits refuses it (exit 1), but
+# such sign-in (--login-user takes the whole list: see below). A release too old to report plan limits refuses it (exit 1), but
 # keeps a value an earlier run wrote. See agent/README.md, "Plan limits".
 #
 # What it does:
@@ -102,6 +104,18 @@
 # daemon with `launchctl print system/<label>`, and restart it by SIGTERM to
 # its own process, which KeepAlive relaunches. See agent/README.md, "Running as
 # a system daemon under a service user".
+#
+# --login-user (#962; macOS only) is --system-daemon for your own account on a
+# Mac that is both a workstation and a server, and implies it. Everything above
+# holds, and the difference is plan limits. The daemon still opens no sign-in:
+# the login keychain does not answer outside a desktop session. With plan usage
+# on, the env file also gets SOLADOR_AGENT_PLAN_HELPER=1 and a second
+# LaunchAgent, <label>.plans, is rendered into ~/Library/LaunchAgents and, when
+# you are signed in, loaded (no sudo). It runs `solador-agent plans-helper` in
+# your session, reads the plans and leaves the figures for the daemon, which
+# serves them. --plan-usage=off removes it. A re-run must say --login-user again
+# (plain --system-daemon is refused while the helper is installed).
+# `--uninstall --system-daemon` (or --login-user) removes it with the rest.
 #
 # Exit status in --system-daemon mode, where 0 does NOT mean "serving": install
 # exit 0 = STAGED, not running (root's step, then --verify, are still owed);
@@ -275,6 +289,14 @@ PLIST_DST="$HOME/Library/LaunchAgents/${LAUNCHD_LABEL}.plist"
 DAEMON_PLIST_SRC="$SCRIPT_DIR/app.solador.agent.daemon.plist"
 DAEMON_PLIST_DST="$HOME/.config/${LAUNCHD_LABEL}.daemon.plist"
 SYSTEM_PLIST="/Library/LaunchDaemons/${LAUNCHD_LABEL}.plist"
+# --login-user (#962): the sign-in helper, a per-user LaunchAgent with a label of
+# its own beside the metrics label, and the file it hands its figures over in
+# (agent/src/handoff.rs's HANDOFF_FILE).
+HELPER_LABEL="${LAUNCHD_LABEL}.plans"
+HELPER_PLIST_SRC="$SCRIPT_DIR/app.solador.agent.plans.plist"
+HELPER_PLIST_DST="$HOME/Library/LaunchAgents/${HELPER_LABEL}.plist"
+HELPER_LOG_FILE="$HOME/Library/Logs/${BIN_NAME}-plans.log"
+PLAN_HANDOFF_FILE="$HOME/.config/${BIN_NAME}.plan-handoff.json"
 LAUNCHER_SRC="$SCRIPT_DIR/run-agent.sh"
 LAUNCHER_DST="$INSTALL_DIR/${BIN_NAME}-launchd"
 LOG_FILE="$HOME/Library/Logs/${BIN_NAME}.log"
@@ -348,6 +370,8 @@ ENABLE_TLS=false
 # LaunchDaemon plist, print the root step; --verify is its follow-up run.
 SYSTEM_DAEMON=false
 VERIFY=false
+# --login-user (#962): --system-daemon for the operator's own login.
+LOGIN_USER=false
 # --plan-usage=LIST: "claude", "codex", "claude,codex" or "off"; empty means the
 # flag was not given, which leaves an existing choice alone.
 PLAN_USAGE_FLAG=""
@@ -390,6 +414,10 @@ while [ "$#" -gt 0 ]; do
         --purge) PURGE=true ;;
         --enable-tls) ENABLE_TLS=true ;;
         --system-daemon) SYSTEM_DAEMON=true ;;
+        --login-user)
+            LOGIN_USER=true
+            SYSTEM_DAEMON=true
+            ;;
         --verify) VERIFY=true ;;
         --plan-usage=*) PLAN_USAGE_FLAG="$(plan_usage_list "${1#*=}")" || refuse_plan_usage "'$1'" ;;
         --plan-usage) refuse_plan_usage "'--plan-usage' with no =value" ;;
@@ -398,7 +426,7 @@ while [ "$#" -gt 0 ]; do
             exit 0
             ;;
         *)
-            echo "ERROR: unknown argument '$1'. Use: [--enable-timer] [--enable-tls] [--plan-usage=claude,codex|off] [--migrate-from-opt] [--system-daemon [--verify]] [--uninstall [--purge] [--system-daemon]] [--help]" >&2
+            echo "ERROR: unknown argument '$1'. Use: [--enable-timer] [--enable-tls] [--plan-usage=claude,codex|off] [--migrate-from-opt] [--system-daemon|--login-user [--verify]] [--uninstall [--purge] [--system-daemon]] [--help]" >&2
             exit 2
             ;;
     esac
@@ -464,10 +492,14 @@ if [ -z "$PLAN_USAGE_GIVEN" ] && [ -n "${SOLADOR_AGENT_PLAN_USAGE+x}" ] \
     PLAN_USAGE_GIVEN="$(plan_usage_list "${SOLADOR_AGENT_PLAN_USAGE:-off}")" \
         || refuse_plan_usage "SOLADOR_AGENT_PLAN_USAGE='$SOLADOR_AGENT_PLAN_USAGE' in this run's environment"
 fi
-if [ "$SYSTEM_DAEMON" = true ] && [ -n "$PLAN_USAGE_GIVEN" ] && [ "$PLAN_USAGE_GIVEN" != off ]; then
+# The flag this run's daemon hints repeat.
+DAEMON_FLAG="--system-daemon"
+[ "$LOGIN_USER" = true ] && DAEMON_FLAG="--login-user"
+if [ "$SYSTEM_DAEMON" = true ] && [ "$LOGIN_USER" != true ] && [ -n "$PLAN_USAGE_GIVEN" ] && [ "$PLAN_USAGE_GIVEN" != off ]; then
     echo "ERROR: --system-daemon does not take $PLAN_USAGE_SOURCE: a service user has no Claude Code or Codex sign-in" >&2
     echo "       for the agent to read. Report plan limits from a per-user install, under the login that" >&2
-    echo "       uses those tools. Only --plan-usage=off applies here. Nothing has been changed." >&2
+    echo "       uses those tools. Only --plan-usage=off applies here. If this daemon runs as your own" >&2
+    echo "       login, use --login-user, which does take it. Nothing has been changed." >&2
     exit 2
 fi
 
@@ -840,6 +872,28 @@ linux_uninstall_hint() {
     fi
 }
 
+# remove_plan_helper (#962): stop and remove the sign-in helper and its hand-off.
+# No launchctl call unless the helper's plist is there, so a service user's
+# --system-daemon run still makes none. Sets MANAGER_STOP_FAILED, which only
+# --uninstall reads, when a loaded helper would not stop.
+remove_plan_helper() {
+    local svc
+    if [ -e "$HELPER_PLIST_DST" ]; then
+        svc="gui/$(id -u 9>&-)/$HELPER_LABEL"
+        if launchctl print "$svc" 9>&- >/dev/null 2>&1; then
+            if launchctl bootout "$svc" 9>&- 2>/dev/null; then
+                echo "    stopped $svc"
+            else
+                echo "    (launchctl bootout $svc reported an error;" >&2
+                echo "     could not confirm it is stopped — removing its files anyway)" >&2
+                MANAGER_STOP_FAILED=true
+            fi
+        fi
+    fi
+    uninstall_remove "$HELPER_PLIST_DST" "plan helper LaunchAgent plist"
+    uninstall_remove "$PLAN_HANDOFF_FILE" "plan helper hand-off (figures only)"
+}
+
 run_uninstall() {
     local daemon_update_present=false
     if [ "$SYSTEM_DAEMON" = true ] && { [ -e "$DAEMON_UPDATE_PLIST_DST" ] || [ -e "$SYSTEM_UPDATE_PLIST" ]; }; then
@@ -1180,11 +1234,13 @@ run_uninstall() {
             ;;
         Darwin)
             if [ "$SYSTEM_DAEMON" = true ]; then
-                # No launchctl call: the daemon lives in the system domain and
-                # only root can boot it out (printed below). This removes what
-                # the service user owns, and nothing else.
+                # No launchctl call for the daemon: it lives in the system domain
+                # and only root can boot it out (printed below). This removes what
+                # this user owns, and nothing else. A --login-user install's
+                # helper is this user's own job, and is stopped here.
                 uninstall_remove "$DAEMON_PLIST_DST" "rendered LaunchDaemon plist"
                 uninstall_remove "$DAEMON_UPDATE_PLIST_DST" "rendered update LaunchDaemon plist"
+                remove_plan_helper
             else
                 local metrics_svc update_svc
                 metrics_svc="gui/$(id -u 9>&-)/$LAUNCHD_LABEL"
@@ -1211,6 +1267,7 @@ run_uninstall() {
                 fi
                 uninstall_remove "$PLIST_DST" "LaunchAgent plist"
                 uninstall_remove "$UPDATE_PLIST_DST" "update LaunchAgent plist"
+                remove_plan_helper
             fi
             uninstall_remove "$LAUNCHER_DST" "launcher"
             if [ -n "$foreign_bin" ]; then
@@ -1421,6 +1478,14 @@ if [ "$SYSTEM_DAEMON" = true ]; then
         echo "       user unit with linger already starts at boot. Nothing has been changed." >&2
         exit 1
     fi
+    # A --login-user install re-run without the flag would rewrite the env file
+    # without SOLADOR_AGENT_PLAN_HELPER, and the daemon would then try to read the
+    # sign-ins itself, where the keychain refuses.
+    if [ "$LOGIN_USER" != true ] && [ -e "$HELPER_PLIST_DST" ]; then
+        echo "ERROR: this is a --login-user install ($HELPER_PLIST_DST)." >&2
+        echo "       Re-run with --login-user in place of --system-daemon. Nothing has been changed." >&2
+        exit 1
+    fi
 fi
 
 # --verify: the existing /v1/health check, run as the same user once root has
@@ -1429,7 +1494,7 @@ if [ "$VERIFY" = true ]; then
     for verify_need in "$DEST_BIN:binary" "$ENV_FILE:env file" "$DAEMON_PLIST_DST:rendered LaunchDaemon plist"; do
         if [ ! -f "${verify_need%%:*}" ]; then
             echo "ERROR: --verify found no ${verify_need#*:} at ${verify_need%%:*}." >&2
-            echo "       Run the install first, as this user:  $RERUN_CMD --system-daemon" >&2
+            echo "       Run the install first, as this user:  $RERUN_CMD $DAEMON_FLAG" >&2
             exit 1
         fi
     done
@@ -1446,6 +1511,20 @@ if [ "$VERIFY" = true ]; then
     fi
     echo "==> Done: /v1/health reports $BIN_NAME $VERIFY_VERSION (this checks the answer, not who started it;"
     echo "    launchctl print system/$LAUNCHD_LABEL names the job)."
+    # The helper is reported, never required: it runs only while this user is
+    # signed in at the desktop, and the machine metrics do not depend on it.
+    if [ -e "$HELPER_PLIST_DST" ]; then
+        if launchctl print "gui/$(id -u)/$HELPER_LABEL" >/dev/null 2>&1; then
+            echo "    Plan helper: loaded (gui/$(id -u)/$HELPER_LABEL; log $HELPER_LOG_FILE)"
+        else
+            echo "    Plan helper: not loaded here. It starts when $(id -un) signs in at the desktop."
+        fi
+        if [ -f "$PLAN_HANDOFF_FILE" ]; then
+            echo "    Plan figures: handed over ($PLAN_HANDOFF_FILE)"
+        else
+            echo "    Plan figures: none handed over yet"
+        fi
+    fi
     if [ "$(env_value "$ENV_FILE" SOLADOR_AGENT_TLS)" = "1" ]; then
         if VERIFY_FINGERPRINT="$("$DEST_BIN" tls-fingerprint 2>&1)"; then
             echo "    TLS: on — certificate fingerprint (compare it in Solador, Settings > Sources,"
@@ -1495,6 +1574,9 @@ case "$OS" in
             echo "       Screen Sharing) as this user and re-run. Nothing has been changed." >&2
             exit 1
         fi
+        if [ "$LOGIN_USER" = true ]; then
+            [ -f "$HELPER_PLIST_SRC" ] || { echo "ERROR: $HELPER_PLIST_SRC not found — this checkout is incomplete." >&2; exit 1; }
+        fi
         if [ "$SYSTEM_DAEMON" = true ]; then
             [ -f "$DAEMON_PLIST_SRC" ] || { echo "ERROR: $DAEMON_PLIST_SRC not found — this checkout is incomplete." >&2; exit 1; }
             # Two agents would fight over the port, and the per-user one would
@@ -1515,10 +1597,10 @@ case "$OS" in
             # The other half of "two agents never fight over the port": a
             # --system-daemon install staged here means root may have loaded
             # a daemon, and a LaunchAgent beside it would collide.
-            if [ -e "$DAEMON_PLIST_DST" ]; then
+            if [ -e "$DAEMON_PLIST_DST" ] || [ -e "$HELPER_PLIST_DST" ]; then
                 echo "ERROR: a --system-daemon install is staged for $(id -un) ($DAEMON_PLIST_DST)." >&2
                 echo "       A per-user LaunchAgent beside a LaunchDaemon would fight it over the port." >&2
-                echo "       Re-run with --system-daemon, or remove it first: $RERUN_CMD --uninstall --system-daemon" >&2
+                echo "       Re-run with --system-daemon (or --login-user), or remove it first: $RERUN_CMD --uninstall --system-daemon" >&2
                 echo "       Nothing has been changed." >&2
                 exit 1
             fi
@@ -1818,7 +1900,7 @@ case "$PLAN_USAGE_WORDS" in *,codex,*) PLAN_USAGE_NAMES="${PLAN_USAGE_NAMES:+$PL
 # when this run asks for them.
 if [ -n "$PLAN_USAGE" ] && [ -z "$PLAN_USAGE_NAMES" ]; then
     echo "WARNING: kept SOLADOR_AGENT_PLAN_USAGE in $ENV_FILE, but it names no known provider, so it does nothing (--plan-usage takes claude and codex, or off to remove it)" >&2
-elif [ -n "$PLAN_USAGE" ] && [ "$SYSTEM_DAEMON" = true ]; then
+elif [ -n "$PLAN_USAGE" ] && [ "$SYSTEM_DAEMON" = true ] && [ "$LOGIN_USER" != true ]; then
     echo "WARNING: kept SOLADOR_AGENT_PLAN_USAGE from $ENV_FILE, but a service user has no Claude Code or Codex sign-in to read (remove it with --plan-usage=off)" >&2
 fi
 
@@ -2180,6 +2262,23 @@ if [ "$STAGED_BIN_SUPPORTS_PLANS" != true ]; then
     echo "WARNING: kept SOLADOR_AGENT_PLAN_USAGE in $ENV_FILE, but $ASSET ($TARGET_VERSION) does not report plan limits; a release that does will use it" >&2
 fi
 
+# --login-user with plan limits on needs a release that has the helper. A kept
+# value refuses too: a release without it would have the daemon read the sign-ins
+# itself, where the keychain refuses.
+PLAN_HELPER=false
+if [ "$LOGIN_USER" = true ] && [ -n "$PLAN_USAGE_NAMES" ]; then
+    case "$("$STAGED_BIN" --help 2>/dev/null || true)" in
+        *SOLADOR_AGENT_PLAN_HELPER*) PLAN_HELPER=true ;;
+        *)
+            echo "ERROR: --login-user with plan limits needs a release with the sign-in helper, and" >&2
+            echo "       $ASSET ($TARGET_VERSION) has none (its --help does not name" >&2
+            echo "       SOLADOR_AGENT_PLAN_HELPER). Pin one that does (SOLADOR_AGENT_RELEASE=agent-v<version>)," >&2
+            echo "       or turn plan limits off (--plan-usage=off). Nothing has been changed." >&2
+            exit 1
+            ;;
+    esac
+fi
+
 # The host with no bind address, now that TLS is decided (#449). TLS on: all
 # interfaces, and BIND_SOURCE says why. TLS off: the refusal, as before.
 # It takes a TLS the staged binary can actually serve: an explicit
@@ -2319,7 +2418,7 @@ fi
 # macOS launcher). That script is installed standalone and cannot source this
 # one, so lib_test.sh asserts the parity.
 ENV_CARRIED_KEYS="SOLADOR_AGENT_SKIP_FSTYPES RUST_LOG"
-ENV_OWNED_KEYS="SOLADOR_AGENT_TOKEN SOLADOR_AGENT_BIND SOLADOR_AGENT_PORT SOLADOR_AGENT_TLS SOLADOR_AGENT_BIND_AUTO SOLADOR_AGENT_REQUIRE_TAILNET SOLADOR_AGENT_PLAN_USAGE"
+ENV_OWNED_KEYS="SOLADOR_AGENT_TOKEN SOLADOR_AGENT_BIND SOLADOR_AGENT_PORT SOLADOR_AGENT_TLS SOLADOR_AGENT_BIND_AUTO SOLADOR_AGENT_REQUIRE_TAILNET SOLADOR_AGENT_PLAN_USAGE SOLADOR_AGENT_PLAN_HELPER"
 
 # carry_env_lines <file>: the lines of <file> that survive a re-run, on stdout;
 # one warning per dropped key on stderr.
@@ -2407,6 +2506,10 @@ ENV_NEW="$ENV_FILE.new"
         # Likewise: off is the absence of the key.
         if [ -n "$PLAN_USAGE" ]; then
             printf 'SOLADOR_AGENT_PLAN_USAGE=%s\n' "$PLAN_USAGE"
+        fi
+        # #962: the daemon reads no sign-in; the helper does.
+        if [ "$PLAN_HELPER" = true ]; then
+            printf 'SOLADOR_AGENT_PLAN_HELPER=1\n'
         fi
         if [ -f "$ENV_FILE" ]; then
             carry_env_lines "$ENV_FILE"
@@ -2578,6 +2681,28 @@ if [ "$SYSTEM_DAEMON" = true ]; then
     if [ "$ENABLE_TIMER" = true ]; then
         stage_launch_agent_plist "$DAEMON_UPDATE_PLIST_SRC" "$DAEMON_UPDATE_PLIST_DST" "$UPDATE_LABEL" "$UPDATE_LOG_FILE" || exit 1
     fi
+    if [ "$LOGIN_USER" = true ]; then
+        if [ "$PLAN_HELPER" = true ]; then
+            mkdir -p "$(dirname "$HELPER_PLIST_DST")"
+            stage_launch_agent_plist "$HELPER_PLIST_SRC" "$HELPER_PLIST_DST" "$HELPER_LABEL" "$HELPER_LOG_FILE" || exit 1
+            echo
+            # Loaded now when this user has a desktop session, so a keychain
+            # prompt comes while somebody is here. No sudo: it is this user's job.
+            if launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+                if bootstrap_launch_agent "$HELPER_LABEL" "$HELPER_PLIST_DST"; then
+                    echo "==> Plan helper loaded: it reads $PLAN_USAGE_NAMES with $(id -un)'s sign-in. macOS may show a"
+                    echo "    keychain prompt, which needs \"Always Allow\"."
+                else
+                    echo "WARNING: the plan helper is installed but not loaded; launchd loads it at the next sign-in." >&2
+                fi
+            else
+                echo "==> Plan helper installed: it starts when $(id -un) signs in at the desktop."
+            fi
+        else
+            # Off: no helper, no hand-off, nothing that reads.
+            remove_plan_helper
+        fi
+    fi
     echo
     echo "==> Staged: $BIN_NAME $TARGET_VERSION installed for $(id -un). NOT RUNNING YET: this script loaded and"
     echo "    restarted nothing (exit 0 means staged, not serving)."
@@ -2603,8 +2728,12 @@ if [ "$SYSTEM_DAEMON" = true ]; then
 
     echo
     echo "Then, as $(id -un), once root has run it:"
-    echo "    $RERUN_CMD --system-daemon --verify"
+    echo "    $RERUN_CMD $DAEMON_FLAG --verify"
     echo "(it checks /v1/health and, with TLS on, prints the certificate fingerprint to pair.)"
+    if [ "$LOGIN_USER" = true ]; then
+        echo "The daemon reads the env file when it starts. After changing plan limits or any other setting"
+        echo "on a daemon already loaded, restart it:  sudo launchctl kickstart -k system/$LAUNCHD_LABEL"
+    fi
     if [ -f "$DAEMON_UPDATE_PLIST_DST" ]; then
         echo
         echo "Unattended updates: plist staged, scheduling is not verified. Review it, then as root:"
@@ -2615,7 +2744,7 @@ if [ "$SYSTEM_DAEMON" = true ]; then
         echo "    sudo launchctl print system/$UPDATE_LABEL"
         echo "    Update log: $UPDATE_LOG_FILE"
     else
-        echo "Unattended updates: no plist staged (opt in with: $RERUN_CMD --system-daemon --enable-timer)."
+        echo "Unattended updates: no plist staged (opt in with: $RERUN_CMD $DAEMON_FLAG --enable-timer)."
     fi
     echo "To check immediately, run as $(id -un):"
     echo "    \"$DEST_BIN\" update      (or: rollback)"
