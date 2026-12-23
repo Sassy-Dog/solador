@@ -168,9 +168,13 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
         # A real bundled release will sign as app.solador.desktop and pay
         # that one-time cost then, deliberately, rather than surprising
         # someone mid-dev-loop.
-        if ! codesign --force --identifier "$TAURI_PACKAGE" --sign "$SIGN_ID" \
-            "$SIGN_TARGET" >/dev/null 2>&1; then
-            log_error "Could not sign $TAURI_PACKAGE. The app was not launched; retry to preserve saved credential access."
+        if ! SIGN_ERROR="$(codesign --force --identifier "$TAURI_PACKAGE" --sign "$SIGN_ID" \
+            "$SIGN_TARGET" 2>&1)"; then
+            printf '%s\n' "$SIGN_ERROR" >&2
+            if [[ "$SIGN_ERROR" == *errSecInternalComponent* ]]; then
+                log_warning "codesign could not use the signing key. Over SSH the login keychain is usually locked: run 'security unlock-keychain ~/Library/Keychains/login.keychain-db', then ./dev run again."
+            fi
+            log_error "Could not sign $TAURI_PACKAGE. The app was not launched; retry to preserve saved credential access. The build is kept, so a retry is quick."
             exit 1
         fi
     fi

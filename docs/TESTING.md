@@ -109,6 +109,7 @@ a `gh` stub that serves one page unless asked to paginate; bash 5 and macOS
 the printed URL or the one-match fallback, the run read before it is watched (#766), and the job green only when the run's
 conclusion is read as `success`; bash 5 and macOS `/bin/bash` 3.2 in CI), `scripts/run-test.sh` (`./dev run`'s
 signing-identity choice: the exact-identity Apple certificate trust gate, and
+codesign's own message when signing fails, and
 the warned ad-hoc run where no Apple Development certificate is installed —
 only an Apple-issued certificate stops the keychain prompts; see app/README.md,
 "Signing for ./dev run"),
