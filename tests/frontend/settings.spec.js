@@ -204,13 +204,21 @@ async function openSettings(page, baseURL, probe, updates, discover, edit, searc
   return settings;
 }
 
+/** Opens a page from the settings list. In a narrow window the list and the page
+ *  take turns, so the way to the list is Back. */
+async function goToPage(page, id) {
+  const back = page.locator("#settingsBack");
+  if (await back.isVisible()) await back.click();
+  await page.locator(`.nav-item[data-page="${id}"]`).click();
+}
+
 /** One entry of the settings list in the payload, by its page. */
 const navItem = (settings, id) => settings.nav.groups
   .flatMap((g) => [...g.items, ...g.sections.flatMap((section) => section.items)])
   .find((item) => item.page === id);
 
 async function openConnection(page, id) {
-  await page.locator('.nav-item[data-page="sources"]').click();
+  await goToPage(page, "sources");
   await page.locator(`[data-connection="${id}"]`).click();
 }
 
@@ -226,19 +234,19 @@ async function openAccountSteps(page, id) {
 }
 
 async function addConnection(page, kind) {
-  await page.locator('.nav-item[data-page="add-source"]').click();
+  await goToPage(page, "add-source");
   await page.locator(`.connection-catalog [data-kind="${kind}"]`).click();
 }
 
 // Exercise the visible route into the editor, including catalog-only providers.
 const tab = (page, id) => ({ click: async () => {
   if (["sources", "refresh", "window", "privacy", "about"].includes(id)) {
-    await page.locator(`.nav-item[data-page="${id}"]`).click();
+    await goToPage(page, `${id}`);
     return;
   }
   if (id === "services") { await addConnection(page, "vendor"); return; }
   const kind = { accounts: "account", hosts: "host", usage: "sentry" }[id] || id;
-  await page.locator('.nav-item[data-page="sources"]').click();
+  await goToPage(page, "sources");
   const row = page.locator(`.connection-row[data-kind="${kind}"]`).first();
   if (await row.count()) {
     await row.click();
@@ -282,7 +290,7 @@ test("the settings list stays while a source is open, and marks it", { tag: "@we
   const settings = await openSettings(page, baseURL);
   const all = await navPages(page);
   const row = settings.connections.rows.find((r) => r.kind === "host");
-  await page.locator(`.nav-item[data-page="source:${row.id}"]`).click();
+  await goToPage(page, `source:${row.id}`);
   await expect(page.locator(".host-details")).toBeVisible();
   expect(await navPages(page)).toEqual(all);
   await expect(currentPage(page)).toHaveCount(1);
@@ -300,9 +308,9 @@ test("a source opened from All sources is marked in the list", async ({ page, ba
 test("going from one source to another asks before it drops typed changes", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   const [a, b] = settings.connections.rows.filter((r) => r.kind === "host");
-  await page.locator(`.nav-item[data-page="source:${a.id}"]`).click();
+  await goToPage(page, `source:${a.id}`);
   await page.locator(".host-details input").first().fill("renamed");
-  await page.locator(`.nav-item[data-page="source:${b.id}"]`).click();
+  await goToPage(page, `source:${b.id}`);
   await expect(page.locator("#settingsConfirm")).toBeVisible();
   await expect(currentPage(page)).toHaveAttribute("data-page", `source:${a.id}`);
   await page.locator("#settingsConfirm .discard").click();
@@ -321,7 +329,7 @@ const answerWith = (page, next) => page.evaluate((settings) => {
 test("removing the open source lands on All sources", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   const row = settings.connections.rows.find((r) => r.kind === "host");
-  await page.locator(`.nav-item[data-page="source:${row.id}"]`).click();
+  await goToPage(page, `source:${row.id}`);
   const next = structuredClone(settings);
   next.connections.rows = next.connections.rows.filter((r) => r.id !== row.id);
   for (const g of next.connections.groups) g.rows = g.rows.filter((id) => id !== row.id);
@@ -366,6 +374,101 @@ test("each app page shows only its own settings", async ({ page, baseURL }) => {
   }
 });
 
+test("in a narrow window the list and the page take turns", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 700, height: 900 });
+  const settings = await openSettings(page, baseURL);
+  const list = page.locator("#settingsTabs"), content = page.locator(".settings-content"), back = page.locator("#settingsBack");
+  await expect(list).toBeVisible();
+  await expect(content).toBeHidden();
+  await page.locator('.nav-item[data-page="window"]').click();
+  await expect(list).toBeHidden();
+  await expect(content).toBeVisible();
+  await expect(page.locator("#settingsBody h2").first()).toBeFocused();
+  await expect(back).toHaveText(settings.nav.backLabel);
+  await back.click();
+  await expect(list).toBeVisible();
+  await expect(content).toBeHidden();
+  await expect(page.locator('.nav-item[data-page="window"]')).toBeFocused();
+  // Both panes at once, and no Back, as soon as there is room.
+  await page.setViewportSize({ width: 801, height: 900 });
+  await expect(list).toBeVisible();
+  await expect(content).toBeVisible();
+  await expect(back).toBeHidden();
+});
+
+test("a link to one page opens the page, not the list, in a narrow window", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 700, height: 900 });
+  await openSettings(page, baseURL);
+  await page.evaluate(() => window.__SOLADOR_SETTINGS_TEST__.open({ source: "setup" }));
+  await expect(page.locator(".connection-list")).toBeVisible();
+  await expect(page.locator("#settingsTabs")).toBeHidden();
+});
+
+test("the unsaved question is seen when it is asked from the list of a narrow window", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 700, height: 900 });
+  const settings = await openSettings(page, baseURL);
+  const host = settings.connections.rows.find((r) => r.kind === "host");
+  await page.locator(`.nav-item[data-page="source:${host.id}"]`).click();
+  await page.locator("#host-edit-name").fill("renamed");
+  await page.locator("#settingsBack").click();
+  await page.locator('.nav-item[data-page="about"]').click();
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await page.locator("#settingsConfirm .primary").click();
+  await expect(page.locator("#host-edit-name")).toHaveValue("renamed");
+});
+
+/** Forty more hosts, the first with a very long name, in the rows and the list. */
+const LONG_NAME = "a-host-with-a-very-long-name-".repeat(4) + "end";
+function manyHosts(settings) {
+  const { rows, groups } = settings.connections;
+  const host = rows.find((r) => r.kind === "host");
+  const group = groups.find((g) => g.rows.includes(host.id));
+  const section = settings.nav.groups[0].sections.find((s) => s.id === group.id);
+  for (let n = 0; n < 40; n++) {
+    const id = `host:many-${n}`, identity = n ? `host-${n}` : LONG_NAME;
+    rows.push({ ...host, id, entityId: `many-${n}`, identity });
+    group.rows.push(id);
+    section.items.push({ page: `source:${id}`, title: identity, status: host.status });
+  }
+}
+
+test("a long list scrolls by itself and keeps the app pages reachable", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1028, height: 700 });
+  await openSettings(page, baseURL, undefined, undefined, undefined, manyHosts);
+  const list = page.locator("#settingsTabs");
+  expect(await list.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(100);
+  await list.hover();
+  await page.mouse.wheel(0, 5000);
+  const about = page.locator('.nav-item[data-page="about"]');
+  await expect(about).toBeInViewport();
+  const scrolled = await list.evaluate((el) => el.scrollTop);
+  await about.click();
+  await expect(page.locator(".about-name")).toBeVisible();
+  await expect(about).toBeFocused();
+  expect(await list.evaluate((el) => el.scrollTop), "the list stays where it was").toBeCloseTo(scrolled, 0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test("a long source name is cut on one line and given whole in its title", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openSettings(page, baseURL, undefined, undefined, undefined, manyHosts);
+  const item = (n) => page.locator(`.nav-item[data-page="source:host:many-${n}"]`);
+  await expect(item(0)).toHaveAttribute("title", LONG_NAME);
+  const [long, short] = [await item(0).boundingBox(), await item(1).boundingBox()];
+  expect(long.height).toBe(short.height);
+  expect(long.width).toBe(short.width);
+  expect(await item(0).locator(".nav-title").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+});
+
+test("a source that needs attention says why in the list", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const needing = settings.connections.rows.filter((r) => r.status.attention);
+  expect(needing.length).toBeGreaterThan(0);
+  await expect(page.locator(".nav-dot")).toHaveCount(needing.length);
+  for (const row of needing) {
+    await expect(page.locator(`.nav-item[data-page="source:${row.id}"] .nav-dot`)).toHaveAttribute("aria-label", row.status.text);
+  }
+});
+
 test("Sources groups its rows under Rust's headings, in Rust's order", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   const { groups } = settings.connections;
@@ -400,7 +503,7 @@ test("leaving or closing an editor protects typed fields and explicitly discards
   await next(page);
   await page.locator("#walk-orgSlug").fill("draft-org");
   await page.locator("#walk-secret").fill("draft-token");
-  await page.locator('.nav-item[data-page="window"]').click();
+  await goToPage(page, "window");
   await expect(page.locator("#settingsConfirm")).toBeVisible();
   await page.locator("#settingsConfirm .primary").click();
   await expect(page.locator("#walk-orgSlug")).toHaveValue("draft-org");
@@ -604,7 +707,7 @@ test("every text and password field in Settings opts out of system capitalizatio
   // up front rather than behind the "Configure…" disclosure.
   const unattributedCount = settings.accounts.unattributed.length;
   expect(unattributedCount, "the fixture must carry an unattributed repo to reach this view").toBeGreaterThan(0);
-  await page.locator('.nav-item[data-page="sources"]').click();
+  await goToPage(page, "sources");
   await page.locator(".connection-orphans").click();
   checked += await expectOptedOut();
 
@@ -645,6 +748,7 @@ test("General holds no view settings: they moved to each tile's Configure (#647)
   await expect(page.locator("#general-interval")).toHaveCount(0);
   expect(g.refreshInterval).toBeUndefined();
   expect(g.cadenceNote).toBeUndefined();
+  await goToPage(page, "refresh");
   await expect(page.getByText(g.cadences.hostNote)).toBeVisible();
 });
 
@@ -875,7 +979,7 @@ test("a long connection status is shown whole, at every width", async ({ page, b
   expect(long, "the fixture needs a status longer than the 18ch slot").toBeTruthy();
   for (const width of [1100, 760, 420]) {
     await page.setViewportSize({ width, height: 900 });
-    await page.locator('.nav-item[data-page="sources"]').click();
+    await goToPage(page, "sources");
     const state = page.locator(`.connection-row[data-connection="${long.id}"] .connection-state`);
     await expect(state).toHaveText(long.status.text);
     const box = await state.evaluate((el) => {
@@ -1283,7 +1387,7 @@ for (const provider of PROVIDERS) {
     // Past the step, the value is only in the draft, not in a field on screen.
     await next(page);
     await expect(page.locator(field)).toHaveCount(0);
-    await page.locator('.nav-item[data-page="window"]').click();
+    await goToPage(page, "window");
     await expect(page.locator("#settingsConfirm")).toBeVisible();
     await page.locator("#settingsConfirm .discard").click();
     await expect(page.locator(".walk")).toHaveCount(0);
@@ -1312,7 +1416,7 @@ test("leaving a walk with a key typed on an earlier step asks first", async ({ p
   await page.locator("#walk-secret").fill("sk-admin-x");
   await next(page);
   await expect(page.locator("#walk-secret"), "the key's input is gone from the screen").toHaveCount(0);
-  await page.locator('.nav-item[data-page="window"]').click();
+  await goToPage(page, "window");
   await expect(page.locator("#settingsConfirm")).toBeVisible();
   await page.locator("#settingsConfirm .discard").click();
   await expect(page.locator("#settingsConfirm")).toBeHidden();
@@ -1381,7 +1485,7 @@ test("an added This machine opens its editor, not the steps, and its toggle save
 test("a paused This machine reads Paused with its toggle unticked", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL, undefined, undefined, undefined, pausedMachine);
   const status = pausedStatus(settings);
-  await page.locator('.nav-item[data-page="sources"]').click();
+  await goToPage(page, "sources");
   await expect(page.locator('.connection-row[data-kind="local"]')).toContainText(status.text);
   await page.locator('.connection-row[data-kind="local"]').click();
   await expect(page.locator(".connection-heading .connection-state")).toHaveText(status.text);
@@ -2034,7 +2138,7 @@ test("ticking a result keeps the query and raises no unsaved prompt", async ({ p
   await expect(field).toHaveValue("claims");
   await expect(rowsOf(card)).toHaveCount(5);
   // A query is not an edit, so leaving asks nothing.
-  await page.locator('.nav-item[data-page="sources"]').click();
+  await goToPage(page, "sources");
   await expect(page.locator(".connection-row").first()).toBeVisible();
   await expect(page.locator("#settingsConfirm")).toBeHidden();
 });
@@ -2502,7 +2606,7 @@ test("an existing account's row opens its own card; Token and organizations… o
   // The card Finish lands on is this account's; opening the other account's row
   // afterwards starts from that account, not from the draft just finished.
   await expect(page.locator(`.group[data-account="${owning.id}"]`)).toBeVisible();
-  await page.locator('.nav-item[data-page="sources"]').click();
+  await goToPage(page, "sources");
   await openAccountSteps(page, spare.id);
   await expect(page.locator("#walk-name")).toHaveValue(spare.label);
   await expect(page.locator(".walk-stored"), "this account has no token").toHaveCount(0);
@@ -2530,7 +2634,7 @@ test("two accounts are set up one after the other without either's steps touchin
     await next(page);
     await page.locator(".walk-finish").click();
     await expect(page.locator(".walk")).toHaveCount(0);
-    await page.locator('.nav-item[data-page="sources"]').click();
+    await goToPage(page, "sources");
   }
   const [one, two] = await saves(page);
   expect(one.args).toMatchObject({ row: null, secret: "ghp_one", inputs: { name: "first", orgs: "acme" } });
@@ -4762,7 +4866,7 @@ test("an early Finish forgets what Next refused, and a refusal from Rust is the 
     ([view, status]) => { window.__SAVE_SOURCE__ = { status, settings: view, saved: false }; },
     [settings, refusal],
   );
-  await page.locator('.nav-item[data-page="sources"]').click();
+  await goToPage(page, "sources");
   await page.locator('.connection-row[data-kind="azure"]').click();
   await next(page);
   const saved = await page.locator("#walk-account").inputValue();
@@ -4777,7 +4881,7 @@ test("an early Finish forgets what Next refused, and a refusal from Rust is the 
 
 test("a Finish whose call fails leaves no refusal line beside the failure", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL, undefined, undefined, undefined, withAzureTile);
-  await page.locator('.nav-item[data-page="sources"]').click();
+  await goToPage(page, "sources");
   await page.locator('.connection-row[data-kind="azure"]').click();
   await next(page);
   await page.locator("#walk-account").fill("");

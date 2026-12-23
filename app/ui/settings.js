@@ -322,15 +322,46 @@ async function mutate(command, args, submitted = []) {
 
 // MARK: rendering
 
+/** Whether the list and the page take turns. The same width as app.css's. */
+const narrow = matchMedia("(max-width:800px)");
+
+const currentItem = () => $s("settingsTabs").querySelector('[aria-current="page"]');
+
+/** In a narrow window, which of the two is on screen: `list` or `page`. */
+function showPane(pane) {
+  $s("settings").dataset.pane = pane;
+}
+
+function focusHeading() {
+  const heading = $s("settingsBody").querySelector("h2");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus();
+}
+
 /** One entry of the list. Its words, badge and status are Rust's. */
 function navItem(item) {
   const b = button("", "nav-item");
   b.dataset.page = item.page;
+  b.title = item.title;
   b.setAttribute("aria-current", item.page === S.page ? "page" : "false");
   b.appendChild(node("span", "nav-title", item.title));
+  if (item.status?.attention) {
+    const dot = node("span", "nav-dot");
+    dot.setAttribute("role", "img");
+    dot.setAttribute("aria-label", item.status.text);
+    dot.style.color = item.status.color;
+    b.appendChild(dot);
+  }
   // Real text, not a dot, so a screen reader reads "About Update".
   if (item.badge) b.appendChild(node("span", "nav-badge", item.badge));
-  b.addEventListener("click", () => goTo(item.page));
+  b.addEventListener("click", () => navigate(() => {
+    showPage(item.page);
+    // The render replaced this entry. Where the page took the list's place,
+    // focus goes to what the page is; beside it, focus stays on the list.
+    if (narrow.matches) focusHeading();
+    else currentItem()?.focus({ preventScroll: true });
+  }));
   return b;
 }
 
@@ -350,6 +381,7 @@ function renderNav() {
     }
     return box;
   }));
+  $s("settingsBack").textContent = nav.backLabel;
 }
 
 /** Preferences -> the read-only index of every poll cadence (#858). Rust names
@@ -1781,6 +1813,8 @@ function navigate(next) {
     // so does a value typed into one of its inputs.
     Boolean(S.walk?.secret) || walkInputsEdited(S.walk);
   if (!dirty) { next(); return; }
+  // The question sits above the page it is about, which the list may be hiding.
+  showPane("page");
   const labels = S.view.connections;
   const box = $s("settingsConfirm");
   const heading = node("h2", "group-hdr", labels.unsavedHeading);
@@ -1818,7 +1852,13 @@ function showPage(page, { route = null, editor = null } = {}) {
   S.search = {};
   S.openRepos = new Set();
   S.status = "";
+  showPane("page");
   render();
+  // An entry opened from elsewhere may be out of the list's sight.
+  const list = $s("settingsTabs"), item = currentItem();
+  if (!item) return;
+  const box = list.getBoundingClientRect(), at = item.getBoundingClientRect();
+  if (at.top < box.top || at.bottom > box.bottom) list.scrollTop += at.top - box.top - box.height / 2;
 }
 
 /** `showPage`, asking first when something on this page is unsaved. */
@@ -2686,6 +2726,8 @@ async function openSettings(asked) {
       if (blank) showPage("add-source", { route: resolved, editor: { ...blank } });
       else showPage("sources", { route: resolved });
     }
+    // The gear asks for no page in particular.
+    if (!route) showPane("list");
   };
   if (settingsOpen) {
     navigate(async () => {
@@ -2741,6 +2783,12 @@ document.addEventListener("click", (event) => {
   if (event.target.closest('.db-chrome [data-action="settings"]')) openSettings();
 });
 $s("settingsClose").addEventListener("click", closeSettings);
+// The page stays as it is behind the list, typed text included: only choosing
+// another page leaves it, and that asks.
+$s("settingsBack").addEventListener("click", () => {
+  showPane("list");
+  currentItem()?.focus();
+});
 
 window.soladorSettings = { open: openSettings };
 
