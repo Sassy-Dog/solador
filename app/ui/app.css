@@ -877,7 +877,8 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
   color:var(--muted); margin-bottom:2px; }
 .connection-orphans { margin-top:15px; }
 .connection-fields { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:16px; }
-.host-details { gap:16px; padding-bottom:18px; }
+/* `.host-details` is also a `.stack`, whose 2px gap comes later in this file. */
+.host-details.stack { gap:16px; padding-bottom:18px; }
 .connection-toggle { display:flex; align-items:center; gap:8px; font-size:11px; }
 .credential-summary { padding:15px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
 .credential-editor { gap:12px; padding:14px; background:var(--panel); border:1px solid var(--line); border-radius:6px; }
@@ -1036,7 +1037,9 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 /* Reserved, so a short Test result moves nothing (#436); a long one wraps
    across the row and grows below the buttons rather than scrolling in place. */
 .host-row > .result { min-height:29px; overflow-wrap:anywhere; }
-.crash-status { height:29px; overflow:auto; }
+/* Reserved like a Test result, so a short status moves nothing and a long one is
+   shown whole. */
+.crash-status { min-height:29px; }
 
 /* A host grows to fit every core and volume. Keep the initial reservation for
    cold failures; subsequent outages retain the measured live height. */

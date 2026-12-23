@@ -692,6 +692,25 @@ test("the crash-reporting toggle saves on the spot and paints Rust's sentence", 
   await expect(toggle).toBeChecked({ checked: c.value });
 });
 
+test("the crash-reporting status shows every line of a wrapped sentence", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 700, height: 900 });
+  await openSettings(page, baseURL);
+  await tab(page, "general").click();
+  const status = page.locator(".crash-status");
+  await expect(status).toBeVisible();
+  const box = await status.evaluate((el) => ({ shown: el.clientHeight, needed: el.scrollHeight, line: parseFloat(getComputedStyle(el).lineHeight) }));
+  expect(box.needed, "the fixture's sentence wraps here").toBeGreaterThan(box.line * 1.75);
+  expect(box.needed).toBeLessThanOrEqual(box.shown);
+});
+
+test("a host's token row and its Save are spaced apart", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await page.locator('.connection-row[data-connection^="host:"]').first().click();
+  const token = await page.locator(".host-replace-token").boundingBox();
+  const save = await page.locator(".host-details .host-save").boundingBox();
+  expect(save.y - (token.y + token.height)).toBeGreaterThanOrEqual(12);
+});
+
 test("the window-size toggle saves on the spot, and the readout follows Rust's answer in and out", async ({
   page,
   baseURL,
