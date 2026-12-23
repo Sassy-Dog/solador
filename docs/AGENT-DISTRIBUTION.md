@@ -1198,7 +1198,10 @@ same reasoning: purging credentials means a re-pair, and the plan-limits read
 schedule (`solador-agent.plan-schedule.json`). Its
 refusals run in this order, each untouched: **root** first, for the same
 reason `--enable-timer` refuses it; then an **unsupported platform** (this
-script supports Linux/systemd and macOS/launchd, named as such); then the
+script supports Linux/systemd and macOS/launchd, named as such); then, for a
+plain `--uninstall`, a **daemon install** (the rendered LaunchDaemon plist or
+the sign-in helper's plist is present; the refusal names `--uninstall
+--system-daemon`, #962); then the
 **service manager being unreachable** (the same `systemctl --user
 show-environment` / `gui/<uid>` domain check the install path makes in its
 own preflight, below: a `sudo -u`/`su` session cannot ask systemd to stop

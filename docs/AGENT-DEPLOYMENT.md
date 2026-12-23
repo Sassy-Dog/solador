@@ -137,7 +137,10 @@
   user only (#439).** Its refusals run in this order, each untouched: root
   first (same reason `--enable-timer` refuses it); then an unsupported
   platform (this script supports Linux/systemd and macOS/launchd, named as
-  such); then the service manager being unreachable — the same `systemctl
+  such); then a daemon install, for a plain `--uninstall` — the rendered
+  LaunchDaemon plist or the sign-in helper's plist is present, and the refusal
+  names `--uninstall --system-daemon` (#962); then the service manager being
+  unreachable — the same `systemctl
   --user show-environment` / `gui/<uid>` domain check the install path
   makes — then the update transaction lock (`<bin>.update.lock`), whose
   whole section is skipped outright when `~/.local/bin` (`$DEST_BIN`'s own
