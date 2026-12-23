@@ -1064,7 +1064,7 @@ fn the_css_slot_is_still_the_width_the_values_are_sized_for() {
     // The rule is stated twice (`flex: none` earlier, the width at the end). A
     // whole trimmed line, so `max-width:18ch;` does not stand in for it.
     let states_slot = |css: &str| {
-        css.match_indices("#dashboardOverview .db-item > .db-value {")
+        css.match_indices(":is(#dashboardOverview, #tilePage) .db-item > .db-value {")
             .map(|(at, _)| &css[at..at + css[at..].find('}').unwrap()])
             .any(|block| {
                 block

@@ -439,23 +439,17 @@ const isTilePage = (page) => page.startsWith("tile:") || page.startsWith("tile-t
 function paintTilesGroup(group) {
   const box = $s("settingsTabs").querySelector(`[data-group="${CSS.escape(group.id)}"]`);
   const old = new Map([...box.querySelectorAll(".nav-item")].map((b) => [b.dataset.page, b]));
-  let after = box.querySelector(".nav-heading");
-  for (const item of group.items) {
-    let b = old.get(item.page);
-    old.delete(item.page);
-    if (!b) b = navItem(item);
-    else {
-      b.title = b.querySelector(".nav-title").textContent = item.title;
-      const note = b.querySelector(".nav-note");
-      if (note?.textContent !== (item.note ?? undefined)) {
-        note?.remove();
-        if (item.note) b.append(node("span", "nav-note", item.note));
-      }
+  window.soladorFields.arrange(box, box.querySelector(".nav-heading"), group.items.map((item) => {
+    const b = old.get(item.page);
+    if (!b) return navItem(item);
+    b.title = b.querySelector(".nav-title").textContent = item.title;
+    const note = b.querySelector(".nav-note");
+    if (note?.textContent !== (item.note ?? undefined)) {
+      note?.remove();
+      if (item.note) b.append(node("span", "nav-note", item.note));
     }
-    if (after.nextElementSibling !== b) after.after(b);
-    after = b;
-  }
-  for (const gone of old.values()) gone.remove();
+    return b;
+  }));
 }
 
 /** A reading or a save while a tile's page is open. The dashboard sends the

@@ -898,7 +898,7 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
      reads this same width). */
   .settings-shell { display:block; min-height:0; }
   .settings-nav { position:static; height:auto; min-height:0; padding:16px 0; border-right:0; }
-  .settings-content { padding:16px 0; }
+  .settings-content { padding:16px; }
   .settings[data-pane="list"] .settings-content, .settings[data-pane="page"] .settings-nav { display:none; }
   #settingsBack { display:inline-flex; }
 }

@@ -337,3 +337,222 @@ test("a tile removed from elsewhere takes its page with it", async ({ page, base
   });
   await expect(entry(page, "tile-type:ghWorkflows")).toHaveAttribute("aria-current", "page");
 });
+
+// What every tile of a type shares. Saved apart from the layout, so Undo does
+// not cover it, and the same on a tile's page and on its type's.
+const lastCall = async (page, command) => (await calls(page, command)).at(-1);
+const RUNNERS = "tile:overview-ghRunners";
+const machine = (page, id) => page.locator(`[data-machine="${id}"]`);
+
+test("typing in a machine's row gives it its own four limits", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  const row = machine(page, "nuc-spare");
+  await expect(row).toHaveAttribute("data-follows", "true");
+  await row.locator('[data-limit="cpuWarning"]').fill("80");
+  await row.locator('[data-limit="cpuCritical"]').fill("95");
+  await row.locator('[data-limit="cpuCritical"]').press("Enter");
+  await expect.poll(() => lastCall(page, "machine_save_alerts")).toMatchObject({
+    hostId: "nuc-spare", thresholds: { cpuWarning: 80, cpuCritical: 95, ramWarning: 70, ramCritical: 90 } });
+  await expect(row).toHaveAttribute("data-follows", "false");
+  await row.getByRole("button", { name: /^Follow all machines/ }).click();
+  await expect.poll(() => lastCall(page, "machine_save_alerts")).toMatchObject({ hostId: "nuc-spare", thresholds: null });
+  await expect(row).toHaveAttribute("data-follows", "true");
+  await expect(row.locator('[data-limit="cpuWarning"]')).toHaveValue("70");
+  await expect(undo(page)).toBeHidden();
+});
+
+test("moving between limits in one row saves nothing until the row is left", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  const all = machine(page, "all");
+  await all.locator('[data-limit="cpuWarning"]').fill("60");
+  await all.locator('[data-limit="cpuCritical"]').focus();
+  await page.waitForTimeout(150);
+  expect(await calls(page, "machine_save_alerts")).toEqual([]);
+  await page.locator("#tile-title").focus();
+  await expect.poll(() => lastCall(page, "machine_save_alerts")).toMatchObject({ hostId: null, thresholds: { cpuWarning: 60 } });
+  // The machines that follow show the new number at once.
+  await expect(machine(page, "nuc-spare").locator('[data-limit="cpuWarning"]')).toHaveValue("60");
+});
+
+test("a refused row keeps its numbers and says why", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  await page.evaluate(() => { window.__FAIL_ALERTS__ = true; });
+  const row = machine(page, "ubu-01"), limit = row.locator('[data-limit="ramWarning"]');
+  await limit.fill("99");
+  await limit.press("Enter");
+  await expect(row.locator('[role="alert"]')).toHaveText("Could not save the machine alert limits.");
+  await expect(limit).toHaveValue("99");
+  await page.locator("#settingsClose").click();
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await limit.press("Escape");
+  await expect(limit).toHaveValue("70");
+  await expect(page.locator("#settingsConfirm")).toBeHidden();
+});
+
+test("a machine that appears during typing does not disturb the row", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  const model = await openPage(page, baseURL, HOSTS);
+  const limit = machine(page, "nuc-spare").locator('[data-limit="cpuWarning"]');
+  await limit.fill("81");
+  const hosts = structuredClone(model.sources.find((s) => s.id === "hosts"));
+  hosts.rows.unshift({ ...hosts.rows[0], id: "fresh", label: "fresh-machine" });
+  hosts.rows = hosts.rows.filter((r) => r.id !== "mac-mini");
+  hosts.machineAlerts.byHost.fresh = { ...hosts.machineAlerts.byHost["nuc-spare"], hostId: "fresh" };
+  await page.evaluate((next) => {
+    const sources = JSON.parse(JSON.stringify(next));
+    window.__SET_DASHBOARD__({ sources });
+  }, model.sources.map((s) => (s.id === "hosts" ? hosts : s)));
+  await expect(machine(page, "fresh")).toBeVisible();
+  await expect(machine(page, "mac-mini")).toHaveCount(0);
+  await expect(limit).toHaveValue("81");
+  await expect(limit).toBeFocused();
+});
+
+test("volumes are ticked for the machine picked", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  const picker = page.locator("#tile-volumes-machine"), ticks = page.locator(".tile-volumes input");
+  await picker.selectOption("ubu-01");
+  await expect(ticks).toHaveCount(3);
+  await expect(ticks.first()).toBeChecked();
+  const mount = await ticks.first().getAttribute("value");
+  await ticks.first().uncheck();
+  await expect.poll(() => lastCall(page, "machine_set_volume_hidden")).toMatchObject({ hostId: "ubu-01", mount, hidden: true });
+  await expect(ticks.first()).not.toBeChecked();
+  await page.evaluate(() => { window.__FAIL_VOLUME__ = true; });
+  await ticks.nth(1).evaluate((el) => el.click());
+  await expect(page.locator('.tile-volumes [role="alert"]')).toHaveText("Could not save the hidden volumes.");
+  await expect(ticks.nth(1)).toBeChecked();
+  await picker.selectOption("mac-mini");
+  await expect(ticks).toHaveCount(0);
+});
+
+test("a type with no tile offers Add to dashboard and its shared settings only", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, "tile-type:containers");
+  expect(await headings(page)).toEqual(["Every Containers / VMs tile"]);
+  await expect(page.locator("#tilePage [data-field]")).toHaveCount(0);
+  await expect(page.locator("[data-rule]").first()).toBeVisible();
+  await page.getByRole("button", { name: "Add to dashboard" }).click();
+  await expect(page.locator("#tilePage h2")).toHaveText("Containers / VMs");
+  await expect(page.locator("#tilePage .db-preview-tile")).toHaveCount(1);
+  await expect(currentEntry(page)).toHaveAttribute("data-page", /^tile:/);
+  expect((await saves(page)).at(-1).at(-1).source).toBe("containers");
+});
+const currentEntry = (page) => page.locator('.nav-item[aria-current="page"]');
+
+test("a refresh rate saves when the field is left", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openPage(page, baseURL, "tile:overview-services");
+  const rate = page.locator("#tile-cadence-services"), box = page.locator('[data-cadence="services"]');
+  await rate.fill("2m");
+  await page.locator("#tile-title").focus();
+  await expect.poll(() => lastCall(page, "panel_interval_save")).toMatchObject({ panel: "services", text: "2m" });
+  // Rust's spelling of it comes back.
+  await expect(rate).toHaveValue("2 minutes");
+  await rate.fill("soon");
+  await rate.press("Enter");
+  await expect(box.locator('[role="alert"]')).toContainText("needs a whole number and a unit");
+  await expect(rate).toHaveValue("soon");
+  await rate.press("Escape");
+  await box.getByRole("button", { name: /^Use default/ }).click();
+  await expect.poll(() => lastCall(page, "panel_interval_clear")).toMatchObject({ panel: "services" });
+  await expect(box.getByRole("button", { name: /^Use default/ })).toBeDisabled();
+});
+
+test("a container rule saves field by field, and text typed in the next one stays", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openPage(page, baseURL, "tile-type:containers");
+  const rows = page.locator("[data-rule]"), before = await rows.count();
+  const pattern = rows.first().locator('[data-rule-field="pattern"]'), label = rows.first().locator('[data-rule-field="label"]');
+  await pattern.fill("web-*");
+  await label.focus();
+  await label.fill("half");
+  await expect.poll(() => lastCall(page, "container_rule_set")).toMatchObject({ index: 0, field: "pattern", value: "web-*" });
+  await page.waitForTimeout(1200);
+  await expect(label).toHaveValue("half");
+  await expect(label).toBeFocused();
+  await label.press("Escape");
+  await page.locator('[data-do="rule-add"]').click();
+  await expect(rows).toHaveCount(before + 1);
+  await expect(rows.last().locator('[data-rule-field="pattern"]')).toBeFocused();
+  // Delete asks once, and leaving it takes the question back.
+  const remove = rows.last().locator('[data-do="rule-remove"]'), rest = await remove.textContent();
+  await remove.click();
+  await expect(remove).not.toHaveText(rest);
+  await rows.first().locator('[data-rule-field="pattern"]').focus();
+  await expect(remove).toHaveText(rest);
+  expect(await calls(page, "container_rule_remove")).toEqual([]);
+  await remove.click();
+  await remove.click();
+  await expect(rows).toHaveCount(before);
+});
+
+test("moving a rule keeps focus on the arrow that moved it", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openPage(page, baseURL, "tile-type:containers");
+  const rows = page.locator("[data-rule]");
+  const first = await rows.first().locator('[data-rule-field="pattern"]').inputValue();
+  await rows.first().locator('[data-do="down"]').click();
+  await expect(rows.nth(1).locator('[data-rule-field="pattern"]')).toHaveValue(first);
+  await expect.poll(() => page.evaluate(() => document.activeElement.closest("[data-rule]")?.dataset.rule)).toBe("1");
+});
+
+test("group labels are added, moved and removed from the page", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, RUNNERS);
+  const rows = page.locator("[data-group-label]"), before = await rows.count();
+  const input = page.locator("#tile-group-label");
+  await input.fill("gpu");
+  await page.locator("#settingsClose").click();
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await input.press("Enter");
+  await expect(rows).toHaveCount(before + 1);
+  await expect(input).toHaveValue("");
+  await expect(input).toBeFocused();
+  expect(await lastCall(page, "runner_group_label_add")).toMatchObject({ label: "gpu" });
+  await rows.last().locator('[data-do="up"]').click();
+  await expect.poll(() => lastCall(page, "runner_group_label_move")).toMatchObject({ label: "gpu", up: true });
+  const remove = page.locator('[data-group-label="gpu"] [data-do="label-remove"]');
+  await remove.click();
+  await remove.click();
+  await expect(rows).toHaveCount(before);
+  await page.evaluate(() => { window.__FAIL_GROUP_LABEL__ = true; });
+  await input.fill("again");
+  await input.press("Enter");
+  await expect(page.locator('.tile-group-labels [role="alert"]')).toHaveText("Could not save the group labels.");
+  await expect(input).toHaveValue("again");
+});
+
+test("billing alerts save from the page, each on the newest of the others", async ({ page, baseURL }) => {
+  const model = await openPage(page, baseURL, HOSTS);
+  await page.evaluate(() => {
+    const next = window.__LAYOUT__();
+    next.revision += 1;
+    next.tiles.push({ ...next.tiles[0], id: "bill", source: "actionsBilling", title: "Actions billing" });
+    window.__SET_LAYOUT__(next);
+  });
+  await entry(page, "tile:bill").click();
+  const fields = model.sources.find((s) => s.id === "actionsBilling").billingAlerts.fields;
+  const numbers = fields.filter((f) => f.kind === "number");
+  const spike = page.locator("#tile-billing-spikeMultiple");
+  await spike.fill("0.5");
+  await spike.press("Enter");
+  await expect(page.locator('[data-billing="spikeMultiple"] [role="alert"]')).toHaveText("Enter a spike multiple above 1, such as 3.");
+  // Another field saves without dragging the refused value along.
+  const other = numbers.find((f) => f.id !== "spikeMultiple");
+  await page.locator(`#tile-billing-${other.id}`).fill("7");
+  await page.locator(`#tile-billing-${other.id}`).press("Enter");
+  const saved = Object.fromEntries(fields.map((f) => [f.id, f.value]));
+  await expect.poll(async () => (await lastCall(page, "actions_billing_save_alerts"))?.alerts).toEqual({ ...saved, [other.id]: 7 });
+  await expect(spike).toHaveValue("0.5");
+});
+
+test("rules line up whatever their kind, and a narrow page keeps its margin", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1028, height: 900 });
+  await openPage(page, baseURL, "tile-type:containers");
+  // One left edge per column, over Collapse, Hide and Expect rows alike.
+  for (const part of ['[data-rule-field="host"]', '[data-do="up"]', '[data-do="rule-remove"]']) {
+    const edges = await page.locator(`[data-rule] ${part}`).evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
+    expect(edges.length).toBeGreaterThan(3);
+    expect(new Set(edges).size, part).toBe(1);
+  }
+  await page.setViewportSize({ width: 700, height: 900 });
+  const gap = await page.locator("#tilePage h2").evaluate((el) =>
+    el.getBoundingClientRect().left - el.closest(".settings-shell").getBoundingClientRect().left);
+  expect(gap).toBeGreaterThanOrEqual(12);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

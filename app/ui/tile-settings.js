@@ -22,6 +22,11 @@
   const shownIn = (field) => (field.def.kind === "checks"
     ? JSON.stringify([...field.control.querySelectorAll("input:checked")].map((box) => box.value).sort())
     : field.control.value);
+  function showIn(field, value) {
+    if (field.def.kind !== "checks") { field.control.value = value; return; }
+    const ticked = JSON.parse(value);
+    for (const box of field.control.querySelectorAll("input")) box.checked = ticked.includes(box.value);
+  }
   const typed = (def) => def.kind === "text" || def.kind === "number";
 
   function buildField(def, shown) {
@@ -48,47 +53,15 @@
     control.id = id;
     wrap.append(control);
     if (def.help) wrap.append(node("p", "help", def.help));
-    // `saved` is what Rust holds, `sent` the save on its way, `refused` the
-    // value Rust would not take.
-    const field = { def, wrap, control, choices: "", saved: null, sent: null, refused: null };
-    // A text field's `change` comes on leaving it or on Enter; a menu's or a
-    // tick's at once.
-    control.addEventListener("change", () => save(field));
-    if (typed(def)) {
-      control.addEventListener("input", () => clearRefusal(field));
-      control.addEventListener("keydown", (event) => {
-        if (event.isComposing) return;
-        if (event.key === "Enter") save(field);
-        // Undoes the typing. With nothing typed, Escape leaves Settings.
-        if (event.key !== "Escape" || shownIn(field) === field.saved) return;
-        event.preventDefault();
-        putBack(field);
-      });
-    }
+    const field = { def, wrap, control, choices: "" };
+    field.saving = window.soladorFields.saving({
+      root: control, inputs: [control], alertIn: wrap, typed: typed(def),
+      read: () => shownIn(field), write: (value) => showIn(field, value),
+      tidy: (saved) => { if (typed(def) && !control.value.trim()) control.value = saved; },
+      send: (value) => dashboard().editTile(open.shown.tile.id, def.id, stored(field, value)),
+      after: repaint,
+    });
     return field;
-  }
-
-  function clearRefusal(field) {
-    if (field.refused === null) return;
-    field.refused = null;
-    field.wrap.querySelector('[role="alert"]')?.remove();
-    field.control.removeAttribute("aria-describedby");
-    field.control.removeAttribute("aria-invalid");
-    window.soladorSettings.settleQuestion();
-  }
-  function refuse(field, value, why) {
-    clearRefusal(field);
-    field.refused = value;
-    const alert = node("p", "field-problem", why);
-    alert.id = `${field.control.id}-problem`;
-    alert.setAttribute("role", "alert");
-    field.wrap.append(alert);
-    field.control.setAttribute("aria-describedby", alert.id);
-    field.control.setAttribute("aria-invalid", "true");
-  }
-  function putBack(field) {
-    if (field.def.kind !== "checks") field.control.value = field.saved;
-    clearRefusal(field);
   }
 
   /** The value as the layout stores it: a number or true/false where it is one. */
@@ -100,79 +73,49 @@
     return option ? option.value : value;
   }
 
-  /** Saves what a field shows, if that is news. */
-  function save(field) {
-    const value = shownIn(field);
-    if (typed(field.def) && !value.trim()) { putBack(field); return; }
-    if (value === field.sent?.value || value === field.refused) return;
-    if (value === field.saved && !field.sent) { clearRefusal(field); return; }
-    const page = open, sent = { value };
-    clearRefusal(field);
-    field.sent = sent;
-    sent.done = dashboard().editTile(page.shown.tile.id, field.def.id, stored(field, value)).then(({ ok, error }) => {
-      // A later change to this field is on its way: its answer is the one that counts.
-      if (field.sent !== sent) return;
-      field.sent = null;
-      if (open !== page) return;
-      if (ok) {
-        field.saved = value;
-        repaint();
-      } else if (shownIn(field) === value) refuse(field, value, error);
-    });
-  }
-
+  /** Everything on the page that saves: its fields, then what its type shares. */
+  const controls = () => (open ? [...[...open.fields.values()].map((field) => field.saving),
+    ...open.shared.flatMap((part) => part.controls())] : []);
   /** Saves what is typed and waits for every answer still on its way. */
-  async function commit() {
-    if (!open) return true;
-    const fields = [...open.fields.values()];
-    for (const field of fields) if (typed(field.def) && shownIn(field) !== field.saved) save(field);
-    await Promise.all(fields.map((field) => field.sent?.done));
-    return !refused();
-  }
-  const refused = () => Boolean(open) && [...open.fields.values()].some((field) => field.refused !== null);
+  const commit = () => Promise.all(controls().map((control) => control.commit()));
+  /** Whether leaving would lose something: a refused value, or an entry typed
+   *  and never added. */
+  const refused = () => controls().some((control) => control.unsaved());
 
-  /** Puts what is saved into a field, unless it is being typed in, saved or was
-   *  refused. */
   function paintField(field, shown) {
-    const { def, control } = field;
-    const value = asShown(def, shown.values[def.id]);
+    const { def } = field;
     if (def.id === "width") {
       const words = `${def.label} (${shown.sizeLabel})`, label = field.wrap.querySelector("label");
       if (label.textContent !== words) label.textContent = words;
     }
-    const inUse = field.sent || field.refused !== null ||
-      (typed(def) && field.saved !== null && shownIn(field) !== field.saved);
-    field.saved = value;
-    if (inUse) return;
-    const choices = shown.choices[def.id] || def.options;
-    const signature = JSON.stringify(choices);
-    if (def.kind === "checks") {
-      if (field.choices !== signature) {
-        const held = control.contains(document.activeElement) ? document.activeElement.value : null;
-        field.choices = signature;
-        control.replaceChildren(...choices.map((choice) => {
-          const label = node("label"), box = node("input");
-          box.type = "checkbox";
-          box.value = choice.value;
-          label.append(box, node("span", "", choice.label));
-          return label;
-        }));
-        if (held !== null) [...control.querySelectorAll("input")].find((box) => box.value === held)?.focus({ preventScroll: true });
-      }
-      const ticked = shown.values[def.id] || [];
-      for (const box of control.querySelectorAll("input")) box.checked = ticked.includes(box.value);
-      return;
-    }
-    // Replacing the options of a menu that is open would close it.
-    if (def.kind === "select" && field.choices !== signature) {
-      field.choices = signature;
+    paintChoices(field, shown.choices[def.id] || def.options);
+    field.saving.paint(asShown(def, shown.values[def.id]));
+  }
+
+  function paintChoices(field, choices) {
+    const { def, control } = field, signature = JSON.stringify(choices);
+    // Replacing the choices of a menu would close it, so only when they differ.
+    if (typed(def) || field.choices === signature) return;
+    const value = shownIn(field), first = !field.choices;
+    field.choices = signature;
+    if (def.kind === "select") {
       control.replaceChildren(...choices.map((choice) => {
         const option = node("option", "", choice.label);
         option.value = String(choice.value);
         return option;
       }));
+    } else {
+      const held = control.contains(document.activeElement) ? document.activeElement.value : null;
+      control.replaceChildren(...choices.map((choice) => {
+        const label = node("label"), box = node("input");
+        box.type = "checkbox";
+        box.value = choice.value;
+        label.append(box, node("span", "", choice.label));
+        return label;
+      }));
+      if (held !== null) [...control.querySelectorAll("input")].find((box) => box.value === held)?.focus({ preventScroll: true });
     }
-    if (control.value !== value) control.value = value;
+    if (!first) showIn(field, value);
   }
 
   function paintPreview(shown) {
@@ -255,14 +198,18 @@
       }
       root.append(views);
     }
-    root.append(section(words.sharedByHeading.replace("{source}", () => source.title), node("p", "help", words.sharedNote)));
+    open.shared = window.soladorTileShared.build(source, labels, { repaint });
+    if (open.shared.length) {
+      root.append(section(words.sharedByHeading.replace("{source}", () => source.title),
+        node("p", "help", words.sharedNote), ...open.shared.map((part) => part.node)));
+    }
   }
 
   /** The page's nodes. With no reading yet it is empty, and the first fills it. */
   function build(page) {
     const root = node("div");
     root.id = "tilePage";
-    open = { page, root, fields: new Map(), preview: null, shown: null, hide: null, problem: null, source: null };
+    open = { page, root, fields: new Map(), preview: null, shared: [], shown: null, hide: null, problem: null, source: null };
     repaint();
     return [root];
   }
@@ -281,6 +228,7 @@
       if (open.hide.textContent !== words) open.hide.textContent = words;
     }
     for (const field of open.fields.values()) paintField(field, shown);
+    for (const part of open.shared) part.paint(shown.source);
   }
 
   /** Of the pages that exist, the one that took this one's place: a removed

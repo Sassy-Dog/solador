@@ -3153,7 +3153,8 @@
   }
   // One change to what every tile of a source shares, saved apart from the
   // layout and outside Undo. A poll already in flight carries the values from
-  // before it, so that reading is discarded whatever its timing.
+  // before it, so that reading is discarded whatever its timing. `args` may be a
+  // function of the sources, for a change made over what Rust holds by then.
   function sharedChange(key, command, args, failed) {
     return enqueue(key, async () => {
       status("");
@@ -3161,7 +3162,8 @@
       busy = true;
       render(true);
       try {
-        const next = await callRust(command, { ...args, width: layoutWidth() });
+        const sent = typeof args === "function" ? args(model.sources) : args;
+        const next = await callRust(command, { ...sent, width: layoutWidth() });
         if (!next?.layout?.tiles || !Array.isArray(next.sources) || !next.labels)
           throw new Error(L(failed));
         setModel(next);
@@ -3952,6 +3954,7 @@
     },
     page: settingsPage,
     previewCard,
+    change: sharedChange,
     addTile,
     duplicateTile,
     removeTile,

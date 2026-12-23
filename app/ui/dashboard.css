@@ -1577,3 +1577,32 @@
 #tilePage .tile-problem:empty { display:none; }
 #tilePage :is(.tile-problem, .field-problem) { margin:6px 0 0; color:var(--db-red); font-size:11px; }
 #tilePage [aria-invalid="true"] { border-color:var(--db-red); }
+#tilePage .tile-shared { display:flex; flex-direction:column; gap:10px; min-width:0; margin:0; padding:0; border:0; }
+#tilePage .tile-shared + .tile-shared { margin-top:12px; }
+#tilePage .tile-shared > legend { padding:0 0 8px; font-size:12px; font-weight:600; }
+#tilePage .field-problem:empty { display:none; }
+#tilePage .tile-line { display:flex; gap:8px; max-width:420px; }
+#tilePage .tile-line .input { flex:1; }
+#tilePage .tile-volumes > .field { max-width:260px; }
+#tilePage .tile-limits-scroll { overflow-x:auto; }
+#tilePage .tile-limits { border-collapse:collapse; font-size:12px; }
+#tilePage .tile-limits :is(th, td) { padding:4px 14px 4px 0; text-align:left; font-weight:500; vertical-align:top; }
+#tilePage .tile-limits thead th { color:var(--muted); font-size:10px; }
+#tilePage .tile-limits tbody th { padding-top:12px; }
+#tilePage .tile-limits .input { width:84px; }
+#tilePage .tile-limits [data-follows="true"] .input { color:var(--muted); }
+#tilePage .tile-rules { display:flex; flex-direction:column; gap:10px; }
+#tilePage .tile-rule { display:grid; grid-template-columns:110px minmax(0, 1.2fr) minmax(0, 1.2fr) 100px minmax(0, 1fr) auto; gap:10px; align-items:end; padding-bottom:10px; border-bottom:1px solid var(--line); }
+/* Hide and Expect name and count no group: the same columns, two left empty. */
+#tilePage .tile-rule > [data-cell="host"] { grid-column:5; }
+@media (max-width:960px) {
+  #tilePage .tile-rule { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+  #tilePage .tile-rule > [data-cell="host"] { grid-column:auto; }
+  #tilePage .tile-rule-actions { grid-column:1 / -1; }
+}
+#tilePage .tile-rule-actions { gap:6px; flex-wrap:nowrap; }
+#tilePage .tile-labels { margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:6px; }
+#tilePage .tile-labels:empty { display:none; }
+#tilePage .tile-label-name { min-width:140px; }
+#tilePage .tile-seen { flex-wrap:wrap; gap:6px; }
+#tilePage :is(.tile-container-rules, .tile-group-labels) > .btn { align-self:flex-start; }
