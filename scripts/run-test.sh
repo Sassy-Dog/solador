@@ -172,14 +172,17 @@ SHIM
 cat > "$work/bin/codesign" <<'SHIM'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$SIGN_RECORD"
-[[ "${RUN_SCENARIO:-}" != sign-failed ]] || { echo "Solador.app: errSecInternalComponent" >&2; exit 1; }
+case "${RUN_SCENARIO:-}" in
+    sign-failed) echo "Solador.app: errSecInternalComponent" >&2; exit 1 ;;
+    sign-refused) echo "Solador.app: bundle format unrecognized" >&2; exit 1 ;;
+esac
 SHIM
 cat > "$work/bin/sleep" <<'SHIM'
 #!/usr/bin/env bash
 [[ "$*" == 1 ]]
 SHIM
 chmod +x "$work/bin/"* "$work/project/target/debug/solador-app"
-for scenario in untrusted sign-failed trusted no-identity verification-unavailable verification-recovered revoked-first expired; do
+for scenario in untrusted sign-failed sign-refused trusted no-identity verification-unavailable verification-recovered revoked-first expired; do
     launch_record="$work/launched-$scenario"
     verify_record="$work/verified-$scenario"
     sign_record="$work/signed-$scenario"
@@ -189,6 +192,7 @@ for scenario in untrusted sign-failed trusted no-identity verification-unavailab
         SIGN_RECORD="$sign_record" DEVELOPMENT_TEAM="" PATH="$work/bin:$PATH" \
         bash "$work/project/scripts/run.sh" > "$work/run-$scenario.log" 2>&1 || run_status=$?
     if [[ "$scenario" == untrusted || "$scenario" == sign-failed ||
+          "$scenario" == sign-refused ||
           "$scenario" == verification-unavailable || "$scenario" == expired ]]; then
         if [[ "$run_status" -ne 0 && ! -f "$launch_record" ]]; then
             printf 'PASS: %s stops before launching\n' "$scenario"
@@ -217,6 +221,7 @@ for scenario in untrusted sign-failed trusted no-identity verification-unavailab
         untrusted) diagnostic=CSSMERR_TP_CERT_REVOKED ;;
         expired) diagnostic=CSSMERR_TP_CERT_EXPIRED ;;
         sign-failed) diagnostic='Solador.app: errSecInternalComponent' ;;
+        sign-refused) diagnostic='Solador.app: bundle format unrecognized' ;;
     esac
     if [[ "$(wc -l < "$verify_record")" -eq "$expected_attempts" ]] &&
         { [[ -z "$diagnostic" ]] || grep -Fq "$diagnostic" "$work/run-$scenario.log"; }; then
@@ -228,7 +233,7 @@ for scenario in untrusted sign-failed trusted no-identity verification-unavailab
     fi
 
     case "$scenario" in
-        trusted|verification-recovered|revoked-first|sign-failed)
+        trusted|verification-recovered|revoked-first|sign-failed|sign-refused)
             if grep -Fq -- "--force --identifier solador-app --sign $VALID_ID " "$sign_record"; then
                 printf 'PASS: %s signs the verified identity with the stable identifier\n' "$scenario"
                 pass=$((pass + 1))
@@ -250,12 +255,13 @@ for scenario in untrusted sign-failed trusted no-identity verification-unavailab
 done
 
 # codesign's code for a key it cannot use says nothing to a reader: the run must
-# name the usual cause and what clears it.
-if grep -Fq 'security unlock-keychain' "$work/run-sign-failed.log"; then
-    printf 'PASS: sign-failed says how to unlock the signing key\n'
+# name the usual cause and what clears it, and only for that code.
+if grep -Fq 'security unlock-keychain' "$work/run-sign-failed.log" &&
+    ! grep -Fq 'security unlock-keychain' "$work/run-sign-refused.log"; then
+    printf 'PASS: only a key that cannot be used says how to unlock it\n'
     pass=$((pass + 1))
 else
-    printf 'FAIL: sign-failed did not say how to unlock the signing key\n' >&2
+    printf 'FAIL: the unlock hint is missing, or shown for another error\n' >&2
     fail=$((fail + 1))
 fi
 

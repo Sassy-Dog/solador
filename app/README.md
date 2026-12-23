@@ -3657,15 +3657,15 @@ Get one either way:
   `security find-identity -v -p codesigning` should then list `Apple
   Development: …`.
 
+The first `./dev run` after that asks once per stored credential, and the
+password prompt is expected: it is macOS adding the team to each item's
+partition list. Answer **Always Allow**; rebuilds are silent from then on.
+
 If signing fails, `./dev run` prints codesign's own message and does not launch
 the app. `errSecInternalComponent` usually means the login keychain is locked,
 as it is over SSH: run `security unlock-keychain
 ~/Library/Keychains/login.keychain-db`, then `./dev run` again. The build is
 kept, so the retry does not recompile.
-
-The first `./dev run` after that asks once per stored credential, and the
-password prompt is expected: it is macOS adding the team to each item's
-partition list. Answer **Always Allow**; rebuilds are silent from then on.
 
 A Mac that ran a build of #481 may still hold an unused `Solador Local
 Development` identity in its login keychain. Nothing reads it any more, and it
