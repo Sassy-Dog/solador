@@ -152,3 +152,188 @@ test("a tile page reads like the other settings pages", { tag: "@webkit" }, asyn
   expect([await look(page.locator("#settingsBody h2").first()),
     await look(page.locator("#settingsBody .connection-heading .help").first())]).toEqual(mine);
 });
+
+// Saving. Every field saves on its own; there is no Apply.
+const NAME_REFUSED = "Use a tile name between 1 and 64 characters.";
+const saves = async (page) => (await calls(page, "dashboard_save")).map((a) => a.layout.tiles);
+const lastSaved = async (page, id) => (await saves(page)).at(-1)?.find((t) => t.id === id);
+const undo = (page) => page.locator("#settingsUndo");
+
+test("a menu, a tick and a number each save on their own", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, REPOS);
+  await page.locator("#tile-presentation").selectOption("detailed");
+  await expect.poll(async () => (await lastSaved(page, "overview-ghWorkflows"))?.presentation).toBe("detailed");
+  await expect(page.locator("#tilePage .db-preview-tile")).toHaveAttribute("data-presentation", "detailed");
+  await page.locator("#tile-rowSpan").selectOption("2");
+  await expect.poll(async () => (await lastSaved(page, "overview-ghWorkflows"))?.rowSpan).toBe(2);
+  const repo = page.locator("#tile-selectedRepos input").nth(1);
+  await repo.check();
+  const id = await repo.getAttribute("value");
+  await expect.poll(async () => (await lastSaved(page, "overview-ghWorkflows"))?.selectedRepos).toEqual([id]);
+  await page.locator("#tile-rowGapPx").fill("4");
+  await page.locator("#tile-rowGapPx").press("Enter");
+  await expect.poll(async () => (await lastSaved(page, "overview-ghWorkflows"))?.rowGapPx).toBe(4);
+  expect(await saves(page)).toHaveLength(4);
+});
+
+test("a choice shows at once and is not put back while it saves", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  await page.evaluate(() => { window.__HOLD_SAVE__ = true; });
+  await page.locator("#tile-rowSpan").selectOption("2");
+  await page.waitForFunction(() => window.__RELEASE_SAVE__);
+  await page.evaluate(() => window.soladorTileSettings.repaint());
+  await expect(page.locator("#tile-rowSpan")).toHaveValue("2");
+  await page.evaluate(() => window.__RELEASE_SAVE__());
+  await expect(undo(page)).toBeVisible();
+  await expect(page.locator("#tile-rowSpan")).toHaveValue("2");
+});
+
+test("a refused name stays in its field with Rust's reason", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  await page.evaluate((why) => { window.__REFUSE_SAVE__ = why; }, NAME_REFUSED);
+  const name = page.locator("#tile-title"), why = page.locator('[data-field="title"] [role="alert"]');
+  await name.fill("Bad");
+  await name.press("Enter");
+  await expect(why).toHaveText(NAME_REFUSED);
+  await expect(name).toHaveValue("Bad");
+  await expect(name).toHaveAttribute("aria-describedby", await why.getAttribute("id"));
+  await page.locator("#settingsClose").click();
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  // Editing it takes both down.
+  await name.fill("Better");
+  await expect(why).toHaveCount(0);
+  await name.press("Enter");
+  await expect(page.locator("#settingsConfirm")).toBeHidden();
+  await expect.poll(async () => (await lastSaved(page, "overview-hosts"))?.title).toBe("Better");
+});
+
+test("a refused value can be discarded on the way out", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  await page.evaluate((why) => { window.__REFUSE_SAVE__ = why; }, NAME_REFUSED);
+  await page.locator("#tile-title").fill("Bad");
+  await entry(page, "about").click();
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await expect(page.locator("#tile-title")).toHaveValue("Bad");
+  await page.locator("#settingsConfirm .discard").click();
+  await expect(body(page)).toHaveAttribute("data-page", "about");
+  await entry(page, HOSTS).click();
+  await expect(page.locator("#tile-title")).toHaveValue("Machines");
+});
+
+test("a name still being typed is saved when Done is pressed", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  await page.locator("#tile-title").fill("Lab");
+  // Without the blur a real press brings first.
+  await page.locator("#settingsClose").evaluate((el) => el.click());
+  await expect(page.locator('[data-tile="overview-hosts"] .db-tile-head')).toContainText("Lab");
+  expect((await saves(page)).length).toBe(1);
+});
+
+test("typed text is saved when another page is chosen from the list", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  await page.locator("#tile-title").fill("Lab");
+  await entry(page, REPOS).click();
+  await expect(page.locator("#tilePage h2")).toHaveText("GitHub Repos");
+  await expect(entry(page, HOSTS).locator(".nav-title")).toHaveText("Lab");
+  expect((await saves(page)).length).toBe(1);
+});
+
+test("Escape in a field puts the saved value back, and a second Escape leaves", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  const name = page.locator("#tile-title");
+  await name.fill("Half typ");
+  await name.press("Escape");
+  await expect(name).toHaveValue("Machines");
+  await expect(page.locator("#settings")).toBeVisible();
+  await name.press("Escape");
+  await expect(page.locator("#settings")).toBeHidden();
+  expect(await saves(page)).toHaveLength(0);
+});
+
+test("an emptied field puts the saved value back", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  for (const [id, value] of [["#tile-title", "Machines"], ["#tile-rowGapPx", "0"]]) {
+    await page.locator(id).fill("");
+    await page.locator(id).press("Enter");
+    await expect(page.locator(id)).toHaveValue(value);
+  }
+  expect(await saves(page)).toHaveLength(0);
+});
+
+test("Undo in the top bar names the change and the page follows it", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, REPOS);
+  await expect(undo(page)).toBeHidden();
+  await page.locator("#tile-rowSpan").selectOption("2");
+  await expect(undo(page)).toHaveText("Undo GitHub Repos height");
+  // On every page, not only the tile's.
+  await entry(page, "about").click();
+  await expect(undo(page)).toHaveText("Undo GitHub Repos height");
+  await entry(page, REPOS).click();
+  await undo(page).click();
+  await expect(page.locator("#tile-rowSpan")).toHaveValue("1");
+  await expect(undo(page)).toBeHidden();
+});
+
+test("Undo from another page brings a removed tile back to the list", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, REPOS);
+  await page.locator('#tilePage [data-do="remove"]').click();
+  await expect(entry(page, REPOS)).toHaveCount(0);
+  await entry(page, "about").click();
+  await expect(undo(page)).toHaveText("Undo removing GitHub Repos");
+  await undo(page).click();
+  await expect(entry(page, REPOS)).toBeVisible();
+  await expect(body(page)).toHaveAttribute("data-page", "about");
+});
+
+test("Remove tile leaves its page for one that exists", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openPage(page, baseURL, REPOS);
+  await page.locator('#tilePage [data-do="remove"]').click();
+  // The type still has a source, so its own page takes over.
+  await expect(entry(page, "tile-type:ghWorkflows")).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("#tilePage h2")).toHaveText("GitHub Repos");
+  await expect(page.locator("#tilePage h2")).toBeFocused();
+  await expect(page.locator("#tilePage .db-preview-tile")).toHaveCount(0);
+});
+
+test("Hide moves the tile's entry and keeps its page open", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  const hide = page.locator('#tilePage [data-do="hide"]');
+  await expect(hide).toHaveText("Hide");
+  await hide.click();
+  await expect(entry(page, HOSTS).locator(".nav-note")).toHaveText("Hidden");
+  await expect(entry(page, HOSTS)).toHaveAttribute("aria-current", "page");
+  await expect(hide).toHaveText("Show on dashboard");
+  await expect(hide).toBeFocused();
+  await expect(page.locator("#tilePage .db-preview-tile")).toHaveCount(1);
+  await hide.click();
+  await expect(entry(page, HOSTS).locator(".nav-note")).toHaveCount(0);
+});
+
+test("Duplicate saves the copy after its original and opens its page", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  await page.locator('#tilePage [data-do="duplicate"]').click();
+  await expect(page.locator("#tile-title")).toHaveValue("Machines copy");
+  await expect(page.locator("#tile-position")).toHaveValue("after:overview-hosts");
+  const [tiles] = await saves(page);
+  expect(tiles.slice(0, 2).map((t) => t.title)).toEqual(["Machines", "Machines copy"]);
+  await expect(undo(page)).toHaveText("Undo adding Machines copy");
+});
+
+test("a header action that fails says why on the page", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, HOSTS);
+  await page.evaluate(() => { window.__REFUSE_SAVE__ = "Could not save the dashboard."; });
+  await page.locator('#tilePage [data-do="remove"]').click();
+  await expect(page.locator("#tilePage .tile-problem")).toHaveText("Could not save the dashboard.");
+  await expect(entry(page, HOSTS)).toHaveAttribute("aria-current", "page");
+});
+
+test("a tile removed from elsewhere takes its page with it", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, REPOS);
+  await page.evaluate(() => {
+    const next = window.__LAYOUT__();
+    next.revision += 1;
+    next.tiles = next.tiles.filter((t) => t.id !== "overview-ghWorkflows");
+    window.__SET_LAYOUT__(next);
+  });
+  await expect(entry(page, "tile-type:ghWorkflows")).toHaveAttribute("aria-current", "page");
+});

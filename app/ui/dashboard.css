@@ -1573,3 +1573,7 @@
 #tilePage .tile-preview :is(h4, p) { margin:0; }
 #tilePage .tile-checks { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:6px 14px; }
 #tilePage .tile-checks label { display:flex; align-items:center; gap:8px; min-width:0; overflow-wrap:anywhere; }
+#tilePage .tile-actions { flex-wrap:wrap; gap:8px; margin-top:12px; }
+#tilePage .tile-problem:empty { display:none; }
+#tilePage :is(.tile-problem, .field-problem) { margin:6px 0 0; color:var(--db-red); font-size:11px; }
+#tilePage [aria-invalid="true"] { border-color:var(--db-red); }

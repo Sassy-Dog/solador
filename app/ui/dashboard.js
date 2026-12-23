@@ -1150,7 +1150,7 @@
   // A tile's settings page asks to hear of every reading and every save. While
   // one does, the overview is read behind Settings too, but not repainted: it is
   // hidden there, and every measurement it repaints by would be zero.
-  let watcher = null, unpainted = false;
+  let watcher = null, watcherReads = false, unpainted = false;
   function setModel(next) {
     model = next;
     watcher?.(model);
@@ -2876,21 +2876,25 @@
     draining = false;
   }
   const words = (error) => (typeof error === "string" ? error : error?.message) || L("failed");
-  // What Undo is called once a change is saved, in Rust's words.
-  function undoWords(key, id, field = "", named = null) {
-    const shown = named || [...model.tiles, ...(model.hiddenTiles || [])].find((t) => t.id === id) || tile(id);
-    return L(key).replace("{title}", () => shown?.title ?? "").replace("{field}", () => field);
-  }
+  // What Undo is called once a change is saved, in Rust's words. The tile goes
+  // by the name it has now, or, once removed, by the one it had.
+  const shownTitle = (id) => ([...model.tiles, ...(model.hiddenTiles || [])].find((t) => t.id === id) || tile(id))?.title;
+  const undoWords = (key, id, field = "") => ({ key, id, field, title: shownTitle(id) });
   const undoField = (id) => (model.configure?.sections || [])
     .flatMap((section) => section.fields).find((field) => field.id === id)?.undoName ?? "";
-  const undoName = () => (history.length ? history.at(-1).name || L("undo") : null);
+  function undoName() {
+    if (!history.length) return null;
+    const { name } = history.at(-1);
+    return name ? L(name.key).replace("{title}", () => shownTitle(name.id) ?? name.title ?? "").replace("{field}", () => name.field)
+      : L("undo");
+  }
   // `change` is applied to the layout when its turn comes, never to a copy taken
   // when it was asked for: that copy would put back whatever was saved ahead of
   // it. It edits the layout it is given, or returns another in its place.
   async function save(change, options) {
     return (await enqueue(null, () => saveNow(change, options))).ok;
   }
-  async function saveNow(change, { message, name = "", undo = false, keep = false, quiet = false, retry = false } = {}) {
+  async function saveNow(change, { message, name = null, undo = false, keep = false, quiet = false, retry = false } = {}) {
     if (!window.__TAURI__) {
       if (!quiet) status(L("noSave"), true);
       return { ok: false, error: L("noSave") };
@@ -2961,7 +2965,7 @@
     const words = model.configure;
     if (page.startsWith("tile-type:")) {
       const from = source(page.slice("tile-type:".length));
-      return from ? { words, source: from, tile: null } : null;
+      return from ? { words, source: from, tile: null, labels: model.labels } : null;
     }
     const t = tile(page.slice("tile:".length)), from = t && source(t.source);
     if (!from) return null;
@@ -2974,7 +2978,7 @@
       ...t.selectedRepos.filter((id) => !from.rows.some((r) => r.id === id))
         .map((id) => ({ value: id, label: `${id} · ${L("missingScope")}` }))];
     return {
-      words, source: from, tile: t,
+      words, source: from, tile: t, labels: model.labels,
       card: { ...[...model.tiles, ...(model.hiddenTiles || [])].find((x) => x.id === t.id), width: t.width, widths: t.widths },
       // The share of the dashboard the tile takes, for the preview's size.
       span: { tiny: 3, small: 4, medium: 6, large: 8, xlarge: 9, wide: 12 }[width] * layoutWidth() / 12,
@@ -3000,6 +3004,29 @@
         else t[field] = value;
       }, { name: undoWords("undoNamed", id, undoField(field)), keep: true, quiet: true, retry: true });
     });
+  }
+  // What a tile's page does to the whole tile. Each answers `{ok, error}` and
+  // leaves saying so to the page.
+  const wholeTile = (change, name) => enqueue(null, () => saveNow(change, { name, keep: true, quiet: true }));
+  const removeTile = (id) => wholeTile((layout) => {
+    layout.tiles = layout.tiles.filter((t) => t.id !== id);
+  }, undoWords("undoRemoved", id));
+  const setTileHidden = (id, hidden) => wholeTile((layout) => {
+    const t = layout.tiles.find((x) => x.id === id);
+    if (!t) throw new Error(L("tileGone"));
+    t.hidden = hidden;
+  }, undoWords(hidden ? "undoHidden" : "undoShown", id));
+  // Adds `t` at `position`; the answer carries the new tile's id.
+  async function addTile(t, position) {
+    const added = { ...structuredClone(t), id: crypto.randomUUID(), hidden: false };
+    const answer = await wholeTile((layout) => positioned(layout, added, position), undoWords("undoAdded", added.id));
+    return { ...answer, id: added.id };
+  }
+  function duplicateTile(id) {
+    const original = tile(id);
+    // A hidden tile is nobody's neighbour, so its copy goes last.
+    return addTile({ ...original, title: (original.title + L("duplicateSuffix")).slice(0, 64) },
+      original.hidden ? "end" : `after:${id}`);
   }
   // Puts back the layout from before the last change. The history is dropped
   // when the layout changes elsewhere, so this never undoes someone else's edit.
@@ -3201,7 +3228,7 @@
       return false;
     }
     const position = q("#dashboard-position").value;
-    const name = active.draft ? undoWords("undoAdded", draft.id, "", draft) : "";
+    const name = active.draft ? undoWords("undoAdded", draft.id) : null;
     // save() closes the inspector, so what it remembers is read first.
     const fromFull = active?.kind === "configure" ? active.fromFull : null;
     if (await save((layout) => positioned(layout, draft, position), { name })) {
@@ -3914,15 +3941,21 @@
       tile(id).runnerFullView = view;
       return true;
     },
-    // A tile's settings page: `watch` hears of every reading and save until it
-    // is given null, `page` is what the page shows, and `previewCard` draws the
-    // tile as the dashboard does.
-    watch(hear) {
+    // Settings, while it is open: `watch` hears of every save, and with
+    // `reading` the dashboard goes on being read behind it, for a tile's page.
+    // `page` is what such a page shows; `previewCard` draws the tile as the
+    // dashboard does.
+    watch(hear, reading = false) {
       watcher = hear;
-      if (hear) refresh(false, true);
+      watcherReads = reading;
+      if (reading) refresh(false, true);
     },
     page: settingsPage,
     previewCard,
+    addTile,
+    duplicateTile,
+    removeTile,
+    setTileHidden,
     // It saves one field at a time through these.
     editTile,
     undo: undoLast,
@@ -3966,7 +3999,7 @@
     setInterval(() => {
       // A tile's Full view keeps reading the overview too: its name, its
       // note, and whether the tile is still there.
-      if (watcher || ((mode === "overview" || fullTile) && !settingsOpen)) refresh(false, Boolean(watcher));
+      if (watcherReads || ((mode === "overview" || fullTile) && !settingsOpen)) refresh(false, watcherReads);
     }, 1000);
   }
 })();

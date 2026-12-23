@@ -2562,6 +2562,8 @@ pub(crate) fn labels() -> Value {
         ("undoShown", "Undo showing {title}"),
         ("undoMoved", "Undo moving {title}"),
         ("undoSorted", "Undo sorting {title}"),
+        ("showTile", "Show on dashboard"),
+        ("addToDashboard", "Add to dashboard"),
         ("attention", "Needs Attention"),
         ("quiet", "No attention items in available readings."),
         (

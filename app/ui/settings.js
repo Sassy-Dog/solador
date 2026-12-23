@@ -433,6 +433,31 @@ function navGroup(group) {
 
 const isTilePage = (page) => page.startsWith("tile:") || page.startsWith("tile-type:");
 
+/** Repaints the Tiles group entry by entry. A name saved by leaving its field
+ *  comes back while the press that left it is still down on an entry: one that
+ *  was replaced, or moved, would never get its click. */
+function paintTilesGroup(group) {
+  const box = $s("settingsTabs").querySelector(`[data-group="${CSS.escape(group.id)}"]`);
+  const old = new Map([...box.querySelectorAll(".nav-item")].map((b) => [b.dataset.page, b]));
+  let after = box.querySelector(".nav-heading");
+  for (const item of group.items) {
+    let b = old.get(item.page);
+    old.delete(item.page);
+    if (!b) b = navItem(item);
+    else {
+      b.title = b.querySelector(".nav-title").textContent = item.title;
+      const note = b.querySelector(".nav-note");
+      if (note?.textContent !== (item.note ?? undefined)) {
+        note?.remove();
+        if (item.note) b.append(node("span", "nav-note", item.note));
+      }
+    }
+    if (after.nextElementSibling !== b) after.after(b);
+    after = b;
+  }
+  for (const gone of old.values()) gone.remove();
+}
+
 /** A reading or a save while a tile's page is open. The dashboard sends the
  *  same Tiles group Settings does, so the list follows a rename or a new tile
  *  without asking for all of Settings again. */
@@ -441,13 +466,30 @@ function tileReading(model) {
   const at = groups.findIndex((g) => g.id === model.tilesGroup.id);
   if (JSON.stringify(groups[at]) !== JSON.stringify(model.tilesGroup)) {
     groups[at] = model.tilesGroup;
-    const box = $s("settingsTabs").querySelector(`[data-group="${CSS.escape(model.tilesGroup.id)}"]`);
-    const held = box.contains(document.activeElement) ? document.activeElement.dataset.page : null;
-    box.replaceWith(navGroup(model.tilesGroup));
-    if (held) $s("settingsTabs").querySelector(`[data-page="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+    paintTilesGroup(model.tilesGroup);
   }
-  window.soladorTileSettings.repaint();
+  paintUndo();
+  if (!isTilePage(S.page)) return;
+  const items = model.tilesGroup.items.map((item) => item.page);
+  if (items.includes(S.page)) { window.soladorTileSettings.repaint(); return; }
+  // Its tile has gone, or its type now has a tile: the page that took its place,
+  // else the first in the group.
+  showPage(window.soladorTileSettings.successor(items) || items[0] || "sources");
+  focusHeading();
 }
+
+/** Undo for the last change to the dashboard, on every page. */
+function paintUndo() {
+  const name = window.soladorDashboard?.undoName() ?? null, undo = $s("settingsUndo");
+  undo.hidden = name === null;
+  undo.textContent = name ?? "";
+}
+$s("settingsUndo").addEventListener("click", async () => {
+  const { ok, error } = await window.soladorDashboard.undo({ keep: true, quiet: true });
+  $s("settingsStatus").textContent = S.status = ok ? "" : error || "";
+  // The button goes once there is nothing left to undo.
+  if (settingsOpen && document.activeElement === document.body) focusHeading();
+});
 
 /** Refresh rates -> the read-only index of every poll cadence (#858). Rust names
  *  the rows, the wording and each link; this paints them. Nothing here edits a
@@ -1872,6 +1914,8 @@ function disclosure(className, summary, ...content) {
 /** Whether leaving now would lose something. `ticks` counts parts ticked in a
  *  source's steps too, which only Escape asks about. */
 const unsaved = (ticks) => unappliedEdits().length > 0 ||
+    // A tile's page saves as it goes: only a refused value is left to lose.
+    (isTilePage(S.page) && window.soladorTileSettings.refused()) ||
     Array.from(document.querySelectorAll('#settings input[type="password"]')).some(el => el.value) ||
     // A key typed in a walk lives in `walk.secret` once its step is left, and
     // so does a value typed into one of its inputs.
@@ -1898,6 +1942,13 @@ let lastUsed = null;
 // Navigation never serializes a draft or a password. Keep the current DOM
 // alive until the operator either returns to it or explicitly discards it.
 function navigate(next, { ticks = false } = {}) {
+  // What is typed in a tile's field is saved on the way out, and Rust may
+  // refuse it.
+  if (isTilePage(S.page)) window.soladorTileSettings.commit().then(() => leave(next, ticks));
+  else leave(next, ticks);
+}
+
+function leave(next, ticks) {
   if (!unsaved(ticks)) { dismissQuestion(); next(); return; }
   // The question sits above the page it is about, which the list may be hiding.
   showPane("page");
@@ -2779,7 +2830,7 @@ function renderBody() {
   // Already up: it keeps itself current, and a rebuild would drop typed text.
   if (tile && body.dataset.tilePage === S.page) return;
   body.dataset.tilePage = tile ? S.page : "";
-  window.soladorDashboard?.watch(tile ? tileReading : null);
+  window.soladorDashboard?.watch(tileReading, tile);
   if (tile) {
     body.dataset.page = "tile";
     body.replaceChildren(...window.soladorTileSettings.build(S.page));
@@ -2811,6 +2862,7 @@ function render() {
   // Every answer carries it, whichever tab is open, so ticking the box shows
   // the readout at once; the overview's reads take over once Settings closes.
   paintWindowSize(S.view.general?.windowSize?.readout ?? null);
+  paintUndo();
   renderNav();
   renderBody();
   // A field that went with the last page may hold a key.
@@ -2936,7 +2988,12 @@ $s("settingsBody").addEventListener("focusin", (event) => { lastUsed = event.tar
 // After the control's own handler, which may re-render the steps it is in.
 for (const type of ["input", "change"]) $s("settings").addEventListener(type, settleQuestion);
 
-window.soladorSettings = { open: openSettings };
+window.soladorSettings = {
+  open: openSettings,
+  /** A tile's page asks for another: the one just added, say. */
+  goTo,
+  settleQuestion,
+};
 
 // Test-only introspection, matching app.js's `window.__SOLADOR_TEST__`:
 // read-only, and no production behaviour depends on it.
