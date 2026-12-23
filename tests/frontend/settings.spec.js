@@ -621,6 +621,26 @@ test("opening a source's steps puts focus on the control to use first", { tag: "
   await expect(page.locator(".walk [data-walk-focus]").first()).toBeFocused();
 });
 
+test("a source's steps open at their heading in a short window", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1100, height: 260 });
+  await openSettings(page, baseURL);
+  await page.locator('.connection-row[data-connection="sentry"]').evaluate((el) => el.click());
+  await expect(page.locator(".walk [data-walk-focus]").first()).toBeFocused();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test("choosing the open page beside the list does not move it", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1100, height: 260 });
+  const settings = await openSettings(page, baseURL);
+  const host = settings.connections.rows.find((r) => r.kind === "host");
+  await goToPage(page, `source:${host.id}`);
+  await page.evaluate(() => scrollTo(0, 60));
+  const place = await page.evaluate(() => scrollY);
+  expect(place).toBeGreaterThan(0);
+  await page.locator(`.nav-item[data-page="source:${host.id}"]`).evaluate((el) => el.click());
+  expect(await page.evaluate(() => scrollY)).toBe(place);
+});
+
 test("in a narrow window, returning to the open page keeps its place", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 700, height: 200 });
   const settings = await openSettings(page, baseURL, undefined, undefined, undefined, manyHosts);

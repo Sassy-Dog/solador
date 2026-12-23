@@ -1919,8 +1919,6 @@ function showPage(page, { route = null, editor = null } = {}) {
   S.search = {};
   S.openRepos = new Set();
   S.status = "";
-  // It may be a password field that was just discarded.
-  lastUsed = null;
   showPane("page");
   render();
   if (settingsOpen) scrollTo(0, 0);
@@ -2677,7 +2675,8 @@ function walkEditor(entry) {
     if (page.contains(at) && at !== page.querySelector("h2")) return;
     // Chosen from the list, where the operator may be moving on by keyboard.
     if ($s("settingsTabs").contains(document.activeElement)) return;
-    page.querySelector("[data-walk-focus]")?.focus();
+    // From the heading, the page stays at its top: the control may be far down.
+    page.querySelector("[data-walk-focus]")?.focus({ preventScroll: page.contains(at) });
   });
   // OpenClaw's status and Device Pairing are live session state, not a step:
   // they sit below the steps whichever step is open.
@@ -2781,6 +2780,8 @@ function render() {
   paintWindowSize(S.view.general?.windowSize?.readout ?? null);
   renderNav();
   renderBody();
+  // A field that went with the last page may hold a key.
+  if (!lastUsed?.isConnected) lastUsed = null;
 }
 
 // MARK: open / close
