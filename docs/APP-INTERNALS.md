@@ -367,11 +367,10 @@
   because the panel looks like it is working while hiding or folding rows.
 - **Order is the contract**: matching is first-match-wins, so a hide rule above
   a collapse rule changes what the panel shows.
-- **The rules are edited in a Containers tile's Configure (#613)**, under
-  **Container Group Rules**, not in Settings. They are shared by every
-  Containers tile and the Full view, so the section says so and saves on the
-  change (`container_rule_add` / `_set` / `_move` / `_remove`), never with the
-  tile's Apply. A rule's position is its priority, so the editor moves one up
+- **The rules are edited on a Containers tile's settings page (#613)**, under
+  **Container Group Rules**. They are shared by every Containers tile and the
+  Full view, and each change saves by itself (`container_rule_add` / `_set` /
+  `_move` / `_remove`), outside the undo history. A rule's position is its priority, so the editor moves one up
   or down (`container_rule_move`, swapping with its neighbour; Rust's `first` /
   `last` flags disable the arrow at an end), and a non-blank expected count that
   is not a positive whole number is refused in Rust's words rather than saved
@@ -607,7 +606,7 @@
   cadence **after each pass** through `panel_interval` in
   `app/src-tauri/src/main.rs` — capturing it at spawn is what would make a
   change take up to one full interval (four hours, on Azure) to apply. Each is
-  edited in the **Configure of the tile(s) it feeds** (#614; it was
+  edited on the **settings page of the tile(s) it feeds** (#614; it was
   **Panel Poll Cadence** in Settings, #337) — Containers, GitHub Repos *and*
   GitHub Runners (one `github` cadence, one key, on both tiles: `cadence::source_ids`
   maps a panel to a list of sources), Service Health, AI Usage (three: the Claude
@@ -615,8 +614,8 @@
   both vendors' API spend and the Copilot card's two halves and its seat meter, and is shared with Usage),
   Usage (the metered providers), Azure Cost, Actions billing and Sentry
   Crons — under **Poll cadence**, one control per cadence (a
-  source carries a `cadences` list, so a tile fed by two polls shows both), which says it is shared by the tiles it names and the Full view and saves on the click (`panel_interval_save` / `panel_interval_clear`,
-  answering with the re-rendered dashboard), not with the tile's Apply. It shows
+  source carries a `cadences` list, so a tile fed by two polls shows both), which names the types of tile it applies to when there is more than one and saves when the field is left (`panel_interval_save` / `panel_interval_clear`,
+  answering with the re-rendered dashboard). It shows
   its floor *and why that floor exists* (`app/src-tauri/src/cadence.rs`), and a
   below-floor value is **refused with that reason** rather than clamped to a
   number the operator did not choose. The label is Rust's and is worded per
@@ -638,17 +637,14 @@
   reaches neither gate. No cadence is edited in Settings. Settings → Refresh rates
   carries a **read-only index** of all nine (#858; `cadence::index`, `PanelInterval::ALL`
   order): each row has the cadence's general name and the same status sentence the
-  Configure control shows (`cadence::status`, one function for both), and per source
-  in `cadence::source_ids` a link to the **first visible tile of that source in
-  layout order** (`OverviewTile::hidden` is why `StoreSections::tiles` carries the
-  flag). A cadence whose sources have no visible tile carries Rust's sentence and
-  no link, and is given no other place to be edited. A link goes through
-  `navigate` (an unsaved editor asks first), closes Settings and calls
-  `window.soladorDashboard.openCadence`, which returns a Full view to the
-  overview, opens the tile's Configure, and focuses that cadence's input in code
-  and scrolls it into view; an edited Configure it would replace asks first, and
-  when the dashboard cannot open one (a save in flight, or no Tauri) Settings stays
-  open. The host-metrics sentence stays as a line under the list.
+  page's control shows (`cadence::status`, one function for both), and per source
+  in `cadence::source_ids` a link to a page that has the field: the **first visible
+  tile of that source in layout order**, else a hidden one, else the type's own
+  page when a source feeds it (`cadence::page_of`). A cadence with none of those
+  carries Rust's sentence and no link. A link is ordinary navigation inside Settings
+  (`goTo`, so an unsaved editor asks first), then focuses that cadence's input in
+  code and scrolls it into view. The host-metrics sentence stays as a line under
+  the list.
   **The GitHub, Services and Claude-rollup cadences were one setting until
   #615** — the shared Refresh Interval (30s / 1m / 5m), which drove
   `github_loop` (Repos, Runners, and the Services pass inside it) and
@@ -1115,11 +1111,11 @@
   (via `app/src-tauri/src/volumes.rs`, on `cockpit_with`'s payload), before the
   Hosts panel or the dashboard reads a card, so a hidden volume never
   colours the strip, names itself in the status or raises attention. The list's
-  one home is the Machines tile's Configure → **Volumes shown** (rule 4: shared
+  one home is the Machines tile's page → **Volumes shown** (rule 4: shared
   by every Machines tile, saved on the click); Hide on the tile's Disk strip and
   Hide / Unhide in Detail are shortcuts to the same list, all through
   `machine_set_volume_hidden`. A Machines tile's
-  `showDisk: false` (Configure → **Disk strip**) drops the strip from that tile's
+  `showDisk: false` (its page's **Disk strip**) drops the strip from that tile's
   rows only, in `tile_view`; status, attention and Detail are unchanged. Each
   machine renders as an inset card. GitHub tiles persist row limits
   (including All); Repos also persists selected repository identities, column
@@ -1132,18 +1128,25 @@
   roster so absences retain their type, and every label is carried the same way
   so absences retain their group; unknown stays unknown.
   See `app/README.md` for controls, count meanings and responsive behavior.
+- **A tile's settings page** (`tile-settings.js`, `tile-shared.js`, `fields.js`)
+  has no Apply. `fields.js`'s `saving` is the one rule for when a field saves, what a
+  refusal does and when a reading may repaint it. Tile edits go through
+  `soladorDashboard`'s queue in `dashboard.js`, one `dashboard_save` at a time;
+  shared settings use their own commands and are outside Undo. **Configure**
+  (`openTilePage`) calls `soladorSettings.open({page, focus})`, and closing
+  Settings calls `soladorDashboard.returnTo` to go back to the tile.
 - **Where a setting lives**: see `app/README.md`'s section of that name — what
-  changes a tile goes in its Configure, what reaches a source in Settings →
-  Sources, what is app-wide in Settings. A shared setting edited from a tile
-  says it is shared. Its inventory names the follow-up (#616) for the
+  changes a tile goes on its settings page, what reaches a source in Settings →
+  Sources, what is app-wide in Settings → App. What every tile of a type shares is
+  on each of their pages, under **Every <source> tile**. Its inventory names the follow-up (#616) for the
   settings that do not fit yet.
-- The Actions billing tile's Configure → **Billing alerts** (#770), modelled on
+- The Actions billing tile's page → **Billing alerts** (#770), modelled on
   Machine alerts, has the spike rule's multiple and floor and the list of repos
   that should run no hosted macOS minutes (`store::actions_billing_alerts`;
-  defaults 3, 1,000 minutes and empty). It is marked shared (every Actions
-  billing tile, its Detail and its Full view) and each control saves on its
+  defaults 3, 1,000 minutes and empty). It is shared by every Actions
+  billing tile, its Detail and its Full view, and each control saves on its
   `change` through `actions_billing_save_alerts`, answering with the re-rendered
-  dashboard, outside the tile's Apply and the undo history; Settings → Sources
+  dashboard, outside the undo history; Settings → Sources
   carries none of it, because these settings change what a tile flags, not how a
   source is reached. Saving **refuses, never clamps**, one sentence each: a
   multiple not above 1, a floor that is not a positive whole number of minutes,
@@ -1153,9 +1156,9 @@
   their rows riding the tile's payload (`alerts`) into the `actionsBilling` arm
   of `dashboard::source_rows` (red when tripped). No banner: `deliver_banners`
   does not see them.
-- The Machines tile's Configure → **Machine alerts** has the shared CPU/RAM alert
+- The Machines tile's page → **Machine alerts** has the shared CPU/RAM alert
   thresholds and a per-machine override for each machine, including the local
-  one, marked shared and saved on the click (`machine_save_alerts`, answering
+  one, saved a row at a time as the row is left (`machine_save_alerts`, answering
   with the re-rendered dashboard; Settings carries neither). Defaults remain 70/90%.
   The CPU pair applies to **sustained** load (#545): the minimum of the last
   `CPU_SUSTAIN_SAMPLES` (60, about a minute) samples in `HostHistories.cpu`,
@@ -1213,9 +1216,8 @@
   group identity each runner row carries (`groupId`, label split included);
   membership and counts refresh together.
   A tile's footer ends in a **View** button (`views` in the tile JSON,
-  authored in `dashboard.rs`'s `TILE_VIEWS` plus `CONFIGURE_ACTION`, which is not a Configure page) whose menu opens Detail, Full
-  view or the tile's Configure (`VIEW_ACTIONS.configure` enters editing and
-  opens the inspector exactly as the Configure button does, #820); the frontend paints only the view ids its `VIEW_ACTIONS` can open, and
+  authored in `dashboard.rs`'s `TILE_VIEWS` plus `CONFIGURE_ACTION`) whose menu opens Detail, Full
+  view or the tile's settings page (`VIEW_ACTIONS.configure`, #820); the frontend paints only the view ids its `VIEW_ACTIONS` can open, and
   an open menu is rebuilt with the footer on each repaint. The overview's
   unforced 1s repaint waits while one of its buttons is pressed (`pressHolds()`
   in `dashboard.js`): a button replaced between press and release never gets its

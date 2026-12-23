@@ -81,7 +81,7 @@ and a Machines tile can drop its Disk strip. GitHub Repos groups
 repos by the owner they live under, as one card per owner or one table with a section
 per owner, and supports per-tile repository selection, sortable columns and an All rows option.
 Runners can show every individual runner or counts grouped by OS and architecture,
-optionally split by runner labels you list in the GitHub Runners tile's Configure — `runner-large`,
+optionally split by runner labels you list on the GitHub Runners tile's settings page — `runner-large`,
 say, to see large and small runners apart. Only an OS and architecture where a runner
 carries one splits, and Detail and Full show every runner's labels.
 
@@ -110,10 +110,9 @@ carries one splits, and Detail and Full show every runner's labels.
 | ![Service Health](site/assets/screenshots/panel-services.png) | ![Azure Cost](site/assets/screenshots/panel-azure-cost.png) |
 | ![OpenClaw](site/assets/screenshots/panel-openclaw.png) | |
 
-Each tile's own **Configure** has **Full view** settings for how its panel is
-laid out (CPU core rows, row spacing, host overflow, Table or List): a page of
-their own on Machines and GitHub Runners, a subheading on the tile's page for
-every other source.
+Each tile has its own settings page (**View** → **Configure**), with a live preview.
+Its **Full view** settings are how that panel is laid out: CPU core rows, row
+spacing, host overflow, Table or List.
 
 </details>
 

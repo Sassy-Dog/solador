@@ -12,7 +12,7 @@
   issues, the board's **Ready** backlog, open PRs — the three also ride on the
   compact dashboard's repo rows in every presentation), local branch/worktree
   counts, self-hosted runners with the absence roster (one poll, one cadence:
-  `PanelInterval::GitHub`, edited from either tile's Configure, #615). READY is a GraphQL read (`crates/github::ready`),
+  `PanelInterval::GitHub`, edited on either tile's settings page, #615). READY is a GraphQL read (`crates/github::ready`),
   issue-side so no board identity lives in config; it needs the PAT's org
   Projects permission and renders `—`, never `0`, without it — and, alone
   among the four counts, says why in the panel footer (`ready_error`); an
@@ -30,8 +30,8 @@
   owner/name order, never defaulted), decided once in `viewmodel::repo_owners`.
   Every row carries its group's label (`github::attach_owners`), so `Acme/x`
   and `acme/z` sit under one owner in the tile, Detail and the Full view. A Repos tile's
-  Configure → **Layout** (`repoLayout`, `cards` by default and for a store
-  written before it) chooses **Cards**, one box per owner, or **Sections**, one
+  page has **Layout** (`repoLayout`, `cards` by default and for a store
+  written before it), which chooses **Cards**, one box per owner, or **Sections**, one
   table with a header row per owner; the tile and its Full view both follow it,
   and Detail lists each owner's repos under its name. Each owner's header
   carries its totals: issues, PRs, Dependabot and how many workflows are
@@ -55,8 +55,8 @@
   frozen, and its footer says so (`runners_error_message`) instead of the
   PAT-scope hint.
   Runner groups are OS · architecture, split by the operator's **runner group
-  labels** (`store.json`'s `runner_group_labels`, edited in a GitHub Runners tile's
-  Configure and marked shared — see **Where a setting lives** in
+  labels** (`store.json`'s `runner_group_labels`, edited on a GitHub Runners tile's
+  page and shared by them all — see **Where a setting lives** in
   `app/README.md`). **An OS · architecture splits only where a listed label
   appears**: into one group per listed label a runner carries, plus `other`;
   one where no runner carries any stays a plain `group:OS:ARCH` with no
@@ -367,7 +367,7 @@
   (the one Copilot card), `antigravity` (the Antigravity plan card), or one row (`item:<id>`).
   A Claude or Codex card whose account is known has an id of its own
   (`claude-plan:` and 12 characters). `item:claude-plan` keeps every Claude card,
-  and is what Configure offers while there is one; with more, or while a tile is
+  and is what the tile's page offers while there is one; with more, or while a tile is
   saved for that one card, it reads `All Claude plans` and each card is offered
   after it. The Anthropic and OpenAI row
   ids are unchanged from the two tiles this one replaced, so a saved `item:`
@@ -534,7 +534,7 @@
   the self-hosted list is non-empty and the day before the newest day falls in
   the unreadable month, a second muted row, `MACOS CHECK  —`, says the macOS
   minutes for that day are unknown; it flags nothing either. The
-  multiple, the floor and the list are Configure → **Billing alerts**, shared by
+  multiple, the floor and the list are on the tile's page → **Billing alerts**, shared by
   every Actions billing tile (`store::actions_billing_alerts`).
   **The daily trend (#771)** is one line of the month's **total hosted minutes
   per day**, drawn in the tile's **Full view only** with the host sparkline
@@ -626,7 +626,7 @@ Each panel is sized by `viewmodel::cockpit` for the window it fills in its tile'
 Full view (`panel_columns`; Machines also `host_columns`), and sibling host cards
 are the same height. An in-app Settings surface over `crates/store`
 (hosts CRUD, portfolio, credentials, general prefs; the
-container group rules are edited from a Containers tile's Configure, #613) applies changes without a restart. The main window also remembers
+container group rules are edited on a Containers tile's page, #613) applies changes without a restart. The main window also remembers
 its size, position and maximized state across normal launches through the
 Rust-only window-state module (logical points on macOS, the window-state plugin
 on Windows); see app/README.md for storage and the isolated

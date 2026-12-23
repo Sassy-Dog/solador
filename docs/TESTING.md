@@ -320,7 +320,7 @@ text.
 The shipped macOS app renders in WKWebView, and WebKit differs from Chromium
 where this app depends on it: it clears a button's focus on the press (#854:
 an armed Delete never fired) and has no scroll anchoring (#858: the cadence
-input ended below the sheet). Both passed the Chromium suite.
+input ended out of view). Both passed the Chromium suite.
 `tests/frontend/playwright.config.js` therefore declares two projects:
 `chromium` (every spec; `npm test` is `playwright test --project=chromium`) and
 `webkit` (only specs whose title carries the `@webkit` tag). A bare
@@ -328,14 +328,18 @@ input ended below the sheet). Both passed the Chromium suite.
 `test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. The selection
 rule for the focus half: a refresh-focus spec focuses an element, waits for a
 `dashboard_view` read from the 1 s interval, then asserts focus. Tagged today
-(59 specs; the width loops in `status-layout.spec.js` and `dashboard.spec.js`
-count as two each):
+(67 specs in four files; the two width loops, in `status-layout.spec.js` and
+`tile-settings.spec.js`, and that file's touch loop count as two each):
 
-- the #854 armed Delete / Remove specs (the real-press ones and the two that
-  replay WebKit's event order by hand);
-- the #858 cadence specs (the input in view without scroll anchoring; the link
-  focusing the cadence);
-- refresh-focus specs: the four #747 limit and volume-checkbox specs, the
+- twenty-three tile-page specs (`tile-settings.spec.js`): when a field saves and what
+  keeps focus while it does (typing across a reading, leaving by **Done**, the
+  list or Escape, a machine's row, a volume tick, a rule's arrows and its armed
+  Delete, #854); the ways in and the way back; a refresh rate link focusing its
+  field in view (#858); the preview's and the dashboard's real size; menus as tall
+  as text boxes, at a touch screen's text size too (WebKit ignores a `<select>`'s
+  vertical padding and least height, so Chromium cannot catch a short menu); and
+  how the page and its rule rows line up;
+- refresh-focus specs: the
   six trouble-panel and chip specs, "the View
   menu survives a live repaint", "the default overview uses page scrolling on a
   laptop and keeps all source alerts", and "overview stays anchored through
@@ -357,13 +361,8 @@ count as two each):
   exceeds its `clientWidth`, and that the card has no sideways overflow. The
   reason's visibility and ellipsis styling are asserted only in the untagged,
   Chromium-only spec for the Claude Code row;
-- seven settings-layout specs, run in the engine the macOS app renders in. In
-  Configure: the fields' width and the menus' height at 1028px and 1400px, one
-  field per row at 540px, the menus' height at a touch screen's 16px text
-  (WebKit ignores a `<select>`'s vertical padding, so Chromium cannot catch a
-  short menu), and each checkbox on its label's line.
-  In Settings: a wrapped crash-reporting status shown whole, and the gap between
-  a host's token row and its Save;
+- two settings-layout specs: a wrapped crash-reporting status shown whole, and the
+  gap between a host's token row and its Save;
 - twenty-two settings-list specs: the list staying and marking the open source;
   staying on screen while the page scrolls; the marked entry brought into sight
   from a tile's link and after adding a host; keyboard focus staying on it; the list
