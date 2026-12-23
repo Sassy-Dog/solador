@@ -349,7 +349,7 @@ struct App {
     /// the Usage card.
     crons: Mutex<CronsState>,
     /// Cuts the crons loop's sleep short after the Sentry token or org slug
-    /// changes, after a Crons cadence edit from its Configure, and on a resume
+    /// changes, after a Crons cadence edit from its page, and on a resume
     /// from sleep. A long cadence is long enough that waiting one out is
     /// indistinguishable from the credential having been rejected.
     crons_wake: tokio::sync::Notify,
@@ -1758,7 +1758,7 @@ fn containers_view_in(state: &App, now: u64) -> Value {
 //
 // One loop for both, because they share a credential and a cadence: the token
 // that authenticates one authenticates the other, and a single pass fills both.
-// Its cadence is `PanelInterval::GitHub`, edited from either tile's Configure
+// Its cadence is `PanelInterval::GitHub`, edited from either tile's page
 // (#615): the retired shared Refresh Interval used to drive this, the Services
 // pass and the Claude rollups from one number.
 
@@ -3177,12 +3177,40 @@ fn settings_payload(app: &App) -> Value {
     )
 }
 
+/// The settings list's Tiles group, for a page that saves tiles: the same one
+/// [`settings_payload`] sends, over the cached credential snapshot, so it reads
+/// no credential store.
+fn tiles_group(app: &App) -> Value {
+    let stored = app
+        .stored_secrets
+        .lock()
+        .expect("stored secrets poisoned")
+        .clone();
+    let store = app.store.lock().expect("store poisoned");
+    let fed = stored.map(|stored| {
+        settings::fed_tile_sources(
+            store.settings(),
+            store.accounts(),
+            store.hosts(),
+            store.status_vendors(),
+            &stored,
+        )
+    });
+    dashboard::tiles_group(&overview_tiles(&store), fed.as_deref())
+}
+
 /// The overview's tiles as Settings knows them.
 fn overview_tiles(store: &Store) -> Vec<settings::OverviewTile> {
-    store
-        .dashboard()
-        .cloned()
-        .unwrap_or_else(dashboard::default_layout)
+    layout_tiles(
+        store
+            .dashboard()
+            .cloned()
+            .unwrap_or_else(dashboard::default_layout),
+    )
+}
+
+fn layout_tiles(layout: store::DashboardLayout) -> Vec<settings::OverviewTile> {
+    layout
         .tiles
         .into_iter()
         .map(|tile| settings::OverviewTile {
@@ -3400,6 +3428,7 @@ fn dashboard_view_in(width: f64, app: &App) -> Value {
         settings.layout_breakpoints,
     );
     view["windowSize"] = crate::settings::window_size_readout(&settings);
+    view["tilesGroup"] = tiles_group(app);
     // The version an update is waiting for, or null: the gear marks itself
     // from this, in words Rust put in `labels.settingsUpdate`.
     view["updateAvailable"] = json!(app.update.lock().expect("update state poisoned").offer());
@@ -3445,26 +3474,6 @@ fn dashboard_save(
     // Return the persisted view together: a slow pre-save poll cannot leave
     // freshly saved configuration paired with the previous tile bodies.
     Ok(dashboard_view(width, state))
-}
-
-#[tauri::command]
-fn dashboard_preview(
-    tile: store::DashboardTile,
-    width: f64,
-    state: tauri::State<'_, Arc<App>>,
-) -> Result<Value, String> {
-    let breakpoints = state
-        .store
-        .lock()
-        .expect("store poisoned")
-        .settings()
-        .layout_breakpoints;
-    dashboard::preview_at_width_bp(
-        &tile,
-        &dashboard_view(width, state),
-        Some(width),
-        breakpoints,
-    )
 }
 
 #[tauri::command]
@@ -5222,7 +5231,7 @@ fn actions_billing_unscoped(state: &App) -> Value {
     actions_billing::view(&panel, &alerts, cadence_secs, panel::now_unix())
 }
 
-/// Saves Configure's **Billing alerts** (the spike multiple and floor, and the
+/// Saves the settings page's **Billing alerts** (the spike multiple and floor, and the
 /// self-hosted repo list) and answers with the re-rendered dashboard, so the tile
 /// is re-flagged in the same frame. Saved on the change and outside the
 /// dashboard's undo history: the settings judge every Actions billing tile, not
@@ -5457,7 +5466,7 @@ fn settings_view(
 }
 
 /// Saves the shared CPU/RAM limits (`host_id` null) or one machine's override
-/// from the Machines tile's Configure, and answers with the re-rendered
+/// from the Machines tile's page, and answers with the re-rendered
 /// dashboard. Saved on the click and outside the dashboard's undo history:
 /// the limits judge every Machines tile, Detail and the Full view, not the tile
 /// being configured. Rendering reads them every second; no poller or history is
@@ -5516,7 +5525,7 @@ fn machine_set_volume_hidden(
 }
 
 /// Applies one edit to the runner group labels and saves it, from a GitHub Runners
-/// tile's Configure. Saved on the click and outside the dashboard's undo
+/// tile's page. Saved on the click and outside the dashboard's undo
 /// history: the list is shared by every GitHub Runners tile, Detail and the Full
 /// view, not a property of the tile being configured. No poll is woken: the
 /// `runners` command reads the list on every request, so this very response
@@ -5670,7 +5679,7 @@ fn sync_app_cadences(app: &App) {
     sync_cadences(&app.store, &app.github, &app.usage, &app.services);
 }
 
-/// One panel's poll cadence, from the Configure of a tile of that source.
+/// One panel's poll cadence, from the page of a tile of that source.
 ///
 /// **Refused, not clamped.** A value under the panel's floor writes nothing and
 /// comes back as an error carrying [`store::settings::IntervalRejection::user_message`]
@@ -6766,7 +6775,7 @@ fn remove_host_response(app: &App, id: &str) -> Value {
 // full pass of `docker ps` invocations to change nothing.
 
 /// Applies one edit to the container group rules and saves it, from a
-/// Containers tile's Configure. Saved on the click and outside the dashboard's
+/// Containers tile's page. Saved on the click and outside the dashboard's
 /// undo history: the list is shared by every Containers tile and the Full view,
 /// not a property of the tile being configured (#613). A save that fails puts
 /// the previous list back, so memory never claims what disk does not hold.
@@ -6818,7 +6827,7 @@ fn container_rule_set(
 
 /// Swaps one rule with its neighbour: position is priority, so this changes
 /// what the Containers panel shows on its next tick (#832). Saved on the click
-/// like its siblings, outside Undo and the tile's Apply, and wakes no loop.
+/// like its siblings, outside Undo, and wakes no loop.
 #[tauri::command]
 fn container_rule_move(
     index: usize,
@@ -8586,6 +8595,9 @@ fn dump_dashboard_with(
     // The real payload's shape, off as in a fresh store: an e2e spec that wants
     // the readout turns it on in its own copy.
     view["windowSize"] = crate::settings::window_size_readout(&cadences);
+    // Every source is set up here, so each type with no tile has a page.
+    let fed: Vec<&str> = dashboard::SOURCES.iter().map(|(id, _)| *id).collect();
+    view["tilesGroup"] = dashboard::tiles_group(&layout_tiles(layout.clone()), Some(&fed));
     // The real payload always carries the key; no update is waiting here.
     view["updateAvailable"] = Value::Null;
     view
@@ -8663,7 +8675,7 @@ fn run_dump(args: &[String]) -> bool {
             snapshot["tiles"] = json!(layout
                 .tiles
                 .iter()
-                .map(|t| dashboard::preview(t, &snapshot).unwrap())
+                .map(|t| dashboard::tile_from_snapshot(t, &snapshot).unwrap())
                 .collect::<Vec<_>>());
             snapshot["layout"] = json!(layout);
         }
@@ -9323,7 +9335,6 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             dashboard_view,
-            dashboard_preview,
             dashboard_save,
             cockpit,
             containers,

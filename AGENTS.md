@@ -43,7 +43,7 @@ Comments in code cite these files by name.
 | Before changing… | Read |
 |---|---|
 | a panel's behaviour, cadence, footer or staleness rule | `docs/PANELS.md` |
-| hosts, containers, auth, layout math, Settings/Configure, or any UI behaviour; the transport rules | `docs/APP-INTERNALS.md` (and `app/README.md`) |
+| hosts, containers, auth, layout math, Settings, a tile's page, or any UI behaviour; the transport rules | `docs/APP-INTERNALS.md` (and `app/README.md`) |
 | `./dev` commands, the test suites, CI-only shell gates | `docs/TESTING.md`, `docs/CI.md` |
 | the release path (signing, notarization, `.dmg`, the Windows installer, the updater feed, the agent release train) | `docs/RELEASING.md`, `docs/AGENT-DISTRIBUTION.md`, `docs/SECRETS.md` |
 | anything under `agent/` or `agent/deploy/` (install, update, rollback, TLS, bind rules, the timer) | `docs/AGENT-DEPLOYMENT.md`, `agent/README.md` |
@@ -145,14 +145,14 @@ Detail for each is in `docs/APP-INTERNALS.md` and `docs/PANELS.md`.
 - **No seeded container grouping rules**, and matching is first-match-wins.
 - **Another program's credential is read, never kept** (Security below); the
   AI Usage tile's Claude Code rollups have **no account** and a subscription is not an account.
-- **Nine panel cadences are the operator's**, edited in the owning tile's
-  Configure and read after every pass; a below-floor value is refused with its
+- **Nine panel cadences are the operator's**, edited on the owning tile's
+  settings page and read after every pass; a below-floor value is refused with its
   reason, not clamped (`set_panel_interval_secs` / `panel_interval_secs` still
   clamp, because a hand-edited `store.json` never reaches the refusal).
 - **Layout is decided in Rust, never re-derived in JS** (`crates/viewmodel/src/cockpit.rs`):
   host columns, host tabs, per-panel `min_width` and `panel_columns`. A tile owns
   its own view settings (`coreRowSpan`, `hostOverflow`, `rowGapPx`, `detailView`,
-  `runnerFullView`, `repoLayout`), edited in its Configure; there is no global layout, and no
+  `runnerFullView`, `repoLayout`), edited on its settings page; there is no global layout, and no
   Full view of Solador itself (#647).
 - **Every source is added; none is built in.** A fresh store has none, and a
   store written before the switches keeps what it had
@@ -169,8 +169,9 @@ Detail for each is in `docs/APP-INTERNALS.md` and `docs/PANELS.md`.
   `store::source_save`, and whatever can refuse runs before its first write.
   GitHub's steps are keyed by the account's row as well as by kind (`row`);
   a new account has no row until Finish.
-- **Where a setting lives**: tile-specific in its Configure, source credentials
-  in Settings → Sources, app-wide in Settings (`app/README.md`).
+- **Where a setting lives**: a tile's own, and what its type shares, on its page in
+  Settings → Tiles (saved on change, no Apply; `app/ui/fields.js`), source credentials
+  in Settings → Sources, app-wide in Settings → App (`app/README.md`).
 - **The Tauri IPC boundary is deliberately not automated** (#123 closed on it:
   `tauri-driver` has no macOS support). `app/README.md` carries the five-minute
   manual smoke checklist, and that is the only coverage; a test claiming

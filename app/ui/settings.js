@@ -195,6 +195,8 @@ function group(heading) {
 function unappliedEdits() {
   const edits = [];
   for (const el of document.querySelectorAll("#settings input[id], #settings select[id]")) {
+    // A tile's page saves each field itself.
+    if (el.closest("#tilePage")) continue;
     if (el.type === "password") continue;
     if (el.type === "checkbox") {
       if (el.dataset.applyGated === "true" && el.checked !== el.defaultChecked) edits.push([el.id, el.checked]);
@@ -382,6 +384,7 @@ function navItem(item) {
     dot.style.color = item.status.color;
     b.appendChild(dot);
   }
+  if (item.note) b.appendChild(node("span", "nav-note", item.note));
   // Real text, not a dot, so a screen reader reads "About Update".
   if (item.badge) b.appendChild(node("span", "nav-badge", item.badge));
   // Where the page takes the list's place, focus goes to what the page is;
@@ -399,10 +402,7 @@ function navItem(item) {
       land();
       return;
     }
-    navigate(() => {
-      showPage(item.page);
-      land();
-    });
+    visit(item.page, {}, land);
   });
   return b;
 }
@@ -412,23 +412,79 @@ function renderNav() {
   const { nav } = S.view;
   const bar = $s("settingsTabs");
   bar.setAttribute("aria-label", nav.label);
-  bar.replaceChildren(...nav.groups.map((group) => {
-    const box = node("section", "nav-group");
-    box.dataset.group = group.id;
-    box.append(node("h2", "nav-heading", group.heading), ...group.items.map(navItem));
-    for (const section of group.sections) {
-      const part = node("div", "nav-section");
-      part.append(node("h3", "nav-subheading", section.heading), ...section.items.map(navItem));
-      box.appendChild(part);
-    }
-    return box;
-  }));
+  bar.replaceChildren(...nav.groups.map(navGroup));
   $s("settingsBack").textContent = nav.backLabel;
 }
 
+function navGroup(group) {
+  const box = node("section", "nav-group");
+  box.dataset.group = group.id;
+  box.append(node("h2", "nav-heading", group.heading), ...group.items.map(navItem));
+  for (const section of group.sections) {
+    const part = node("div", "nav-section");
+    part.append(node("h3", "nav-subheading", section.heading), ...section.items.map(navItem));
+    box.appendChild(part);
+  }
+  return box;
+}
+
+const isTilePage = (page) => page.startsWith("tile:") || page.startsWith("tile-type:");
+
+/** Repaints the Tiles group entry by entry. A name saved by leaving its field
+ *  comes back while the press that left it is still down on an entry: one that
+ *  was replaced, or moved, would never get its click. */
+function paintTilesGroup(group) {
+  const box = $s("settingsTabs").querySelector(`[data-group="${CSS.escape(group.id)}"]`);
+  const old = new Map([...box.querySelectorAll(".nav-item")].map((b) => [b.dataset.page, b]));
+  window.soladorFields.arrange(box, box.querySelector(".nav-heading"), group.items.map((item) => {
+    const b = old.get(item.page);
+    if (!b) return navItem(item);
+    b.title = b.querySelector(".nav-title").textContent = item.title;
+    const note = b.querySelector(".nav-note");
+    if (note?.textContent !== (item.note ?? undefined)) {
+      note?.remove();
+      if (item.note) b.append(node("span", "nav-note", item.note));
+    }
+    return b;
+  }));
+}
+
+/** A reading or a save while a tile's page is open. The dashboard sends the
+ *  same Tiles group Settings does, so the list follows a rename or a new tile
+ *  without asking for all of Settings again. */
+function tileReading(model) {
+  const { groups } = S.view.nav;
+  const at = groups.findIndex((g) => g.id === model.tilesGroup.id);
+  if (JSON.stringify(groups[at]) !== JSON.stringify(model.tilesGroup)) {
+    groups[at] = model.tilesGroup;
+    paintTilesGroup(model.tilesGroup);
+  }
+  paintUndo();
+  if (!isTilePage(S.page)) return;
+  const items = model.tilesGroup.items.map((item) => item.page);
+  if (items.includes(S.page)) { window.soladorTileSettings.repaint(); return; }
+  // Its tile has gone, or its type now has a tile: the page that took its place,
+  // else the first in the group.
+  showPage(window.soladorTileSettings.successor(items) || items[0] || "sources");
+  focusHeading();
+}
+
+/** Undo for the last change to the dashboard, on every page. */
+function paintUndo() {
+  const name = window.soladorDashboard?.undoName() ?? null, undo = $s("settingsUndo");
+  undo.hidden = name === null;
+  undo.textContent = name ?? "";
+}
+$s("settingsUndo").addEventListener("click", async () => {
+  const { ok, error } = await window.soladorDashboard.undo({ keep: true, quiet: true });
+  $s("settingsStatus").textContent = S.status = ok ? "" : error || "";
+  // The button goes once there is nothing left to undo.
+  if (settingsOpen && document.activeElement === document.body) focusHeading();
+});
+
 /** Refresh rates -> the read-only index of every poll cadence (#858). Rust names
  *  the rows, the wording and each link; this paints them. Nothing here edits a
- *  cadence: a link closes Settings and opens the owning tile's Configure at it. */
+ *  cadence: a link opens the page of the tile it feeds, at its field. */
 function cadenceIndexGroup(c) {
   const box = group(c.heading);
   box.classList.add("cadence-index");
@@ -439,10 +495,10 @@ function cadenceIndexGroup(c) {
     item.dataset.cadence = row.id;
     item.append(node("span", "lbl cadence-name", row.name), node("span", "help cadence-status", row.status));
     for (const link of row.links) {
-      const open = button(link.label, "open-configure");
+      const open = button(link.label, "open-tile");
       open.setAttribute("aria-label", link.ariaLabel);
-      open.dataset.tile = link.tile;
-      open.addEventListener("click", () => openCadence(link));
+      open.dataset.page = link.page;
+      open.addEventListener("click", () => goTo(link.page, { focus: link.focus }));
       item.append(open);
     }
     if (row.note) item.append(node("span", "help cadence-note", row.note));
@@ -450,19 +506,6 @@ function cadenceIndexGroup(c) {
   }
   box.append(rows, help(c.hostNote));
   return box;
-}
-
-/** Closes Settings and opens the tile's Configure at the cadence. It goes
- *  through `navigate`, so an unsaved editor asks first. When the dashboard
- *  cannot open a Configure (a save in flight, or no Tauri), Settings stays. */
-function openCadence(link) {
-  const dashboard = () => window.soladorDashboard;
-  if (!dashboard()?.canConfigure(link.tile)) return;
-  navigate(async () => {
-    if (!dashboard()?.canConfigure(link.tile)) return;
-    await finishCloseSettings();
-    await dashboard().openCadence(link.tile, link.cadence);
-  });
 }
 
 /** Window → Show the window size. Saves on `change`, like the crash box:
@@ -1849,6 +1892,8 @@ function disclosure(className, summary, ...content) {
 /** Whether leaving now would lose something. `ticks` counts parts ticked in a
  *  source's steps too, which only Escape asks about. */
 const unsaved = (ticks) => unappliedEdits().length > 0 ||
+    // A tile's page saves as it goes: only a refused value is left to lose.
+    (isTilePage(S.page) && window.soladorTileSettings.refused()) ||
     Array.from(document.querySelectorAll('#settings input[type="password"]')).some(el => el.value) ||
     // A key typed in a walk lives in `walk.secret` once its step is left, and
     // so does a value typed into one of its inputs.
@@ -1875,6 +1920,13 @@ let lastUsed = null;
 // Navigation never serializes a draft or a password. Keep the current DOM
 // alive until the operator either returns to it or explicitly discards it.
 function navigate(next, { ticks = false } = {}) {
+  // What is typed in a tile's field is saved on the way out, and Rust may
+  // refuse it.
+  if (isTilePage(S.page)) window.soladorTileSettings.commit().then(() => leave(next, ticks));
+  else leave(next, ticks);
+}
+
+function leave(next, ticks) {
   if (!unsaved(ticks)) { dismissQuestion(); next(); return; }
   // The question sits above the page it is about, which the list may be hiding.
   showPane("page");
@@ -1925,14 +1977,44 @@ function showPage(page, { route = null, editor = null } = {}) {
   revealCurrent();
 }
 
-/** `showPage`, asking first when something on this page is unsaved. */
-function goTo(page, options) {
-  navigate(() => {
+/** The page last asked for: an earlier one still waiting for a reading is
+ *  dropped. */
+let going = null;
+
+/** `showPage` and then `land`, asking first when something on this page is
+ *  unsaved. */
+function visit(page, options, land) {
+  navigate(async () => {
+    const asked = (going = {});
+    // A tile's page saves without Settings' own payload, which the other pages
+    // are painted from (Refresh rates lists what was just changed there).
+    if (isTilePage(S.page) && !isTilePage(page)) {
+      let view = null;
+      try { view = await callRust("settings_view", {}, "sample-settings.json"); }
+      catch (error) { console.error("settings_view failed:", String(error?.message ?? error)); }
+      // Settings closed, or another page chosen, while this was read.
+      if (going !== asked || !settingsOpen) return;
+      if (view) S.view = view;
+    }
     showPage(page, options);
-    // What was pressed went with the last page. A source's steps then move
-    // focus on to the control to use first.
-    focusHeading();
+    land();
   });
+}
+
+/** Opens a page from a button on this one. What was pressed goes with it, so
+ *  focus moves to `options.focus` or the heading; a source's steps then move it
+ *  on to the control to use first. */
+function goTo(page, options = {}) {
+  visit(page, options, () => focusSetting(options.focus));
+}
+
+/** Moves to one setting of a tile's page, by its field's id or as
+ *  `cadence:<key>`; to the page's heading without one. */
+function focusSetting(setting) {
+  const at = setting && document.getElementById(`tile-${setting.replace(":", "-")}`);
+  if (!at) { focusHeading(); return; }
+  at.focus({ preventScroll: true });
+  at.scrollIntoView({ block: "center" });
 }
 
 /** Opens `entry`'s editor on the page it belongs to: its own once it is saved,
@@ -2752,6 +2834,16 @@ function connectionEditor() {
 
 function renderBody() {
   const body = $s("settingsBody");
+  const tile = isTilePage(S.page);
+  // Already up: it keeps itself current, and a rebuild would drop typed text.
+  if (tile && body.dataset.tilePage === S.page) return;
+  body.dataset.tilePage = tile ? S.page : "";
+  window.soladorDashboard?.watch(tileReading, tile);
+  if (tile) {
+    body.dataset.page = "tile";
+    body.replaceChildren(...window.soladorTileSettings.build(S.page));
+    return;
+  }
   const { general } = S.view;
   const pages = {
     refresh: () => [cadenceIndexGroup(general.cadences)],
@@ -2778,6 +2870,7 @@ function render() {
   // Every answer carries it, whichever tab is open, so ticking the box shows
   // the readout at once; the overview's reads take over once Settings closes.
   paintWindowSize(S.view.general?.windowSize?.readout ?? null);
+  paintUndo();
   renderNav();
   renderBody();
   // A field that went with the last page may hold a key.
@@ -2789,8 +2882,11 @@ function render() {
 /** How far down the view behind Settings was, for when it comes back. */
 let overviewScroll = 0;
 
-/** Opens Settings at a route Rust resolves (`{source, scope}`), or at All
- *  sources. */
+/** The tile whose page Settings was opened at, to go back to. */
+let openedFor = null;
+
+/** Opens Settings at a route Rust resolves (`{source, scope}`), at a page and
+ *  one of its settings (`{page, focus}`), or at All sources. */
 async function openSettings(asked) {
   const route = typeof asked?.source === "string" ? asked : null;
   const chooseRoute = () => {
@@ -2800,6 +2896,7 @@ async function openSettings(asked) {
     S.repair = new Set();
     S.unpaired = new Set();
     S.routeAsk = route;
+    if (asked?.page) { showPage(asked.page); return; }
     const resolved = route ? S.view.connectionRoute : null;
     const target = resolved?.editor;
     const { rows, catalog, unattributedLabel } = S.view.connections;
@@ -2831,6 +2928,7 @@ async function openSettings(asked) {
   if (!view) return;
   S.view = view;
   chooseRoute();
+  openedFor = asked?.page?.startsWith("tile:") ? asked.page.slice("tile:".length) : null;
   overviewScroll = scrollY;
   settingsOpen = true;
   // dashboard.js hides whichever view is on screen; this file does not know
@@ -2839,6 +2937,7 @@ async function openSettings(asked) {
   $s("settings").hidden = false;
   scrollTo(0, 0);
   revealCurrent();
+  if (asked?.page) focusSetting(asked.focus);
   // The group renders from the payload above; this keeps it current while a
   // download runs. Stopped again on close, so a cockpit nobody is configuring
   // has no timer of its own.
@@ -2853,11 +2952,14 @@ async function finishCloseSettings() {
   S.walk = null;
   lastUsed = null;
   $s("settingsBody").replaceChildren();
+  $s("settingsBody").dataset.tilePage = "";
+  window.soladorDashboard?.watch(null);
   dismissQuestion();
   // ...and puts it back.
   document.dispatchEvent(new CustomEvent("solador:settings", { detail: false }));
   // Before the reads below: a slow one must not move a page already in use.
   scrollTo(0, overviewScroll);
+  if (openedFor) window.soladorDashboard.returnTo(openedFor);
   // Repaint at the real width now rather than up to a poll interval late: the
   // cockpit measured zero while it was hidden.
   await refreshCockpit();
@@ -2901,7 +3003,12 @@ $s("settingsBody").addEventListener("focusin", (event) => { lastUsed = event.tar
 // After the control's own handler, which may re-render the steps it is in.
 for (const type of ["input", "change"]) $s("settings").addEventListener(type, settleQuestion);
 
-window.soladorSettings = { open: openSettings };
+window.soladorSettings = {
+  open: openSettings,
+  /** A tile's page asks for another: the one just added, say. */
+  goTo,
+  settleQuestion,
+};
 
 // Test-only introspection, matching app.js's `window.__SOLADOR_TEST__`:
 // read-only, and no production behaviour depends on it.

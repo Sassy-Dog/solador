@@ -798,10 +798,6 @@ fn the_section_carries_the_three_controls_with_their_saved_values() {
         self_hosted_repos: vec!["alpha".to_owned(), "beta".to_owned()],
     };
     let section = alerts_section(&alerts);
-    assert!(section["shared"]
-        .as_str()
-        .unwrap()
-        .contains("every Actions billing tile"));
     let fields = section["fields"].as_array().unwrap();
     let ids: Vec<&str> = fields.iter().map(|f| f["id"].as_str().unwrap()).collect();
     assert_eq!(
@@ -1064,7 +1060,7 @@ fn the_css_slot_is_still_the_width_the_values_are_sized_for() {
     // The rule is stated twice (`flex: none` earlier, the width at the end). A
     // whole trimmed line, so `max-width:18ch;` does not stand in for it.
     let states_slot = |css: &str| {
-        css.match_indices("#dashboardOverview .db-item > .db-value {")
+        css.match_indices(":is(#dashboardOverview, #tilePage) .db-item > .db-value {")
             .map(|(at, _)| &css[at..at + css[at..].find('}').unwrap()])
             .any(|block| {
                 block

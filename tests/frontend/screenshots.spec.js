@@ -192,7 +192,7 @@ async function expectCpuSectionInCrop(panel) {
  * the panel's full width, because these panels' values are right-aligned.
  */
 /**
- * A Repos tile set to Sections (Configure → Layout): the tile and the payload
+ * A Repos tile set to Sections (its page's Layout): the tile and the payload
  * Rust scopes to it both carry the choice. The overview shot keeps the default
  * Cards, so the site shows both layouts.
  */

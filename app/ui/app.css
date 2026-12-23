@@ -23,7 +23,7 @@
      `.card`, `.panel` and `.group`, which separate their own children by 10 —
      and the panel that renders 21+ rows got taller for it, which the cockpit
      cannot afford on a screen whose whole job is fitting rows in. So the number
-     is the OPERATOR's now (each tile's `row_gap_px`, in its Configure), and the
+     is the OPERATOR's now (each tile's `row_gap_px`, on its settings page), and the
      answer shipped in an untouched store is 0: flush.
 
      The value therefore ARRIVES FROM RUST, as `rowGapPx` on the tile in
@@ -814,6 +814,9 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .nav-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .nav-dot { flex:none; width:6px; height:6px; margin-left:auto; border-radius:50%; background:currentColor; }
 #settingsBack { display:none; align-self:flex-start; margin-bottom:14px; }
+/* Under the name, not beside it: beside it, a long name has no room left. */
+.nav-item:has(.nav-note) { flex-wrap:wrap; row-gap:0; }
+.nav-note { flex:0 0 100%; text-align:left; color:var(--muted); font-size:10px; font-weight:400; }
 .nav-badge { margin-left:auto; color:var(--amber); font-size:11px; font-weight:700; }
 .settings-content { min-width:0; padding:24px; display:flex; flex-direction:column; }
 .settings-body[data-page="about"] { flex:1; }
@@ -823,6 +826,9 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .settings-content .group + .group { border-top:1px solid var(--line); padding-top:18px; }
 .settings-content .help { font-size:11px; line-height:1.55; }
 .settings-content .input { min-width:0; width:100%; min-height:34px; }
+/* WebKit draws a menu at 20px whatever its padding or least height, so a menu is
+   given a text box's height outright. */
+.settings-content select.input { height:34px; }
 .settings-content .field { gap:6px; }
 .settings-content .btn { min-height:31px; font-weight:500; }
 .settings .primary { background:var(--ink); color:var(--panel); border-color:var(--ink); }
@@ -895,7 +901,7 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
      reads this same width). */
   .settings-shell { display:block; min-height:0; }
   .settings-nav { position:static; height:auto; min-height:0; padding:16px 0; border-right:0; }
-  .settings-content { padding:16px 0; }
+  .settings-content { padding:16px; }
   .settings[data-pane="list"] .settings-content, .settings[data-pane="page"] .settings-nav { display:none; }
   #settingsBack { display:inline-flex; }
 }

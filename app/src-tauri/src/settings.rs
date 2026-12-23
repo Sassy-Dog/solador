@@ -921,8 +921,7 @@ pub struct OverviewTile {
     pub title: String,
     pub source: String,
     /// Hidden from the overview. A hidden tile still counts for a source's
-    /// "Add a tile" offer, but it has no Configure to open from the cadence
-    /// index (#858).
+    /// "Add a tile" offer; the cadence index prefers one that is shown (#858).
     pub hidden: bool,
 }
 
@@ -1451,13 +1450,15 @@ pub fn view(
         part_reads: _,
     } = store;
     let connections = connections_section(store, stored, openclaw);
+    let fed = fed_tile_sources(settings, accounts, hosts, vendors, stored);
+    let tiles_group = crate::dashboard::tiles_group(tiles, Some(&fed));
     json!({
         "title": OPEN_LABEL,
         "openLabel": OPEN_LABEL,
         "closeLabel": "Done",
-        "nav": nav_section(&connections, &updates),
+        "nav": nav_section(tiles_group, &connections, &updates),
         "connections": connections,
-        "general": general_tab(settings, tiles, crash),
+        "general": general_tab(settings, tiles, &fed, crash),
         "accounts": accounts_tab(accounts, repos, stored),
         "hosts": hosts_tab(
             hosts,
@@ -2377,7 +2378,7 @@ fn connections_section(
             "checkHelp": "Reads with what is saved, not what is typed here.",
         },
         "unattributedLabel": "Repositories needing an account",
-        "layoutHelp": "Tile names, scope, placement and views are in each tile\u{2019}s Configure.",
+        "layoutHelp": "Tile names, scope, placement and views are on each tile\u{2019}s own page, under Tiles.",
         "advancedLabel": "Advanced options",
         "replaceLabel": "Replace…", "addCredentialLabel": "Add credential…",
         "cancelLabel": "Cancel", "saveLabel": "Save changes",
@@ -2395,7 +2396,7 @@ fn connections_section(
 /// Built from the Sources page's own payload (`connections`), so the list and
 /// that page cannot disagree about which sources exist or what they need. A
 /// source's page id is `source:` and its row id.
-fn nav_section(connections: &Value, updates: &Value) -> Value {
+fn nav_section(tiles_group: Value, connections: &Value, updates: &Value) -> Value {
     let rows = connections["rows"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
@@ -2437,6 +2438,7 @@ fn nav_section(connections: &Value, updates: &Value) -> Value {
         "label": OPEN_LABEL,
         "backLabel": format!("\u{2190} {OPEN_LABEL}"),
         "groups": [
+            tiles_group,
             {"id": "sources", "heading": SOURCES_LABEL, "sections": sections, "items": [
                 {"page": "add-source", "title": ADD_SOURCE_LABEL},
                 {"page": "sources", "title": "All sources", "badge": attention},
@@ -2451,11 +2453,16 @@ fn nav_section(connections: &Value, updates: &Value) -> Value {
     })
 }
 
-fn general_tab(settings: &Settings, tiles: &[OverviewTile], crash: CrashFacts) -> Value {
+fn general_tab(
+    settings: &Settings,
+    tiles: &[OverviewTile],
+    fed: &[&str],
+    crash: CrashFacts,
+) -> Value {
     json!({
         // Where each poll cadence is, and its value (#858). Read-only: a cadence
-        // is edited in the Configure of the tile it feeds, which each row opens.
-        "cadences": crate::cadence::index(settings, tiles),
+        // is edited on the page of a tile it feeds, which each row opens.
+        "cadences": crate::cadence::index(settings, tiles, fed),
         "crashReporting": crash_reporting_section(settings, crash),
         "windowSize": window_size_section(settings),
         "layoutBreakpoints": layout_breakpoints_section(settings),
@@ -2587,6 +2594,38 @@ const REMOVE_TILE_STAYS: &str =
 /// [`REMOVE_TILE_STAYS`] for a source with more than one such tile.
 const REMOVE_TILES_STAY: &str =
     "Its tiles stay on the overview, because another source still feeds them.";
+
+/// The tile types something set up here feeds, in [`crate::dashboard::SOURCES`]
+/// order: the ones that get a settings page with no tile on the overview.
+///
+/// `store::source_save` owns the rule. It names no feeder for Containers, whose
+/// tile reads the same agents Machines does, so that type goes by Machines.
+#[must_use]
+pub fn fed_tile_sources(
+    settings: &Settings,
+    accounts: &[VendorAccount],
+    hosts: &[Host],
+    vendors: &[StatusVendor],
+    stored: &StoredSecrets,
+) -> Vec<&'static str> {
+    let there = |key: SecretKey| stored_there(stored, key);
+    let facts = store::source_save::FeedFacts {
+        settings,
+        accounts,
+        hosts,
+        vendors,
+        there: &there,
+    };
+    crate::dashboard::SOURCES
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| {
+            let feeder = if *id == "containers" { "hosts" } else { id };
+            // No kind is left out, so this asks whether anything feeds it.
+            store::source_save::fed_elsewhere("", None, feeder, &facts)
+        })
+        .collect()
+}
 
 /// Whether the credential item `key` holds a value, or may (a store that won't
 /// answer is [`StoredKey::Unread`], which counts as there, as the Sources list
@@ -3461,7 +3500,7 @@ fn local_remove_help() -> String {
 /// the dashboard's own words, so the two cannot drift.
 fn local_help() -> String {
     format!(
-        "Samples this computer every second and lists its local containers. Container group rules live in the Containers tile\u{2019}s Configure. Hidden volumes live in the {} tile\u{2019}s Configure, under {}.",
+        "Samples this computer every second and lists its local containers. Container group rules are on the Containers tile\u{2019}s page, and hidden volumes on the {} tile\u{2019}s page, under {}.",
         group_heading("hosts"),
         crate::dashboard::HIDDEN_VOLUMES_LABEL,
     )
@@ -3955,7 +3994,6 @@ pub(crate) fn rules_section(rules: &[ContainerGroupRule], hosts: &[Host]) -> Val
         "heading": "Container Group Rules",
         // Saved on the click and outside the dashboard's undo history, because
         // the list is not one tile's: rule 4 of "Where a setting lives".
-        "shared": "Shared \u{b7} saved immediately \u{b7} applies everywhere containers appear: every Containers tile and its Full view.",
         "firstMatch": "Order is the contract: the first rule that matches a container decides what happens to it, so a Hide rule above a Collapse rule changes what the panel shows.",
         "addLabel": "Add Rule",
         "deleteLabel": "Delete",

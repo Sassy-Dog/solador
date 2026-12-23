@@ -40,7 +40,6 @@
   // {x, y} of the click that moved a tile with the mouse; null when unarmed (#888).
   let stripGuard = null;
   let loadFailed = false, viewFailureLogged = false;
-  let previewTimer = null, previewVersion = 0;
   let acknowledgementVersion = 0;
   // The press on an overview button: {button, key, reads}, or null (#957).
   let press = null;
@@ -113,9 +112,8 @@
       if (target.nextElementSibling !== feedbackNotice) target.after(feedbackNotice);
     } else if (feedbackNotice.parentElement !== target) target.append(feedbackNotice);
   }
-  // A success sits in the open inspector (a fixed sheet), else directly under
-  // the toolbar, which is sticky, so it stays visible when Apply scrolls to
-  // the saved tile. It is not a live region: status() already announces it
+  // A success sits in the open inspector, else directly under the toolbar,
+  // which is sticky, so it stays visible wherever the page is. It is not a live region: status() already announces it
   // through .db-live-note.
   function paintNote() {
     const target = note && (mode === "overview" && active ? q(".db-inspector") : appChrome);
@@ -310,7 +308,7 @@
     const inspector = node("section", "db-inspector");
     inspector.id = "dashboardInspector";
     inspector.hidden = true;
-    inspector.setAttribute("aria-label", L("configure"));
+    inspector.setAttribute("aria-labelledby", "dashboardInspectorTitle");
     const grid = node("main", "db-grid");
     grid.setAttribute("aria-label", L("subtitle"));
     const live = node("span", "db-live-note");
@@ -328,11 +326,19 @@
     if (raw === "full") return "wide";
     return TILE_WIDTHS.includes(raw) ? raw : "small";
   }
+  // The width the dashboard has, or had: hidden behind Settings it measures
+  // zero, so the side margins last measured are taken off the window's width.
+  let sideMargins = 0;
+  function layoutWidth() {
+    const width = root.clientWidth || fullView.clientWidth;
+    if (width) sideMargins = innerWidth - width;
+    return width || innerWidth - sideMargins;
+  }
   function activeBreakpointInfo() {
     const bp = model?.breakpoints;
     const compactMaxPx = Number(bp?.compactMaxPx) || 800;
     const wideMinPx = Number(bp?.wideMinPx) || 1360;
-    const width = root.clientWidth || fullView.clientWidth || innerWidth;
+    const width = layoutWidth();
     const id = width < compactMaxPx ? "compact" : width >= wideMinPx ? "wide" : "standard";
     const tier = bp?.tiers?.find((t) => t.id === id);
     const label = tier?.label || (id === "compact" ? "Compact" : id === "wide" ? "Wide" : "Standard");
@@ -395,8 +401,7 @@
     return wrap;
   }
   // The header's route from a warning to its source: Rust's `warningAction`
-  // (label and source), carrying this tile's own source and scope so a press
-  // never falls back to an open Configure's draft. Placed beside the warnings,
+  // (label and source), carrying this tile's own source and scope. Placed beside the warnings,
   // outside the clipped line. Repainted with them; absent when Rust sent null.
   function warningLink(t, subtitle) {
     subtitle.querySelector(".db-warning-action")?.remove();
@@ -737,7 +742,7 @@
       control.setAttribute("aria-label", `${column.label}${selected ? ` · ${L(t.sortDescending ? "descending" : "ascending")}` : ""}`);
       if (interactive) {
         control.setAttribute("aria-pressed", String(selected));
-        control.disabled = busy || active?.kind === "configure";
+        control.disabled = busy;
       }
       const indicator = node("strong", "", selected ? (t.sortDescending ? "↓" : "↑") : "");
       indicator.setAttribute("aria-hidden", "true");
@@ -948,41 +953,12 @@
   const VIEW_ACTIONS = {
     detail: (id) => openTileDetail(id),
     full: (id) => tileFull(id),
-    // Enters editing and opens the tile's inspector, as its Configure button does.
-    configure: (id) => configureTile(id),
+    configure: (id) => openTilePage(id),
   };
-  function configureTile(id) {
-    // The guard Edit and the Configure button carry: no editing in the sample
-    // preview (nothing saves there), none during a save.
-    if (busy || !window.__TAURI__) return;
-    editing = true;
-    render(true);
-    openInspector({ kind: "configure", id });
-  }
-  // Whether Settings' cadence index can open `id`'s Configure now (#858).
-  function canConfigure(id) {
-    return !!model && !busy && !!window.__TAURI__ && !!tile(id);
-  }
-  // Opens `id`'s Configure with cadence `key` focused and in view, from wherever
-  // the operator is: a Full view first returns to the overview, as Edit does. An
-  // unapplied Configure edit asks before it is discarded, like any other exit.
-  async function openCadence(id, key) {
-    if (!canConfigure(id)) return false;
-    const via = button("", "cadence-open", id);
-    via.dataset.cadence = key;
-    if (configureUnapplied()) {
-      askDiscard(via);
-      return true;
-    }
-    return openCadenceNow(id, key);
-  }
-  async function openCadenceNow(id, key) {
-    if (!canConfigure(id)) return false;
-    if (mode === "full") await showOverview();
-    editing = true;
-    render(true);
-    openInspector({ kind: "configure", id, cadence: key });
-    return true;
+  // Settings, at the page of tile `id`. There is none in the sample preview,
+  // where nothing saves.
+  function openTilePage(id) {
+    if (window.__TAURI__) window.soladorSettings.open({ page: `tile:${id}` });
   }
   // The gear is on screen in the overview and in a tile's Full view, so both
   // render paths paint it. Rust says an update is waiting (`updateAvailable`)
@@ -1001,6 +977,8 @@
     else delete gear.dataset.updateWaiting;
   }
   function render(force = false) {
+    if (settingsOpen) { unpainted = true; return; }
+    unpainted = false;
     // First, before any early return: the readout floats over the Full view
     // too, and an unforced render there is the only read it gets.
     paintWindowSize(model.windowSize);
@@ -1078,20 +1056,6 @@
     );
     q(".db-hidden-count").disabled = busy;
     if (mode === "overview") updateTiles(force);
-    if (force && active?.kind === "configure") {
-      updatePlacementChoices();
-      paintPlacement();
-    }
-    if (active?.kind === "configure") {
-      const draft = formTile(), choices = q(".db-repo-choices");
-      if (choices && draft) fillRepoChoices(choices, source(draft.source), draft.selectedRepos);
-      if (draft) fillGroupLabels(q("[data-group-labels]"), source(draft.source));
-      if (draft) fillContainerRules(q("[data-container-rules]"), source(draft.source));
-      if (draft) for (const box of root.querySelectorAll("[data-cadence]"))
-        fillCadence(box, source(draft.source)?.cadences?.find((c) => c.id === box.dataset.cadence));
-      if (draft) fillMachineAlerts(q("[data-machine-alerts]"), source(draft.source));
-      if (draft) fillBillingAlerts(q("[data-billing-alerts]"), source(draft.source));
-    }
     syncChip();
     if (active?.kind === "details") fillDetails();
     if (active?.kind === "hidden") fillHidden();
@@ -1137,14 +1101,23 @@
     if (fullTile && model) paintTileHeading();
     repaintLoadError();
   });
-  async function refresh(force = false) {
-    if (pending || busy || settingsOpen) return;
+  // A tile's settings page asks to hear of every reading and every save. While
+  // one does, the overview is read behind Settings too, but not repainted: it is
+  // hidden there, and every measurement it repaints by would be zero.
+  let watcher = null, watcherReads = false, unpainted = false;
+  function setModel(next) {
+    model = next;
+    watcher?.(model);
+  }
+  // `covered` reads although Settings is over the dashboard.
+  async function refresh(force = false, covered = false) {
+    if (pending || busy || (settingsOpen && !covered)) return;
     pending = true;
     const version = acknowledgementVersion;
     try {
       const next = await callRust(
         "dashboard_view",
-        { width: root.clientWidth || fullView.clientWidth || innerWidth },
+        { width: layoutWidth() },
         "sample-dashboard.json",
       );
       if (busy || version !== acknowledgementVersion) return;
@@ -1153,8 +1126,10 @@
       if (model && next.layout.revision < model.layout.revision) return;
       const configChanged =
         model && JSON.stringify(next.layout) !== JSON.stringify(model.layout);
-      if (configChanged && !force) history = [];
-      model = next;
+      // Something else saved the layout, a source with its tile for one: undoing
+      // past that would take it back too. This page's own saves set the model.
+      if (configChanged) history = [];
+      setModel(next);
       viewFailureLogged = false;
       // The operator's spacing, from the first model on: a tile's Full view
       // has its row gap whether or not `cockpit` has answered.
@@ -1208,664 +1183,6 @@
     } finally {
       pending = false;
     }
-  }
-  function selectField(name, label, choices, value) {
-    const wrap = node("div", "db-field"),
-      lab = node("label", "", label),
-      input = node("select");
-    wrap.dataset.field = name;
-    input.name = name;
-    input.id = `dashboard-${name}`;
-    lab.htmlFor = input.id;
-    for (const choice of choices) {
-      const option = node("option", "", choice.label);
-      option.value = choice.value;
-      option.selected = choice.value === value;
-      input.append(option);
-    }
-    wrap.append(lab, input);
-    return wrap;
-  }
-  // A view setting from `configure.<field>`: a select when Rust gives options,
-  // a number within Rust's range otherwise. Rust's help sits under it.
-  function configField(name, def, t) {
-    let wrap;
-    if (def.options) {
-      wrap = selectField(name, def.label, def.options.map((o) => ({ value: o.id, label: o.label })), String(t[name]));
-    } else {
-      wrap = node("div", "db-field");
-      const lab = node("label", "", def.label), input = node("input");
-      wrap.dataset.field = name;
-      input.name = name;
-      input.id = `dashboard-${name}`;
-      input.type = "number";
-      input.min = def.min;
-      input.max = def.max;
-      input.step = 1;
-      input.value = t[name] ?? "";
-      lab.htmlFor = input.id;
-      wrap.append(lab, input);
-    }
-    wrap.append(node("p", "db-sub", def.help));
-    return wrap;
-  }
-  function fillRepoChoices(choices, s, selected = []) {
-    const ids = new Set(s.rows.map(r => r.id));
-    const options = [...s.rows.map(r => ({id:r.id, label:r.id})), ...selected.filter(id => !ids.has(id)).map(id => ({id, label:`${id} · ${L("missingScope")}`}))];
-    const signature = JSON.stringify(options);
-    if (choices.signature === signature) return;
-    const focused = choices.contains(document.activeElement) ? document.activeElement.value : null;
-    choices.signature = signature;
-    choices.replaceChildren();
-    for (const repo of options) {
-      const label = node("label"), input = node("input");
-      input.type = "checkbox";
-      input.name = "selectedRepos";
-      input.value = repo.id;
-      input.checked = selected.includes(repo.id);
-      input.disabled = busy;
-      label.append(input, node("span", "", repo.label));
-      choices.append(label);
-      if (repo.id === focused) input.focus({preventScroll:true});
-    }
-  }
-  // The runner group labels are shared by every GitHub Runners view, not this tile:
-  // every control is a plain button and the input has no name, so formTile()
-  // never reads the list into the draft, and each edit saves on the click.
-  // Only the list and the seen labels are repainted, so a poll cannot clear
-  // what is being typed.
-  // A rule's Delete and a label's Remove ask first (#854): the first press turns
-  // the button into Rust's confirm wording, the second sends, and focus leaving
-  // it puts the first wording back. The armed key lives here, not on the
-  // button, so a forced repaint rebuilds the button still armed (and puts focus
-  // back on it); `repainting` keeps the blur a rebuild may fire from disarming.
-  let armedRemove = null, repainting = false;
-  function removeButton(label, confirmLabel, action, key, disabled) {
-    const armed = armedRemove === key && !disabled,
-      b = button(armed ? confirmLabel : label, action);
-    b.dataset.removeKey = key;
-    b.dataset.rest = label;
-    b.dataset.confirm = confirmLabel;
-    b.dataset.armed = String(armed);
-    return b;
-  }
-  // An armed button survives a repaint only while it holds focus: one that lost
-  // focus some other way is disarmed here rather than left armed out of sight.
-  function repaintKeepingArmed(box, prefix, rebuild) {
-    const ours = armedRemove?.startsWith(prefix),
-      held = ours && document.activeElement?.dataset?.removeKey === armedRemove;
-    if (ours && !held) armedRemove = null;
-    repainting = true;
-    try { rebuild(); } finally { repainting = false; }
-    if (held) {
-      const armed = box.querySelector('[data-armed="true"]');
-      if (armed) armed.focus({ preventScroll: true });
-      else armedRemove = null;
-    }
-  }
-  function setRemoveArmed(b, armed) {
-    armedRemove = armed ? b.dataset.removeKey : null;
-    b.dataset.armed = String(armed);
-    const title = b.getAttribute("aria-label")?.slice(b.textContent.length) ?? "";
-    text(b, armed ? b.dataset.confirm : b.dataset.rest);
-    b.setAttribute("aria-label", `${b.textContent}${title}`);
-    // WebKit does not focus a clicked button; the blur that disarms needs it.
-    if (armed) b.focus({ preventScroll: true });
-  }
-  function fillGroupLabels(box, s) {
-    const g = s?.groupLabels;
-    if (!box || !g) return;
-    const disabled = busy || !window.__TAURI__;
-    const signature = JSON.stringify([g, disabled]);
-    if (box.signature === signature) return;
-    box.signature = signature;
-    if (!box.childElementCount) {
-      const field = node("div", "db-field db-group-label-field"),
-        label = node("label"),
-        input = node("input"),
-        add = button("", "group-label-add");
-      input.type = "text";
-      input.id = "dashboard-group-label";
-      input.autocomplete = "off";
-      input.spellcheck = false;
-      label.htmlFor = input.id;
-      // Not the draft's: typing a label is not a reason to re-ask the preview.
-      input.addEventListener("input", (event) => {
-        event.stopPropagation();
-        syncGroupLabelAdd(box);
-      });
-      input.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter") return;
-        event.preventDefault();
-        if (!add.disabled) add.click();
-      });
-      const entry = node("div", "db-group-label-entry");
-      entry.append(input, add);
-      field.append(label, entry);
-      box.append(node("legend"), node("p", "db-sub db-group-labels-first"),
-        node("ol", "db-group-label-rows"), node("p", "db-sub db-group-labels-empty"), field,
-        node("div", "db-group-label-seen"), node("p", "db-sub db-group-labels-help"),
-        node("p", "db-muted db-group-labels-shared"));
-    }
-    box.dataset.disabled = String(disabled);
-    text(box.querySelector("legend"), g.heading);
-    text(box.querySelector(".db-group-labels-first"), g.firstMatch);
-    text(box.querySelector(".db-group-label-field label"), g.inputLabel);
-    text(box.querySelector('[data-action="group-label-add"]'), g.addLabel);
-    text(box.querySelector(".db-group-labels-help"), g.help);
-    text(box.querySelector(".db-group-labels-shared"), g.shared);
-    const empty = box.querySelector(".db-group-labels-empty");
-    text(empty, g.empty);
-    empty.hidden = g.rows.length > 0;
-    repaintKeepingArmed(box, "label:", () => box.querySelector(".db-group-label-rows").replaceChildren(...g.rows.map((row) => {
-      const item = node("li", "db-group-label");
-      item.dataset.groupLabel = row.label;
-      const controls = [
-        ["↑", "up", g.upLabel, row.first],
-        ["↓", "down", g.downLabel, row.last],
-      ].map(([symbol, direction, name, edge]) => {
-        const b = button(symbol, "group-label-move");
-        b.dataset.label = row.label;
-        b.dataset.direction = direction;
-        b.setAttribute("aria-label", `${name} ${row.label}`);
-        b.disabled = disabled || edge;
-        return b;
-      });
-      const remove = actionLabel(removeButton(g.removeLabel, g.removeConfirmLabel, "group-label-remove",
-        `label:${row.label}`, disabled), row.label);
-      remove.dataset.label = row.label;
-      remove.disabled = disabled;
-      item.append(node("span", "db-group-label-name", row.label),
-        node("span", "db-muted db-group-label-carriers", row.carriers), ...controls, remove);
-      return item;
-    })));
-    const seen = box.querySelector(".db-group-label-seen");
-    seen.hidden = !g.seen.length;
-    seen.replaceChildren(node("span", "db-muted", g.seenLabel), ...g.seen.map((label) => {
-      const chip = button(label, "group-label-seen", null, "db-label-chip");
-      chip.dataset.label = label;
-      chip.disabled = disabled;
-      return chip;
-    }));
-    syncGroupLabelAdd(box);
-  }
-  // The container group rules are shared by every Containers view, not this
-  // tile (#613): the same shape as the runner group labels above. Every control
-  // is a plain control with no name, so formTile() never reads a rule into the
-  // draft, and each edit saves on the change, through Rust, outside Apply.
-  // Rows are addressed by index in the persisted list, which is also the order
-  // the rule engine matches in.
-  function fillContainerRules(box, s) {
-    const r = s?.ruleEditor;
-    if (!box || !r) return;
-    const disabled = busy || !window.__TAURI__;
-    const signature = JSON.stringify([r, disabled]);
-    if (box.signature === signature) return;
-    box.signature = signature;
-    if (!box.childElementCount) {
-      // Typing in a rule is not a reason to re-ask the tile preview.
-      box.addEventListener("input", (event) => event.stopPropagation());
-      box.append(node("legend"), node("p", "db-sub db-rules-first"), node("div", "db-rule-head"), node("div", "db-rule-rows"),
-        node("p", "db-sub db-rules-empty"), node("div", "db-rule-actions"),
-        node("p", "db-sub db-rules-help"), node("p", "db-muted db-rules-shared"));
-    }
-    box.dataset.disabled = String(disabled);
-    text(box.querySelector("legend"), r.heading);
-    text(box.querySelector(".db-rules-first"), r.firstMatch);
-    text(box.querySelector(".db-rules-help"), r.help);
-    text(box.querySelector(".db-rules-shared"), r.shared);
-    const empty = box.querySelector(".db-rules-empty");
-    text(empty, L("noContainerRules"));
-    empty.hidden = r.rows.length > 0;
-    // One header over every rule, in Rust's words; the columns it names are the
-    // grid every row lines up on. The arrow, move and Delete columns have no
-    // header text, and the whole row is hidden when there are no rules.
-    const head = box.querySelector(".db-rule-head");
-    head.hidden = r.rows.length === 0;
-    head.setAttribute("aria-hidden", "true");
-    head.replaceChildren(...[r.actionLabel, r.patternLabel, "", r.labelLabel, r.expectedLabel, r.hostLabel, "", "", ""]
-      .map((label) => node("span", "", label)));
-    const field = (control, title, field) => {
-      control.title = title;
-      control.setAttribute("aria-label", title);
-      control.dataset.field = field;
-      control.disabled = disabled;
-      return control;
-    };
-    const textField = (value, placeholder, title, name) => {
-      const input = node("input");
-      input.type = "text";
-      input.value = value;
-      input.placeholder = placeholder;
-      input.autocomplete = "off";
-      input.spellcheck = false;
-      return field(input, title, name);
-    };
-    const picker = (choices, value, title, name) => {
-      const el = node("select");
-      for (const choice of choices) {
-        const option = node("option", "", choice.label);
-        option.value = choice.value;
-        option.selected = choice.value === value;
-        el.append(option);
-      }
-      return field(el, title, name);
-    };
-    repaintKeepingArmed(box, "rule:", () => box.querySelector(".db-rule-rows").replaceChildren(...r.rows.map((rule) => {
-      const row = node("div", "db-rule-row");
-      row.dataset.containerRule = String(rule.index);
-      const set = (name, control) => control.addEventListener("change", async () => {
-        const selector = `[data-container-rule="${rule.index}"] [data-field="${name}"]`, typed = control.value;
-        const saved = await containerRuleChange("container_rule_set", { index: rule.index, field: name, value: typed }, selector);
-        // A refused count keeps what was typed beside Rust's refusal, so the
-        // operator sees which value it was about; the saved one is repainted
-        // by the next change of the list. Every other field repaints saved.
-        const again = !saved && name === "expected" && q(selector);
-        if (again && again.value !== typed) again.value = typed;
-      });
-      const action = picker(r.actions, rule.action, r.actionLabel, "action");
-      const pattern = textField(rule.pattern, r.patternPrompt, r.patternLabel, "pattern");
-      set("action", action);
-      set("pattern", pattern);
-      const controls = [action, pattern];
-      // Whether a rule has an aggregate to name or count is Rust's
-      // `collapseOnly`, not a comparison against an action string typed here.
-      if (rule.collapseOnly) {
-        const label = textField(rule.label, r.labelPrompt, r.labelLabel, "label");
-        // A text field, not type="number": empty means "no expectation", and
-        // Rust decides what the string means.
-        const expected = textField(rule.expected, r.expectedPrompt, r.expectedLabel, "expected");
-        set("label", label);
-        set("expected", expected);
-        controls.push(node("span", "db-rule-arrow", r.arrow), label, expected);
-      } else {
-        // Hide and Expect have no aggregate to name or count: empty cells keep
-        // the columns lined up with the rows that do.
-        for (let spacer = 0; spacer < 3; spacer++) controls.push(node("span", "db-rule-spacer"));
-      }
-      const host = picker(rule.hostOptions, rule.host, r.hostLabel, "host");
-      set("host", host);
-      const remove = actionLabel(removeButton(r.deleteLabel, r.deleteConfirmLabel, "container-rule-remove",
-        `rule:${rule.index}`, disabled), r.heading);
-      remove.dataset.index = String(rule.index);
-      remove.disabled = disabled;
-      const moves = [
-        ["↑", "up", r.moveUpLabel, rule.first],
-        ["↓", "down", r.moveDownLabel, rule.last],
-      ].map(([symbol, direction, name, edge]) => {
-        const b = button(symbol, "container-rule-move");
-        b.dataset.index = String(rule.index);
-        b.dataset.direction = direction;
-        b.setAttribute("aria-label", [name, rule.pattern].filter(Boolean).join(" "));
-        b.disabled = disabled || edge;
-        return b;
-      });
-      row.append(...controls, host, ...moves, remove);
-      return row;
-    })));
-    const add = button(r.addLabel, "container-rule-add");
-    add.disabled = disabled;
-    box.querySelector(".db-rule-actions").replaceChildren(add);
-  }
-  // Each of the source's poll cadences is shared by every tile of it and the
-  // Full view (#614), so it is not part of the tile: the input has no name
-  // (formTile() never reads it) and sits outside any form, so the tile's Apply
-  // neither validates nor sends it. It saves on its own button through Rust,
-  // which refuses a below-floor value in its own words. The input is built once
-  // and its text is left alone while the saved value is unchanged, so a poll's
-  // repaint, or a refusal, never clears what is being typed. A source fed by
-  // two polls (Usage) has one box per cadence, each keyed by `data-cadence`.
-  function fillCadence(box, c) {
-    if (!box || !c) return;
-    const disabled = busy || !window.__TAURI__;
-    if (!box.childElementCount) {
-      // Typing a cadence is not an edit of the tile, so not a reason to re-ask the preview.
-      box.addEventListener("input", (event) => event.stopPropagation());
-      const input = node("input");
-      input.type = "text";
-      input.autocomplete = "off";
-      input.spellcheck = false;
-      input.setAttribute("form", "dashboard-cadence-no-form");
-      input.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") { event.preventDefault(); box.querySelector('[data-action="cadence-apply"]')?.click(); }
-      });
-      const line = node("div", "db-cadence-line");
-      const apply = button(c.applyLabel, "cadence-apply");
-      line.append(input, apply, button(c.resetLabel, "cadence-reset"));
-      const label = node("label", "db-cadence-label");
-      // Its text no longer collides with the tile's "Apply" (#852), but two
-      // cadences can share a Configure, so its accessible name still adds the
-      // cadence it saves: "Save cadence now Claude and Codex plan limits".
-      // Both halves are visible text on screen.
-      apply.id = `dashboard-cadence-apply-${c.id}`;
-      label.id = `dashboard-cadence-label-${c.id}`;
-      apply.setAttribute("aria-labelledby", `${apply.id} ${label.id}`);
-      box.append(node("legend"), label, line,
-        node("p", "db-sub db-cadence-status"), node("p", "db-sub db-cadence-help"),
-        node("p", "db-muted db-cadence-shared"));
-    }
-    const input = box.querySelector("input");
-    const saved = JSON.stringify([c.id, c.valueText, c.configured]);
-    if (box.saved !== saved) {
-      box.saved = saved;
-      input.value = c.valueText;
-    }
-    input.id = `dashboard-cadence-${c.id}`;
-    box.querySelector("label").htmlFor = input.id;
-    text(box.querySelector("legend"), c.heading);
-    text(box.querySelector("label"), c.label);
-    text(box.querySelector(".db-cadence-status"), c.status);
-    text(box.querySelector(".db-cadence-help"), c.help);
-    text(box.querySelector(".db-cadence-shared"), c.shared);
-    input.disabled = disabled;
-    box.querySelector('[data-action="cadence-apply"]').disabled = disabled;
-    box.querySelector('[data-action="cadence-reset"]').disabled = disabled || !c.configured;
-  }
-  // The one place that says what a cadence box's "saved value" is, so a change
-  // to how it is typed (#860) is a one-place edit.
-  function cadenceUnsaved(box) {
-    const input = box.querySelector("input");
-    if (!input || !box.saved) return false;
-    const typed = input.value.trim();
-    // An emptied box is nothing typed: that is how the hold is let go.
-    return !!typed && typed !== JSON.parse(box.saved)[1];
-  }
-  // The first shared control in the open Configure holding a value that is not
-  // saved: a cadence, a machine's limits, or text left in the group-label box.
-  // The tile's Apply reads none of them, so it must not pretend to have saved
-  // them (#852). `anchor` and `scope` place Rust's sentence inside the section.
-  function unsavedShared() {
-    const box = q(".db-inspector");
-    if (!box) return null;
-    for (const c of box.querySelectorAll("[data-cadence]"))
-      if (cadenceUnsaved(c))
-        return { anchor: `#${CSS.escape(c.querySelector("input").id)}`, scope: `[data-cadence="${CSS.escape(c.dataset.cadence)}"]` };
-    for (const m of box.querySelectorAll(".db-machine-block"))
-      if (m.unsaved?.()) {
-        const scope = `[data-machine="${CSS.escape(m.dataset.machine)}"]`;
-        return { anchor: `${scope} [data-machine-apply]`, scope };
-      }
-    if (box.querySelector("#dashboard-group-label")?.value.trim())
-      return { anchor: "#dashboard-group-label", scope: "[data-group-labels]" };
-    return null;
-  }
-  // The billing alerts are shared by every Actions billing tile, Detail and Full
-  // view, not this tile (#770): the controls are named nowhere and sit outside
-  // any form, so formTile() never reads them and the tile's Apply neither
-  // validates nor sends them. Each saves on its own `change` through Rust, which
-  // judges every value and refuses in its own words, so nothing here knows a
-  // threshold. The inputs are built once and their text is left alone while the
-  // saved values are unchanged, so a poll's repaint, or a refusal, never clears
-  // what is being typed.
-  function fillBillingAlerts(box, s) {
-    const g = s?.billingAlerts;
-    if (!box || !g) return;
-    const disabled = busy || !window.__TAURI__;
-    if (!box.childElementCount) {
-      // Typing a value is not an edit of the tile, so not a reason to re-ask the preview.
-      box.addEventListener("input", (event) => event.stopPropagation());
-      const fields = node("div", "db-billing-fields");
-      for (const f of g.fields) {
-        const field = node("div", "db-field"), label = node("label"), input = node("input");
-        input.type = f.kind;
-        if (f.step) input.step = f.step;
-        input.id = `dashboard-billing-${f.id}`;
-        input.dataset.field = f.id;
-        input.autocomplete = "off";
-        input.spellcheck = false;
-        input.setAttribute("form", "dashboard-billing-no-form");
-        label.htmlFor = input.id;
-        input.addEventListener("change", () => {
-          const alerts = {};
-          for (const el of box.querySelectorAll("input"))
-            alerts[el.dataset.field] = el.type === "number" ? el.valueAsNumber : el.value;
-          billingAlertsChange({ alerts }, `#${CSS.escape(input.id)}`);
-        });
-        field.append(label, input);
-        fields.append(field);
-      }
-      box.append(node("legend"), node("p", "db-muted db-billing-shared"), fields,
-        node("p", "db-sub db-billing-help"));
-    }
-    const saved = JSON.stringify(g.fields.map((f) => [f.id, f.value]));
-    for (const f of g.fields) {
-      const input = box.querySelector(`input[data-field="${CSS.escape(f.id)}"]`);
-      text(input.previousElementSibling, f.label);
-      if (box.saved !== saved) input.value = String(f.value);
-      input.disabled = disabled;
-    }
-    box.saved = saved;
-    text(box.querySelector("legend"), g.heading);
-    text(box.querySelector(".db-billing-shared"), g.shared);
-    text(box.querySelector(".db-billing-help"), g.help);
-  }
-  // A hint, not the validation: Rust trims, refuses blanks and duplicates, in
-  // its own words.
-  function syncGroupLabelAdd(box) {
-    const input = box.querySelector("#dashboard-group-label");
-    input.disabled = box.dataset.disabled === "true";
-    box.querySelector('[data-action="group-label-add"]').disabled =
-      input.disabled || input.value.trim() === "";
-  }
-  // The machine alert limits and the volume list are shared by every Machines
-  // tile, Detail and the Full view, not this tile (#612): nothing here is
-  // named, so formTile() never reads it into the draft, and each edit saves on
-  // its own click through Rust. Each editor is its own block, repainted only
-  // when its own data changes, so saving one machine never discards another's
-  // half-typed limits. A render that changes neither the set nor the order of
-  // blocks moves no node, so a poll cannot clear what is being typed or take
-  // focus from it (#747). When blocks or a volume list do change, a focused
-  // limit field, volume checkbox, shared-defaults checkbox, Apply or Reset is
-  // focused again in the block with the same `data-machine` key (`keepFocus`),
-  // but only if it still exists and is enabled after the change: a removed
-  // mount or machine, or a control the rebuild disables, is not. A rebuilt
-  // block keeps focus, not unsaved typed text (`machineBlock` rebuilds from
-  // the saved value). Busy only disables controls (the buttons, the volume
-  // checkboxes and the limit fields); it never rebuilds an input.
-  function keepFocus(scope, change) {
-    const had = scope.contains(document.activeElement) ? document.activeElement : null;
-    const key = had?.closest("[data-machine]")?.dataset.machine;
-    change();
-    if (!had || document.activeElement === had) return;
-    if (had.isConnected) return had.focus({ preventScroll: true });
-    // A rebuilt block: find the same control again inside the block with the
-    // same `data-machine` key, by the id of a limit field, the mount of a
-    // volume checkbox, or the marker of the shared-defaults checkbox, Apply
-    // or Reset.
-    const block = scope.dataset?.machine === key ? scope
-      : scope.querySelector(`[data-machine="${CSS.escape(key)}"]`);
-    const selector = had.id ? `#${CSS.escape(had.id)}`
-      : had.dataset.mount !== undefined ? `input[data-mount="${CSS.escape(had.dataset.mount)}"]`
-      : had.matches(".db-machine-inherit input") ? ".db-machine-inherit input"
-      : had.dataset.machineApply !== undefined ? "[data-machine-apply]"
-      : had.dataset.machineReset !== undefined ? "[data-machine-reset]"
-      : null;
-    if (selector) block?.querySelector(selector)?.focus({ preventScroll: true });
-  }
-  function fillMachineAlerts(box, s) {
-    const g = s?.machineAlerts;
-    if (!box || !g) return;
-    const disabled = busy || !window.__TAURI__;
-    if (!box.childElementCount) {
-      box.append(node("legend"), node("p", "db-muted db-machine-alerts-shared"),
-        node("div", "db-machine-blocks"));
-    }
-    text(box.querySelector("legend"), g.heading);
-    text(box.querySelector(".db-machine-alerts-shared"), g.shared);
-    const wanted = [
-      { key: "defaults", title: g.defaults.heading, alerts: g.defaults, volumes: null },
-      ...(s.rows || []).filter((row) => g.byHost[row.id]).map((row) => ({
-        key: row.id, title: row.label, alerts: g.byHost[row.id], volumes: row,
-      })),
-    ];
-    const blocks = box.querySelector(".db-machine-blocks");
-    const existing = new Map([...blocks.children].map((el) => [el.dataset.machine, el]));
-    const next = wanted.map((entry) => {
-      // A block's signature covers only what it renders on its own: the
-      // shared defaults ride on every machine's editor, but a machine's
-      // limits change only when it saves, or while it follows the defaults
-      // (and then they are refreshed in place below). So saving the shared
-      // limits never rebuilds, and never reverts, another machine's draft.
-      const a = entry.alerts;
-      const signature = JSON.stringify([entry.title, a.hostId, a.inherited, a.inherited ? null : a.fields]);
-      // The volume list has its own signature: a tick, or a mount a poll adds
-      // or removes, repaints the list and never the limits being typed above it.
-      const volumeSignature = entry.volumes && volumesSignature(entry.volumes);
-      let block = existing.get(entry.key);
-      if (block?.signature === signature) {
-        block.refreshDefaults(a);
-        if (entry.volumes && block.volumeSignature !== volumeSignature) {
-          keepFocus(block, () => block.querySelector(".db-machine-volumes")
-            .replaceWith(machineVolumes(entry.volumes)));
-          block.volumeSignature = volumeSignature;
-        }
-        return block;
-      }
-      block = machineBlock(entry);
-      block.signature = signature;
-      block.volumeSignature = volumeSignature;
-      return block;
-    });
-    // replaceChildren removes and re-inserts a kept block too, and a removed
-    // node that held focus hands it to <body>: only call it when the set or
-    // the order changed.
-    const current = [...blocks.children];
-    if (next.length !== current.length || next.some((b, i) => b !== current[i]))
-      keepFocus(blocks, () => blocks.replaceChildren(...next));
-    for (const control of box.querySelectorAll("button, .db-machine-volume input"))
-      control.disabled = disabled;
-    for (const input of box.querySelectorAll(".db-machine-fields input"))
-      input.disabled = disabled || !!input.closest(".db-machine-block")
-        ?.querySelector(".db-machine-inherit input")?.checked;
-  }
-  function machineBlock({ key, title, alerts: g, volumes }) {
-    const block = node("div", "db-machine-block");
-    block.dataset.machine = key;
-    block.alertDefaults = g.defaults;
-    block.append(node("h4", "", title), node("p", "db-sub", g.help));
-    const inherit = g.shared ? null : document.createElement("input");
-    const inputs = new Map();
-    const fields = node("div", "db-machine-fields");
-    if (inherit) {
-      inherit.type = "checkbox";
-      inherit.checked = g.inherited;
-      const label = node("label", "db-machine-inherit");
-      label.append(inherit, node("span", "", g.useDefaultsLabel));
-      block.append(label);
-    }
-    for (const entry of g.fields) {
-      const field = node("div", "db-field"), label = node("label", "", entry.label),
-        input = node("input");
-      input.type = "number";
-      input.min = g.min;
-      input.max = g.max;
-      input.step = "1";
-      input.required = true;
-      input.value = String(entry.value);
-      input.id = `dashboard-machine-${key}-${entry.id}`;
-      // No form owns it: these limits are not the tile's, so they take no
-      // part in the tile Apply's validation or in formTile()'s FormData. The
-      // block's own reportValidity() gates the limits.
-      input.setAttribute("form", "dashboard-limits-no-form");
-      label.htmlFor = input.id;
-      input.disabled = !!inherit?.checked;
-      inputs.set(entry.id, input);
-      field.append(label, input);
-      fields.append(field);
-    }
-    // Typing a limit is not an edit of the tile: keep it out of the preview.
-    block.addEventListener("input", (event) => event.stopPropagation());
-    let draft = Object.fromEntries(g.fields.map((entry) => [entry.id, String(entry.value)]));
-    // Called when the shared defaults (or this machine's own saved state)
-    // change under a block that is kept in place. A ticked box always shows
-    // the current defaults, and a block that follows them forgets the draft it
-    // was built with, so unticking prefills the new ones.
-    // Whether what is typed differs from what is saved (the tile's Apply
-    // refuses to leave it behind, #852). A ticked box shows the defaults, not
-    // a value of its own, so only the box itself can differ then.
-    block.unsaved = () => {
-      if (inherit && inherit.checked !== g.inherited) return true;
-      if (inherit?.checked) return false;
-      // An emptied field is nothing typed, so clearing an invalid limit lets go.
-      return g.fields.some((entry) => {
-        const input = inputs.get(entry.id), typed = input.value.trim();
-        // Unparseable text reads as "" but is typed, not emptied.
-        return input.validity.badInput || (typed !== "" && typed !== String(entry.value));
-      });
-    };
-    block.refreshDefaults = (next) => {
-      const before = block.alertDefaults;
-      block.alertDefaults = next.defaults;
-      if (inherit && !inherit.checked) return;
-      // Only a draft entry still equal to the old defaults follows them; one
-      // the operator typed is theirs and survives. A block built from a saved
-      // override has no prefilled entries: an override that happens to equal a
-      // default is still the override, so its draft is left alone.
-      if (g.inherited)
-        for (const k of Object.keys(next.defaults))
-          if (draft[k] === String(before[k])) draft[k] = String(next.defaults[k]);
-      if (inherit) for (const [k, input] of inputs) input.value = String(next.defaults[k]);
-    };
-    inherit?.addEventListener("input", () => {
-      if (inherit.checked) draft = Object.fromEntries([...inputs].map(([k, input]) => [k, input.value]));
-      for (const [k, input] of inputs) {
-        input.value = inherit.checked ? String(block.alertDefaults[k]) : draft[k];
-        input.disabled = inherit.checked;
-      }
-    });
-    const save = (thresholds, selector) => machineAlertsChange({ hostId: g.hostId, thresholds }, selector);
-    const apply = node("button", "", g.saveLabel);
-    apply.type = "button";
-    apply.dataset.machineApply = key;
-    apply.addEventListener("click", () => {
-      if ([...inputs.values()].some((input) => !input.reportValidity())) return;
-      save(inherit?.checked ? null : Object.fromEntries([...inputs].map(([k, input]) => [k, input.valueAsNumber])),
-        `[data-machine="${CSS.escape(key)}"] [data-machine-apply]`);
-    });
-    const actions = node("div", "db-form-actions");
-    actions.append(apply);
-    if (g.shared) {
-      const reset = node("button", "", g.resetLabel);
-      reset.type = "button";
-      reset.dataset.machineReset = "";
-      reset.addEventListener("click", () => save(null, "[data-machine-reset]"));
-      actions.append(reset);
-    }
-    block.append(fields, node("p", "db-sub", g.rangeHelp), actions);
-    if (volumes) block.append(machineVolumes(volumes));
-    return block;
-  }
-  function volumesSignature(volumes) {
-    return JSON.stringify([(volumes.volumes || []).map((v) => v.mount), volumes.hiddenVolumes || []]);
-  }
-  function machineVolumes(volumes) {
-    const mounts = new Set([...(volumes.volumes || []).map((v) => v.mount), ...(volumes.hiddenVolumes || [])]);
-    const hidden = new Set(volumes.hiddenVolumes || []);
-    const list = node("div", "db-machine-volumes");
-    list.append(node("h5", "", L("hiddenVolumes")));
-    if (!mounts.size) list.append(node("p", "db-sub", L("hiddenVolumesNone")));
-    for (const mount of [...mounts].sort()) {
-      const row = node("label", "db-machine-volume"), box = document.createElement("input");
-      box.type = "checkbox";
-      box.checked = !hidden.has(mount);
-      box.dataset.action = "volume-hidden";
-      box.dataset.id = volumes.id;
-      box.dataset.mount = mount;
-      box.dataset.origin = "configure";
-      box.addEventListener("change", () => {
-        // Rust owns the answer: the list repaints from what it saved.
-        box.dataset.hidden = String(!box.checked);
-        setVolumeHidden(box).then(() => {
-          // A refused save changes no list, so no repaint puts the tick back.
-          const now = source("hosts")?.rows.find((r) => r.id === volumes.id)?.hiddenVolumes || [];
-          if (box.isConnected) box.checked = !now.includes(mount);
-        });
-      });
-      row.append(box, node("span", "db-machine-mount", mount));
-      list.append(row);
-    }
-    list.append(node("p", "db-sub", L("hiddenVolumesHelp")));
-    return list;
   }
   // Where a chip leads is Rust's call (`dashboard::chip_target`): a tile's
   // Detail, a trouble panel built for the chip, or Settings at a route Rust
@@ -1933,27 +1250,6 @@
       (same || buttons[0] || box.querySelector('[data-action="close"]'))?.focus({ preventScroll: true });
     }
   }
-  // Configure is a fixed side sheet (dashboard.css), sitting under the sticky
-  // toolbar. The bar can grow (its actions wrap at a narrow width), so the
-  // sheet's top is the bar's measured bottom rather than a constant.
-  function pinSheet(box) {
-    const bar = q(".db-chrome");
-    box.style.setProperty("--sheet-top", `${Math.max(0, Math.round(bar?.getBoundingClientRect().bottom ?? 0))}px`);
-  }
-  // The sheet docks on the side away from its tile (#886): right by default, left
-  // when the tile would sit under a right-docked sheet and sits clear of a
-  // left-docked one. Measured once, as the sheet opens, from the rendered boxes
-  // (painting; the columns themselves stay Rust's and the grid's), and never
-  // recomputed, so a repaint, a scroll or a Width change cannot flip it. A draft
-  // has no tile on screen and keeps the right edge, as does a sheet that is
-  // full width or a tile that fits clear of neither side.
-  function dockSheet(box, tileEl) {
-    delete box.dataset.dock;
-    if (!tileEl) return;
-    const sheet = box.getBoundingClientRect(), tileBox = tileEl.getBoundingClientRect();
-    if (!sheet.width || !tileBox.width || sheet.left <= 0) return;
-    if (tileBox.right > sheet.left + 0.5 && tileBox.left >= sheet.width) box.dataset.dock = "left";
-  }
   function openInspector(next, auto = false) {
     // A reading that re-opens a chip (`auto`) is not the user acting: it keeps the
     // status line, and moves focus only if it was inside the inspector.
@@ -1964,196 +1260,14 @@
     const box = q(".db-inspector");
     box.hidden = false;
     box.dataset.kind = next.kind;
-    delete box.dataset.dock;
     box.replaceChildren();
     const head = node("div", "db-inspector-head"),
       copy = node("div");
     copy.append(node("h3"), node("p", "db-sub"));
+    copy.children[0].id = "dashboardInspectorTitle";
     head.append(copy, button(L("close"), "close"));
     box.append(head, node("div", "db-inspector-body"));
-    if (next.kind === "configure") {
-      const t = next.draft || tile(next.id),
-        s = source(t.source);
-      // The sheet is headed with the tile's own title, so two tiles of one
-      // source are told apart; the verb and the source's hint ride underneath.
-      text(copy.children[0], t.title);
-      text(copy.children[1], `${L(next.draft ? "add" : "configure")} · ${s.hint}`);
-      const form = node("form");
-      form.id = "dashboardForm";
-      const fields = node("div", "db-fields db-every-view");
-      const name = node("div", "db-field"),
-        label = node("label", "", L("name")),
-        input = node("input");
-      input.name = "title";
-      name.dataset.field = "title";
-      input.id = "dashboard-title";
-      input.type = "text";
-      input.maxLength = 64;
-      input.required = true;
-      input.value = t.title;
-      label.htmlFor = input.id;
-      name.append(label, input);
-      fields.append(name);
-      const scopes = s.scopes.slice();
-      if (!scopes.some((c) => c.value === t.scope))
-        scopes.push({ value: t.scope, label: L("missingScope") });
-      fields.append(selectField("scope", L("scope"), scopes, t.scope));
-      if (t.source === "ghWorkflows") {
-        const repos = node("fieldset", "db-repo-selection");
-        repos.append(node("legend", "", L("selectedRepos")), node("p", "db-sub", L("reposHint")));
-        const choices = node("div", "db-repo-choices");
-        fillRepoChoices(choices, s, t.selectedRepos);
-        repos.append(choices);
-        fields.append(repos);
-      }
-      // The settings every tile of this source shares are built apart and
-      // laid out after the tile's own controls and its Apply.
-      const shared = node("div", "db-fields db-shared-settings");
-      if (t.source === "hosts") {
-        const alerts = node("fieldset", "db-machine-alerts");
-        alerts.dataset.machineAlerts = "";
-        fillMachineAlerts(alerts, s);
-        shared.append(alerts);
-      }
-      if (t.source === "actionsBilling") {
-        const billing = node("fieldset", "db-billing-alerts");
-        billing.dataset.billingAlerts = "";
-        fillBillingAlerts(billing, s);
-        shared.append(billing);
-      }
-      if (t.source === "ghRunners") {
-        const groupLabels = node("fieldset", "db-group-labels");
-        groupLabels.dataset.groupLabels = "";
-        fillGroupLabels(groupLabels, s);
-        shared.append(groupLabels);
-      }
-      for (const c of source(t.source)?.cadences || []) {
-        const cadence = node("fieldset", "db-cadence");
-        cadence.dataset.cadence = c.id;
-        fillCadence(cadence, c);
-        shared.append(cadence);
-      }
-      if (t.source === "containers") {
-        const rules = node("fieldset", "db-rules");
-        rules.dataset.containerRules = "";
-        fillContainerRules(rules, s);
-        shared.append(rules);
-      }
-      // One page per view, named and ordered by Rust (`configure.pages`, the
-      // View menu's list behind "This tile"). Every page is in the form, so
-      // Apply saves the tile's own settings whichever page is showing.
-      const cfg = model.configure || { pages: [], pageFields: {} };
-      const pageId = cfg.pages.some((p) => p.id === next.page) ? next.page : cfg.ownPage;
-      // A source whose view pages hold two or fewer fields in all (Rust's
-      // `singlePageSources`) has no switch: its view fields sit on the tile's page.
-      const single = (cfg.singlePageSources || []).includes(t.source);
-      const switcher = node("div", "db-view-switch db-config-switch");
-      switcher.setAttribute("role", "group");
-      switcher.setAttribute("aria-label", cfg.switchLabel);
-      if (!single)
-        for (const page of cfg.pages) {
-          const choose = button(page.label, "configure-page", page.id);
-          choose.setAttribute("aria-pressed", String(page.id === pageId));
-          switcher.append(choose);
-        }
-      const pages = node("div", "db-config-pages");
-      for (const page of cfg.pages) {
-        const body = node("div", "db-fields db-config-page");
-        body.dataset.page = page.id;
-        body.hidden = !single && page.id !== pageId;
-        if (single && page.id !== cfg.ownPage) body.append(node("p", "db-config-subhead", page.label));
-        if (page.id === cfg.ownPage) {
-          const bp = activeBreakpointInfo();
-          body.append(
-            selectField("presentation", L("presentation"), ["summary", "detailed"].map((v) => ({ value: v, label: L(v) })), t.presentation),
-            selectField("width", `${L("width")} (${bp.label})`, TILE_WIDTHS.map((v) => ({ value: v, label: L(v) })), tileWidthFor(t, bp.id)),
-            selectField("rowSpan", L("rowSpan"), [{ value: "1", label: L("rowSpan1") }, { value: "2", label: L("rowSpan2") }], String(t.rowSpan || 1)),
-          );
-          const placement = selectField("position", L("position"), [], "");
-          body.append(placement);
-          if (["ghWorkflows", "ghRunners"].includes(t.source))
-            body.append(selectField("rowLimit", L("rowLimit"), ["auto", "5", "10", "20", "50", "all"].map(value => ({value, label:L(value) || value})), t.rowLimit || "auto"));
-          if (t.source === "hosts")
-            body.append(selectField("showDisk", L("showDisk"), [{value:"true", label:L("diskShown")}, {value:"false", label:L("diskHidden")}], String(t.showDisk !== false)));
-          if (t.source === "ghRunners")
-            body.append(selectField("runnerView", L("runnerView"), ["list", "grouped"].map(value => ({value, label:L(value)})), t.runnerView));
-          // On this page, not one view's: the tile and its Full view both use it.
-          if (cfg.repoLayout?.sources?.includes(t.source))
-            body.append(configField("repoLayout", cfg.repoLayout, t));
-        } else {
-          for (const f of cfg.pageFields[page.id] || []) {
-            if (f.sources && !f.sources.includes(t.source)) continue;
-            body.append(configField(f.field, cfg[f.field], t));
-          }
-        }
-        pages.append(body);
-      }
-      const every = node("div", "db-every-view-group");
-      every.append(node("p", "db-sub", cfg.everyViewHeading), fields);
-      const pagesBox = node("div", "db-config-pagesbox");
-      pagesBox.append(...(single ? [] : [switcher]), node("p", "db-sub", cfg.applyNote), pages);
-      const actions = node("div", "db-form-actions");
-      actions.append(
-        button(L(next.draft ? "add" : "apply"), "apply", null, "db-primary"),
-        button(L("manage"), "manage", t.source),
-        node("span", "db-muted", L("scopeNote")),
-      );
-      if (!next.draft) actions.insertBefore(button(L("duplicate"), "duplicate", t.id), actions.children[1]);
-      form.append(every, pagesBox, actions);
-      // Order of the sheet: the tile's own settings, Apply and Remove tile, the
-      // placement and tile previews (they answer the fields above), and last
-      // what every tile of the source shares.
-      const sheetBody = box.querySelector(".db-inspector-body");
-      sheetBody.append(form);
-      if (!next.draft) {
-        const removal = node("div", "db-removal");
-        removal.append(button(L("remove"), "remove", t.id, "db-remove"), node("p", "db-sub", L("removeNote")));
-        sheetBody.append(removal);
-      }
-      updatePlacementChoices(next.position || (next.draft ? "end" : "current"));
-      const placementPreview = node("section", "db-placement-preview");
-      placementPreview.setAttribute("aria-label", L("placementPreview"));
-      placementPreview.append(
-        node("h3", "", L("placementPreview")),
-        node("p", "db-sub", L("placementHint")),
-        node("ol", "db-placement-grid"),
-        node("p", "db-placement-error"),
-      );
-      placementPreview.querySelector(".db-placement-error").setAttribute("role", "status");
-      box.querySelector(".db-inspector-body").append(placementPreview);
-      const preview = node("section", "db-preview");
-      preview.setAttribute("aria-label", L("tilePreview"));
-      preview.append(node("h3", "", L("tilePreview")), node("p", "db-sub", next.draft ? L("previewHint") : s.title), node("div", "db-preview-grid"));
-      box.querySelector(".db-inspector-body").append(preview);
-      if (shared.children.length) {
-        const group = node("section", "db-shared-group");
-        group.append(node("h3", "db-sub", cfg.sharedHeading.replace("{source}", () => s.title)), shared);
-        sheetBody.append(group);
-      }
-      form.addEventListener("input", schedulePreview);
-      schedulePreview();
-      // What the form holds as opened, to tell an edit from an untouched one.
-      active.baseline = formSnapshot(form);
-      // The sheet is fixed, so focusing must not scroll the page; the tile
-      // being configured comes into view only if it is not already.
-      pinSheet(box);
-      dockSheet(box, next.draft ? null : tiles.get(t.id));
-      // Edit from a Full view opens on that view's own field when there is no
-      // page to switch to.
-      const target = single && next.page && next.page !== cfg.ownPage
-        ? q(`.db-config-page[data-page="${CSS.escape(next.page)}"]`)?.querySelector("input:not(:disabled), select:not(:disabled)")
-        : null;
-      (target || input).focus({ preventScroll: !target });
-      if (!next.draft) tiles.get(t.id)?.scrollIntoView({ block: "nearest" });
-      // Opened from Settings' cadence index: that cadence's input, focused in
-      // code (WebKit does not focus a clicked button) and scrolled into view,
-      // since it sits far down the sheet.
-      const cadence = next.cadence && q(`#dashboard-cadence-${CSS.escape(next.cadence)}`);
-      if (cadence) {
-        cadence.focus({ preventScroll: true });
-        cadence.scrollIntoView({ block: "center" });
-      }
-    } else if (next.kind === "catalog") {
+    if (next.kind === "catalog") {
       text(copy.children[0], L("catalog"));
       text(copy.children[1], L("catalogHint"));
       const body = box.querySelector(".db-inspector-body");
@@ -2250,7 +1364,7 @@
       b.disabled = busy;
     });
   }
-  function previewCard(t) {
+  function previewCard(t, heading = "h3") {
     const card = node("article", "db-preview-tile");
     const bp = activeBreakpointInfo();
     card.dataset.width = tileWidthFor(t, bp.id);
@@ -2260,7 +1374,7 @@
     card.dataset.scope = t.scopeLabel;
     card.dataset.options = JSON.stringify([t.rowLimit, t.runnerView, t.selectedRepos, t.showDisk]);
     const head = node("header", "db-tile-head");
-    head.append(tileHeading(t, "h3", false));
+    head.append(tileHeading(t, heading, false));
     const content = node("div", "db-tile-content");
     content.tabIndex = 0;
     content.setAttribute("role", "region");
@@ -2278,197 +1392,20 @@
     card.append(node("footer", "db-tile-footer", t.footer));
     return card;
   }
-  // The per-tile view settings the form holds. A setting that does not apply to
-  // this source has no field, so the tile keeps its own value.
-  function viewSettings(fields) {
-    const out = {};
-    for (const name of ["coreRowSpan", "rowGapPx"]) {
-      const value = fields.get(name);
-      if (value !== null && value !== "") out[name] = Number(value);
-    }
-    for (const name of ["hostOverflow", "detailView", "runnerFullView", "repoLayout"]) {
-      const value = fields.get(name);
-      if (value !== null) out[name] = value;
-    }
-    return out;
-  }
-  // Every named control of the tile's form, Position included, which formTile()
-  // does not carry. The shared controls sit outside the form on purpose.
-  function formSnapshot(form) {
-    return JSON.stringify([...new FormData(form)].map(([k, v]) => [k, String(v)]));
-  }
-  // The open Configure holds an edit of the tile that no Apply has saved.
-  function configureUnapplied() {
-    const form = q("#dashboardForm");
-    return !busy && active?.kind === "configure" && !!form && active.baseline != null &&
-      formSnapshot(form) !== active.baseline;
-  }
-  // Leaving an edited Configure by a user action asks first, inside the
-  // inspector. `via` is the control that was pressed; it is kept as a detached
-  // copy and pressed again once the operator has chosen.
-  const GUARDED_EXITS = new Set(["close", "edit", "configure", "add", "duplicate", "preset",
-    "catalog", "hidden", "attention", "attentionAll",
-    // Everything else that replaces the sheet or closes it through save():
-    // the edit strip's buttons, Undo, and the openers that stay clickable in
-    // edit mode. The strip's drag handle cannot replay a drop, so its drop is
-    // refused while a Configure is edited (pointerup), as `sort` is.
-    "earlier", "later", "width", "hide", "undo", "row", "runner-group", "details",
-    // Settings' cadence index opening a Configure over this one.
-    "cadence-open"]);
-  // A press that leaves the sheet: not a link-out, and not a view menu item
-  // that opens nothing.
-  function leavesConfigure(b, action) {
-    if (action === "row" && source(b.dataset.source)?.rows.find((r) => r.id === b.dataset.id)?.approvalUrl) return false;
-    return GUARDED_EXITS.has(action) || action.startsWith("view-");
-  }
-  function askDiscard(via) {
-    const box = q(".db-inspector");
-    box.querySelector(".db-discard")?.remove();
-    const t = active.draft || tile(active.id);
-    const prompt = node("div", "db-discard"), message = node("p", "", L("discardPrompt").replace("{title}", () => t.title)),
-      actions = node("div", "db-form-actions"), apply = button(L(active.draft ? "add" : "apply"), "discard-apply", null, "db-primary");
-    message.id = "dashboard-discard-message";
-    prompt.setAttribute("role", "alertdialog");
-    prompt.setAttribute("aria-labelledby", message.id);
-    prompt.exit = via.cloneNode(false);
-    // The copy is detached: keep what the handlers read from its tile.
-    const owner = via.closest("[data-tile]")?.dataset.tile;
-    if (owner) prompt.exit.dataset.fromTile = owner;
-    // Undo has no Apply: saving the edit would push the layout Undo is about
-    // to pop, and the replayed Undo would revert the very edit just applied.
-    const undoing = via.dataset.action === "undo", discard = button(L("discard"), "discard-confirm");
-    actions.append(...(undoing ? [discard] : [apply, discard]));
-    prompt.append(message, actions);
-    box.querySelector(".db-inspector-head").after(prompt);
-    (undoing ? discard : apply).focus({ preventScroll: true });
-    // The sheet scrolls on its own; the question must not sit above its fold.
-    prompt.scrollIntoView({ block: "nearest" });
-    if (via.closest(".db-view-menu")) closeViewMenu();
-  }
-  function dismissDiscard() {
-    const prompt = q(".db-discard");
-    if (!prompt) return false;
-    prompt.remove();
-    q("#dashboard-title")?.focus({ preventScroll: true });
-    return true;
-  }
-  function formTile() {
-    const form = q("#dashboardForm");
-    if (!form || active?.kind !== "configure") return null;
-    const original = active.draft || tile(active.id);
-    if (!original) return null;
-    const fields = new FormData(form);
-    const bp = activeBreakpointInfo();
-    const updated = { ...original, title: String(fields.get("title")).trim(), scope: fields.get("scope"), presentation: fields.get("presentation"),
-      rowSpan: Number(fields.get("rowSpan") || original.rowSpan || 1),
-      rowLimit: fields.get("rowLimit") || original.rowLimit || "auto",
-      runnerView: fields.get("runnerView") || original.runnerView,
-      showDisk: original.source === "hosts" ? fields.get("showDisk") !== "false" : true,
-      ...viewSettings(fields),
-      selectedRepos: original.source === "ghWorkflows" ? fields.getAll("selectedRepos") : (original.selectedRepos || []),
-    };
-    if (original.widths) updated.widths = { ...original.widths };
-    setTileWidthFor(updated, bp.id, fields.get("width"));
-    return updated;
-  }
-  function updatePlacementChoices(selected = q("#dashboard-position")?.value) {
-    const select = q("#dashboard-position");
-    if (!select) return;
-    const choices = active.draft ? [] : [{ value: "current", label: L("positionCurrent") }];
-    choices.push({ value: "start", label: L("positionStart") }, { value: "end", label: L("positionEnd") });
-    for (const t of model.layout.tiles.filter(t => !t.hidden && t.id !== active.id))
-      choices.push({ value: `after:${t.id}`, label: L("positionAfter").replace("{title}", () => t.title) });
-    if (!choices.some(choice => choice.value === selected))
-      choices.push({ value: selected, label: L("positionMissing") });
-    // Polls must not disturb a native picker while it is open.
-    const signature = JSON.stringify(choices);
-    if (select.dataset.choices === signature) return;
-    select.dataset.choices = signature;
-    select.replaceChildren(...choices.map(choice => {
-      const option = node("option", "", choice.label);
-      option.value = choice.value;
-      option.selected = choice.value === selected;
-      return option;
-    }));
-  }
-  function placedLayout(draft) {
-    const next = copyLayout(), position = q("#dashboard-position").value;
-    const original = next.tiles.findIndex(t => t.id === draft.id);
-    if (position === "current" && original >= 0) {
-      next.tiles[original] = draft;
-      return next;
-    }
-    next.tiles = next.tiles.filter(t => t.id !== draft.id);
-    let index = position === "start" ? 0 : next.tiles.length;
+  // `layout` with tile `t` at `position`: "start", "end", or
+  // "after:<id>" for a tile still on the dashboard.
+  function positioned(layout, t, position) {
+    layout.tiles = layout.tiles.filter((x) => x.id !== t.id);
+    let index = position === "start" ? 0 : layout.tiles.length;
     if (position.startsWith("after:")) {
-      const anchor = next.tiles.findIndex(t => t.id === position.slice(6) && !t.hidden);
+      const anchor = layout.tiles.findIndex((x) => x.id === position.slice(6) && !x.hidden);
       if (anchor < 0) throw new Error(L("positionUnavailable"));
       index = anchor + 1;
     } else if (position !== "start" && position !== "end") {
       throw new Error(L("positionUnavailable"));
     }
-    next.tiles.splice(index, 0, draft);
-    return next;
-  }
-  function paintPlacement() {
-    const grid = q(".db-placement-grid"), draft = formTile();
-    if (!grid || !draft) return;
-    const select = q("#dashboard-position"), error = q(".db-placement-error");
-    try {
-      const proposed = placedLayout(draft);
-      select.setCustomValidity("");
-      error.textContent = "";
-      const bp = activeBreakpointInfo();
-      grid.replaceChildren(...proposed.tiles.filter(t => !t.hidden).map(t => {
-        const item = node("li", "db-placement-tile");
-        const w = tileWidthFor(t, bp.id);
-        item.dataset.placementTile = t.id;
-        item.dataset.width = w;
-        item.dataset.rowSpan = String(t.rowSpan || 1);
-        if (t.id === draft.id) item.setAttribute("aria-current", "true");
-        const spanText = Number(t.rowSpan) === 2 ? `${L(w)} · ${L("rowSpan2")}` : L(w);
-        item.append(node("strong", "db-placement-title", t.title || source(t.source).title), node("span", "db-sub", spanText));
-        return item;
-      }));
-    } catch (e) {
-      grid.replaceChildren();
-      error.textContent = e.message;
-      select.setCustomValidity(e.message);
-    }
-  }
-  // The preview sits above the shared group and fills after the sheet opens, so
-  // it pushes a cadence input opened from Settings down the sheet. WebKit has
-  // no scroll anchoring to hold it; put it back if it still has focus.
-  function keepCadenceInView() {
-    const input = active?.kind === "configure" && active.cadence &&
-      q(`#dashboard-cadence-${CSS.escape(active.cadence)}`);
-    if (input && document.activeElement === input) input.scrollIntoView({ block: "nearest" });
-  }
-  function schedulePreview() {
-    paintPlacement();
-    clearTimeout(previewTimer);
-    const version = ++previewVersion;
-    const target = q(".db-preview-grid");
-    if (!target) return;
-    if (!target.childElementCount) target.append(node("p", "db-sub", L("previewLoading")));
-    target.setAttribute("aria-busy", "true");
-    previewTimer = setTimeout(async () => {
-      const draft = formTile();
-      if (!draft) return;
-      try {
-        const next = await callRust("dashboard_preview", { tile: { ...draft, title: draft.title || source(draft.source).title }, width: root.clientWidth || innerWidth });
-        if (version !== previewVersion || !target.isConnected) return;
-        if (!next || !Array.isArray(next.rows)) throw new Error();
-        target.replaceChildren(previewCard(next));
-      } catch {
-        if (version === previewVersion && target.isConnected) target.replaceChildren(node("p", "db-sub", L("previewFailed")));
-      } finally {
-        if (version === previewVersion) {
-          target.removeAttribute("aria-busy");
-          keepCadenceInView();
-        }
-      }
-    }, 150);
+    layout.tiles.splice(index, 0, t);
+    return layout;
   }
   function selectedRows(s) {
     if (active.row) return s.rows.filter((r) => r.id === active.row);
@@ -2761,8 +1698,6 @@
     return wrap;
   }
   function closeInspector(auto = false) {
-    clearTimeout(previewTimer);
-    previewVersion++;
     active = null;
     if (!auto) status("");
     syncAttention();
@@ -2821,11 +1756,67 @@
     }
     body.replaceChildren(list);
   }
-  async function save(next, message, undo = false, keepInspector = false) {
-    if (busy) return false;
+  // Everything that writes goes through one queue: one save at a time, first in
+  // first out, so a change made during a slow save waits instead of being
+  // dropped. Asking again for the same `key` replaces the change still waiting,
+  // and both callers get its answer; one already being saved is left to finish.
+  // A null key never replaces: adding, removing or moving goes by position.
+  const waiting = [];
+  let draining = false;
+  function enqueue(key, run) {
+    return new Promise((settle) => {
+      const same = key === null ? null : waiting.find((job) => job.key === key);
+      if (same) {
+        same.run = run;
+        same.settle.push(settle);
+        return;
+      }
+      waiting.push({ key, run, settle: [settle] });
+      drain();
+    });
+  }
+  async function drain() {
+    if (draining) return;
+    draining = true;
+    while (waiting.length) {
+      const job = waiting.shift();
+      let answer;
+      try { answer = await job.run(); }
+      catch (error) { answer = { ok: false, error: words(error) }; }
+      for (const settle of job.settle) settle(answer);
+    }
+    draining = false;
+  }
+  const words = (error) => (typeof error === "string" ? error : error?.message) || L("failed");
+  // What Undo is called once a change is saved, in Rust's words. The tile goes
+  // by the name it has now, or, once removed, by the one it had.
+  const shownTitle = (id) => ([...model.tiles, ...(model.hiddenTiles || [])].find((t) => t.id === id) || tile(id))?.title;
+  const undoWords = (key, id, field = "") => ({ key, id, field, title: shownTitle(id) });
+  const undoField = (id) => (model.configure?.sections || [])
+    .flatMap((section) => section.fields).find((field) => field.id === id)?.undoName ?? "";
+  function undoName() {
+    if (!history.length) return null;
+    const { name } = history.at(-1);
+    return name ? L(name.key).replace("{title}", () => shownTitle(name.id) ?? name.title ?? "").replace("{field}", () => name.field)
+      : L("undo");
+  }
+  // `change` is applied to the layout when its turn comes, never to a copy taken
+  // when it was asked for: that copy would put back whatever was saved ahead of
+  // it. It edits the layout it is given, or returns another in its place.
+  async function save(change, options) {
+    return (await enqueue(null, () => saveNow(change, options))).ok;
+  }
+  async function saveNow(change, { message, name = null, undo = false, keep = false, quiet = false, retry = false } = {}) {
     if (!window.__TAURI__) {
-      status(L("noSave"), true);
-      return false;
+      if (!quiet) status(L("noSave"), true);
+      return { ok: false, error: L("noSave") };
+    }
+    const layout = copyLayout();
+    let next;
+    try { next = change(layout) || layout; }
+    catch (error) {
+      if (!quiet) status(words(error), true);
+      return { ok: false, error: words(error) };
     }
     busy = true;
     const inspector = active, savedMode = mode;
@@ -2838,7 +1829,7 @@
       const saved = await callRust("dashboard_save", {
         layout: next,
         expectedRevision: before.revision,
-        width: root.clientWidth || innerWidth,
+        width: layoutWidth(),
       });
       if (
         !saved?.layout?.tiles ||
@@ -2848,37 +1839,139 @@
         throw new Error(L("failed"));
       if (undo) history.pop();
       else {
-        history.push(before);
+        history.push({ layout: before, name });
         if (history.length > 20) history.shift();
       }
-      model = saved;
+      setModel(saved);
       busy = false;
-      if (!keepInspector) closeInspector();
+      if (!keep) closeInspector();
       else {
         if (active) active.signature = null;
         q(".db-inspector").querySelectorAll("button,input,select").forEach(el => { el.disabled = false; });
       }
       render(true);
-      status(message || L("saved"));
-      return true;
+      if (!quiet) status(message || L("saved"));
+      return { ok: true };
     } catch (error) {
       busy = false;
       q(".db-inspector")
         .querySelectorAll("button,input,select")
         .forEach((el) => (el.disabled = false));
-      await refresh();
+      // A read already on its way would make this one return at once.
+      if (retry) while (pending) await new Promise((resolve) => setTimeout(resolve, 20));
+      await refresh(false, true);
+      // The layout moved on under a change to one setting: that change still
+      // means the same on the new one, so it is made there, once.
+      if (retry && model.layout.revision !== before.revision)
+        return saveNow(change, { message, name, keep, quiet });
       render(true);
-      if (active === inspector && mode === savedMode)
-        status(error?.message || String(error) || L("failed"), true);
-      return false;
+      if (!quiet && active === inspector && mode === savedMode)
+        status(words(error), true);
+      return { ok: false, error: words(error) };
     }
+  }
+  // What a settings page (`tile:<id>` or `tile-type:<source>`) shows, or null
+  // when there is no reading yet or its tile is gone.
+  function settingsPage(page) {
+    if (!model) return null;
+    const words = model.configure;
+    if (page.startsWith("tile-type:")) {
+      const from = source(page.slice("tile-type:".length));
+      return from ? { words, source: from, tile: null, labels: model.labels } : null;
+    }
+    const t = tile(page.slice("tile:".length)), from = t && source(t.source);
+    if (!from) return null;
+    const bp = activeBreakpointInfo(), width = tileWidthFor(t, bp.id);
+    const order = model.layout.tiles, others = order.filter((x) => !x.hidden && x.id !== t.id);
+    const before = order.slice(0, order.indexOf(t)).filter((x) => !x.hidden).at(-1);
+    const scopes = from.scopes.some((s) => s.value === t.scope) ? from.scopes
+      : [...from.scopes, { value: t.scope, label: L("missingScope") }];
+    const repos = [...from.rows.map((r) => ({ value: r.id, label: r.id })),
+      ...t.selectedRepos.filter((id) => !from.rows.some((r) => r.id === id))
+        .map((id) => ({ value: id, label: `${id} · ${L("missingScope")}` }))];
+    return {
+      words, source: from, tile: t, labels: model.labels,
+      card: { ...[...model.tiles, ...(model.hiddenTiles || [])].find((x) => x.id === t.id), width: t.width, widths: t.widths },
+      // The share of the dashboard the tile takes, for the preview's size.
+      span: { tiny: 3, small: 4, medium: 6, large: 8, xlarge: 9, wide: 12 }[width] * layoutWidth() / 12,
+      sizeLabel: bp.label,
+      values: { ...t, width, position: before ? `after:${before.id}` : "start" },
+      choices: {
+        scope: scopes, selectedRepos: repos,
+        position: [{ value: "start", label: L("positionStart") },
+          ...others.map((x) => ({ value: `after:${x.id}`, label: L("positionAfter").replace("{title}", () => x.title) }))],
+      },
+    };
+  }
+  // One setting of one tile, for its settings page: `{ok}`, or `{ok, error}` in
+  // Rust's words. `value` is what the field holds, never clamped here.
+  function editTile(id, field, value) {
+    return enqueue(`tile:${id}:${field}`, () => {
+      const at = activeBreakpointInfo().id;
+      return saveNow((layout) => {
+        const t = layout.tiles.find((x) => x.id === id);
+        if (!t) throw new Error(L("tileGone"));
+        if (field === "width") setTileWidthFor(t, at, value);
+        else if (field === "position") return positioned(layout, t, value);
+        else t[field] = value;
+      }, { name: undoWords("undoNamed", id, undoField(field)), keep: true, quiet: true, retry: true });
+    });
+  }
+  // What a tile's page does to the whole tile. Each answers `{ok, error}` and
+  // leaves saying so to the page.
+  const wholeTile = (change, name) => enqueue(null, () => saveNow(change, { name, keep: true, quiet: true }));
+  const removeTile = (id) => wholeTile((layout) => {
+    layout.tiles = layout.tiles.filter((t) => t.id !== id);
+  }, undoWords("undoRemoved", id));
+  const setTileHidden = (id, hidden) => wholeTile((layout) => {
+    const t = layout.tiles.find((x) => x.id === id);
+    if (!t) throw new Error(L("tileGone"));
+    t.hidden = hidden;
+  }, undoWords(hidden ? "undoHidden" : "undoShown", id));
+  // Adds `t` at `position`; the answer carries the new tile's id.
+  async function addTile(t, position) {
+    const added = { ...structuredClone(t), id: crypto.randomUUID(), hidden: false };
+    const answer = await wholeTile((layout) => positioned(layout, added, position), undoWords("undoAdded", added.id));
+    return { ...answer, id: added.id };
+  }
+  // Adds a tile from the dashboard's own list and opens its page.
+  async function add(t) {
+    const { ok, error, id } = await addTile(t, "end");
+    if (!ok) { status(error, true); return; }
+    closeInspector();
+    openTilePage(id);
+  }
+  // Copies the tile as it is when the copy is made, after any save ahead of it.
+  async function duplicateTile(id) {
+    const copy = crypto.randomUUID();
+    const answer = await wholeTile((layout) => {
+      const t = layout.tiles.find((x) => x.id === id);
+      if (!t) throw new Error(L("tileGone"));
+      // A hidden tile is nobody's neighbour, so its copy goes last.
+      return positioned(layout, { ...structuredClone(t), id: copy, hidden: false, title: (t.title + L("duplicateSuffix")).slice(0, 64) },
+        t.hidden ? "end" : `after:${id}`);
+    }, undoWords("undoAdded", copy));
+    return { ...answer, id: copy };
+  }
+  // Puts back the layout from before the last change. The history is dropped
+  // when the layout changes elsewhere, so this never undoes someone else's edit.
+  function undoLast(options = {}) {
+    return enqueue(null, async () => {
+      const last = history.at(-1);
+      if (!last) return { ok: false, error: null };
+      return saveNow(() => structuredClone(last.layout), { ...options, undo: true });
+    });
   }
   async function acknowledgeWarning(control) {
     const row = source("hosts")?.rows.find(row => row.id === control.dataset.id);
     const acknowledgement = row?.metrics?.find(metric => metric.acknowledgement?.metric === control.dataset.metric)?.acknowledgement;
-    if (!acknowledgement?.available || !window.__TAURI__ || busy) return;
-    const inspector = active, restoreFocus = document.activeElement === control;
+    if (!acknowledgement?.available || !window.__TAURI__) return;
     const acknowledged = !acknowledgement.acknowledged;
+    return enqueue(null, () => acknowledgeNow(control, row, acknowledgement, acknowledged));
+  }
+  async function acknowledgeNow(control, row, acknowledgement, acknowledged) {
+    const inspector = active, restoreFocus = document.activeElement === control;
+    let answer = { ok: true };
     status("");
     // A poll already in flight may contain the old acknowledgement at the same
     // layout revision. Discard it even if it completes after this save.
@@ -2889,13 +1982,14 @@
     try {
       const saved = await callRust("machine_acknowledge_warning", {
         hostId: row.id, metric: acknowledgement.metric, acknowledged,
-        width: root.clientWidth || innerWidth,
+        width: layoutWidth(),
       });
       if (!saved?.layout?.tiles || !Array.isArray(saved.sources) || !saved.labels)
         throw new Error(L("warningAcknowledgementFailed"));
-      model = saved;
+      setModel(saved);
       status(L(acknowledged ? "warningAcknowledged" : "warningAcknowledgementCleared"));
     } catch (error) {
+      answer = { ok: false, error: words(error) };
       if (active === inspector && mode === "overview")
         status((typeof error === "string" ? error : error?.message) || L("warningAcknowledgementFailed"), true,
           `[data-action="acknowledge-warning"][data-id="${CSS.escape(row.id)}"][data-metric="${CSS.escape(acknowledgement.metric)}"]`);
@@ -2906,14 +2000,19 @@
       if (restoreFocus && active === inspector && mode === "overview" && !settingsOpen && document.activeElement === document.body)
         q(`[data-action="acknowledge-warning"][data-id="${CSS.escape(row.id)}"][data-metric="${CSS.escape(acknowledgement.metric)}"]`)?.focus({preventScroll:true});
     }
+    return answer;
   }
   // Shares acknowledgeWarning's guard: a poll already in flight carries the
   // volume list from before this save, so it is discarded whatever its timing.
   async function setVolumeHidden(control) {
     const row = source("hosts")?.rows.find(row => row.id === control.dataset.id);
     const mount = control.dataset.mount, hidden = control.dataset.hidden === "true";
-    if (!row || !mount || !window.__TAURI__ || busy) return;
+    if (!row || !mount || !window.__TAURI__) return;
+    return enqueue(`volume:${row.id}:${mount}`, () => volumeNow(control, row, mount, hidden));
+  }
+  async function volumeNow(control, row, mount, hidden) {
     const inspector = active, restoreFocus = document.activeElement === control;
+    let answer = { ok: true };
     // Hide and Unhide for one mount share this selector, so focus follows the
     // volume to whichever list it lands in.
     // The tile's strip and Detail can both offer Hide for one mount; the
@@ -2927,13 +2026,14 @@
     render(true);
     try {
       const saved = await callRust("machine_set_volume_hidden", {
-        hostId: row.id, mount, hidden, width: root.clientWidth || innerWidth,
+        hostId: row.id, mount, hidden, width: layoutWidth(),
       });
       if (!saved?.layout?.tiles || !Array.isArray(saved.sources) || !saved.labels)
         throw new Error(L("volumeHideFailed"));
-      model = saved;
+      setModel(saved);
       status(L(hidden ? "volumeHidden" : "volumeUnhidden"));
     } catch (error) {
+      answer = { ok: false, error: words(error) };
       if (active === inspector && mode === "overview")
         status((typeof error === "string" ? error : error?.message) || L("volumeHideFailed"), true, selector);
     } finally {
@@ -2943,163 +2043,35 @@
       if (restoreFocus && active === inspector && mode === "overview" && !settingsOpen && document.activeElement === document.body)
         q(selector)?.focus({preventScroll:true});
     }
+    return answer;
   }
-  // Shares setVolumeHidden's guard: a poll already in flight carries the list
-  // from before this save, so it is discarded whatever its timing. The tile
-  // draft is left as it is — the list is not the tile's — and the preview is
-  // asked again, because a regrouping changes what the tile would show.
-  // `fallback` names where focus goes when `selector` is gone or disabled —
-  // a label moved to an end disables the arrow that moved it.
-  function groupLabelChange(command, args, selector, fallback = null) {
-    return sharedListChange(command, args, selector, fallback,
-      { scope: "[data-group-labels]", failed: "groupLabelsFailed", home: "#dashboard-group-label" });
-  }
-  // The container rules save the same way (#613).
-  function containerRuleChange(command, args, selector, fallback = null) {
-    return sharedListChange(command, args, selector, fallback,
-      { scope: "[data-container-rules]", failed: "containerRulesFailed", home: '[data-action="container-rule-add"]' });
-  }
-  // The billing alerts save the same way (#770).
-  function billingAlertsChange(args, selector) {
-    return sharedListChange("actions_billing_save_alerts", args, selector, null,
-      { scope: "[data-billing-alerts]", failed: "billingAlertsFailed", home: selector });
-  }
-  // The poll cadence saves the same way (#614).
-  function cadenceChange(command, args, selector) {
-    return sharedListChange(command, args, selector, null,
-      { scope: "[data-cadence]", failed: "cadenceFailed", home: selector });
-  }
-  async function sharedListChange(command, args, selector, fallback, { scope, failed, home }) {
-    if (!window.__TAURI__ || busy) return false;
-    const inspector = active,
-      restoreFocus = !!document.activeElement?.closest(scope);
-    status("");
-    acknowledgementVersion++;
-    busy = true;
-    render(true);
-    let saved = false;
-    try {
-      const next = await callRust(command, { ...args, width: root.clientWidth || innerWidth });
-      if (!next?.layout?.tiles || !Array.isArray(next.sources) || !next.labels)
-        throw new Error(L(failed));
-      model = next;
-      saved = true;
-    } catch (error) {
-      if (active === inspector && mode === "overview")
-        status((typeof error === "string" ? error : error?.message) || L(failed), true, selector, scope);
-    } finally {
-      busy = false;
+  // One change to what every tile of a source shares, saved apart from the
+  // layout and outside Undo. A poll already in flight carries the values from
+  // before it, so that reading is discarded whatever its timing. `args` may be a
+  // function of the sources, for a change made over what Rust holds by then.
+  function sharedChange(key, command, args, failed) {
+    return enqueue(key, async () => {
+      status("");
+      acknowledgementVersion++;
+      busy = true;
       render(true);
-      if (saved && active === inspector) schedulePreview();
-      if (restoreFocus && active === inspector && document.activeElement === document.body)
-        [selector, fallback, home]
-          .map((s) => s && q(`${s}:not(:disabled)`))
-          .find(Boolean)?.focus({ preventScroll: true });
-    }
-    return saved;
-  }
-  // Shares groupLabelChange's guard: a poll already in flight carries limits
-  // from before this save, so it is discarded whatever its timing. The tile
-  // draft is left as it is, and the preview is asked again, because new limits
-  // change the colours the tile would show.
-  async function machineAlertsChange(args, selector) {
-    if (!window.__TAURI__ || busy) return false;
-    const inspector = active,
-      restoreFocus = !!document.activeElement?.closest("[data-machine-alerts]");
-    status("");
-    acknowledgementVersion++;
-    busy = true;
-    render(true);
-    let saved = false;
-    try {
-      const next = await callRust("machine_save_alerts", { ...args, width: root.clientWidth || innerWidth });
-      if (!next?.layout?.tiles || !Array.isArray(next.sources) || !next.labels)
-        throw new Error(L("machineAlertsFailed"));
-      model = next;
-      saved = true;
-    } catch (error) {
-      if (active === inspector && mode === "overview")
-        status((typeof error === "string" ? error : error?.message) || L("machineAlertsFailed"), true, selector);
-    } finally {
-      busy = false;
-      render(true);
-      if (saved && active === inspector) schedulePreview();
-      if (restoreFocus && active === inspector && document.activeElement === document.body)
-        q(`${selector}:not(:disabled)`)?.focus({ preventScroll: true });
-    }
-    return saved;
-  }
-  // Shows one page of the open Configure and marks its button pressed.
-  function showConfigurePage(id) {
-    // A single-page source has no switch: every field is already showing.
-    if (active?.kind !== "configure" || !q(".db-config-switch")?.children.length) return;
-    active.page = id;
-    for (const choose of q(".db-config-switch")?.children || [])
-      choose.setAttribute("aria-pressed", String(choose.dataset.id === id));
-    for (const page of q(".db-config-pages")?.children || []) page.hidden = page.dataset.page !== id;
+      try {
+        const sent = typeof args === "function" ? args(model.sources) : args;
+        const next = await callRust(command, { ...sent, width: layoutWidth() });
+        if (!next?.layout?.tiles || !Array.isArray(next.sources) || !next.labels)
+          throw new Error(L(failed));
+        setModel(next);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: (typeof error === "string" ? error : error?.message) || L(failed) };
+      } finally {
+        busy = false;
+        render(true);
+      }
+    });
   }
   function copyLayout() {
     return structuredClone(model.layout);
-  }
-  // Resolves true when the tile was saved.
-  async function apply() {
-    const form = q("#dashboardForm");
-    if (!form || busy) return false;
-    // Every Configure page is in the form, the others hidden. A hidden control
-    // cannot show its bubble, so the page that owns the first invalid one is
-    // shown before the check reports.
-    const invalid = form.querySelector(":invalid");
-    const invalidPage = invalid?.closest(".db-config-page")?.dataset.page;
-    if (invalidPage) showConfigurePage(invalidPage);
-    if (!form.reportValidity()) return false;
-    const draft = formTile();
-    if (!draft) {
-      status(L("missingScope"), true);
-      return false;
-    }
-    // A typed shared value is not the tile's: saving the tile would close the
-    // Configure over it without a word.
-    const unsaved = unsavedShared();
-    if (unsaved) {
-      status(L("unappliedShared"), true, unsaved.anchor, unsaved.scope);
-      q(unsaved.anchor)?.focus({ preventScroll: true });
-      // The sheet scrolls on its own: bring the sentence into view in it.
-      feedbackNotice?.scrollIntoView({ block: "nearest" });
-      return false;
-    }
-    let next;
-    try { next = placedLayout(draft); }
-    catch (e) { status(e.message, true); return false; }
-    // save() closes the inspector, so what it remembers is read first.
-    const fromFull = active?.kind === "configure" ? active.fromFull : null;
-    if (await save(next)) {
-      if (fromFull) {
-        // Back on the Full view Edit came from, which has no edit mode.
-        editing = fromFull.editing;
-        await tileFull(draft.id);
-        // tileFull starts like any action, by clearing the status.
-        status(L("saved"));
-        return true;
-      }
-      const savedTile = tiles.get(draft.id);
-      savedTile?.scrollIntoView({ block: "nearest" });
-      savedTile?.querySelector('[data-action="configure"]')?.focus({ preventScroll: true });
-      return true;
-    }
-    return false;
-  }
-  function add(id, duplicate = false) {
-    const original = duplicate ? tile(id) : null,
-      s = source(original?.source || id);
-    const newTile = original
-      ? {
-          ...original,
-          id: crypto.randomUUID(),
-          title: (original.title + L("duplicateSuffix")).slice(0, 64),
-          hidden: false,
-        }
-      : { ...s.defaultTile, id: crypto.randomUUID() };
-    openInspector({ kind: "configure", id: newTile.id, draft: newTile, position: original ? `after:${original.id}` : "end" });
   }
   async function showOverview() {
     const left = fullTile?.id;
@@ -3155,29 +2127,11 @@
   }
   async function handleAction(event) {
     const b = event.target.closest("button[data-action]");
-    if (!b || (!event.discarded && !root.contains(b) && !appChrome?.contains(b))) return;
+    if (!b || (!root.contains(b) && !appChrome?.contains(b))) return;
     const action = b.dataset.action,
       id = b.dataset.id;
-    if (!event.discarded && leavesConfigure(b, action) && configureUnapplied()) {
-      askDiscard(b);
-      return;
-    }
-    if (action === "discard-apply" || action === "discard-confirm") {
-      const exit = b.closest(".db-discard")?.exit;
-      if (!exit) return;
-      // Apply saves and closes the Configure; only a saved tile moves on.
-      if (action === "discard-apply" && !(await apply())) return;
-      await handleAction({ target: exit, discarded: true });
-      return;
-    }
     if (action === "settings") {
       // settings.js opens Settings from this button.
-      return;
-    }
-    if (action === "cadence-open") {
-      // The replay of Settings' cadence link, once an edited Configure is
-      // discarded or applied.
-      await openCadenceNow(id, b.dataset.cadence);
       return;
     }
     if (action === "close") {
@@ -3252,9 +2206,8 @@
       return;
     }
     if (action === "manage" || action === "manage-resource") {
-      const draft = formTile();
-      const sourceId = b.dataset.source || draft?.source || id;
-      const scope = b.dataset.scope || draft?.scope || (active?.row ? `item:${active.row}` : (active?.tile && tile(active.tile)?.scope)) || "all";
+      const sourceId = b.dataset.source || id;
+      const scope = b.dataset.scope || (active?.row ? `item:${active.row}` : (active?.tile && tile(active.tile)?.scope)) || "all";
       window.soladorSettings.open({ source: sourceId, scope });
       return;
     }
@@ -3278,78 +2231,6 @@
       await setVolumeHidden(b);
       return;
     }
-    if (action === "cadence-apply" || action === "cadence-reset") {
-      const box = b.closest("[data-cadence]");
-      if (!box) return;
-      const panel = box.dataset.cadence, selector = `[data-cadence="${panel}"] [data-action="${action}"]`;
-      if (action === "cadence-reset") {
-        await cadenceChange("panel_interval_clear", { panel }, selector);
-      } else {
-        // The typed text goes to Rust as typed: Rust reads the duration and says
-        // why it cannot (#860), so nothing here parses, trims or defaults it.
-        const saved = await cadenceChange("panel_interval_save", { panel, text: box.querySelector("input").value }, selector);
-        // A save that stored the same seconds in another spelling ("2m" for
-        // "2 minutes") leaves Rust's words unchanged, so the box is told to take
-        // them back: the typed alias is not left holding the tile's Apply. A
-        // refusal skips this, so what was typed stays.
-        if (saved && box.isConnected) {
-          const c = model.sources.flatMap((s) => s.cadences || []).find((x) => x.id === panel);
-          box.saved = null;
-          fillCadence(box, c);
-        }
-      }
-      return;
-    }
-    if (action === "container-rule-add") {
-      await containerRuleChange("container_rule_add", {}, '[data-action="container-rule-add"]',
-        "[data-container-rule]:last-of-type [data-field=\"pattern\"]");
-      return;
-    }
-    if (action === "container-rule-move") {
-      // The rule's index changes by one, so focus follows it: the same arrow
-      // in its new row, or the other arrow when the move landed on an end.
-      const up = b.dataset.direction === "up",
-        moved = `[data-container-rules] [data-container-rule="${Number(b.dataset.index) + (up ? -1 : 1)}"] [data-action="container-rule-move"]`;
-      await containerRuleChange("container_rule_move", { index: Number(b.dataset.index), up },
-        `${moved}[data-direction="${b.dataset.direction}"]`, `${moved}[data-direction="${up ? "down" : "up"}"]`);
-      return;
-    }
-    if ((action === "container-rule-remove" || action === "group-label-remove") && b.dataset.armed === "false") {
-      // The first press only asks; the second (still focused) sends.
-      setRemoveArmed(b, true);
-      return;
-    }
-    if (action === "container-rule-remove" || action === "group-label-remove") armedRemove = null;
-    if (action === "container-rule-remove") {
-      await containerRuleChange("container_rule_remove", { index: Number(b.dataset.index) },
-        '[data-action="container-rule-add"]');
-      return;
-    }
-    if (action === "group-label-add") {
-      // The field clears before the round trip and gets the text back only
-      // if the save fails.
-      const input = q("#dashboard-group-label"), label = input.value;
-      input.value = "";
-      const saved = await groupLabelChange("runner_group_label_add", { label }, "#dashboard-group-label");
-      if (!saved && input.isConnected && !input.value) {
-        input.value = label;
-        syncGroupLabelAdd(input.closest("[data-group-labels]"));
-      }
-      return;
-    }
-    if (action.startsWith("group-label-")) {
-      const label = b.dataset.label,
-        selector = `[data-group-labels] [data-action="${action}"][data-label="${CSS.escape(label)}"]` +
-          (b.dataset.direction ? `[data-direction="${b.dataset.direction}"]` : "");
-      if (action === "group-label-seen")
-        await groupLabelChange("runner_group_label_add", { label }, selector);
-      if (action === "group-label-remove")
-        await groupLabelChange("runner_group_label_remove", { label }, selector);
-      if (action === "group-label-move")
-        await groupLabelChange("runner_group_label_move", { label, up: b.dataset.direction === "up" }, selector,
-          `[data-group-labels] [data-group-label="${CSS.escape(label)}"] button`);
-      return;
-    }
     if (action === "detail-toggle") {
       if (active?.kind !== "details") return;
       if (active.expanded.has(id)) active.expanded.delete(id);
@@ -3363,10 +2244,10 @@
       const owner = detailOwner(active);
       if (!owner || detailViewOf(active) === id) return;
       const inspector = active, restoreFocus = document.activeElement === b;
-      const next = copyLayout();
-      next.tiles.find((t) => t.id === owner).detailView = id;
-      if (window.__TAURI__) await save(next, null, false, true);
-      else { model.layout = next; fillDetails(); }
+      const change = (layout) => { layout.tiles.find((t) => t.id === owner).detailView = id; };
+      if (window.__TAURI__)
+        await save(change, { keep: true, name: undoWords("undoNamed", owner, undoField("detailView")) });
+      else { change(model.layout); fillDetails(); }
       // Disabling a focused control during persistence sends focus to body.
       // Restore it only if the user stayed here and did not focus another control.
       if (restoreFocus && active === inspector && mode === "overview" && !settingsOpen &&
@@ -3375,31 +2256,23 @@
       return;
     }
     if (action === "sort") {
-      if (active?.kind === "configure") return;
-      const next = copyLayout(), selected = next.tiles.find(t => t.id === id);
       const column = b.dataset.column;
-      selected.sortDescending = selected.sortBy === column ? !selected.sortDescending : column !== "name" && column !== "status";
-      selected.sortBy = column;
-      await save(next);
+      await save((layout) => {
+        const selected = layout.tiles.find(t => t.id === id);
+        selected.sortDescending = selected.sortBy === column ? !selected.sortDescending : column !== "name" && column !== "status";
+        selected.sortBy = column;
+      }, { name: undoWords("undoSorted", id) });
       q(`[data-tile="${CSS.escape(id)}"] [data-action="sort"][data-column="${CSS.escape(column)}"]`)?.focus({preventScroll:true});
       return;
     }
     if (action === "edit") {
       if (mode === "full") {
-        // Edit in a tile's Full view opens that tile's Configure on its Full
-        // view page; the tile and its Configure live on the overview.
-        const opened = fullTile?.id, wasEditing = editing;
-        await showOverview();
-        editing = true;
-        if (opened && tile(opened)) {
-          render(true);
-          // Remembered so Apply can go back: the Full view this Configure
-          // was opened from, and the editing state to put back with it.
-          openInspector({ kind: "configure", id: opened, page: model.configure?.editFromFullPage, fromFull: { editing: wasEditing } });
-          return;
-        }
+        // A tile's Full view is edited on its settings page; closing that comes
+        // back to the view.
+        if (fullTile) openTilePage(fullTile.id);
+        return;
       }
-      else editing = !editing;
+      editing = !editing;
       closeInspector();
       render(true);
       q('[data-action="edit"]').focus({preventScroll:true});
@@ -3420,53 +2293,32 @@
     }
     if (action === "preset") {
       const preset = model.presets?.find(p => p.id === id);
-      if (preset) {
-        const draft = { ...preset.tile, id: crypto.randomUUID() };
-        openInspector({ kind: "configure", id: draft.id, draft, position: "end" });
-      }
-      return;
-    }
-    if (action === "configure-page") {
-      showConfigurePage(id);
+      if (preset) await add(preset.tile);
       return;
     }
     if (action === "configure") {
-      configureTile(id);
+      openTilePage(id);
       return;
     }
     if (action === "overview") {
       await showOverview();
       return;
     }
-    if (action === "apply") {
-      await apply();
-      return;
-    }
-    if (action === "add" && active?.kind === "trouble") {
-      // The trouble panel's Add tile: a draft is only editable in edit mode.
-      editing = true;
-      render(true);
-    }
-    if (action === "add" || action === "duplicate") {
-      await add(id, action === "duplicate");
+    if (action === "add") {
+      await add(source(id).defaultTile);
       return;
     }
     if (action === "undo") {
-      if (history.length)
-        await save(
-          structuredClone(history[history.length - 1]),
-          L("saved"),
-          true,
-        );
+      await undoLast();
       return;
     }
-    const next = copyLayout(),
-      t = next.tiles.find((t) => t.id === id);
+    const t = tile(id);
     if (!t) return;
     if (action === "remove") {
       const fromLibrary = active?.kind === "hidden";
-      next.tiles = next.tiles.filter(t => t.id !== id);
-      if (await save(next, L("removed"))) {
+      const removed = await save((layout) => { layout.tiles = layout.tiles.filter(t => t.id !== id); },
+        { message: L("removed"), name: undoWords("undoRemoved", id) });
+      if (removed) {
         if (fromLibrary) {
           openInspector({ kind: "hidden" });
           // Opening an inspector clears the status; the removal still happened.
@@ -3479,9 +2331,10 @@
       return;
     }
     if (action === "hide" || action === "restore") {
-      t.hidden = action === "hide";
-      if (await save(next, L(t.hidden ? "hideSaved" : "restored"))) {
-        if (t.hidden) {
+      const hide = action === "hide";
+      if (await save((layout) => { layout.tiles.find((t) => t.id === id).hidden = hide; },
+        { message: L(hide ? "hideSaved" : "restored"), name: undoWords(hide ? "undoHidden" : "undoShown", id) })) {
+        if (hide) {
           q(".db-chrome").scrollIntoView({ block: "start" });
           q(".db-hidden-count").focus({ preventScroll: true });
         }
@@ -3493,14 +2346,18 @@
       return;
     }
     if (action === "earlier" || action === "later") {
-      const visible = next.tiles.filter((t) => !t.hidden),
-        index = visible.indexOf(t),
-        other = visible[index + (action === "earlier" ? -1 : 1)];
-      if (!other) return;
-      const a = next.tiles.indexOf(t),
-        b = next.tiles.indexOf(other);
-      [next.tiles[a], next.tiles[b]] = [next.tiles[b], next.tiles[a]];
-      if (!(await save(next))) return;
+      const swap = (layout) => {
+        const visible = layout.tiles.filter((t) => !t.hidden),
+          index = visible.findIndex((t) => t.id === id),
+          other = visible[index + (action === "earlier" ? -1 : 1)];
+        if (index < 0 || !other) return false;
+        const a = layout.tiles.indexOf(visible[index]),
+          b = layout.tiles.indexOf(other);
+        [layout.tiles[a], layout.tiles[b]] = [layout.tiles[b], layout.tiles[a]];
+        return true;
+      };
+      if (!swap(copyLayout())) return;
+      if (!(await save((layout) => { swap(layout); }, { name: undoWords("undoMoved", id) }))) return;
       // A mouse press (detail >= 1; Enter and Space arrive with 0) leaves the
       // pointer where it was while the tile slides away, so what now sits
       // under it is a neighbour's strip. Guard the strip until the pointer
@@ -3520,8 +2377,8 @@
       const size = b.dataset.width;
       const bp = activeBreakpointInfo();
       if (!TILE_WIDTHS.includes(size) || tileWidthFor(t, bp.id) === size) return;
-      setTileWidthFor(t, bp.id, size);
-      if (await save(next)) {
+      if (await save((layout) => setTileWidthFor(layout.tiles.find((t) => t.id === id), bp.id, size),
+        { name: undoWords("undoNamed", id, undoField("width")) })) {
         tiles.get(id)?.querySelector(`[data-action="width"][data-width="${size}"]`)?.focus({ preventScroll: true });
       }
     }
@@ -3553,13 +2410,6 @@
   });
   root.addEventListener("click", handleAction);
   fullView.addEventListener("click", handleAction);
-  root.addEventListener("submit", (e) => {
-    if (e.target.id === "dashboardForm") {
-      // WebKit can submit implicitly when Return commits a native picker.
-      // Saving is an explicit Add/Apply button action, including keyboard use.
-      e.preventDefault();
-    }
-  });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && pointerDrag) clearDrag();
   });
@@ -3643,29 +2493,8 @@
     if (footer && e.composedPath().includes(footer)) return;
     closeViewMenu();
   });
-  // WebKit clears focus on a mousedown over a button, even the one holding it,
-  // which would disarm the armed button before its click lands. Refusing the
-  // default keeps focus there; only an armed button, so the first press is as
-  // before (#854).
-  root.addEventListener("mousedown", (e) => {
-    const b = e.target?.closest?.("[data-remove-key]");
-    if (b?.dataset.armed === "true") e.preventDefault();
-  });
-  // Focus leaving an armed Delete / Remove puts its first wording back (#854).
-  root.addEventListener("focusout", (e) => {
-    const b = e.target;
-    if (repainting || b?.dataset?.armed !== "true") return;
-    if (armedRemove === b.dataset.removeKey) armedRemove = null;
-    if (b.isConnected) setRemoveArmed(b, false);
-  });
   root.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !active) return;
-    // Escape on the discard question keeps the edit.
-    if (dismissDiscard()) return;
-    if (configureUnapplied()) {
-      askDiscard(button("", "close"));
-      return;
-    }
     closeInspector();
     q('[data-action="edit"]').focus({ preventScroll: true });
   });
@@ -3712,17 +2541,16 @@
     const from = dragged,
       to = dragTarget(e)?.dataset.tile;
     clearDrag();
-    // save() closes the sheet, so an edited Configure refuses the drop, as sort does.
-    if (!from || !to || from === to || !editing || busy || configureUnapplied()) return;
-    const next = copyLayout(),
-      fromIndex = next.tiles.findIndex((t) => t.id === from),
-      toIndex = next.tiles.findIndex((t) => t.id === to);
-    if (fromIndex < 0 || toIndex < 0) return;
-    // Keep the destination's original position, so moving downward can reach
-    // the end as well as moving upward can reach the beginning.
-    const [moving] = next.tiles.splice(fromIndex, 1);
-    next.tiles.splice(toIndex, 0, moving);
-    await save(next);
+    if (!from || !to || from === to || !editing || busy) return;
+    if (!tile(from) || !tile(to)) return;
+    await save((layout) => {
+      const fromIndex = layout.tiles.findIndex((t) => t.id === from),
+        toIndex = layout.tiles.findIndex((t) => t.id === to);
+      // Keep the destination's original position, so moving downward can reach
+      // the end as well as moving upward can reach the beginning.
+      const [moving] = layout.tiles.splice(fromIndex, 1);
+      layout.tiles.splice(toIndex, 0, moving);
+    }, { name: undoWords("undoMoved", from) });
   });
   root.addEventListener("pointercancel", clearDrag);
   root.addEventListener("lostpointercapture", clearDrag);
@@ -3748,39 +2576,51 @@
         if (fullTile && !fullView.hidden) fullView.focus({ preventScroll: true });
       }
       if (!model) return;
-      refresh(true).then(() => {
-        const draft = formTile();
-        if (!draft) return;
-        const select = q("#dashboard-scope"), s = source(draft.source);
-        const choices = s.scopes.slice();
-        if (!choices.some(c => c.value === draft.scope)) choices.push({value:draft.scope, label:L("missingScope")});
-        select.replaceChildren(...choices.map(c => {
-          const option = node("option", "", c.label);
-          option.value = c.value;
-          option.selected = c.value === draft.scope;
-          return option;
-        }));
-        schedulePreview();
-      });
+      if (unpainted) render(true);
+      refresh(true);
     }
   });
   window.soladorDashboard = {
-    // Settings' read-only cadence index opens a tile's Configure through these.
-    canConfigure,
-    openCadence,
+    // Settings has closed after opening at tile `id`'s page: back to that tile,
+    // unless a Full view is what comes back.
+    returnTo(id) {
+      if (mode !== "overview") return;
+      const el = model.tiles.some((t) => t.id === id) ? tiles.get(id) : null;
+      el?.scrollIntoView({ block: "nearest" });
+      (el?.querySelector(".db-view-button") || q('[data-action="edit"]')).focus({ preventScroll: true });
+    },
     // The open GitHub Runners tile's Full view Table/List, and the shortcut that
-    // writes the same per-tile value Configure's Full view page does.
+    // writes the same per-tile value its settings page does.
     runnerFullView: () => (fullTile && tile(fullTile.id)?.runnerFullView) || "table",
     async setRunnerFullView(view) {
-      if (!model || busy || !fullTile || !["table", "list"].includes(view)) return false;
-      const next = copyLayout();
-      const target = next.tiles.find((t) => t.id === fullTile.id);
-      if (!target) return false;
-      target.runnerFullView = view;
-      if (window.__TAURI__) return save(next, null, false, true);
-      model.layout = next;
+      if (!model || !fullTile || !tile(fullTile.id) || !["table", "list"].includes(view)) return false;
+      const id = fullTile.id;
+      if (window.__TAURI__)
+        return save((layout) => { layout.tiles.find((t) => t.id === id).runnerFullView = view; },
+          { keep: true, name: undoWords("undoNamed", id, undoField("runnerFullView")) });
+      tile(id).runnerFullView = view;
       return true;
     },
+    // Settings, while it is open: `watch` hears of every save, and with
+    // `reading` the dashboard goes on being read behind it, for a tile's page.
+    // `page` is what such a page shows; `previewCard` draws the tile as the
+    // dashboard does.
+    watch(hear, reading = false) {
+      watcher = hear;
+      watcherReads = reading;
+      if (reading) refresh(false, true);
+    },
+    page: settingsPage,
+    previewCard,
+    change: sharedChange,
+    addTile,
+    duplicateTile,
+    removeTile,
+    setTileHidden,
+    // It saves one field at a time through these.
+    editTile,
+    undo: undoLast,
+    undoName,
     // The panel renderers ask these for the open tile: the command's `tile`
     // argument, and the name their title shows.
     tileArgs,
@@ -3820,7 +2660,7 @@
     setInterval(() => {
       // A tile's Full view keeps reading the overview too: its name, its
       // note, and whether the tile is still there.
-      if ((mode === "overview" || fullTile) && !settingsOpen) refresh();
+      if (watcherReads || ((mode === "overview" || fullTile) && !settingsOpen)) refresh(false, watcherReads);
     }, 1000);
   }
 })();

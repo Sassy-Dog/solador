@@ -1907,7 +1907,7 @@ fn an_absence_without_recorded_labels_joins_other_and_says_so() {
 }
 
 /// The label editor rides on every runners payload, setup ones included:
-/// Configure must show the stored list even before a token is connected,
+/// A tile's page must show the stored list even before a token is connected,
 /// and the carriers count must come from the same runners the rows do.
 #[test]
 fn the_group_label_editor_rides_on_every_runners_payload() {

@@ -6,7 +6,7 @@ and **Sentry Crons**. **Edit dashboard** changes tile order, visibility, scope,
 presentation and width. A tile stores its own title, so these are the names a
 new layout, an added tile and a new tile's Full view start with: a saved tile
 keeps the title it was saved with (an existing "Runners" or "Scheduled Jobs"
-tile stays that until you rename it in Configure; there is no migration). **Add tile** also offers Containers/VMs, Usage, Azure Cost, Actions billing
+tile stays that until you rename it on its settings page; there is no migration). **Add tile** also offers Containers/VMs, Usage, Azure Cost, Actions billing
 and OpenClaw. Each tile opens its readings in Detail, and Detail opens the tile's own
 **Full view** (see [Dashboard tiles](#dashboard-tiles)); the toolbar's
 **Overview** button (`labels.back`) or **Escape** returns from a Full view to the
@@ -24,11 +24,9 @@ it. **Fit window to tiles**, **Edit dashboard** and
 keyboard focus. **Fit window to tiles** sets the window's height to the current
 view's content and keeps its width (see Remembered window size and position). Edit
 dashboard stays highlighted while editing and its label becomes **Done editing**;
-**Add tile** and **Undo** also appear as icons with tooltips. Editing from a
-tile's Full view returns to the overview with that tile's Configure open on its
-**Full view** page (Machines and GitHub Runners) or, for every other source,
-with the **Full view** subheading's first field focused; **Apply** there returns to that tile's Full view, while Close,
-Escape and Remove tile stay on the overview.
+**Add tile** and **Undo** also appear as icons with tooltips. **Edit dashboard** in a
+tile's Full view opens that tile's settings page instead, and **Done** there
+returns to the Full view.
 Actions wrap when space is tight, and the bar grows rather than clips. Settings'
 heading row is the same bar: its logo where the overview's is, its heading, and
 **Done**, centred in the band with the overview's side gap on either edge.
@@ -37,13 +35,13 @@ heading row is the same bar: its logo where the overview's is, its heading, and
 
 A tile is a saved view of a source. Duplicates can have independent names, scopes,
 widths and Summary/Detailed presentations (the Presentation option reads Summary or Detailed and stores `detailed`;
-Detail is the name of the view and its Configure page or subheading). Hiding a tile leaves its source
+Detail is the name of the view and its subheading on the settings page). Hiding a tile leaves its source
 monitored, and **Needs Attention** covers every source, including ones with no
 visible tile. Tiles keep their saved order as readings change; the Needs Attention chips are ordered by severity (below).
 Summary rows use automatic caps, with an `N more` link for remaining
 resources; omitted problems are named in that count. Each tile's footer ends in
 a **View** button, which opens a small menu of the views Rust names for that tile
-(`views` in the tile's JSON: **Detail**, **Full view**, **Configure**; Configure turns on editing and opens that tile's Configure, as its button does, so it is one pick from the overview). The frontend paints only
+(`views` in the tile's JSON: **Detail**, **Full view**, **Configure**; Configure opens the tile's settings page, as the edit strip's button does, without turning editing on). The frontend paints only
 the ids it can open, the menu survives the 1s repaint (which waits up to about
 5s while an overview button is pressed, so the press is not lost to it), ArrowDown/ArrowUp move
 (wrapping), **Escape** closes it with focus back on **View**, Tab closes it and
@@ -88,7 +86,7 @@ tile's scope (its rows follow the scope; its warnings are the source's whole
 list, as for every source). A hidden tile is never a target. Otherwise it opens
 a **trouble panel**, tied to no tile, that lists the source's attention items and warnings
 in Rust's words: with no visible tile it offers **Add tile** for the source
-(which opens the same draft as **Add tile** in edit mode); with several tiles
+(which adds the tile and opens its page, as **Add tile** in edit mode does); with several tiles
 it links to each tile's Detail; with one tile that does not keep every item it
 links to that tile's Detail and says the tile does not show every item. Every
 trouble panel also carries **Manage source** (`manage` in the panel: the source
@@ -282,7 +280,7 @@ keeps both slots with `—`, so the rows stay aligned. The Disk strip names the
 **fullest visible** volume and uses the volume colours (amber at 85%, red at
 95%), the same volume the status line names when it warns. Detail columns read
 `GPU`, `GPU mem` and `Disk` whatever the tile label says. A Machines tile's
-Configure has **Disk strip** (Show / Hide), saved per tile as `showDisk`: Hide
+page has **Disk strip** (Show / Hide), saved per tile as `showDisk`: Hide
 drops the strip from that tile only. The volumes still drive the status line,
 the dot and attention, and Detail still lists them.
 
@@ -290,15 +288,15 @@ the dot and attention, and Detail still lists them.
 shows a **Hide** beside the Disk strip's mount, which hides that volume; the strip
 then names the next-fullest one. Each machine's expanded Detail lists its volumes
 with a **Hide** button, and its hidden mounts beneath with **Unhide**. Those are
-shortcuts. The list's one home is the Machines tile's **Configure** → **Volumes
-shown**, under each machine (including **This machine**): every mount the
+shortcuts. The list's one home is the Machines tile's page, under **Volumes
+shown**, for the machine picked there (including **This machine**): every mount the
 machine last reported as a checkbox, plus any hidden mount it no longer reports,
 so it can still be unhidden. It lives there rather than in Sources because
 hiding a volume changes what the Machines tile judges, not how the machine is
 reached, and it sits beside the limits that judge the volumes that remain. A
 hidden volume is still measured but leaves the Machines tile,
 the Hosts panel cards, the Disk strip, the status line and attention. All three
-(the strip's Hide, Detail's Hide / Unhide and Configure's **Volumes shown**) go
+(the strip's Hide, Detail's Hide / Unhide and the page's **Volumes shown**) go
 through `machine_set_volume_hidden`, which writes `Host.hidden_volume_mounts` or
 `Settings.local_hidden_volume_mounts` in `store.json` without reloading the poll
 set, so a hide never costs a host its sparkline history (the original view's
@@ -312,22 +310,17 @@ remote Macs use the same OS reader (`crates/thermal`); remote Macs need an agent
 with thermal collection enabled. Linux hosts do not currently report a pressure
 state, and their temperatures are not converted into an assumed Normal state.
 
-Set shared CPU and RAM warning/critical percentages in a Machines tile's
-**Configure** → **Machine alerts** (rule 4 of **Where a setting lives**), whose
-note reads `Shared · saved immediately · applies to every Machines tile, Detail
-and the Full view.` Defaults are 70% warning and 90% critical for both. Each
-percentage must be a whole number from 1 to 100, with warning below critical;
-the thresholds are inclusive. To give a machine different limits, clear **Use
-shared defaults** in that machine's block, in the same section, and **Save
-thresholds now**. This includes **This machine**. Restoring shared defaults removes
-the override, so subsequent shared changes apply to that machine too. Overrides
-follow stable machine IDs and are removed when a remote host is deleted. Each
-block saves on its own click (`machine_save_alerts`), not with the tile's
-**Apply** and outside the dashboard's undo history, because the limits are not
-the tile's; saving one machine leaves another's unsaved draft alone. A limit
-typed but not saved holds the tile's **Apply** (it saves nothing and keeps the
-Configure open, with one sentence inside the block), because **Apply** would
-otherwise close the Configure over it (#852). Settings
+Set CPU and RAM warning/critical percentages on a Machines tile's page, under
+**Machine alerts**: one table with a row for **All machines** and one per
+machine, including **This machine**. Defaults are 70% warning and 90% critical for
+both. Each percentage must be a whole number from 1 to 100, with warning below
+critical; the thresholds are inclusive. A machine with no limits of its own shows
+the shared ones, muted; typing in its row gives it its own four, and the row's
+button makes it follow **All machines** again. Overrides follow stable machine
+IDs and are removed when a remote host is deleted. A row saves as a whole when you
+leave it (`machine_save_alerts`), because a warning and its critical limit are
+judged together, and it stays outside the dashboard's undo history. A refused
+row keeps its numbers, with Rust's reason under it. Settings → Sources
 carries none of it any more: the machine's address, port, token and pairing stay
 under Sources.
 
@@ -350,7 +343,7 @@ green, warning amber, critical red — whatever the percentage. The meter's fill
 stays used ÷ total either way, and the host card's `Pressure:` line reads the
 level's word (`normal` / `warning` / `critical`). Linux, Windows and an agent
 predating the field keep the thresholds. Invalid edits save nothing, and a disk write failure
-restores the effective preferences while preserving the form's draft.
+restores the effective preferences and keeps what was typed.
 
 For an expected CPU or RAM warning, open the machine's **Details** and choose
 **Acknowledge CPU warning** or **Acknowledge RAM warning**. Both Table and List
@@ -371,7 +364,7 @@ resetting thresholds does not clear it; deleting a remote host does. Saves are
 applied only after persistence succeeds, and an in-flight dashboard read cannot
 replace the newly saved state with an older acknowledgement.
 
-**GitHub Repos** and **Runners** offer **Rows to show** in Configure: Automatic,
+**GitHub Repos** and **Runners** offer **Rows to show** on their pages: Automatic,
 5, 10, 20, 50 or All, independent of Summary/Detailed presentation. All grows
 the tile in the page scroll. Repos also has a checklist of repositories within
 the tile's scope; leaving every checkbox clear includes all repos, including
@@ -440,7 +433,7 @@ panels fit their rows rather than reserving an empty list area.
 Architecture comes from GitHub's ARM64, X64 or ARM labels and survives in the
 absence roster. Missing or conflicting labels render Unknown architecture.
 **Runner group labels** split a type further, by labels your runners carry.
-They are edited in any GitHub Runners tile's **Configure**, under **Group by labels**:
+They are edited on any GitHub Runners tile's page, under **Group by labels**:
 a shared setting, saved on the click, that applies everywhere runners appear —
 every GitHub Runners tile and its Full view (see [Where a setting
 lives](#where-a-setting-lives)). **A type splits only where a listed label
@@ -471,7 +464,7 @@ opens onto the runners it counted.
 The existing source warnings accompany grouped counts too.
 A **GitHub Repos** tile groups its repos **by owner** (the part of
 `owner/name` before the slash, `viewmodel::repo_owners`), laid out as
-Configure → **Layout** says: **Cards** (the default, and what a store written
+its page's **Layout** says: **Cards** (the default, and what a store written
 before the setting reads) gives each owner its own box, small owners sharing
 a row and one showing more than 8 rows spanning the tile with its rows split
 into columns (2 columns on a wide tile below 1340px overview width — including
@@ -519,7 +512,7 @@ title; long diagnostics are abbreviated visually, with complete accessible text 
 their own hover title retained. Healthy tiles and previews reserve no separate
 warning row. A tile on the overview that has warnings also carries a **Manage source** button
 beside that line, outside its clipped text (`warningAction` from `tile_view`, label
-and source from Rust, `null` when the tile has no warnings; Configure's preview card paints the warnings without it): it opens the same
+and source from Rust, `null` when the tile has no warnings; the settings page's preview card paints the warnings without it): it opens the same
 Settings route as every Manage source (`manage` with the tile's own source and
 scope), the tile's source, not the editor a single warning names. A source that
 failed with no rows says its sentence once on its tile (the empty-state line):
@@ -591,11 +584,11 @@ focus stays on the same arrow of the moved tile (the other arrow once the tile
 reaches the first or last place) and the tile is scrolled into view, so repeated
 Enter or Space presses keep moving that one tile; a failed save moves nothing. A mouse pointer cannot follow the
 tile, so after a mouse-initiated arrow move the strips ignore mouse clicks until the pointer has moved at least 2px
-(the browser's synthetic move after the repaint does not count); keyboard presses are never ignored (#888). Width edits save for the active layout breakpoint (**Compact**, **Standard**, or **Wide** — cutoffs editable in Settings → **Window** → **Layout Breakpoints**, defaulting to `800 px` and `1360 px`), with Standard stored on `width` and Compact/Wide overrides in `widths`; below 560px every width fills the row. Configure's **Width** edits the same active breakpoint.
-Other configuration saves with **Add tile** or **Apply**. **Undo** reverses successful edits in the current session.
-Failed writes preserve the previous layout and the editable form. **Hidden tiles**
+(the browser's synthetic move after the repaint does not count); keyboard presses are never ignored (#888). Width edits save for the active layout breakpoint (**Compact**, **Standard**, or **Wide** — cutoffs editable in Settings → **Window** → **Layout Breakpoints**, defaulting to `800 px` and `1360 px`), with Standard stored on `width` and Compact/Wide overrides in `widths`; below 560px every width fills the row. The settings page's **Width** edits the same active breakpoint and says which.
+Everything else about a tile is on its settings page. **Undo** reverses successful edits in the current session.
+Failed writes preserve the previous layout and what was typed. **Hidden tiles**
 opens a library with each saved tile's scope, size and current preview. **Restore**
-returns it to its saved position. **Remove tile** is available in Configure and
+returns it to its saved position. **Remove tile** is on the tile's page and in
 the hidden library; Undo restores its identity, scope, visibility and position.
 Removing or hiding a tile keeps its sources and monitoring. Layout and sources are separate: the
 optional `dashboard` store field holds tile identities, scopes and order, plus a
@@ -604,8 +597,8 @@ tiles. An intentionally empty layout stays empty. Existing sources,
 credentials and preferences are retained. Layout settings from before tile views (core rows, row spacing, host overflow, Table/List) are copied onto tiles once, on upgrade; a value with no tile to apply to is dropped.
 
 **Add tile** offers Remote machines, Repos needing attention and Linux runners
-as presets, followed by all tile types. Each preset opens the same editable draft,
-preview and placement controls; nothing saves until **Add tile** is pressed.
+as presets, followed by all tile types. Choosing one saves the tile at the end of
+the dashboard and opens its settings page; **Undo** takes it back.
 Presets use existing sources and retain unknown, waiting and failed readings.
 
 `dashboard_view` composes the existing cached panel readings; it starts no new
@@ -619,59 +612,34 @@ source's attention chip leads somewhere different, so the chip tests assert
 Rust's targets rather than recomputing them. It also carries the `Sources · N`
 chip, counted over the rows `sample-settings.json` marks as needing setup.
 `dashboard_save` validates and saves the whole layout, rolls memory back if the
-atomic disk write fails, and returns the persisted overview. The frontend keeps
-configuration drafts intact during refreshes and rejects older revisions.
-How a tile's Full view is laid out (CPU core rows, row spacing, host
-overflow, Table/List) lives in that tile's **Configure**; overview placement
-lives in **Edit dashboard**. Configure lists the tile's own settings first (name,
-scope, the repository checklist, then the page switch or its fields), then
-**Apply** / **Duplicate** / **Manage source** and **Remove tile**, and last the
-group Rust heads "Shared with every <source> tile: saved apart from Apply": the
-machine alerts, billing alerts, group labels, poll cadence and container rules.
-Machines and GitHub Runners, whose **Detail** and **Full view** pages hold three
-or more fields together, keep the **This tile** / **Detail** / **Full view**
-switch; every other source has two (`configure.singlePageSources`, derived in Rust
-from `pageFields`), so its **Detail** and **Full view** fields sit on the tile's
-page under their own subheadings and there is no switch.
+atomic disk write fails, and returns the persisted overview. The frontend sends
+one save at a time, in order, and rejects older revisions.
 
-**Configure** (and so the **Add tile** / **Duplicate tile** draft) opens as a side
-sheet: fixed to a window edge, under the toolbar, scrolling on its own
-and headed with the tile's title (the draft's title for a new tile, with **Add
-tile** under it). It overlays the grid and takes no room from it, so the width
-Rust lays the grid out at is the same open or closed, and the page under it
-does not jump to the top: it scrolls only as far as needed to bring the tile
-into view, and only vertically. The sheet is opaque, so it docks on the side
-away from its tile (#886): the right edge by default, the left edge when the
-tile would sit under a right-docked sheet and clears a left-docked one
-(`dockSheet`, measured from the rendered boxes once, as the sheet opens; it
-never flips while the sheet is open, whatever a repaint, a scroll or a Width
-change does). **Add tile** and **Duplicate tile** drafts, and a tile that neither
-side clears (a Wide tile; at 1024px a middle-column Small tile, and most tiles
-under the 640px Containers sheet), keep the right edge. (A Containers tile's Configure is 640px
-wide, because the container rules are nine columns on one line, #832.) At the grid's narrowest breakpoint (the
-container width of 560px at which the toolbar also compacts) the sheet is full
-width and covers every tile. Details, the hidden-tiles library, the catalog, the
-trouble panel and Needs Attention's **Show all** panel stay in the page flow
-above the grid.
+**A tile's settings page** is under **Tiles** in the Settings list, which has the
+tiles on the dashboard in its order, then the hidden ones, then a page for each
+type that has a source but no tile (**Not on dashboard**, with **Add to
+dashboard**). Ways to it: that list, the tile's **View** → **Configure**,
+**Configure** in the edit strip, and **Edit dashboard** in the tile's Full view.
+Adding or duplicating a tile, and a **Refresh rates** link, open it too.
+**Done** or Escape goes back to the tile it was opened from, or to its Full view.
 
-**Add tile** and **Duplicate tile** open an unsaved draft. Choose a name,
-scope, presentation, width and position against a preview of current cached
-readings. **Dashboard placement** previews the visible tile order and widths;
-**Position** can keep an existing tile in place, move it to the beginning/end,
-or place it after another visible tile. New tiles default to the end; duplicates
-default to immediately after their original. **Add tile** / **Apply** saves and
-focuses the resulting tile. Closing the draft makes no layout change (an edited
-draft asks first, see **One Apply, four save models**), and Undo
-restores the previous order. Hidden tiles retain their stored slots when keeping
-the current position. If a chosen destination disappears, choose another
-position before saving. Preview responses cannot replace a newer scope choice.
-**Manage source** preserves the draft while Settings is open and refreshes
-the available scopes on return. Resource links resolve a host or repository's
+The page has the tile's name with **Duplicate tile**, **Hide** and **Remove tile**;
+a preview that follows the live readings at the width the tile has on the
+dashboard; **Display**, **Layout** and **Other views** (Detail and Full view); and
+last **Every <source> tile**, which holds what all tiles of that type share: machine
+alerts, volumes, billing alerts, group labels, container rules and the poll
+cadence. Rust sends the sections, fields, choices and words
+(`dashboard.rs`'s `page_sections`), so a field is offered only on the sources that
+have it. `app/ui/tile-settings.js` paints the page, `tile-shared.js` its shared
+section, and `fields.js` decides when a field saves (see **How a change is
+saved**). A duplicate is saved after its original and its page opens. **Position**
+moves the tile to the beginning or after another visible tile; a destination
+that has gone is refused.
+**Manage source** links resolve a host or repository's
 saved owner; aggregate links show the relevant source types. Ambiguous or
 removed owners stay a choice instead of silently selecting another account.
 Empty filtered tiles offer **Choose scope** and retain their original scope.
-Saving uses the explicit **Add tile** / **Apply** button, so Return in a native
-picker cannot save a draft. Local sampling runs outside the lock used to read
+Local sampling runs outside the lock used to read
 cards; a slow volume lookup leaves the window responsive and marks readings
 stale after five seconds without a completed sample.
 
@@ -719,75 +687,53 @@ looks where it acts:
 
 | # | If the setting… | It lives in… |
 |---|---|---|
-| 1 | changes what a tile shows | that tile's **Configure** |
-| 2 | is about reaching a source (token, account, host, address, or the opt-in to read another program's sign-in) | **Settings → Sources**. The tile's Configure links there instead of copying the control. |
-| 3 | is app-wide, with no single tile behind it (crash reporting, updates) | **Settings** |
-| 4 | is shared by several places | can be edited from a tile's Configure, but the control **says it is shared** |
+| 1 | changes what a tile shows | that tile's **settings page** (Settings → Tiles) |
+| 2 | is about reaching a source (token, account, host, address, or the opt-in to read another program's sign-in) | **Settings → Sources** |
+| 3 | is app-wide, with no single tile behind it (crash reporting, updates) | **Settings → App** |
+| 4 | is shared by every tile of a type | the page of any tile of that type, under **Every <source> tile** |
 
 In-place actions on an item, such as hiding a volume from the Disk strip or
 acknowledging a warning in Detail, are shortcuts, not homes, and are not ruled
 on here.
 
-**One Apply, four save models** (#852). **Apply** is the tile's own button and
-the only one called that: it saves this tile from any page and **Undo** takes it
-back. A shared control saves apart from it, never undone by **Undo**: on its own
-button (**Save cadence now**, **Save thresholds now**, the group labels'
-**Add**), or as soon as it changes (container rules, the group labels' list
-actions, billing alerts, volume ticks). Rust words it in `configure.applyNote`.
-The tile's **Apply** never saves a shared control, so while a cadence, a
-machine's limits or text in the **Group by labels** box is typed but not saved
-it refuses to save the tile, keeps the Configure open, scrolls the sentence into
-view and says so inside that section (`labels.unappliedShared`). The hold is let
-go by saving the value with its section's own button, or by emptying what was
-typed: the group-label box, a cadence box or a limit field (an emptied field is
-nothing typed; text a limit's number box cannot parse, such as `-`, is typed and still
-holds). A cadence box is text, so anything typed that differs from the saved words
-holds, and a successful save puts Rust's words back in the box even when the same
-seconds were typed another way (`2m` for `2 minutes`). A machine's **Use shared defaults** tick that differs from what is saved
-also holds, and only putting the tick back or the block's own button releases
-it. Emptying never saves anything, and **Use default** is what clears a saved
-cadence. Billing alerts and container rules save on `change`, so there is
-nothing typed-but-unsaved to hold. Leaving a Configure whose own fields were
-edited asks first, inside the sheet and scrolled into view: **Close**, Escape,
-**Done editing**, another Configure (its button, or the tile's **View** menu),
-**Duplicate**, **Add tile**, a preset, **Hidden tiles**, Needs Attention, a
-tile's Detail or **Full view** (View menu) or a row, the edit strip's arrows,
-width buttons and **Hide**, and **Undo**. The question reads `Discard changes to
-<tile>?` with **Apply** (the draft's own **Add tile** label for a draft) and
-**Discard**, except for **Undo**, which offers only **Discard**: applying first
-would push the layout Undo then pops, reverting the edit just applied. Escape on
-the question keeps the edit. Dragging a tile by its handle is refused while a
-Configure is edited, as the sort headers are. An untouched Configure or Add-tile
-draft closes without asking, and a shared value typed but not saved does not
-count toward the question.
+**How a change is saved.** A tile's page has no Apply button:
+
+| What | When it saves | How to go back |
+|---|---|---|
+| A menu or a tick | when it changes | **Undo** for the tile's own settings |
+| Typed text or a number | on Enter, or when you leave the field | Escape puts the saved value back before it is sent; **Undo** after |
+| A machine's four alert limits | when you leave the row | the row's button |
+| Something shared by every tile of a type | the same way | its own **Use default** or **Remove**; **Undo** does not cover it, and the section says so |
+
+A value Rust refuses stays in its field with Rust's reason under it, and the saved
+value stays in force; nothing is clamped silently. Leaving the page saves what
+was still being typed, except a group label not yet added, which it asks about. If that is refused, Settings asks before dropping it. A
+reading never changes a field that is being typed in, is on its way to Rust, or
+was refused. Saves go one at a time and none is dropped. **Undo** sits in the top
+bar, also in Settings, and names what it takes back (`Undo GitHub Repos width`).
 
 **Worked example: runner group labels** (rule 4). The labels change what every
-GitHub Runners tile and its Full view show, so they are edited where the groups are
-seen, in a GitHub Runners tile's Configure → **Group by labels**, and the section says
-`Shared · saved immediately · applies everywhere runners appear: every GitHub Runners
-tile and its Full view.` They save on the click (`runner_group_label_add` /
-`_move` / `_remove`), not with the tile's **Apply**, because a shared list cannot
-wait on one tile's draft. They used to live in Settings, apart
-from the groups they split, where an operator who had just added one could not
-find it.
+GitHub Runners tile and its Full view show, so they are on a GitHub Runners tile's
+page, under **Every GitHub Runners tile** → **Group by labels**. They save on the
+click (`runner_group_label_add` / `_move` / `_remove`).
 
 **Where things are today**, and the follow-up that applies the pattern to what
 does not fit it yet:
 
 | Setting | Lives in | Fits? |
 |---|---|---|
-| Rows to show, repo checklist, Disk strip, runner view (and Repos sorting, by its column headers) | the tile's Configure, or the tile itself | rule 1 |
-| Runner group labels | GitHub Runners tile Configure, marked shared | rule 4 |
-| Container Group Rules | Containers tile Configure, marked shared (#613) | rule 4 |
+| Rows to show, repo checklist, Disk strip, runner view (and Repos sorting, by its column headers) | the tile's page, or the tile itself | rule 1 |
+| Runner group labels | any GitHub Runners tile's page | rule 4 |
+| Container Group Rules | any Containers tile's page (#613) | rule 4 |
 | Accounts, tokens, hosts, providers | Settings → Sources | rule 2 |
 | The Actions billing organization and its billing token (a fine-grained PAT of its own, never the GitHub account's) | Settings → Sources → **Actions billing** | rule 2 |
 | Crash reporting, updates | Settings → **Privacy**, Settings → **About** | rule 3 |
 | Window size readout (a `width × height` pill next to the top-right controls for describing breakpoints) | Settings → **Window** | rule 3 |
-| The Actions billing spike multiple and floor, and the self-hosted repo list | Actions billing tile Configure (**Billing alerts**), marked shared, saved on the change (#770) | rule 4 |
-| CPU/RAM thresholds, per-machine overrides, the hidden-volume list | Machines tile Configure (**Machine alerts**, **Volumes shown**), marked shared; the Disk strip's and Detail's Hide / Unhide stay as shortcuts | rule 4 ([#612](https://github.com/Sassy-Dog/solador/issues/612)) |
-| Poll cadence of Containers, GitHub (Repos and Runners), Services, AI Usage (local logs; API spend; plan limits), Usage (metered providers), Azure Cost, Actions billing and Sentry Crons | that source's tile Configure (**Poll cadence**), marked shared, with its floor and the reason for it; a cadence two tiles share is labelled per tile by what it moves there first and what else it polls (AI Usage: "API spend and Copilot — also polls Neon, Sentry and Vercel for Usage"), and only a metered cadence's help ends with the spend-decision sentence (Containers, Services and the Claude rollups do not) (#859) ([#614](https://github.com/Sassy-Dog/solador/issues/614)) | rule 4 |
-| Refresh Interval (it drove GitHub, Services and the Claude rollups together) | **split, not moved** ([#615](https://github.com/Sassy-Dog/solador/issues/615)): neither rule 3 nor rule 4 as one setting, because it drove two unrelated loops and rule 4 would have made one tile's Configure move three other tiles. Each source now has its own cadence and its own floor, edited in its tile's Configure like the rest; GitHub's is one cadence on **both** the Repos and the GitHub Runners tile. A store that had chosen 30s or 5m is carried into all three on load. Settings no longer has it; **Refresh rates** lists all nine cadences read-only instead, each row linking to the Configure of the first visible tile of each source that carries it (two links on the GitHub and metered rows, none when no such tile is on the overview) ([#858](https://github.com/Sassy-Dog/solador/issues/858)) | rule 4 |
-| CPU core rows, Row spacing, host overflow, Detail / Full view Table-or-List | the tile's Configure → **Full view** / **Detail** page (Machines and GitHub Runners) or the same fields under subheadings on the tile's page (every other source), per tile | rule 1 ([#647](https://github.com/Sassy-Dog/solador/issues/647)) |
+| The Actions billing spike multiple and floor, and the self-hosted repo list | any Actions billing tile's page (**Billing alerts**) (#770) | rule 4 |
+| CPU/RAM thresholds, per-machine overrides, the hidden-volume list | any Machines tile's page (**Machine alerts**, **Volumes shown**); the Disk strip's and Detail's Hide / Unhide stay as shortcuts | rule 4 ([#612](https://github.com/Sassy-Dog/solador/issues/612)) |
+| Poll cadence of Containers, GitHub (Repos and Runners), Services, AI Usage (local logs; API spend; plan limits), Usage (metered providers), Azure Cost, Actions billing and Sentry Crons | the page of any tile of that source (**Poll cadence**), with its floor and the reason for it; a cadence two tiles share is labelled per tile by what it moves there first and what else it polls (AI Usage: "API spend and Copilot — also polls Neon, Sentry and Vercel for Usage"), and only a metered cadence's help ends with the spend-decision sentence (Containers, Services and the Claude rollups do not) (#859) ([#614](https://github.com/Sassy-Dog/solador/issues/614)) | rule 4 |
+| Refresh Interval (it drove GitHub, Services and the Claude rollups together) | **split, not moved** ([#615](https://github.com/Sassy-Dog/solador/issues/615)): neither rule 3 nor rule 4 as one setting, because it drove two unrelated loops and rule 4 would have made one tile's page move three other tiles. Each source now has its own cadence and its own floor, edited on its tile's page like the rest; GitHub's is one cadence on **both** the Repos and the GitHub Runners tile. A store that had chosen 30s or 5m is carried into all three on load. Settings no longer has it; **Refresh rates** lists all nine cadences read-only instead, each row linking to a page of each source that carries it: its first visible tile's, else a hidden one's, else the type's own page (two links on the GitHub and metered rows, none when nothing feeds the source) ([#858](https://github.com/Sassy-Dog/solador/issues/858)) | rule 4 |
+| CPU core rows, Row spacing, host overflow, Detail / Full view Table-or-List | the tile's page → **Other views**, per tile | rule 1 ([#647](https://github.com/Sassy-Dog/solador/issues/647)) |
 
 ### Settings and sources
 
@@ -1438,7 +1384,7 @@ frontend passes the grid's measured width and applies the answer.
 `hostTabs` is the **overflow mode**, and it is the same argument one layer down.
 Below the side-by-side breakpoint the cards stack — every host stays visible,
 which is the point of an always-on cockpit — unless the operator picks *Show as
-tabs* in the Machines tile's Configure (**Full view** page), and then one card shows at a time behind a bar.
+tabs* on the Machines tile's page (**Other views** → **Full view**), and then one card shows at a time behind a bar.
 Which of those happens is `viewmodel::cockpit::host_tabs`, and its three
 conditions are `HostsPanel.content`'s: `columns <= 1`, more than one host, and
 the preference set. A `columns <= 1 && hosts > 1` written in JS would be that
@@ -1604,14 +1550,11 @@ folding rows.
 
 **Order is the contract** for whatever you do configure: matching is
 first-match-wins, so a hide rule above a collapse rule changes what the panel
-shows. Rules are edited in any Containers tile's **Configure**, under **Container
-Group Rules** (#613), beside the rows they hide, collapse or group — not in
-Settings, which no longer carries them. The list is shared by every Containers
-tile and the Full view, so the section says `Shared · saved immediately ·
-applies everywhere containers appear: every Containers tile and the Full view.`
-and, like the runner group labels, saves on the change (`container_rule_add` /
+shows. Rules are edited on any Containers tile's page, under **Container
+Group Rules** (#613). The list is shared by every Containers tile and the Full
+view, and, like the runner group labels, saves on the change (`container_rule_add` /
 `_set` / `_move` / `_remove`, each answering with the re-rendered dashboard)
-rather than with the tile's **Apply**, and stays out of the dashboard's undo
+and stays out of the dashboard's undo
 history. Because position is priority, each row has **↑** / **↓** arrows
 (`container_rule_move`, #832) that swap the rule with its neighbour; Rust's
 `first` / `last` flags disable the arrow at an end, and keyboard focus follows
@@ -1627,8 +1570,8 @@ dropped. The editor's payload rides on the Containers source as `ruleEditor`
 
 The CI-visibility half of the cockpit, both fed by one poll pass over
 [`crates/github`](../crates/github) and both on
-**`PanelInterval::GitHub`** — one poll, one cadence, edited from either tile's
-Configure (30s floor, 60s default). It was the store's shared
+**`PanelInterval::GitHub`** — one poll, one cadence, edited on either tile's
+page (30s floor, 60s default). It was the store's shared
 `refresh_interval_secs` until [#615](https://github.com/Sassy-Dog/solador/issues/615).
 
 ```js
@@ -1645,7 +1588,7 @@ await window.__TAURI__.core.invoke("runners");
   "loading": false,                      // true while the panel is still filling in
   "availability": {"label": "Operational", "color": "#1c6b41", "detail": "GitHub Actions is operational and …"},
   "columns": [{"label": "REPO", "width": 96.0}, {"label": "ISSUES", "width": 36.0}, {"label": "READY", "width": 28.0}, {"label": "PRS", "width": 20.0}, {"label": "DEP", "width": 20.0}, …],
-  "layout": "cards",                     // or "sections": the tile's Configure → Layout
+  "layout": "cards",                     // or "sections": the tile's Layout setting
   "owners": [{"owner": "acme", "dotColor": "#e0a03a", "spans": false,
               "totalsText": "17 issues · 9 PRs · 5 Dependabot · 1 running",
               "cells": […],                // the totals under the columns, for Sections
@@ -2244,8 +2187,8 @@ vendor's failure from reading as the other's.
                      //   later days are absent. `spark()` draws it; the JS computes nothing
   "trendNote": null, // {"text": "the daily trend starts on the 2nd", "color"} when the newest day is the 1st
                      //   (no line); `trend` and `trendNote` are both null for a failed read or no usage
-  "billingAlerts": {"heading": "Billing alerts", "shared": …, "help": …,
-                    "fields": [{"id", "kind", "label", "value"}, …]},   // Configure's editor, always present
+  "billingAlerts": {"heading": "Billing alerts", "help": …,
+                    "fields": [{"id", "kind", "label", "value"}, …]},   // the page's editor, always present
   "breakdowns": [{"title": "BY SKU", "rows": […]}, {"title": "TOP REPOS", "rows": […]}],
   "footer": null,     // the poller, per half: "⚠ usage: …" / "⚠ budget: …", window 1.5 cycles
   "freshness": null   // the poller's clock, per half, merged into one header line
@@ -2973,13 +2916,15 @@ live. The gap is now this app's alone to close.
 
 The **Settings** icon opens an in-app view with one list down its side and the
 chosen page beside it. The list never goes away and marks the open page. Under
-**Sources** it has **Add source**, **All sources** and every configured source,
+**Tiles** it has a page for every tile, then for every type that has a source but
+no tile (see [Dashboard tiles](#dashboard-tiles)). Under **Sources** it has **Add source**, **All sources** and every configured source,
 grouped as All sources groups them, with a dot on each one that needs attention
 (the dot's label is that source's status). Under **App** it has **Refresh rates**
 (the read-only cadence index), **Window** (the window size readout and the layout
 breakpoints), **Privacy** (crash reporting) and **About**. The entries, their
 order and every word are `settings::nav_section`'s (`nav` in the payload); a page
-is one id, `source:` plus a row's id for a source.
+is one id: `tile:` plus a tile's id, `tile-type:` plus a source type, or `source:`
+plus a row's id.
 
 At 800px and below the list and the page take turns: the gear opens the list,
 choosing an entry shows its page, and **← Settings** goes back with anything
@@ -3009,9 +2954,9 @@ capability](#the-one-granted-capability) for the single entry that does.
 | Command | What it does |
 |---|---|
 | `settings_view` | the whole surface, including a `stored: bool` per credential |
-| `actions_billing_save_alerts` | the Actions billing tile's **Billing alerts** from its Configure (#770): `alerts` is `{spikeMultiple, spikeFloorMinutes, selfHostedRepos}` (the list as comma-separated text), saved whole on the change. Validation (`store::actions_billing_alerts`) **refuses, never clamps**, one sentence each (a multiple not above 1; a floor that is not a whole number of at least 1 minute; an empty repo name; a name containing `/`, since the report gives the bare repo name) and writes nothing; duplicates fold. Answers with the re-rendered dashboard, so the tile is re-flagged without a poll |
-| `machine_save_alerts` | shared CPU/RAM warning and critical limits (`hostId: null`), or one machine's override (`local` or a configured host UUID), from the Machines tile's Configure. Null `thresholds` resets shared defaults or removes that machine's override. Validation (`store::machine_alerts`) and save failures preserve the previous effective values and reject with the sentence; success answers with the re-rendered dashboard |
-| `panel_interval_save` | one panel's poll cadence, by its `panel_intervals` key, from that source's tile Configure. **Refused, not clamped**: a value under the panel's floor writes nothing and rejects with `IntervalRejection::user_message` — which names the panel, the floor, why that floor exists and what was asked for. Storing the floor instead would leave an operator looking at a number they did not choose. The argument is the **typed text** (`text`), read by `store::settings::parse_interval` on the ladder `interval_label` prints (`90 seconds`, `15 minutes`, `4 hours`, `1 hour`, or `90s`, `15m`, `4h`, case-insensitive): text that is not a duration (empty, a fraction, a negative, a bare number, an unknown unit) is refused with `IntervalRejection::Unreadable`, whose sentence names the accepted forms. The count is read with saturating arithmetic into a `u64`, so a value over the largest storable cadence (`u32::MAX` seconds) is refused through `IntervalRejection::AboveCeiling`, in Rust's words and not serde's ([#649](https://github.com/Sassy-Dog/solador/issues/649), [#860](https://github.com/Sassy-Dog/solador/issues/860)). `panel_interval_save_in` keeps the seconds-based core, so the floor check is unchanged. Saves on the click; success wakes that panel's loop and answers with the re-rendered dashboard |
+| `actions_billing_save_alerts` | the Actions billing tile's **Billing alerts** from its page (#770): `alerts` is `{spikeMultiple, spikeFloorMinutes, selfHostedRepos}` (the list as comma-separated text), saved whole on the change. Validation (`store::actions_billing_alerts`) **refuses, never clamps**, one sentence each (a multiple not above 1; a floor that is not a whole number of at least 1 minute; an empty repo name; a name containing `/`, since the report gives the bare repo name) and writes nothing; duplicates fold. Answers with the re-rendered dashboard, so the tile is re-flagged without a poll |
+| `machine_save_alerts` | shared CPU/RAM warning and critical limits (`hostId: null`), or one machine's override (`local` or a configured host UUID), from the Machines tile's page. Null `thresholds` resets shared defaults or removes that machine's override. Validation (`store::machine_alerts`) and save failures preserve the previous effective values and reject with the sentence; success answers with the re-rendered dashboard |
+| `panel_interval_save` | one panel's poll cadence, by its `panel_intervals` key, from the page of a tile of that source. **Refused, not clamped**: a value under the panel's floor writes nothing and rejects with `IntervalRejection::user_message` — which names the panel, the floor, why that floor exists and what was asked for. Storing the floor instead would leave an operator looking at a number they did not choose. The argument is the **typed text** (`text`), read by `store::settings::parse_interval` on the ladder `interval_label` prints (`90 seconds`, `15 minutes`, `4 hours`, `1 hour`, or `90s`, `15m`, `4h`, case-insensitive): text that is not a duration (empty, a fraction, a negative, a bare number, an unknown unit) is refused with `IntervalRejection::Unreadable`, whose sentence names the accepted forms. The count is read with saturating arithmetic into a `u64`, so a value over the largest storable cadence (`u32::MAX` seconds) is refused through `IntervalRejection::AboveCeiling`, in Rust's words and not serde's ([#649](https://github.com/Sassy-Dog/solador/issues/649), [#860](https://github.com/Sassy-Dog/solador/issues/860)). `panel_interval_save_in` keeps the seconds-based core, so the floor check is unchanged. Saves when the field is left; success wakes that panel's loop and answers with the re-rendered dashboard |
 | `panel_interval_clear` | forget one panel's override, restoring *never configured* — which is not the same as setting it to today's default: the first follows the constant if it moves, the second pins the panel to today's number |
 | `settings_save_source` | everything a source's steps chose, in one call at Finish (a thin command over `store::source_save::save_source_intending`, which owns the source table, the refusals and their order, the writes and the rollback (`save_source_removing`, `save_source_with` and `save_source` wrap it with no intents); the shell hands it the plan opt-in, the dashboard rules and the wakes): `kind`, the `row` (a GitHub account's id, absent for an account Finish creates and for every source with one configuration), the `parts` still ticked (an empty list is Remove source), the key if one was typed, `inputs` (the non-secret values typed on the parts, by input id, such as Neon's `orgId`; omitted for a source with none), `addTile`, and `forgetKey` and `reuseUrl` (OpenClaw's intents, never the token: forget the stored bearer token, and the gateway address the stored token may be sent to; each omitted unless chosen, and `store::source_save::save_source_intending` refuses a changed address that would keep a stored token without `reuseUrl` naming it, before any write), and `removeTiles` (the ids of the tiles the operator agreed to remove with the source, omitted when none is offered; `store::source_save::save_source_intending` refuses any id that is not a tile this very save leaves with no source, before the first write). Answers `{status, settings, saved}`. `saved: false` keeps the steps open: every refusal comes before the first write and changes nothing, and only an I/O failure can follow a write, when the flags, the inputs and the tile go back, a key or plan already written stays, and Finish is safe to repeat. The key goes to the credential store, and the argument is never logged |
 | `settings_set_crash_reporting` | the crash-reporting opt-in, off by default. Saves on the spot rather than under Apply — consent is not a draft. **Off applies before the save and regardless of whether it succeeded**; on is recorded only if it persisted, and still needs a relaunch to do anything ([`crashreport`](../crates/crashreport)) |
@@ -3055,7 +3000,7 @@ a portfolio fetch on a credential it has no use for.
 | a panel's poll cadence — set or cleared | that one panel's loop, and no other (`wake_panel`, which dispatches on the pure `wake_target`, a test pinning each cadence's loop). The save also refreshes the staleness windows cached in panel state (GitHub, Claude rollups, Services) from the store (`sync_cadences`) before the re-render, so a shortened cadence does not leave the previous pass's window on screen; Containers (2.5 cycles, never under 30s, [#633](https://github.com/Sassy-Dog/solador/issues/633)), Azure Cost (cadence + 1h) and the plan limits (twice the cadence) read their cadence at render time and need no such step; Sentry Crons and the metered Usage providers read theirs at render time too, each its own, and their window is 1.5 cycles of it, so the save moves it in the same response ([#635](https://github.com/Sassy-Dog/solador/issues/635)). The loops re-read the store each pass, so the change would apply anyway — on the *old* cadence's schedule, which on the Azure row is four hours away. The usage wake is not forced onto its provider half: that loop recomputes whether a provider pass is due from the cadence it just re-read, so the new rhythm applies without spending three vendor requests |
 | Finish on OpenClaw's steps (the gateway URL and the optional bearer token; Remove source too), **Retry now** | the OpenClaw session (`SourceWake::OpenClaw` notifies `openclaw_wake`) — cutting short the *session*, not a sleep |
 | the Sentry quota, the Azure budget, the two Neon rates | nothing of their own — all four are read at render time. They are saved at a source's Finish, which wakes that source's loops as above |
-| a container group rule (`container_rule_*`, from a Containers tile's Configure) | nothing — the rules are read at render time too, by `containers` |
+| a container group rule (`container_rule_*`, from a Containers tile's page) | nothing — the rules are read at render time too, by `containers` |
 | a host added / removed / disabled | nothing; `reload_hosts` reconciles poll **tasks** instead |
 
 #### Waking up with the machine
@@ -3106,7 +3051,7 @@ are not Settings mutations any more: they answer with the re-rendered dashboard,
 like the runner group labels.)
 
 **The rules editor writes one field per call, and that is the whole of its
-concurrency story.** (It lives in a Containers tile's Configure now, #613; the
+concurrency story.** (It is on a Containers tile's page, #613; the
 commands are `container_rule_add` / `container_rule_set` / `container_rule_move` /
 `container_rule_remove` and answer with the dashboard view.) the original builds a `Binding` per `WritableKeyPath` that
 re-reads the persisted list on *every* access, precisely so editing a rule's
@@ -3150,7 +3095,7 @@ Two things worth knowing about this surface:
   ([#615](https://github.com/Sassy-Dog/solador/issues/615)): it drove two
   unrelated loops (`github_loop`, with the Services pass inside it, and
   `usage_loop`'s Claude rollups), so it split into three cadences, one per
-  source, each in its tile's Configure — GitHub (shared by Repos and Runners),
+  source, each on its tile's page — GitHub (shared by Repos and Runners),
   Services, Claude rollups — with a 30s floor and a 60s default, and any
   non-default value a store had chosen carried into all three on load (see
   *Applied without a restart* above and **Where things are today**). The
@@ -3165,20 +3110,19 @@ Two things worth knowing about this surface:
   protects ([#300](https://github.com/Sassy-Dog/solador/issues/300)) and re-read
   by its loop every pass ([#301](https://github.com/Sassy-Dog/solador/issues/301)),
   so a change applies on the next tick. Since
-  [#614](https://github.com/Sassy-Dog/solador/issues/614) the control is in the
-  Configure of the tile(s) each feeds (**Poll cadence** — Containers, GitHub
+  [#614](https://github.com/Sassy-Dog/solador/issues/614) the control is on the
+  page of the tile(s) each feeds (**Poll cadence** — Containers, GitHub
   Repos and Runners, Service Health, AI Usage (three: local logs, API spend and
   plans), Usage (metered providers), Azure
   Cost, Actions billing, Sentry Crons), not
   here; it was this tab's **Panel Poll Cadence**
-  group ([#337](https://github.com/Sassy-Dog/solador/issues/337)). The Configure's
-  cadence control says it is
-  shared by every tile of that source and the Full view, saves on the click
-  (`panel_interval_save` / `panel_interval_clear`, which wake the one loop each)
+  group ([#337](https://github.com/Sassy-Dog/solador/issues/337)). It
+  names the tiles it applies to when there is more than one type, saves when the field
+  is left (`panel_interval_save` / `panel_interval_clear`, which wake the one loop each)
   and shows its floor and *why that floor exists* before anybody trips over it,
   because a limit an operator only meets by being refused is indistinguishable
   from the control being broken. Settings → Refresh rates only lists all nine
-  cadences, read-only, with a link to each owning tile's Configure at its field
+  cadences, read-only, with a link to an owning page at its field
   ([#858](https://github.com/Sassy-Dog/solador/issues/858)). There is still no
   control for the 1 Hz host poll, the 10s agent-health poll or the once-a-minute
   read of each host's plan limits: none has a
@@ -3186,17 +3130,14 @@ Two things worth knowing about this surface:
   **host overflow mode**, the Runners / Detail Table-or-List choices and a
   Repos tile's Cards-or-Sections **Layout** are per-tile fields (`coreRowSpan`,
   `rowGapPx`, `hostOverflow`, `detailView`, `runnerFullView`, `repoLayout` on
-  the overview's tile), edited in that tile's Configure
-  (a **This tile** / **Detail** / **Full view** switch built from Rust's
-  `TILE_VIEWS` on Machines and GitHub Runners; the same fields under
-  **Detail** and **Full view** subheadings on the tile's page for every other source)
+  the overview's tile), edited on that tile's page
   and validated per tile by `dashboard_save`. The range-bounded two
   (`coreRowSpan`, `rowGapPx`) are described by `crates/store`'s
   `TileRangeField::spec()`, which maps each key to its range and default: the
   `CORE_ROW_SPAN_RANGE` / `DEFAULT_CORE_ROW_SPAN` and `ROW_GAP_PX_RANGE` /
   `DEFAULT_ROW_GAP_PX` constants in `settings.rs`. Other code reads those
-  constants directly too, among them `validate_view_settings`, Configure's
-  field limits (`configure()`) and `DashboardTile::new`. Each field's
+  constants directly too, among them `validate_view_settings`, the settings page's
+  field limits (`page_sections()`) and `DashboardTile::new`. Each field's
   deserialiser and serde default read `spec()`, so a hand-edited `store.json`
   clamps on read: `null` reads the default, a value serde reads as a `u8` is
   clamped into the range, and anything else (300, -1, 3.5, `4.0`, `1e0`,
@@ -4180,7 +4121,7 @@ and that immediacy is itself the check on the corresponding wake:
 |---|---|---|
 | `github_wake` / Repos / Runners | Settings → Sources → Add source → GitHub: name it, paste a fine-grained PAT, **Next**, **Next**, **Finish** (`settings_save_source` with `kind: account`). Then open the account's row, **Token and organizations…**, **Back**/**Cancel** out of a changed name or token, and reopen the steps the same way | both panels fill within seconds of Finish. Back and Cancel changed nothing: the reopened steps show the saved name, and the token field is empty with "A token is stored". A second account added the same way starts from empty fields, and its Finish leaves the first account's token and organizations alone. `—` (not `0`) under LOCAL/WT for a repo absent from `~/Repos`. |
 | `settings_save_source` (`kind: account`) / Remove source | open an account's row, **Token and organizations…**, **Remove source**, read the last step (`Remove <account>?`), **Remove** | removes only that account and its token; the last step named the repos that become unattributed, and the status line repeats them. The other account is untouched, and while it is set up the step offers no tile and reads `Its tiles stay on the overview, because another source still feeds them.` (only the last account offers a ticked `Also remove the GitHub Repos tile and the GitHub Runners tile`; remove the last account with the tick on and both tiles leave the overview) |
-| `settings_remove_host` / `settings_remove_status_vendor` (#819) | first give one host a custom alert: **Edit dashboard** → the Machines tile's **Configure** → **Machine alerts** (`machine_save_alerts`), set that host's override; or acknowledge a CPU/RAM warning from the Machines tile's **Details** on the dashboard (acknowledging is a dashboard control, not a Settings one). Then open a host's row (Settings → Sources → the host): **Remove** sits beside **Save changes**, not beside **Test**. On a **paired** host, press **Remove**, read the sentence, press **Cancel** (never confirm: that forgets its pin and deletes its token, and you would re-pair). On a throwaway **unpaired** host, press **Remove**, read the sentence, **Cancel**, then **Remove** again and press the confirm's **Remove**. Do the same read-and-Cancel on a status page's row, then confirm it on a throwaway one | the host's sentence names only what that host has: its token when one is stored, its pinned certificate only when it is paired, its alert settings only when it has an override or an acknowledgement (the unpaired host's never mentions a pin); focus lands on **Cancel**; **Cancel** changes nothing; a status page's sentence names the Service Health tile; the confirm's **Remove** deletes the row, and for a host with a stored token that token leaves the OS credential store (a failed delete says so in the status line). The unreadable-store wording (`any token it has is deleted…`, and `Not read` on the host's Sources row) has no manual step: nothing in this repo gives a reversible way to make the OS store refuse a read, so it is covered by the Rust tests `a_credential_store_that_will_not_answer_leaves_sentry_unread_not_absent`, `a_hosts_remove_prompt_names_only_what_it_has`, `each_host_row_says_its_token_state_in_the_remove_prompt` and `a_hosts_sources_row_does_not_call_an_unread_token_missing` |
+| `settings_remove_host` / `settings_remove_status_vendor` (#819) | first give one host a custom alert: the Machines tile's **View** → **Configure** → **Machine alerts** (`machine_save_alerts`), type a limit in that host's row and leave the row; or acknowledge a CPU/RAM warning from the Machines tile's **Details** on the dashboard (acknowledging is a dashboard control, not a Settings one). Then open a host's row (Settings → Sources → the host): **Remove** sits beside **Save changes**, not beside **Test**. On a **paired** host, press **Remove**, read the sentence, press **Cancel** (never confirm: that forgets its pin and deletes its token, and you would re-pair). On a throwaway **unpaired** host, press **Remove**, read the sentence, **Cancel**, then **Remove** again and press the confirm's **Remove**. Do the same read-and-Cancel on a status page's row, then confirm it on a throwaway one | the host's sentence names only what that host has: its token when one is stored, its pinned certificate only when it is paired, its alert settings only when it has an override or an acknowledgement (the unpaired host's never mentions a pin); focus lands on **Cancel**; **Cancel** changes nothing; a status page's sentence names the Service Health tile; the confirm's **Remove** deletes the row, and for a host with a stored token that token leaves the OS credential store (a failed delete says so in the status line). The unreadable-store wording (`any token it has is deleted…`, and `Not read` on the host's Sources row) has no manual step: nothing in this repo gives a reversible way to make the OS store refuse a read, so it is covered by the Rust tests `a_credential_store_that_will_not_answer_leaves_sentry_unread_not_absent`, `a_hosts_remove_prompt_names_only_what_it_has`, `each_host_row_says_its_token_state_in_the_remove_prompt` and `a_hosts_sources_row_does_not_call_an_unread_token_missing` |
 | `settings_save_status_vendor` with an `id` (change in place), `settings_probe_status_vendor` on a stored address | on a scratch store with network access, Settings → Sources → **Add source** → **Status page**, type `https://www.githubstatus.com`, **Find components**, pick the first component, name it `Scratch`, **Add**. Open the new row, untick **Monitor this source**, then press **Change component…**. Without typing an address, read the picker and the name field, pick a different component, change the name to `Scratch two`, and press **Save**. Press **Back** and count the Status page rows in the Sources list. Open the row again, press **Change component…** and **Cancel** | **Change component…** finds the components at once, with no address typed; the name field already reads `Scratch` and the picker is on the component picked at Add. **Save** says `Saved Scratch two.` (an add says `Added …`), no notification follows the change (a changed component seeds afresh, so the new component is never announced as recovering from the old one's state), the Sources list still holds one `Scratch two` row (not two) with the new component under **Watching**, and **Monitor this source** is still unticked. **Cancel** changes nothing. Fail: `Added …` after a change, a second row, **Monitor this source** ticked again, an address field to retype, a picker that is empty or missing with no reason shown, or a banner such as `… recovered` / `… operational again` after the change (a false transition from the old component's status), or the old component's status under the new name |
 | `settings_save_source` org input / `settings_set_account_org` / Runners | on an account's second step, type an org into **Organizations** and **Finish**; then edit it out and **Finish** again. On the card, **Watch** an offered org, then press that org's **Unwatch** | the Runners panel fills within seconds, and empties just as fast — dropping to "no organizations selected — choose them in Settings → Sources → GitHub". Watching the same org from a second account is refused at Finish with the owner named, and nothing is saved |
 | org **Unwatch** (`settings_set_account_org`, `selected: false`, #863; a fixture account with a fake token is enough, no org needs to exist) | with an account that watches two orgs (type `acme, beta` into **Organizations** in its steps and **Finish**), open its card, press **Unwatch** beside `acme`, then beside `beta` | **Pass:** after the first press `acme` leaves the list on the same frame, the status line says `Saved.`, `beta` is the focused control (Tab moves on from it, not from the top of the page); after the second the list reads `No organizations watched` and the **Runner organizations** heading holds focus. **Fail:** the org stays listed, focus falls to the top of the page (press Tab and see where it goes), the status line is blank, or an org is dropped that you did not press |
@@ -4190,7 +4131,7 @@ and that immediacy is itself the check on the corresponding wake:
 | `open_about_link` (#870; the IPC boundary is not automated, and this row is the only coverage) | open **Settings → About** on any build and press **GitHub Repository**, **Report an Issue** and **Documentation**, one after the other, then **Tab** to one (on macOS, turn on System Settings → Keyboard → **Keyboard navigation** first, or use Option-Tab, because WebKit's Tab skips buttons otherwise) and press **Enter** | the default browser comes forward and loads, in a new tab or window, `https://github.com/Sassy-Dog/solador`, then `.../solador/issues`, then `.../solador#readme`, each the page its label names, and Solador's own window never navigates. Pressing a link and seeing nothing happen, or the cockpit's own window turning into a web page, is the defect; a blank status line proves nothing, because the opener does not wait for the browser: on macOS it only starts `/usr/bin/open`, and on Windows it hands the URL to the shell (`ShellExecuteExW`). The sentence `Solador could not open that link in your browser.` (in Settings' top bar, beside **Done**) appears only when that hand-off itself fails |
 | the needs-approval notifier | with a PAT saved and the panel already populated, add a repo that has a run **parked at a deployment-protection gate** under Settings → Sources → GitHub (type its name into **Add a repo** on its account's card and tick it, or type its full `owner/name` and choose **Add … by name**) | one banner, `{repo} · needs approval`, within seconds. It must **not** repeat on later passes, and adding a repo with no gate must produce nothing — step 11 |
 | `settings_discover_repos` / `settings_search_repos` | open a GitHub account under Settings → Sources, wait for the line under **Add a repo** to change from *Reading what this token can access…*, then type part of a repo name, press **ArrowDown** and **Enter**, then **Escape** | the line says how many repos the token can read; matches appear as you type with the match in bold and "N of M match" under them; Enter ticks the highlighted repo, which joins **Watched repos** under its owner's heading while the box keeps its text; Escape empties the box. Typing a full `owner/name` the token can't list offers **Add … by name** |
-| `repoLayout` (`dashboard_save`) | **Edit dashboard** → a GitHub Repos tile watching repos from two owners → **Configure** → **Layout**: **Sections**, then back to **Cards**; open its **Full view** after each | Sections is one table with a header row per owner carrying its totals; Cards gives each owner its own box, small owners side by side. The Full view follows the tile each time, and the choice survives a relaunch |
+| `repoLayout` (`dashboard_save`) | a GitHub Repos tile watching repos from two owners → **View** → **Configure** → **Layout**: **Sections**, then back to **Cards**; open its **Full view** after each | Sections is one table with a header row per owner carrying its totals; Cards gives each owner its own box, small owners side by side. The Full view follows the tile each time, and the choice survives a relaunch |
 | `agentRelease` on each host row (`settings_payload` → `connections_section` and `hosts_tab`, `agent_release_loop`, #489, #865) | Settings → Sources: the seeded host's row, then open it. Then, against a real agent with `\|$TOKEN` on `SOLADOR_SEED_HOST` | the row in the Sources list ends with, and the open host's editor carries, the same persistent line with **no Test press**. With no token (the default smoke run) it reads `Agent version — · not compared with releases`, because no health read can land. With a live agent it reads `Agent v<version> · …` and, while no `agent-v*` release has been published (the feed 404s), `no agent release published yet` in a muted colour — **never** `up to date`, and never amber or red. Amber appears only as `<release> available` beside a host whose CalVer is lower than a verified release. Terminal: one `agent release: …` line at startup, then hourly (`newest verified is …`, `none published yet`, or `the check failed: …`). A line that stays `checking for a newer release…` for more than a few seconds with a network means `agent_release_loop` never ran |
 | `plans` on a host's row, and a host's plan cards (`host_plans_loop`, `settings_payload` → `hosts_tab`, `plan_usage::view`; **owed to the operator**: it needs a released agent that serves `/v1/plans`, on a host that opted in with `install.sh --plan-usage=claude,codex`, and no step here can be run without a sign-in there) | Record outcomes and wording only, never a figure: this repository is public. With an AI Usage tile on the overview and this machine's own **Plan limits** off: (1) add that host and wait up to a minute. (2) Open its row in Settings → Sources. (3) Turn **Plan limits** on here, signed in to the same subscription. (4) On the host, run the installer with `--plan-usage=off`, wait a minute, and reopen Settings | **Pass:** (1) the tile shows the host's plan with `from <host> · …m ago` under it and no warning, and no "isn't set up" line for that vendor. (2) The open host reads `Plan limits: Claude, Codex`, or the one that was turned on, with the reason in brackets after one that fails. (3) There is still one card for the subscription, and Settings says its limits aren't requested from here while the host has a current reading. (4) The line and the host's figures are gone, and this machine reads for itself. **Fail:** two cards for one subscription, an ID, a hash or an email anywhere on screen or in the terminal, or a line for a host that reports nothing |
 | The `Sources · N` chip (`dashboard_view` over the `App::stored_secrets` snapshot, `settings_view` with route `setup`, `settings_add_host` / `settings_remove_host`, #871) | on the checklist's scratch store, whose seeded host has no token: (1) on the overview, read the amber chip at the end of the Needs Attention row and press it. (2) On the page that opens, press **All sources**, then **Add source** → **Remote host**, give it a name and address `100.100.100.101`, leave **Agent token** empty and press **Add Host**; press **Done**; read the chip, then press it. (3) Open the second host's row and press **Remove**, then the confirm's **Remove**; press **Done** and read the chip. (4) Open **Settings** → **Sources** again, open the seeded host's row, type any made-up **Agent token**, press **Save changes**, then **Done**. *Note, not a step:* a token deleted in Keychain Access, outside the app, is not counted until Settings is next opened, which is the decided trade-off | **Pass:** (1) the chip reads `Sources · 1` and opens Settings → Sources on a page headed `Sources that need setup` that lists only the seeded host's row, with no group heading and an **All sources** button. (2) The full Sources page returns; after **Add Host** and **Done** the chip reads `Sources · 2`, and pressing it lists both host rows. (3) The chip reads `Sources · 1` again. (4) The chip leaves the Needs Attention row: it never reads `Sources · 0`. **Fail:** a chip that waits for a relaunch or for Settings to be opened again after a save or a removal; `Sources · 0`; a page that lists a row that does not need setup; a heading with nothing under it; no chip ever appears after launch while the seeded host has no token |
@@ -4199,31 +4140,30 @@ and that immediacy is itself the check on the corresponding wake:
 | `settings_add_host` / `settings_save_host` probe (#856) | with `SOLADOR_SEED_HOST=name\|100.100.100.100\|7878` set, open Settings → Sources → **Add source** → Remote host, fill a second name, address `100.100.100.101` and any made-up token, press **Add Host**; then open that new host's row and press **Save changes** with the token left alone. Then **Add source** → Remote host again, fill a name, address `203.0.113.5` and a made-up token, leave **Check certificate** unpressed, and press **Add Host** | each line can take up to 5 s (the agent client's 5 s request timeout) to appear. The top-bar status reads `Added {name}. ✗ unreachable — host down or agent stopped`, and after Save changes `Saved. ✗ unreachable — host down or agent stopped`. The `203.0.113.5` host is unpaired and not on loopback or Tailscale, so nothing is sent and the status reads `Added {name}. ✗ not paired — the cockpit sends the token over plain HTTP only to loopback or Tailscale addresses; check this host's certificate and trust it`, wrapped over several lines in the top bar rather than scrolling sideways. All three rows exist (the probe is an answer, not a gate). Then wait about 5 s (the host is polled every second and a refusal publishes after two consecutive failures), close Settings and reopen Settings → Sources: the `203.0.113.5` host's row now reads `Not paired — not polled` in amber and the Sources badge counts it (an open Settings page is not repainted by a poll, so the reopen is required) (#857). With the token left empty on Add, the status is just `Added {name}.` |
 | `settings_test_host` | press **Test** on the seeded host | `✓ <host> · agent v<version>`, or `✗ unreachable …`, or `✗ auth failed (401) …` with no token |
 | pairing a TLS agent (`settings_probe_host_certificate`, the pinned client, **Re-pair**) | against a real agent with `SOLADOR_AGENT_TLS=1` (a fresh `install.sh` install): Settings → Sources → **Add source** → Remote host, fill name, address and the token, press **Check certificate**. Compare the fingerprint with `solador-agent tls-fingerprint` on the host. Note **Add Host** is disabled; press **Trust**, then **Add Host**. Then press **Test** on the new host. Finally, on the agent host, delete `solador-agent.tls.key` and `.crt` and restart the service, and watch the host | the probe shows a 95-character colon-hex fingerprint **identical** to the agent's, and *nothing is saved before Trust* (relaunch mid-flow: the host is not there). After Trust + Add the card fills with live figures, and **Test** reads `✓ …`. After the certificate is regenerated the host's card reads **the agent's certificate changed — re-pair it in Settings** (not "couldn't reach"), its Sources row and the editor header read **Re-pair needed** in amber and the Sources badge counts it (the row status is Rust's, from the live `certificate_changed` flag; close and reopen Settings after the card changes, since an open page is not repainted by a poll; the Rust test `a_host_row_says_re_pair_needed_or_not_paired_from_the_live_flags` also covers it), **Test** reads `✗ certificate changed…`, the edit form offers **Re-pair**, and re-running Check certificate → Trust → Save brings the card back. Against an agent with TLS **off**, **Check certificate** reads "answers plain HTTP" with no Trust button and Add Host stays enabled. A missing fingerprint, a Trust button on a plain-HTTP agent, or a card that keeps polling after the certificate changed is the defect this row exists to catch |
-| the rules editor (`container_rule_add` / `_set` / `_move` / `_remove`, #613, #832) | **Edit dashboard** → the Containers tile's **Configure** → **Container Group Rules**: press **Add Rule** twice and type a different pattern into each and press **Tab** after each (so the save finishes), press **↓** on the first, then set the (now second) rule's action to **Hide**, type `abc` into a Collapse rule's **Expected count**, and **Delete** the rules you added: on one, press **Delete** once and **Tab** away, then press **Delete** twice on each | the new row appears with an empty pattern, saved on the click before **Apply**; after **↓** the two rules swap places and the arrow that cannot move any further (↓ on the last rule, ↑ on the first) is disabled, with focus staying on the moved rule; switching to Hide drops the group-label and expected-count fields; `abc` is refused beside the section with `Skipped — rule N: Expected count must be a positive whole number, or blank for no expectation.` (N is the rule's number); the field still shows `abc`, and the saved count is unchanged, which shows after the next list change or on reopening Configure; **Delete** asks first: the first press turns it into `Delete this rule?` and deletes nothing, moving focus away (**Tab**, a click elsewhere) puts `Delete` back, and only a second press on the armed button deletes the rule (Undo cannot restore a rule). Settings → Sources → This machine has no rules editor at all. A rule that survives a relaunch with Apply never pressed is the intended behaviour; one that needs Apply is the defect |
-| Configure's order and pages (`dashboard_save`, `TILE_VIEWS`, #647, #849) | **Edit dashboard** → the Machines tile's **Configure**: the first things in the sheet are *Tile name*, *Show*, then the switch, which reads **This tile** / **Detail** / **Full view**, then **Apply** and **Remove tile**, then the two previews; the group headed **Shared with every Machines tile: saved apart from Apply** (machine alerts) comes after those. On **Full view** set *CPU core rows* to `3`, *Host overflow* to **Show as tabs** and *Row spacing* to `8`, then **Apply** from that page; open a GitHub Runners tile's Configure and check its **Detail** and **Full view** pages each offer Table / List; open the Service Health tile's **Configure** and check there is no switch, with *Detail layout* under a **Detail** subheading and *Row spacing* under a **Full view** subheading on the one page; set *Row spacing* to `6` and **Apply**; then open the Service Health tile's **View** menu → **Full view**, and press **Edit dashboard** | one **Apply** saves all three pages (the Service Health tile's Apply saves both of its fields), and the shared group comes after the previews, last in the sheet. Edit from the Service Health tile's Full view opens its Configure with *Row spacing* focused (see the next row). The Machines tile's Full view (View menu → **Full view**) shows three core rows and, with two hosts and a narrow window, a tab bar; list rows sit 8px apart. A value outside a field's range (*CPU core rows* `9`) is refused by the field before anything is saved, and pressing **Apply** from **This tile** with that value left on **Full view** switches back to **Full view** with the field focused (Rust refuses the same value on `dashboard_save`; it is clamped, not refused, only when read from a hand-edited `store.json`) |
-| Edit from a Full view | (1) open the Machines tile's **Full view** (tile **View** menu), press **Edit dashboard** in the toolbar, change *Row spacing*, and press **Apply**. (1b) Do the same from the Service Health tile's **Full view**. (2) From either Full view, press **Edit dashboard**, then **Close**. (3) Still on the overview, with the toolbar reading **Done editing**, press **Configure** on the Machines tile and **Apply**; then press **Configure** on the Service Health tile and **Apply** | (1) the overview opens with the Machines tile's **Configure** on its **Full view** page; **Apply** returns to that same Full view, with the value saved and shown. (1b) the Service Health tile's Configure has no switch, *Row spacing* is focused, and **Apply** returns to its Full view with the value saved. (2) the Configure opens on the overview and **Close** stays on the overview. (3) from the overview, the Machines **Configure** opens on **This tile** and the Service Health one at the top of its single page; **Apply** stays on the overview |
+| the rules editor (`container_rule_add` / `_set` / `_move` / `_remove`, #613, #832) | a Containers tile's **View** → **Configure** → **Container Group Rules**: press **Add Rule** twice and type a different pattern into each, pressing **Tab** after each, press **↓** on the first, then set the (now second) rule's action to **Hide**, type `abc` into a Collapse rule's **Expected count** and press **Tab**, and **Delete** the rules you added: on one, press **Delete** once and **Tab** away, then press **Delete** twice on each | the new row appears with an empty pattern, saved on the click; after **↓** the two rules swap places and the arrow that cannot move any further (↓ on the last rule, ↑ on the first) is disabled, with focus staying on the moved rule; switching to Hide drops the group-label and expected-count fields; `abc` is refused under its field with `Skipped — rule N: Expected count must be a positive whole number, or blank for no expectation.` (N is the rule's number), the field still shows `abc`, and the saved count is unchanged after a relaunch; **Delete** asks first: the first press turns it into `Delete this rule?` and deletes nothing, moving focus away (**Tab**, a click elsewhere) puts `Delete` back, and only a second press on the armed button deletes the rule (Undo cannot restore a rule). Settings → Sources → This machine has no rules editor at all |
+| a tile's settings page (`dashboard_save`, `page_sections`, #647) | the Machines tile's **View** → **Configure**. Read down the page. Under **Display** type a new *Tile name* and press Enter. Under **Other views** set *CPU core rows* to `3`, *When host cards don’t fit* to **Show as tabs** and *Row spacing* to `8` and press **Tab**; then set *CPU core rows* to `9` and press **Tab**. Press **Undo** in the top bar, then **Done**, and answer the question with the discard button. Open the tile's **Full view** | the page has the name and its three buttons, **Preview**, **Display**, **Layout**, **Other views**, then **Every Machines tile**. The preview is the live tile and takes the new name at once. Each change saves as you leave its field; `9` is refused with Rust's sentence under the field and stays there, and **Done** asks before dropping it. **Undo** names what it takes back. The Full view shows three core rows and, with two hosts and a narrow window, a tab bar; list rows sit 8px apart (less whatever Undo took back) |
+| Into a tile's page and back | (1) scroll the dashboard until the last tile is in view, then its **View** → **Configure**, then **Done**. (2) Open the Machines tile's **Full view**, press **Edit dashboard**, change *Row spacing*, then **Done**. (3) **Edit dashboard** on the overview, **Configure** on a tile's edit strip, then Escape. (4) **Edit dashboard** → **Add tile** → any type, then **Undo** in the top bar, then **Done** | (1) Settings opens at that tile, marked in the list; **Done** comes back with the tile in view and focus on its **View** button, and editing is still off. (2) the Machines page opens and **Done** returns to the Full view with the new spacing. (3) the page opens and Escape returns to the overview, still editing. (4) the tile is saved at the end and its page opens; **Undo** removes it and the list shows its type as **Not on dashboard** |
 | Edit strip arrows and width toggle (`dashboard.js` `handleAction`, `dashboard_save`, #869) | **Edit dashboard**, Tab to the first tile's **→** (on macOS, turn on System Settings → Keyboard → **Keyboard navigation** first, or use Option-Tab, because WebKit's Tab skips buttons otherwise) and press Enter until it reaches the last place; then Tab to the **Wide** button of a tile whose pressed size is not **Wide** and press it, then **Undo**. Then, with the mouse, click a tile's **→** once and, without moving the pointer, click again at the same spot; then move the pointer onto the tile's **→** at its new place and click it (#888) | the tile moves one place per press with the focus ring staying on its **→**, and on its **←** when it reaches the last place; **Wide** widens the tile at once and is shown pressed; **Undo** restores the old width. The first mouse click moves the tile once; the second, with the pointer still, does nothing (the strip now under the pointer belongs to another tile and is ignored, not acted on); after the pointer moves, the click moves the tile one more place. A second click that moves the neighbour back, or presses another strip control (**←**, **→**, **Hide**, a width button), is the fail |
-| Configure as a side sheet (`dashboard.js` `openInspector`, #850) | at the default window width (1024), in a window short enough that tiles run below the fold, **Edit dashboard**, scroll until a tile in the **left** column is half-way up the window, then press its **Configure**. Then scroll the page, and press **Close**. Then scroll until a tile in the **right** column is half-way up the window, press its **Configure**, and change its **Width** in the sheet (the tile on the grid does not change until **Apply**), then press **Close** and answer **Discard**. Then press **Configure** on the Machines tile and scroll inside the sheet. Then press **Close**, narrow the window below about 560px wide (it can go down to 200) and press any tile's **Configure** | the sheet appears on the edge away from the tile: on the right for the left-column tile, on the left for the right-column tile, under the toolbar and clear of the macOS traffic lights (the sheet's top is below the sticky toolbar, which sits below them), headed with that tile's name; the page does not jump to the top, the tile stays in view above and beside the sheet, and the grid does not narrow or reflow. The sheet stays on the left while it is open. Closing it after the **Width** change asks *Discard changes to <tile name>?*, and **Discard** removes the sheet and leaves the tile as it was; a sheet that opens on the same side as its tile, or hides it, is the fail. Scrolling the page leaves the sheet where it is. Machines' Configure is taller than the window and scrolls inside the sheet, not the page. **Close** (or Escape) removes the sheet. Below 560px the sheet is full width and covers every tile, which is expected |
 | a failed `cockpit` read in a Machines tile's Full view (`dashboard::COCKPIT_LOAD_FAILED`, #667) | open a Machines tile's Full view while the `cockpit` command is failing (for example with the app's IPC unavailable, or a host list the read cannot build), then let it recover | the Full view shows Rust's sentence in the loading line's place, never a plain "loading"; when the next read succeeds the sentence goes and the host cards show |
-| `panel_interval_save` / `panel_interval_clear` | **Edit dashboard** → a Containers tile's **Configure** → **Poll cadence**: the field holds words (`10 seconds`, not `10`); type `1 second` and press the section's **Save cadence now**; then type `30` (no unit) and **Save cadence now**; then type `30 seconds` and **Save cadence now**; then press **Use default**; also type `99999999999 hours` and press **Save cadence now**; finally type `45 seconds` and press the tile's **Apply** without saving the cadence | the `1 second` is **refused** — one sentence beside the section naming the panel, its 5-second floor, why that floor exists and what you asked for — the field keeps what you typed and the status still reads `Using the default, 10 seconds`, because nothing was written. The bare `30` is **refused** with a sentence naming the accepted forms (`90 seconds`, `15 minutes`, `4 hours`) and the status is unchanged. `30 seconds` saves on the click, before the tile's **Apply**, the status becomes `Set to 30 seconds…` and **Use default** goes live; pressing it puts the status back to the default wording. The section says it is shared, and Settings → **Refresh rates** lists the cadences read-only: no input and no Save, only links to the owning tiles' Configures. `99999999999 hours` is **refused** with `Not saved — … the largest cadence that can be stored` and never with `invalid value` or an overflow, and the status line is unchanged: the `text` argument reaching the command over IPC is covered only by this checklist (Rust's reading of it is unit-tested). The tile's **Apply** with `45 seconds` typed saves nothing and keeps the Configure open, with Rust's one sentence inside the **Poll cadence** section. A refusal that silently stores `5` instead is the defect this row exists to catch |
-| `panel_interval_save` (GitHub) | **Edit dashboard** → a GitHub Runners tile's **Configure** → **Poll cadence**: type `5 minutes` and press the section's **Save cadence now**; then open a GitHub Repos tile's **Configure** | the GitHub Runners tile's section names both tiles it is shared by; `5 minutes` saves on the click and the Repos tile's **Poll cadence** reads `Set to 5 minutes…` with no further action (one cadence, not one per tile). Service Health has a **Poll cadence** of its own and is unchanged, and a runner list 3 minutes old is not yet flagged stale (the window is 2.5 cycles). Settings → **Refresh rates** has no Refresh Interval and no cadence input, only the read-only list of cadences and its links |
-| a cadence's link in Settings → Refresh rates (`settings.js` `openCadence`, `dashboard.js` `openCadence`, `cadence::index`, #858) | with a GitHub Repos tile on the overview, open **Settings** → **Refresh rates**. Read the list: nine rows, each a name and a sentence (`Using the default, 1 minute.` or `Set to …`). Press **Configure GitHub Repos** on **GitHub**'s row. Close the Configure, open **Settings** again, and press **Configure GitHub Runners** on the same row (a GitHub Runners tile on the overview is needed), then close that Configure. Open a tile's **Configure** (**View** → **Configure**), change its *Tile name* without pressing **Apply**, open **Settings** → **Refresh rates** and press any cadence link, and answer the question it raises with **Discard**. Close the Configure that opens, open **Settings** again, and find a row whose tile is not on the overview (the Containers row, if you have no Containers tile). Then open a tile's **Full view**, press **Settings** in the toolbar, **Refresh rates**, and a link again | the list has no field and no button but the links. The link closes Settings, shows the overview with that tile's **Configure** open as the side sheet, and the cursor sits in the **Poll cadence** field with the sheet scrolled to it (not at the sheet's top). A row whose tiles are all hidden or absent has no link and one sentence saying so. From the Full view the link returns to the overview first. The Runners link lands on the same field with the sheet scrolled to it, even after the tile preview fills in above it. The edited Configure asks before the link replaces it, and **Discard** lets the link through. If the field is not focused or is out of view, that is the fail (WebKit does not focus a clicked button; the `@webkit` Playwright specs now cover WebKit's DOM behaviour for this, and this row remains the check of the native WKWebView shell) |
-| `runner_group_label_add` / `runner_group_label_move` / `runner_group_label_remove` | with runners showing, **Edit dashboard** → the GitHub Runners tile's **Configure** → **Group by labels**: type a label one of your runners carries (e.g. `runner-large`) and press **Add**; type the same label in other capitals and **Add** again; add a second label from **Seen on your runners** and press **Move up** on it; then press **Remove** once on one and **Tab** away, and press **Remove** twice on each | the first saves on the click, before **Apply**, and the row reads `carried by N runners`; the tile preview splits only the type where a runner carries it into `· <label>` and `· other`, every other type stays plain, and after leaving editing a click on either group opens Detail onto exactly its runners, its Labels column highlighting the label that matched. The second is **refused** as already listed. **Move up** reorders the list, and a runner carrying both labels moves to the group of whichever label is now first. **Remove** asks first (`Remove this label?`; **Tab** away after one press and `Remove` is back with the label still listed), then a second press removes it, and it puts the tile back to plain OS · architecture types once none is left, and Settings has no group-label editor at all. A count of `no runner carries this label` for a label that is on screen is the defect this row exists to catch |
+| `panel_interval_save` / `panel_interval_clear` | a Containers tile's **View** → **Configure** → **Poll cadence**: the field holds words (`10 seconds`, not `10`); type `1 second` and press Enter; then `30` (no unit); then `99999999999 hours`; then `30 seconds`, pressing Enter after each; then press **Use default** | the `1 second` is **refused**: one sentence under the field naming the panel, its 5-second floor, why that floor exists and what you asked for; the field keeps what you typed and the status still reads `Using the default, 10 seconds`, because nothing was written. The bare `30` is **refused** with a sentence naming the accepted forms (`90 seconds`, `15 minutes`, `4 hours`). `99999999999 hours` is **refused** with `Not saved — … the largest cadence that can be stored` and never with `invalid value` or an overflow: the `text` argument reaching the command over IPC is covered only by this checklist (Rust's reading of it is unit-tested). `30 seconds` saves, the status becomes `Set to 30 seconds…` and **Use default** goes live; pressing it puts the status back to the default wording. A refusal that silently stores `5` instead is the defect this row exists to catch |
+| `panel_interval_save` (GitHub) | a GitHub Runners tile's **View** → **Configure** → **Poll cadence**: type `5 minutes` and press Enter; then choose the GitHub Repos tile in the list | the section names both types of tile it applies to; `5 minutes` saves and the Repos page's **Poll cadence** reads `Set to 5 minutes…` with no further action (one cadence, not one per tile). Service Health has a **Poll cadence** of its own and is unchanged, and a runner list 3 minutes old is not yet flagged stale (the window is 2.5 cycles) |
+| a cadence's link in Settings → Refresh rates (`cadence::index`, #858) | with a GitHub Repos tile on the overview, open **Settings** → **Refresh rates**. Read the list: nine rows, each a name and a sentence (`Using the default, 1 minute.` or `Set to …`). Press **Configure GitHub Repos** on **GitHub**'s row. Go back to **Refresh rates** and press a link for a type that has a source but no tile (Containers, if you have no Containers tile) | the list has no field and no button but the links. Each link opens that page in the same window, marks it in the list, and puts the cursor in the **Poll cadence** field, scrolled into view. A row whose tiles nothing feeds has no link and one sentence saying so. If the field is not focused or is out of view, that is the fail (WebKit does not focus a clicked button; the `@webkit` Playwright specs cover WebKit's DOM behaviour for this, and this row remains the check of the native WKWebView shell) |
+| `runner_group_label_add` / `runner_group_label_move` / `runner_group_label_remove` | with runners showing, the GitHub Runners tile's **View** → **Configure** → **Group by labels**: type a label one of your runners carries (e.g. `runner-large`) and press **Add**; type the same label in other capitals and **Add** again; add a second label from **Seen on your runners** and press **↑** on it; then press **Remove** once on one and **Tab** away, and press **Remove** twice on each | the first saves on the click, and the row reads `carried by N runners`; the preview splits only the type where a runner carries it into `· <label>` and `· other`, every other type stays plain, and back on the dashboard a click on either group opens Detail onto exactly its runners, its Labels column highlighting the label that matched. The second is **refused** as already listed. **↑** reorders the list, and a runner carrying both labels moves to the group of whichever label is now first. **Remove** asks first (`Remove this label?`; **Tab** away after one press and `Remove` is back with the label still listed), then a second press removes it, and it puts the tile back to plain OS · architecture types once none is left, and Settings has no group-label editor at all. A count of `no runner carries this label` for a label that is on screen is the defect this row exists to catch |
 | Actions billing (`settings_save_source` and `actions_billing`) | needs a fine-grained PAT created by an **organization admin**, resource owner the org, Organization permissions → Administration: Read only: **not run in CI or by the agent that built it, and no step here can be run without one**. Add source → **Actions billing**, **Next** with the organization empty, then with the token empty; then fill both, **Next** and **Finish**. Open the tile's **Full view** | each empty field is refused at **Next**, under the field, with its own sentence (`Enter the GitHub organization whose Actions billing to read.`, `Enter a billing token.`); the step stays and nothing is written. A saved pair is read in seconds, not at the next hourly pass: the tile shows this month's hosted minutes and net spend, a bar against the org's Actions budget (amber from 90%, red from 100%, labelled with whether the budget stops jobs; spend over a budget whose amount is $0.00 is a full red bar), a per-SKU breakdown, the top repos and a plain `usage through …` line, and **only in the Full view** a `HOSTED MINUTES PER DAY` line with one point per day from the 1st through the `usage through` day (a day with no usage sits on the floor; nothing is drawn past the report's newest day; on the 1st of a month it is the sentence `the daily trend starts on the 2nd` and no line, #771). The overview tile shows no chart. A token missing Administration: Read, or one an org admin did not create, reads as the red credential sentence naming both. The terminal never prints the token |
 | GitHub Copilot (`settings_save_source` kind `copilot`, `poll_copilot_org`, `poll_copilot_personal`, #789; **owed to the operator**: the IPC boundary is not automated, and no step here can be run without an org admin's billing token and a personal Copilot plan; the readers have only ever been run against GitHub's documentation and invented fixtures) | Record outcomes and strings only, never a figure: this repository is public. (1) With Actions billing set up, add the **organization** part and read the AI Usage tile: record the live `product`, `sku` and `unitType` strings of the org `ai_credit` report (read the response once in a scratch terminal, not from Solador, which logs none of it) and whether credits used, included and billed agree with GitHub's billing page, and that the organization's `Additional usage` line on the Copilot card (its owner line reads `<org>`) lists every product the report names, with the product lines adding up to the note's `N credits used` (up to display rounding) (the live Copilot `product` string is still unknown; the one recorded string is `Code Quality`). (2) Confirm all four endpoints (the org and user `ai_credit` and `premium_request` reports) answer **200** to API version `2026-03-10`. (3) Confirm `discountQuantity` equals the included credits consumed that month. (4) **Billed to you**: with a fine-grained PAT carrying only User permissions → **Plan: Read**, expect a **200**; with that permission removed expect a **403**, and the card's `⚠` line names **Plan: read**. (5) On an **annual** Pro/Pro+ plan expect a premium-request line in the half's note; on a monthly plan expect none. (6) Read the 403 and 404 sentences for a wrong organization, a token from a non-admin, and a wrong username. (7) Remove **Actions billing** while the organization part is on, without a relaunch. (8) Run the whole session with the terminal open | **Pass:** (1)–(3) the strings are recorded, the three figures agree and the product lines add up to the note's credits used; (4) a 200, then a 403 naming Plan: read; (5) the premium line appears only on the annual plan; (6) each sentence names the right fix (an org's names Administration: read and an org admin, or the org and enhanced billing; a user's names Plan: read, or the username); (7) the organization's `Additional usage` line reads `—` on the same frame, before any poll, with no owner line (the organization is cleared with Actions billing, so nothing names it), with no figure, note or products left and `⚠ Additional usage: Actions billing isn't set up …` in the header (the half's name is its label plus its owner, and with no owner line the label alone), also on a tile scoped to another vendor, lighting the amber chip and never the tile's message; the Actions billing tile's own state is as it was; (8) the terminal shows no token, no URL with a credential and no response body, only the sentences above. **Fail:** a zero where a figure is unmeasured, a *figure* that survives Actions billing's removal, a row that vanishes with no `⚠` line, a Copilot *billing* half on the red Needs Attention chip, or any secret in the terminal. Neither Copilot billing half may raise the red chip: a Copilot `⚠` lights only the amber *AI Usage · check readings* one (the card's seat meter is a plan, and is covered by the next row) |
 | GitHub Copilot plan row (`poll_copilot_personal` → `read_copilot_seat`, `copilot-plan`, #797; **owed to the operator**: the endpoint, `GET /copilot_internal/user`, is undocumented. One live outcome is recorded, on 2026-11-30: a fine-grained token whose resource owner is the employer that assigns the seat, holding no permission named for Copilot or billing, read the seat, and the card showed `Copilot · <plan>` with its meter, which the operator reported correct; the steps below are still owed) | Record outcomes and strings only, never a figure: this repository is public. On a Copilot seat an **employer** assigns, with **Personal** ticked (a fine-grained token, which needs no permission for Copilot or billing, plus your username): (1) read the AI Usage tile: the `Copilot · <plan>` card shows dollars used of the limit and the reset, and agrees with Copilot CLI's own usage screen. (2) At the limit, the card is red and Needs Attention lists it. (3) Only with **Billed to you** ticked too, on a token your own account owns with Plan: Read: the personal half's `Additional usage` line has `billed to <username>` under it, so a `$0.00` there does not read as "used nothing". (4) Untick both personal parts (or Remove source) without a relaunch. (5) Run the whole session with the terminal open | **Pass:** (1) the card and its `resets in …` note appear and the two figures agree; (2) a red card and a Needs Attention entry for the Copilot card; (3) the owner line names the account; (4) the seat meter and the personal half are gone from the card on the same frame; (5) the terminal shows no token, no URL and no response body. **Fail:** a zero where the seat has a limit, another account's figure under your username, a row that vanishes with no `⚠ Copilot · <plan>:` line (`⚠ Copilot:` before a plan is known), or any secret in the terminal |
 | GitHub Copilot's **Billed to you** part (`settings_save_source` kind `copilot`, part `billed`, `copilot_personal_billing_enabled`; **owed to the operator**: the IPC boundary is not automated) | Record outcomes and strings only, never a figure: this repository is public. On a seat an **employer** assigns, read with a token whose resource owner is that employer, with **Personal** and **Billed to you** both ticked (as a store from before the two were split reads), so the header shows `⚠ Additional usage · billed to …: GitHub rejected the credential …`: (1) open **Settings → Sources → GitHub Copilot**. (2) Untick **Billed to you**, step through and **Finish**, without a relaunch. (3) Reopen the steps. (4) Quit and relaunch | **Pass:** (1) the pick step lists Organization, Personal and Billed to you, with both personal parts ticked; (2) the `⚠ Additional usage · billed to …:` line and the `billed to <username>` line are gone on the same frame, the `Copilot · <plan>` meter keeps its figure, the amber chip goes if that was the only warning, and the Sources row reads `Personal`; (3) only Personal is ticked, its step says a token is stored, and the username is kept; (4) the same after relaunch, and no `Additional usage · billed to …` warning comes back on a later pass. **Fail:** the seat meter blanks or reads loading, the token is asked for again or removed, or an `Additional usage · billed to …` warning after unticking |
-| `actions_billing_save_alerts` (**owed to the operator**: the IPC boundary is not automated, and a billing-token tile cannot be exercised without an org admin's PAT) | **Edit dashboard** → the Actions billing tile's **Configure** → **Billing alerts**. (1) In **Spike multiple** type `1` and press Tab. (2) In **Spike multiple** type `2` and press Tab; in **Spike floor** type `0` and press Tab. (3) In **Spike floor** type `500` and press Tab. (4) In **Self-hosted repos** type `owner/repo` and press Tab. (5) In **Self-hosted repos** type `repo-one, Repo-Two` and press Tab. (6) Quit and relaunch, and reopen the same Configure | **Pass:** steps 1, 2's floor, and 4 are each **refused** with their own sentence beside the section (multiple not above 1; floor not a whole number of minutes, at least 1; name without its owner), the typed text stays and nothing is saved; steps 2's multiple, 3 and 5 each save when you leave the field, before the tile's **Apply**, with no refusal; after relaunch the fields read `2`, `500` and `repo-one, Repo-Two`. **Fail:** any refusal missing or worded as another's, a value saved on a refusal, a save only after Apply, or a value lost on relaunch. The live re-flag (a red `SPIKE` or `MACOS ON SELF-HOSTED` row and Needs Attention in the same frame, with no poll) needs data: a repo whose newest or previous report day has at least the floor in hosted minutes and more than the multiple times its prior-7-day average, or hosted macOS minutes on a repo you listed. A quiet org shows no row and that is not a defect; the rendering half is covered by the `--spike` and `--macos-on-self-hosted` fixtures. No desktop notification is sent for either rule |
+| `actions_billing_save_alerts` (**owed to the operator**: the IPC boundary is not automated, and a billing-token tile cannot be exercised without an org admin's PAT) | the Actions billing tile's **View** → **Configure** → **Billing alerts**. (1) In **Spike multiple** type `1` and press Tab. (2) In **Spike multiple** type `2` and press Tab; in **Spike floor** type `0` and press Tab. (3) In **Spike floor** type `500` and press Tab. (4) In **Self-hosted repos** type `owner/repo` and press Tab. (5) In **Self-hosted repos** type `repo-one, Repo-Two` and press Tab. (6) Quit and relaunch, and reopen the same page | **Pass:** steps 1, 2's floor, and 4 are each **refused** with their own sentence under the field (multiple not above 1; floor not a whole number of minutes, at least 1; name without its owner), the typed text stays and nothing is saved; steps 2's multiple, 3 and 5 each save when you leave the field, with no refusal; after relaunch the fields read `2`, `500` and `repo-one, Repo-Two`. **Fail:** any refusal missing or worded as another's, a value saved on a refusal, or a value lost on relaunch. The live re-flag (a red `SPIKE` or `MACOS ON SELF-HOSTED` row and Needs Attention in the same frame, with no poll) needs data: a repo whose newest or previous report day has at least the floor in hosted minutes and more than the multiple times its prior-7-day average, or hosted macOS minutes on a repo you listed. A quiet org shows no row and that is not a defect; the rendering half is covered by the `--spike` and `--macos-on-self-hosted` fixtures. No desktop notification is sent for either rule |
 | the Claude plan's status-line fallback (`plan_usage::refresh_status_line`, `claude-statusline.json`, #803; **owed to the operator**: the plan read can only be refused by Anthropic, and no step here can be run without a Claude Code sign-in) | Record outcomes and wording only, never a figure: this repository is public. With the Claude **Plan limits** part on and the status-line snippet from `docs/APP-INTERNALS.md` added to your own status-line command (a scratch `SOLADOR_STORE_DIR` is fine: set it for both), run a Claude Code session so the status line writes `claude-statusline.json`, then, a minute later (the figures wait for the next look at the account), read the AI Usage tile while the plan read is being refused with a 429 and the last successful one is over twice the cadence old. Delete the file and read it again (the header reads `⚠ Claude: Anthropic is rate-limiting this read` (`⚠ Claude · <plan>:` once a plan name is known)). Then wait out the backoff, or quit and relaunch to see the wait survive, and read it again once a read succeeds | **Pass:** with the file under 30 minutes old the header does not warn and the Claude row shows `5h` and `Week` meters and a note line naming Claude Code's status line and the file's age, on the overview tile's Claude card (under its meters), in the tile's Detail (list and table) and on the Full view; a window whose reset has passed is absent, not `0%`; with the file deleted the header warns, over the last plan read's figures or, with none, `—`. A relaunch inside the wait makes no request until it is over (`plan-schedule.json` holds the wait). After a successful read the line and the status-line figures are gone and the plan read's own meters show. **Fail:** a meter at `0%` for an absent window, a status-line figure that outlives a successful read, a request sent inside the wait, or anything but `rate_limits` and the write time in `claude-statusline.json`. Unticking **Plan limits** and ticking it again is not a relaunch: it clears the count and the wait, so it reads at once |
 | Azure Cost (`settings_save_source`, a source with no key) | Add source → **Azure Cost**, tick **Cost export** and **Monthly budget**. **Next** on the export step with the storage account empty, then with the container empty; **Next** on the budget step with the budget empty; then type `0` as the budget, **Next** and **Finish**; then fill all three (storage account, container, a budget above zero), **Next** and **Finish**. Open the row, untick **Monthly budget**, **Finish** | each empty field is refused at **Next**, under the field, with its own sentence (`Enter the storage account that holds the cost export.`, `Enter the container the cost export is written to.`, `Enter a monthly budget above zero.`), the step stays with what was typed, and nothing is saved. A budget of `0` is not blank, so it passes **Next** and is refused at **Finish** with `Enter a monthly budget above zero.`, drawn above the action row as well as in the top bar, and nothing is saved. Settings never asks for a key. With all three saved, the Azure Cost tile reads the export within seconds (not at the next four-hour pass) and draws the budget bar; and, only when Service health is itself added (`services::active_vendors` filters on it), Service health gains Azure. Unticking the budget removes the bar and leaves the export. Before Finish nothing is stored, and **Remove source** clears all three. A budget bar that needs a separate Apply, or an export that waits hours to be read after a save, is the defect this row exists to catch |
 | Remove source offers its tile (`settings_save_source`'s `removeTiles`, #834; a fresh seeded store is enough, and no credential is needed) | (1) **Settings → Sources → Add source → Service health**, **Next**, **Finish** (the overview already has a Service Health tile, so Ready offers none). (2) Open its row, **Remove source**, read the last step, leave the tick ticked, **Remove**, then **Done** and read the overview. (3) **Add source → Service health** again: Ready offers `Add a Service Health tile`, ticked; **Finish**. Open its row, **Remove source**, untick the tile's tick, **Remove**, **Done**, and read the overview | **Pass:** (2) the last step reads `Remove Service health?` with a ticked `Also remove the Service Health tile`; after **Remove** the status line is `Service health removed. Removed the Service Health tile.` and the overview has no Service Health tile. (3) the unticked removal says only `Service health removed.` and the Service Health tile is still on the overview. **Fail:** the tile survives a ticked removal, goes with an unticked one, a status line that names no tile for a removal that took one, or a tick offered for a tile another source still feeds (add a status page under Sources first: the step then says the tile stays, because another source still feeds it) |
 | usage providers | Add source → **Neon** (key, then organization ID), **Vercel**, and **Sentry** (pick **Usage** and/or **Scheduled jobs**, then the `org:read` token and slug once), **Finish** | sections appear in seconds, and Sentry Crons reads the same token. With only **Usage** picked, a Sentry Crons tile reads `Sentry's Scheduled jobs isn't set up — add it in Settings → Sources` (not a request for a token, which is stored); with only **Scheduled jobs** picked, the Usage tile has no Sentry section. To check the way back, open the Sentry row, tick **Scheduled jobs** and **Finish**: the tile reads `reading monitors…`, then the monitors (a silent keychain at that moment is covered by a unit test, not this row). Unticking one part later keeps the token for the other, and **Remove source** clears it. Unticking **Scheduled jobs** later offers, on Ready, a ticked **Also remove the Sentry Crons tile**: left ticked, the save takes the tile off the overview (it no longer reads `isn't set up`); unticked, the tile stays and reads that. A key with **no org id** renders `—` on both figures, never `0.0 CU-h`. Before Finish nothing is stored: **Cancel** from either step leaves no key and no ID, and **Remove source** on the row clears both |
-| `machine_save_alerts` | **Edit dashboard** → the Machines tile's **Configure** → **Machine alerts**: under **Shared defaults** set RAM warning/critical to `90`/`98` and **Save thresholds now**; then in one machine's block clear **Use shared defaults**, choose its own limits and **Save thresholds now**; re-enable shared defaults and **Save thresholds now** | each saves on the click, before the tile's **Apply**; the next Machines frame uses the saved limits for meter colors, row dots and attention counts; another host's override stays independent. Invalid ordering is refused with Rust's sentence beside the block and the draft is kept, saved choices survive reopening the app, and Settings carries no limits at all |
+| `machine_save_alerts` | the Machines tile's **View** → **Configure** → **Machine alerts**: in the **All machines** row set RAM warning/critical to `90`/`98` and leave the row; then type a limit of its own in one machine's row and leave it; then type a warning above its critical limit in that row and leave it; put it right, then press the row's button to follow **All machines** again | nothing saves while you move between the four fields of one row; the row saves when you leave it, and the next Machines frame uses the saved limits for meter colors, row dots and attention counts; another host's override stays independent. The wrong order is refused with Rust's sentence under the row and the typed numbers stay. Saved choices survive reopening the app |
 | `machine_acknowledge_warning` | open a machine with a CPU/RAM warning in Details, acknowledge that metric, relaunch, then clear it from the same details (try Table and List) | the warning alone leaves Needs Attention, its reading stays amber with a ✓ beside the value, and the saved choice survives relaunch. A critical reading still needs attention and has no ✓. Other metrics/hosts still alert. Clear restores warning attention; a failed save leaves the prior choice visible and retryable |
-| `machine_set_volume_hidden` | hover a machine on the Machines tile and press the Disk strip's **Hide**; expand a machine with two or more volumes in Details, press **Hide** on one, relaunch, then **Unhide** it; then untick and re-tick a volume under the Machines tile's **Configure** → **Volumes shown** | the volume leaves the Detail table, the Disk strip and the Hosts panel card on the same frame, and a hidden full volume stops counting toward attention. The choice survives relaunch, Unhide restores it everywhere, and a failed save leaves the previous list in place |
+| `machine_set_volume_hidden` | hover a machine on the Machines tile and press the Disk strip's **Hide**; expand a machine with two or more volumes in Details, press **Hide** on one, relaunch, then **Unhide** it; then untick and re-tick a volume on the Machines tile's page, under **Volumes shown** | the volume leaves the Detail table, the Disk strip and the Hosts panel card on the same frame, and a hidden full volume stops counting toward attention. The choice survives relaunch, Unhide restores it everywhere, and a failed save leaves the previous list in place |
 | a tile's Full view: a scope that keeps nothing (`tileEmpty`, #656) | add a **Repos** tile scoped to *Attention* while every repo is healthy (or scoped to one repo that you then remove from the account), then open its **Full view** | the tile's own sentence (`This resource has no current reading…` / `No attention items in available readings.`) shows once under the title row, never the source's setup or loading message twice |
 | a tile's Full view: no previous rows when switching from tile to tile (#640, #656) | open one Repos tile's **Full view**, **Escape**, then open a second Repos tile's (a different scope) | the second view shows its own rows, never the first tile's. A real tile read answers within one round trip, so the loading line and a reading that arrives after the switch cannot be seen by hand; `dashboard.spec.js` covers both with a held read |
-| a tile's Full view: the panel commands' `tile` argument (`cockpit` here; the other ten take it the same way) | with the seeded host from step 2: **Edit dashboard** → **Add tile** → **Machines**, set **Show** to *This machine*, **Add tile**, **Done editing**; open that tile's **View** → **Full view** (or **View** → **Detail**, then **Full view**), then **Escape** | the host grid holds only this machine's card, titled with the tile's name, with `Scope: This machine.` under the title row and no `No hosts configured` line. Escape returns to the overview with focus on the tile's **View** button. The seeded host's card in that view, or a refusal sentence on screen, is the defect this row exists to catch |
+| a tile's Full view: the panel commands' `tile` argument (`cockpit` here; the other ten take it the same way) | with the seeded host from step 2: **Edit dashboard** → **Add tile** → **Machines**, set **Show** to *This machine* on the page that opens, **Done**, **Done editing**; open that tile's **View** → **Full view** (or **View** → **Detail**, then **Full view**), then **Escape** | the host grid holds only this machine's card, titled with the tile's name, with `Scope: This machine.` under the title row and no `No hosts configured` line. Escape returns to the overview with focus on the tile's **View** button. The seeded host's card in that view, or a refusal sentence on screen, is the defect this row exists to catch |
 | `settings_set_show_window_size` | Settings → **Window** → tick **Show the window size**; resize the window; **Done**; open a tile's **Full view**; untick it; tick it again and relaunch | a pill reading `width × height` appears next to the top-right controls the moment the box is ticked, follows every resize, and stays in the overview, the Full view and Settings without shifting the bar or tiles. Unticking takes it away at once, and after the relaunch it is back. A pill that only appears after **Done**, or a toolbar that shifts when it does, is the defect this row exists to catch |
 | `window_chrome` / `capabilities/macos-titlebar.json` (macOS; see [The title bar](#the-title-bar)) | look at the overview, a tile's **Full view** and Settings. Drag the window by the empty bar (on the overview and in the Full view), then by Settings' heading. Double-click the empty bar, then double-click it again. Click **Fit window to tiles**, **Edit dashboard**, **Settings** and **Done**. Scroll a page that is taller than the window and drag by the bar again | the three traffic lights sit in the 40px bar, with a clear gap before the overview's attention chips (or the Full view's **Overview** button, or Settings' logo). There is no window title, app icon or app name on the overview/Full-view bar; Settings has its own heading in that place. Each drag moves the window by the distance dragged. The first double-click maximizes the window and the second restores it. Tauri's drag script does this itself, whatever System Settings' *Double-click a window's title bar to* says. Neither double-click selects any page text. Each button does its own job, and the window does not move. **Fit window to tiles** leaves the same gap under the tiles as at the sides. Scrolled, the bar stays at the top and still drags. A refused drag (a missing grant) shows as a bar that does nothing; the webview's console names the refused command. Checked on macOS 27.2 on 2026-12-02 in a credential-free scratch build. The scrolled drag was checked only in Chromium, because a fresh store's pages are not taller than the window |
 | the title bar on Windows (`window_chrome` answers `titleBar: null`) | launch on Windows and look at the overview and Settings | the native title bar reads **Solador** above the page, unchanged. The overview's toolbar under it has the attention chips on the left and the actions on the right in its 40px band (Settings has its own heading beside the logo), with no gap left for traffic lights. Not yet run: Windows is unverified |

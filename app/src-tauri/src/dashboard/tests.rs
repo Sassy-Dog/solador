@@ -14,61 +14,6 @@ fn configured_tile(source: &str, options: Value) -> DashboardTile {
     serde_json::from_value(value).unwrap()
 }
 
-/// #852: "Apply" is the tile's button alone. Every shared save names what it
-/// saves and when, and no sentence here hard-codes a button name that could
-/// change.
-#[test]
-fn only_the_tiles_button_is_called_apply() {
-    let labels = labels();
-    let apply = labels["apply"].as_str().unwrap();
-    let cadence = crate::cadence::section_for(
-        &store::Settings::default(),
-        store::settings::PanelInterval::ALL[0],
-        Some("containers"),
-        &["T"],
-    );
-    let thresholds = crate::machine_alerts::settings(&Default::default(), None);
-    assert_eq!(cadence["applyLabel"], "Save cadence now");
-    assert_eq!(thresholds["saveLabel"], "Save thresholds now");
-    for shared in [&cadence["applyLabel"], &thresholds["saveLabel"]] {
-        assert_ne!(shared.as_str().unwrap(), apply);
-        assert!(!shared.as_str().unwrap().eq_ignore_ascii_case("apply"));
-    }
-    assert_eq!(labels["discard"], "Discard");
-    assert!(labels["discardPrompt"]
-        .as_str()
-        .unwrap()
-        .contains("{title}"));
-    // Generic on purpose: it must stay true under any shared button's name.
-    let shared = labels["unappliedShared"].as_str().unwrap();
-    for name in ["Save cadence now", "Save thresholds now"] {
-        assert!(!shared.contains(name), "{name}");
-    }
-}
-
-/// The note is true of all four save models it names (#852).
-#[test]
-fn the_apply_note_names_all_four_save_models() {
-    let note = configure()["applyNote"].as_str().unwrap().to_owned();
-    // The tile's own Apply, undoable.
-    assert!(note.starts_with("Apply saves this tile"));
-    assert!(note.contains("Undo takes them back"));
-    // A shared control's own button.
-    assert!(note.contains("on its own button"));
-    // What saves as soon as it changes, by name.
-    for on_change in [
-        "container rules",
-        "group label lists",
-        "billing alerts",
-        "volume ticks",
-    ] {
-        assert!(note.contains(on_change), "{on_change}");
-    }
-    // None of the shared ones is undone.
-    assert!(note.contains("Undo does not take a shared setting back"));
-    assert!(!note.contains("when you click them"));
-}
-
 #[test]
 fn repo_selection_and_numeric_sort_happen_before_the_row_limit() {
     // One owner, so the sort is visible across every row.
@@ -1273,22 +1218,6 @@ fn filtered_empty_tiles_do_not_reuse_an_unrelated_source_message() {
 }
 
 #[test]
-fn preview_uses_saved_tile_rules_without_mutating_the_dashboard() {
-    let snapshot = crate::dump_dashboard();
-    let before = snapshot.clone();
-    let mut tile = default_layout().tiles.remove(0);
-    tile.scope = "remote".into();
-    tile.width = "wide".into();
-    let preview = preview(&tile, &snapshot).unwrap();
-    assert_eq!(preview["width"], "wide");
-    assert_eq!(list(&preview, "rows").len(), 3);
-    assert!(list(&preview, "rows").iter().all(|r| r["id"] != "local"));
-    assert_eq!(snapshot, before);
-    tile.scope = "invalid".into();
-    assert!(super::preview(&tile, &snapshot).is_err());
-}
-
-#[test]
 fn hiding_duplicating_or_removing_tiles_cannot_change_attention() {
     let baseline = crate::dump_dashboard();
     let payload = crate::dump_crons(crate::crons::Fixture::Alerting, false);
@@ -1350,7 +1279,7 @@ fn presets_are_valid_scoped_drafts_and_do_not_create_measured_states() {
         let tile: DashboardTile = serde_json::from_value(preset["tile"].clone()).unwrap();
         assert!(!tile.hidden);
         assert_ne!(tile.scope, "all");
-        let projected = preview(&tile, &snapshot).unwrap();
+        let projected = tile_from_snapshot(&tile, &snapshot).unwrap();
         assert!(!list(&projected, "rows").is_empty());
         for row in list(&projected, "rows") {
             if tile.runner_view == "grouped" {
@@ -1360,7 +1289,7 @@ fn presets_are_valid_scoped_drafts_and_do_not_create_measured_states() {
                 assert!(in_scope(row, &tile.scope));
             }
         }
-        let empty = preview(&tile, &unmeasured).unwrap();
+        let empty = tile_from_snapshot(&tile, &unmeasured).unwrap();
         assert!(list(&empty, "rows").is_empty());
         assert_ne!(empty["empty"], "No attention items in available readings.");
     }
@@ -2834,4 +2763,121 @@ fn failed_write_rolls_back_and_invalid_edits_never_reach_disk() {
     std::fs::create_dir(store.path()).unwrap();
     assert!(crate::persist_dashboard(&mut store, default_layout(), 1).is_err());
     assert_eq!(store.dashboard(), Some(&saved));
+}
+
+fn overview_tile(
+    id: &str,
+    source: &str,
+    title: &str,
+    hidden: bool,
+) -> crate::settings::OverviewTile {
+    crate::settings::OverviewTile {
+        id: id.into(),
+        title: title.into(),
+        source: source.into(),
+        hidden,
+    }
+}
+
+#[test]
+fn the_tiles_group_lists_shown_then_hidden_then_types_with_no_tile() {
+    let tiles = [
+        overview_tile("a", "hosts", "Machines", true),
+        overview_tile("b", "ghWorkflows", "my repos", false),
+        overview_tile("c", "ghRunners", "Runners", false),
+    ];
+    let group = tiles_group(&tiles, Some(&["hosts", "ghWorkflows", "services"]));
+    assert_eq!(group["id"], "tiles");
+    assert_eq!(group["sections"], json!([]));
+    // A name reads as its tile paints it. A type is listed only when its source
+    // is set up and it has no tile, a hidden one included.
+    assert_eq!(
+        group["items"],
+        json!([
+            {"page": "tile:b", "title": "My Repos", "note": null},
+            {"page": "tile:c", "title": "Runners", "note": null},
+            {"page": "tile:a", "title": "Machines", "note": "Hidden"},
+            {"page": "tile-type:services", "title": "Service Health", "note": "Not on dashboard"},
+        ])
+    );
+}
+
+#[test]
+fn no_tile_type_is_listed_until_the_sources_are_known() {
+    assert_eq!(tiles_group(&[], None)["items"], json!([]));
+}
+
+/// The page is the only place a tile is edited, so a setting added to the tile
+/// and to no section would be unreachable.
+#[test]
+fn every_tile_setting_has_exactly_one_field() {
+    let configure = configure();
+    let mut fields: Vec<String> = list(&configure, "sections")
+        .iter()
+        .flat_map(|section| list(section, "fields"))
+        .map(|field| string(field, "id").to_owned())
+        .collect();
+    // Where it sits is the layout's order, not a field of the tile's.
+    fields.retain(|id| id != "position");
+    fields.sort();
+    let tile = serde_json::to_value(DashboardTile::new("a", "hosts", "Machines", "all")).unwrap();
+    // The rest is identity, the header's Hide, and the sort its columns set.
+    let elsewhere = [
+        "id",
+        "source",
+        "hidden",
+        "widths",
+        "sortBy",
+        "sortDescending",
+    ];
+    let mut settings: Vec<String> = tile
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|key| !elsewhere.contains(&key.as_str()))
+        .cloned()
+        .collect();
+    settings.sort();
+    assert_eq!(fields, settings);
+}
+
+#[test]
+fn every_field_is_labelled_named_for_undo_and_offers_what_it_accepts() {
+    let configure = configure();
+    for field in list(&configure, "sections")
+        .iter()
+        .flat_map(|section| list(section, "fields"))
+    {
+        let id = string(field, "id");
+        assert!(!string(field, "label").is_empty(), "{id} has no label");
+        assert!(
+            !string(field, "undoName").is_empty(),
+            "{id} has no undo name"
+        );
+        let sources = field["sources"].as_array();
+        for source in sources.into_iter().flatten() {
+            assert!(SOURCES.iter().any(|(s, _)| source == s), "{id}: {source}");
+        }
+        // Each choice is one `validate` takes, on a tile that has the field.
+        let on = sources.map_or("hosts", |s| s[0].as_str().unwrap());
+        for option in list(field, "options") {
+            let mut tile =
+                serde_json::to_value(DashboardTile::new("a", on, "Tile", "all")).unwrap();
+            tile[id] = option["value"].clone();
+            let layout = json!({"revision": 0, "tiles": [tile]});
+            let read = layout_from_ipc(layout).unwrap_or_else(|e| panic!("{id} {option}: {e}"));
+            validate(&read).unwrap_or_else(|e| panic!("{id} {option}: {e}"));
+        }
+    }
+}
+
+/// A pasted name brings its spaces along: they are not stored, and do not count
+/// toward the 64 characters.
+#[test]
+fn a_tile_name_is_saved_without_the_spaces_around_it() {
+    let name = "x".repeat(64);
+    let mut raw = serde_json::to_value(default_layout()).unwrap();
+    raw["tiles"][0]["title"] = json!(format!("  {name} "));
+    let layout = layout_from_ipc(raw).unwrap();
+    assert_eq!(layout.tiles[0].title, name);
 }

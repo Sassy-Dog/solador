@@ -1,9 +1,8 @@
-//! The runner group labels: one list, edited from a GitHub Runners tile's Configure.
+//! The runner group labels: one list, edited on a GitHub Runners tile's settings page.
 //!
 //! The list is not the tile's. It decides the groups of every GitHub Runners tile, of
 //! Detail and of each GitHub Runners tile's Full view, so the section says it is shared and every edit
-//! saves on the click — never part of a tile draft's Apply or the dashboard's
-//! undo history.
+//! saves on the click — never part of the dashboard's undo history.
 
 use serde_json::{json, Value};
 use store::Store;
@@ -106,7 +105,7 @@ pub fn save(store: &mut Store, next: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
-/// The Configure section: the stored list in priority order, each label with
+/// The page section: the stored list in priority order, each label with
 /// how many runners carry it, and the custom labels a click could add.
 ///
 /// `runner_labels` is every runner's label list as the GitHub state holds it
@@ -141,7 +140,6 @@ pub fn section(listed: &[String], runner_labels: Option<&[Vec<String>]>) -> Valu
     json!({
         "heading": "Group by labels",
         "firstMatch": "First match wins: a runner joins the group of the first label below that it carries.",
-        "shared": "Shared · saved immediately · applies everywhere runners appear: every GitHub Runners tile and its Full view.",
         "help": "Split runner groups by labels your runners carry — runner-large, say, to see large and small runners apart. An OS · architecture splits only once one of its runners carries a listed label; its runners carrying none of them are grouped as other. Labels match the way GitHub matches runs-on, ignoring case. With none listed, runners group by OS and architecture alone.",
         "empty": "No group labels — runners group by OS and architecture.",
         "inputLabel": "Runner label (e.g. runner-large)",
@@ -334,19 +332,14 @@ mod tests {
         assert_eq!(section(&[], None)["seen"], json!([]));
     }
 
-    /// The section is in a tile's Configure but the list is not the tile's:
-    /// it says so, and says the order is the rule.
+    /// The order is the rule, and the section says so.
     #[test]
-    fn the_section_states_first_match_and_that_it_is_shared() {
+    fn the_section_states_first_match() {
         let section = section(&[], None);
         assert_eq!(section["heading"], "Group by labels");
         assert_eq!(
             section["firstMatch"],
             "First match wins: a runner joins the group of the first label below that it carries."
-        );
-        assert_eq!(
-            section["shared"],
-            "Shared · saved immediately · applies everywhere runners appear: every GitHub Runners tile and its Full view."
         );
     }
 
