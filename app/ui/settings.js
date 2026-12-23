@@ -1854,6 +1854,7 @@ function showPage(page, { route = null, editor = null } = {}) {
   S.status = "";
   showPane("page");
   render();
+  if (settingsOpen) scrollTo(0, 0);
   // An entry opened from elsewhere may be out of the list's sight.
   const list = $s("settingsTabs"), item = currentItem();
   if (!item) return;
@@ -2700,6 +2701,9 @@ function render() {
 
 // MARK: open / close
 
+/** How far down the view behind Settings was, for when it comes back. */
+let overviewScroll = 0;
+
 /** Opens Settings at a route Rust resolves (`{source, scope}`), or at All
  *  sources. */
 async function openSettings(asked) {
@@ -2742,11 +2746,13 @@ async function openSettings(asked) {
   if (!view) return;
   S.view = view;
   chooseRoute();
+  overviewScroll = scrollY;
   settingsOpen = true;
   // dashboard.js hides whichever view is on screen; this file does not know
   // which that is.
   document.dispatchEvent(new CustomEvent("solador:settings", { detail: true }));
   $s("settings").hidden = false;
+  scrollTo(0, 0);
   // The group renders from the payload above; this keeps it current while a
   // download runs. Stopped again on close, so a cockpit nobody is configuring
   // has no timer of its own.
@@ -2764,6 +2770,8 @@ async function finishCloseSettings() {
   $s("settingsConfirm").hidden = true;
   // ...and puts it back.
   document.dispatchEvent(new CustomEvent("solador:settings", { detail: false }));
+  // Before the reads below: a slow one must not move a page already in use.
+  scrollTo(0, overviewScroll);
   // Repaint at the real width now rather than up to a poll interval late: the
   // cockpit measured zero while it was hidden.
   await refreshCockpit();
@@ -2776,6 +2784,16 @@ async function finishCloseSettings() {
 function closeSettings() {
   navigate(finishCloseSettings);
 }
+
+// Escape leaves Settings, asking first as Done does; on that question it keeps
+// the edit. On `window`, so the dashboard's own Escape has already run and seen
+// Settings open: one press must not also close the Full view underneath.
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !settingsOpen) return;
+  const question = $s("settingsConfirm");
+  if (question.hidden) closeSettings();
+  else question.querySelector(".primary").click();
+});
 
 // The toolbar's Settings button is the overview's (dashboard.js builds it), so
 // it is found by its action rather than bound at load.

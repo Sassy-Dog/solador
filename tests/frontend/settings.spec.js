@@ -469,6 +469,67 @@ test("a source that needs attention says why in the list", async ({ page, baseUR
   }
 });
 
+test("Escape leaves Settings and returns to the same scroll position", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1028, height: 480 });
+  await openSettings(page, baseURL);
+  await page.locator("#settingsClose").click();
+  await expect(page.locator("#dashboardOverview")).toBeVisible();
+  await page.evaluate(() => scrollTo(0, 400));
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(400);
+  // A plain press: a locator's click() scrolls the page itself first.
+  const gear = await page.locator(SETTINGS_BUTTON).boundingBox();
+  await page.mouse.click(gear.x + gear.width / 2, gear.y + gear.height / 2);
+  await expect(page.locator("#settings")).toBeVisible();
+  expect(await page.evaluate(() => scrollY), "Settings opens at its top").toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settings")).toBeHidden();
+  await expect(page.locator("#dashboardOverview")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => Math.abs(scrollY - 400))).toBeLessThanOrEqual(1);
+});
+
+test("Escape asks before it drops typed changes, and keeps them the second time", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const host = settings.connections.rows.find((r) => r.kind === "host");
+  await openConnection(page, host.id);
+  await page.locator("#host-edit-name").fill("renamed");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settingsConfirm")).toBeHidden();
+  await expect(page.locator("#settings")).toBeVisible();
+  await expect(page.locator("#host-edit-name")).toHaveValue("renamed");
+});
+
+test("Escape in the repo search clears the search and stays", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const { field } = await openRepos(page, settings);
+  await field.fill("claims");
+  await field.press("Escape");
+  await expect(field).toHaveValue("");
+  await expect(page.locator("#settings")).toBeVisible();
+});
+
+test("one Escape leaves Settings, not the Full view it was opened from", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await page.locator("#settingsClose").click();
+  await openTileFull(page, "hosts", "overview-hosts");
+  await page.locator(SETTINGS_BUTTON).click();
+  await expect(page.locator("#settings")).toBeVisible();
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settings")).toBeHidden();
+  await expect(page.locator("#fullView")).toBeVisible();
+});
+
+test("a page opened from the list starts at its top", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1028, height: 600 });
+  await openSettings(page, baseURL);
+  await page.evaluate(() => scrollTo(0, 300));
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(300);
+  await goToPage(page, "refresh");
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
 test("Sources groups its rows under Rust's headings, in Rust's order", async ({ page, baseURL }) => {
   const settings = await openSettings(page, baseURL);
   const { groups } = settings.connections;
