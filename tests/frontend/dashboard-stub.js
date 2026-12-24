@@ -41,6 +41,28 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
       window.__SET_SOURCE_ROWS__ = (id, rows) => { original.sources.find(s => s.id === id).rows = structuredClone(rows); };
       window.__SET_RUNNER_SOURCE__ = (source) => { Object.assign(original.sources.find(s => s.id === 'ghRunners'), structuredClone(source)); };
       window.__SET_RUNNER_PAYLOAD__ = (payload) => { fixtures.runners = payload; };
+      // What `minimize::apply` does to a tile, over what this test minimized
+      // (`tile` for the whole of it, else a section's key). Its words and what
+      // it leaves out are pinned by its own Rust tests.
+      const minimized = (window.__MINIMIZED__ = {});
+      const label = (name, on) => `${on ? "Open" : "Minimize"} ${name}`;
+      const minimize = (t) => {
+        const state = minimized[t.id] || { tile: false, items: [] };
+        t.minimized = state.tile;
+        t.minimizeLabel = label(t.title, state.tile);
+        const shut = (key) => (t.ownerGroups && state.tile) || state.items.includes(key);
+        t.ownerGroups &&= t.ownerGroups.map((g) => {
+          const on = shut(g.minimizeKey);
+          return { ...g, minimized: on, minimizeLabel: state.tile ? null : label(g.owner, on), ...(on ? { rows: [], moreLabel: null } : {}) };
+        });
+        t.rows = t.ownerGroups ? t.rows.filter((r) => !shut(r.owner.toLowerCase())) : t.rows.map((r) => {
+          if (!["hosts", "aiUsage"].includes(t.source) || !(r.metrics?.length || r.halves?.length)) return r;
+          const on = shut(r.id);
+          const { metrics, halves, details, detail, source, ...line } = r;
+          return { ...(on ? line : r), minimizeKey: r.id, minimized: on, minimizeLabel: label(r.label, on) };
+        });
+        return t;
+      };
       function project(previewTile) {
         const view = structuredClone(original);
         view.layout = structuredClone(layout);
@@ -93,8 +115,8 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
                   : null,
             };
           };
-        view.tiles = (previewTile ? [previewTile] : layout.tiles.filter(t => !t.hidden)).map(projectTile);
-        view.hiddenTiles = layout.tiles.filter(t => t.hidden).map(projectTile);
+        view.tiles = (previewTile ? [previewTile] : layout.tiles.filter(t => !t.hidden)).map(projectTile).map(minimize);
+        view.hiddenTiles = layout.tiles.filter(t => t.hidden).map(projectTile).map(minimize);
         // `dashboard::tiles_group`'s order; its own Rust tests pin the words.
         const entry = (t) => ({ page: `tile:${t.id}`, title: t.title, note: t.hidden ? "Hidden" : null });
         view.tilesGroup.items = [
@@ -268,6 +290,13 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
               } finally {
                 window.dashboardReadsDone += 1;
               }
+            }
+            if (command === "dashboard_minimize") {
+              if (window.__REFUSE_MINIMIZE__) throw window.__REFUSE_MINIMIZE__;
+              const state = (minimized[args.tile] ||= { tile: false, items: [] });
+              if (args.item === null) state.tile = args.minimized;
+              else state.items = [...state.items.filter((i) => i !== args.item), ...(args.minimized ? [args.item] : [])];
+              return project();
             }
             if (command === "dashboard_save") {
               if (window.__HOLD_SAVE__) {

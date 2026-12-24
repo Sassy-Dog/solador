@@ -3428,6 +3428,7 @@ fn dashboard_view_in(width: f64, app: &App) -> Value {
         Some(width),
         settings.layout_breakpoints,
     );
+    minimize::apply(&mut view, &layout, &settings.minimized);
     view["windowSize"] = crate::settings::window_size_readout(&settings);
     view["autosize"] = json!(settings.autosize_window);
     view["tilesGroup"] = tiles_group(app);
@@ -8682,6 +8683,7 @@ fn dump_dashboard_with(
     ];
     cadence::attach(&mut payloads, &cadences);
     let mut view = dashboard::view_with_setup(layout, &payloads, setup);
+    minimize::apply(&mut view, layout, &cadences.minimized);
     // The real payload's shape, off as in a fresh store: an e2e spec that wants
     // the readout turns it on in its own copy.
     view["windowSize"] = crate::settings::window_size_readout(&cadences);

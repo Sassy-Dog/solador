@@ -50,7 +50,7 @@ test('machine warnings can be acknowledged and cleared from details without chan
   const initial = await openDashboard(page, baseURL, false, view => Object.assign(view, warningFrame(view, false)));
   const acknowledged = warningFrame(initial, true);
   await page.evaluate(next => { window.__ACK_RESPONSE__ = next; }, acknowledged);
-  await tile(page, 'hosts').getByRole('button', {name:/mac-n87k/}).click();
+  await tile(page, 'hosts').getByRole('button', {name:/^mac-n87k/}).click();
   const inspector = page.locator('.db-inspector');
   const acknowledge = inspector.getByRole('button', {name:'Acknowledge RAM warning', exact:true});
   await acknowledge.click();
@@ -76,7 +76,7 @@ test('machine warnings can be acknowledged and cleared from details without chan
 test('failed acknowledgement keeps the warning actionable and allows retry', async ({page, baseURL}) => {
   const initial = await openDashboard(page, baseURL, false, view => Object.assign(view, warningFrame(view, false)));
   await page.evaluate(() => { window.__FAIL_ACK__ = true; });
-  await tile(page, 'hosts').getByRole('button', {name:/mac-n87k/}).click();
+  await tile(page, 'hosts').getByRole('button', {name:/^mac-n87k/}).click();
   const acknowledge = page.getByRole('button', {name:'Acknowledge RAM warning',exact:true});
   await acknowledge.click();
   const failure = page.locator('.db-warning-control .db-action-error');
@@ -104,7 +104,7 @@ test('failed acknowledgement keeps the warning actionable and allows retry', asy
 test('an acknowledgement failure stays with its machine when changing inspectors', async ({page, baseURL}) => {
   await openDashboard(page, baseURL, false, view => Object.assign(view, warningFrame(view, false)));
   await page.evaluate(() => { window.__FAIL_ACK__ = true; });
-  await tile(page, 'hosts').getByRole('button', {name:/mac-n87k/}).click();
+  await tile(page, 'hosts').getByRole('button', {name:/^mac-n87k/}).click();
   await page.getByRole('button', {name:'Acknowledge RAM warning',exact:true}).click();
   await expect(page.locator('.db-action-error')).toBeVisible();
   await openDetail(page, 'ghWorkflows');
@@ -114,7 +114,7 @@ test('an acknowledgement failure stays with its machine when changing inspectors
 
 test('an old poll cannot undo an acknowledgement and duplicate clicks cannot submit twice', async ({page, baseURL}) => {
   const initial = await openDashboard(page, baseURL, false, view => Object.assign(view, warningFrame(view, false)));
-  await tile(page, 'hosts').getByRole('button', {name:/mac-n87k/}).click();
+  await tile(page, 'hosts').getByRole('button', {name:/^mac-n87k/}).click();
   await page.evaluate(next => {
     window.__ACK_RESPONSE__ = next;
     window.__HOLD_ACK__ = true;
@@ -136,7 +136,7 @@ test('an old poll cannot undo an acknowledgement and duplicate clicks cannot sub
 
 test('critical attention stays visible with a saved acknowledgement in table and list views', async ({page, baseURL}) => {
   const initial = await openDashboard(page, baseURL, false, view => Object.assign(view, warningFrame(view, true, true)));
-  await tile(page, 'hosts').getByRole('button', {name:/mac-n87k/}).click();
+  await tile(page, 'hosts').getByRole('button', {name:/^mac-n87k/}).click();
   const inspector = page.locator('.db-inspector');
   for (const view of ['Table', 'List']) {
     await inspector.getByRole('button', {name:view,exact:true}).click();
