@@ -328,7 +328,7 @@ input ended out of view). Both passed the Chromium suite.
 `test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. The selection
 rule for the focus half: a refresh-focus spec focuses an element, waits for a
 `dashboard_view` read from the 1 s interval, then asserts focus. Tagged today
-(71 specs in four files; the two width loops, in `status-layout.spec.js` and
+(73 specs in five files; the two width loops, in `status-layout.spec.js` and
 `tile-settings.spec.js`, and that file's touch loop count as two each):
 
 - twenty-seven tile-page specs (`tile-settings.spec.js`): when a field saves and what
@@ -339,6 +339,8 @@ rule for the focus half: a refresh-focus spec focuses an element, waits for a
   as text boxes, at a touch screen's text size too (WebKit ignores a `<select>`'s
   vertical padding and least height, so Chromium cannot catch a short menu); and
   how the page and its rule rows line up;
+- two Autosize specs (`autosize.spec.js`): the menu's focus, and a refit after a
+  width change;
 - refresh-focus specs: the
   six trouble-panel and chip specs, "the View
   menu survives a live repaint", "the default overview uses page scrolling on a

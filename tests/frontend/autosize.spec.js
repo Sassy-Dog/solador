@@ -34,6 +34,9 @@ test("the arrow opens Fit now and Autosize, by mouse and by keyboard", { tag: "@
   await arrow(page).click();
   await expect(menu(page).locator("button")).toHaveText(["Fit now", "Autosize"]);
   await expect(arrow(page)).toHaveAttribute("aria-expanded", "true");
+  // The arrow's own tooltip would sit on the open menu.
+  await expect(arrow(page).locator(".db-tooltip")).toBeHidden();
+  await expect(menu(page).locator("button").first()).toHaveCSS("text-align", "left");
   const now = page.getByRole("menuitem", { name: "Fit now", exact: true });
   await expect(now).toBeFocused();
   for (const [key, target] of [["ArrowDown", autosize(page)], ["ArrowDown", now], ["ArrowUp", autosize(page)], ["Home", now], ["End", autosize(page)]]) {

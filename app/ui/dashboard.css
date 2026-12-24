@@ -179,7 +179,7 @@
 .db-chrome .db-fit-more svg {
   width: 14px;
 }
-.db-chrome .db-fit-more[aria-expanded="true"] .db-tooltip {
+.db-chrome .db-icon.db-fit-more[aria-expanded="true"] .db-tooltip {
   visibility: hidden;
 }
 .db-chrome .db-fit-menu {
@@ -199,7 +199,7 @@
 .db-chrome .db-fit-menu[hidden] {
   display: none;
 }
-.db-chrome .db-fit-menu button {
+:is(#dashboardOverview, .db-chrome) .db-fit-menu button {
   justify-content: flex-start;
   text-align: left;
   padding: 4px 8px 4px 24px;
@@ -208,7 +208,7 @@
   background: transparent;
   border-color: transparent;
 }
-.db-chrome .db-fit-menu button:is(:hover, :focus-visible) {
+:is(#dashboardOverview, .db-chrome) .db-fit-menu button:is(:hover, :focus-visible) {
   background: var(--db-panel);
   border-color: var(--db-line);
 }

@@ -69,7 +69,8 @@ duplicate and scope them, or add a view of any of the eleven sources below.
 tile's scope, under the tile's name; **Escape** returns to the overview. Both
 views keep the Solador logo and name and the same **Fit window to tiles**,
 **Edit dashboard** and **Settings** icons at the top right. **Fit window to tiles** shrinks or grows the
-window's height to the tiles, so no empty space is left below them. Editing also offers **Add tile** and **Undo** icons; every icon has a
+window's height to the tiles, so no empty space is left below them; **Autosize**, in the menu
+beside it, keeps doing that until you change the height yourself. Editing also offers **Add tile** and **Undo** icons; every icon has a
 tooltip on hover or keyboard focus.
 Sources stay in **Settings**.
 Machines includes colored CPU/RAM utilization bars, GPU and GPU-memory meters

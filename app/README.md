@@ -22,7 +22,9 @@ and the window is dragged by it. On Windows the native title bar stays above
 it. **Fit window to tiles**, **Edit dashboard** and
 **Settings** are 28px outline icon buttons at the top right, with labels on hover or
 keyboard focus. **Fit window to tiles** sets the window's height to the current
-view's content and keeps its width (see Remembered window size and position). Edit
+view's content and keeps its width; the arrow beside it opens **Fit now** and
+**Autosize**, which keeps doing it (see Remembered window size and position), and the
+icon stays highlighted while Autosize is on. Edit
 dashboard stays highlighted while editing and its label becomes **Done editing**;
 **Add tile** and **Undo** also appear as icons with tooltips. **Edit dashboard** in a
 tile's Full view opens that tile's settings page instead, and **Done** there
@@ -2962,6 +2964,8 @@ capability](#the-one-granted-capability) for the single entry that does.
 | `settings_set_crash_reporting` | the crash-reporting opt-in, off by default. Saves on the spot rather than under Apply — consent is not a draft. **Off applies before the save and regardless of whether it succeeded**; on is recorded only if it persisted, and still needs a relaunch to do anything ([`crashreport`](../crates/crashreport)) |
 | `open_about_link` | one of the About page's three links, by **index** (#870): `index` is a position in the `about.links` list `settings::about_tab` renders from `settings::ABOUT_LINKS`, and `settings::open_about_link` resolves it against that same list, so the webview never supplies a URL. An index outside the list opens nothing and answers with a Rust sentence; so does an opener that fails. The opener is called from Rust (`OpenerExt`), which the ACL does not see, so `capabilities/default.json` is unchanged |
 | `settings_set_show_window_size` | Window → **Show the window size**, off by default. Saves on the spot, like the crash toggle: it changes only what is painted. The readout rides two payloads, `settings_view` (`general.windowSize.readout`) and `dashboard_view` (`windowSize`), both from `settings::window_size_readout`: `{label}` when on, `null` when off. The page measures the numbers itself: the window's `innerWidth × innerHeight` in CSS px, what the `@media` rules compare against (the overview's container queries and the `width` sent to Rust's layout are that less the body's padding on both sides, `--page-gap`, and less a classic scrollbar's width where one shows). It paints them in a click-through pill next to the top-right controls in the active top bar, so it never shifts the bar or tiles |
+| `window_fit_height` | **Fit window to tiles** (`auto: false`) and Autosize (`auto: true`): the page's measured content and viewport heights. Answers whether it fitted; an automatic fit answers `false`, and does nothing, with Autosize off, in full screen or while minimized |
+| `window_set_autosize` | **Autosize** in the menu beside Fit window to tiles, off by default. Saves on the spot; a save that fails changes nothing and says why |
 | `settings_set_layout_breakpoints` | Window → **Layout Breakpoints** (`compactMaxPx` / `wideMinPx`, defaulting to `800` and `1360` px). Validates both cutoffs (`480..=2800` px, at least `100` px apart) via `store::LayoutBreakpoints::validate`, refuses invalid edits cleanly, and persists to `settings.layout_breakpoints`. Drives the three per-breakpoint tile width tiers (`compact`, `standard`, `wide`) and GitHub Repos' 2→3 column transition |
 | `settings_set_account_org` | one org offered on the account's card (discovered from the repos its token can read) and watched with a click, or a watched org dropped with its **Unwatch** (`selected: false`). Saved on the spot, like the crash toggle; the account's steps (`row` + the `orgs` input, at Finish) still edit the whole list. An org the token cannot list is never offered back, so an unwatched one is re-added only in the steps. An org another account already watches is **refused at this gate** (`settings::validated_org`), visibly, rather than tie-broken at poll time; the last deselect leaves the deliberate "watch nothing", never a fall back to never-configured. Wakes the GitHub loop on a save (check or uncheck); a refusal changes nothing and wakes nothing — the selection is what the runners half of the pass polls |
 | `settings_add_host` / `settings_remove_host` / `settings_set_host_enabled` | hosts CRUD; add is **async** and files the token, then probes the saved host with the Test button's `/v1/health` read and ends its status with that line (#856: `Added {name}. ✓ …` / `✗ …`; the row is kept whatever the probe finds, and nothing is probed when no token is stored); remove deletes it — and is called only from the host editor's **Remove** confirm (#819), never on the first click. Add takes an optional `tlsFingerprint` — the one the operator **trusted** — validated through `crates/certpin` and stored as `Host.tls_fingerprint` (absent ⇒ plain HTTP) |
@@ -3652,8 +3656,8 @@ Minimized windows do not replace the normal saved bounds. On macOS, fullscreen
 also preserves normal bounds, and writes replace the state file atomically.
 No frontend plugin permission or JavaScript dependency is needed.
 
-**Fit window to tiles** is the one thing that resizes the window from inside the
-app. The frontend measures `document.body`'s height and its own viewport's, in
+**Fit window to tiles** and **Autosize** are the only things that resize the window
+from inside the app, both through one command. The frontend measures `document.body`'s height and its own viewport's, in
 CSS pixels, which are logical points. It passes both to the app-defined
 `window_fit_height` command in `src/window_fit.rs`. The command changes the
 window's height by the difference, so the bottom margin ends up equal to the
@@ -3665,7 +3669,25 @@ absolute content height cut 28pt off the bottom. It does not use the JS window A
 because the frontend is granted no window command that resizes (its only window
 grants are macOS's two title-bar ones; see [The title bar](#the-title-bar)). A maximized
 window is unmaximized first; a fullscreen one is refused with a sentence under
-the toolbar. The fitted size is saved like any other resize.
+the toolbar. Growing that would push the bottom off the screen moves the window
+up. The fitted size is saved like any other resize.
+
+**Autosize** (`autosize_window` in `store.json`, off by default) is that fit asked
+for by the page (`app/ui/autosize.js`) once the content's height has held for a
+quarter of a second, on the overview and in a Full view. It waits while Settings is
+open, in full screen and while minimized, and fits again on the way back. At launch
+it keeps the restored height until every source has a first reading, 10 seconds at
+most. The same heights are never asked for twice, so content taller than the screen
+stops at the screen's height and scrolls.
+
+Rust turns it off when the window's height is changed by hand (`judge` in
+`src/window_fit.rs`): more than 4 points from the height the app last set, by a
+drag, a window tool or maximizing, Settings open or not. The page then says so for six
+seconds. A width change keeps it on and refits, and so does another display. Two
+other heights count as the app's own: the one before the last fit, which a width drag
+held across that fit goes back to, and whatever arrives within 0.3 s of a fit (1 s
+after leaving the maximized state or full screen, or on a new display). macOS calls
+any window that fills the screen maximized, so the height decides, not that state.
 
 This file is separate from `store.json`; `SOLADOR_STORE_DIR` overrides the
 settings store only. State is saved on orderly exit, not guaranteed after a
@@ -3685,7 +3707,9 @@ python3 scripts/window-state-smoke.py
 It checks size, position and maximized state across separate processes, proves
 minimizing and unmaximizing after restart preserve normal bounds, ignores a
 saved hidden state, recovers from an off-screen position, and opens with
-defaults after malformed JSON. It is deliberately separate from headless `./dev test` and
+defaults after malformed JSON. It also runs Autosize on that window: its own fits, a
+width change, a height change, maximizing, a window near the bottom of the screen and
+content taller than it. It is deliberately separate from headless `./dev test` and
 the frontend suite: browsers cannot verify native window placement. The
 2026-10-07 macOS run also passed three successive restarts on each of three
 connected displays (1× and 2×), using both window close and application exit.
@@ -4103,6 +4127,12 @@ cannot see.
       to tiles**: the height snaps to the tiles and the width does not change. In
       fullscreen the click instead shows `Couldn't fit the window: exit full
       screen first` under the toolbar.
+- [ ] **Screen** — open the arrow beside it and choose **Autosize**: the window fits
+      and the icon stays highlighted. Drag the window's side edge: the height
+      follows the tiles and Autosize stays on. Enter and leave full screen, and move
+      the window to a second display if there is one: still on. Then drag the bottom
+      edge: the window stays where you put it, the highlight goes and a line says
+      Autosize is off. No automated test drags a real window edge.
 - [ ] **Second terminal**, with the same `SOLADOR_STORE_DIR` exported —
       `target/debug/solador-app host list` prints the seeded host as
       `unpaired (plain HTTP)` and exits `0`: the command mode reached this
