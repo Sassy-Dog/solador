@@ -739,8 +739,9 @@ on here.
 | A refresh rate | on Enter, or when you leave the field | **Use default**; **Undo** does not cover it |
 
 A value Rust refuses stays in its field with Rust's reason under it, and the saved
-value stays in force; nothing is clamped silently. Leaving the page saves what
-was still being typed, except a group label not yet added, which it asks about. If that is refused, Settings asks before dropping it. A
+value stays in force; nothing is clamped silently. The reason waits for a mouse
+press in progress to end, so it never moves a button out from under the click.
+Leaving the page saves what was still being typed, except a group label not yet added, which it asks about. If that is refused, Settings asks before dropping it. A
 reading never changes a field that is being typed in, is on its way to Rust, or
 was refused. Saves go one at a time and none is dropped. **Undo** sits in the top
 bar, also in Settings, and names what it takes back (`Undo GitHub Repos width`).
@@ -2974,8 +2975,8 @@ holds names only, never a saved value. An API key part's tick is "a key is store
 so which of its fields are listed follows that, as the page itself does.
 `app/ui/settings-search.js` matches and paints. Every control carries its key as
 `data-setting`, and a spec fails on one that is missing from the index or the other
-way round, on every page the sample settings have (no Neon, Anthropic, OpenAI,
-Copilot, Antigravity, Actions billing or Service health page). Not searched: repos, container rules, volumes and one machine's own
+way round, on every page of the two sample settings, one of which has every source
+added. Not searched: repos, container rules, volumes and one machine's own
 limits, which are data and not settings by name.
 
 At 800px and below the list and the page take turns: the gear opens the list,

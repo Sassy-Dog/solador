@@ -1157,8 +1157,14 @@
   `summary` is not indexed, because Copilot's quote the saved username and organization. A focus
   key is a control's `data-setting`; `focusSetting` opens any closed `<details>` around
   it and falls back to the page's heading. Two specs in `settings-search.spec.js` hold
-  the index and the controls to each other, both ways, on the pages the sample settings
-  have; seven source kinds are not among them.
+  the index and the controls to each other, both ways, over two Rust dumps: the ordinary
+  sample settings, which have parts that are off, and `--dump-settings --every-source`,
+  which has every source added (a third spec fails if a kind in the catalog has no row).
+- **A save's answer waits for the mouse** (`app/ui/fields.js`): a press on a button
+  leaves the field, which saves, and a refusal inserted above that button would move it
+  before the release and lose the click. `saving` holds every answer while a press is in
+  progress; a release, a cancel, a context menu, the window losing focus or a move with
+  no button down ends it.
 - The Actions billing tile's page → **Billing alerts** (#770), modelled on
   Machine alerts, has the spike rule's multiple and floor and the list of repos
   that should run no hosted macOS minutes (`store::actions_billing_alerts`;
