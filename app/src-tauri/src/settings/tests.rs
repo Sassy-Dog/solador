@@ -1920,8 +1920,21 @@ fn an_existing_accounts_walk_carries_the_save_tables_sentences() {
             token["inputs"][0]["required"].as_str(),
             spec.parts[0].inputs[0].required
         );
-        assert!(walk["parts"][1]["inputs"][0]["required"].is_null());
     }
+}
+
+/// The account's page changes its organizations one at a time. A form that
+/// carried the list too would put back one dropped since it was opened, so only
+/// the steps that create an account ask for it.
+#[test]
+fn a_saved_accounts_form_carries_no_organizations() {
+    let mut saved = account("work");
+    saved.orgs = Some(vec!["acme".to_owned()]);
+    let walk = account_walk(Some(&saved), StoredKey::Stored, None, &[]);
+    assert!(walk["parts"][1]["inputs"].is_null());
+    assert!(!walk.to_string().contains("acme"));
+    let new = account_walk(None, StoredKey::Absent, None, &[]);
+    assert_eq!(new["parts"][1]["inputs"][0]["id"], "orgs");
 }
 
 /// The status every row shows for a store that would not answer, from one
@@ -4979,10 +4992,8 @@ fn each_account_row_carries_steps_keyed_by_that_account() {
     assert_eq!(b["row"], personal.id.to_string());
     assert_eq!(a["added"], true);
     assert_eq!(a["parts"][0]["inputs"][0]["value"], "work");
-    assert_eq!(a["parts"][1]["inputs"][0]["value"], "acme, globex");
     assert_eq!(a["parts"][0]["secret"]["stored"], true);
     assert_eq!(b["parts"][0]["inputs"][0]["value"], "personal");
-    assert_eq!(b["parts"][1]["inputs"][0]["value"], "");
     assert_eq!(b["parts"][0]["secret"]["stored"], false);
     // The removal that costs something says so on the Remove step.
     assert!(a["removeHelp"].as_str().unwrap().contains("acme/widget"));

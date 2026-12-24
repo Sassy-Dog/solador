@@ -7479,17 +7479,17 @@ fn one_account_without_a_token_does_not_stop_the_others() {
 }
 
 /// Settings' repo discovery already sits in Settings, so its no-token
-/// sentence points at the card's button, not at "Settings".
+/// sentence points at the account page's Setup, not at "Settings".
 #[test]
-fn discovery_no_token_reason_names_the_cards_button() {
+fn discovery_no_token_reason_names_the_pages_section() {
     let reason = account_token_missing_in_settings_message();
     assert!(
         reason != ACCOUNT_TOKEN_MISSING_MESSAGE,
         "the Settings sentence should differ from the panel's"
     );
     assert!(
-        reason.contains(settings::ACCOUNT_EDIT_LABEL),
-        "the Settings sentence should name the card's button"
+        reason.contains(settings::SETUP_HEADING),
+        "the Settings sentence should name the page's section"
     );
 }
 

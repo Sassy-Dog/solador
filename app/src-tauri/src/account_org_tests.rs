@@ -246,8 +246,10 @@ fn save_host_probes_after_a_successful_save_only() {
         "",
         None,
     ));
-    assert_eq!(saved, format!("Saved. {UNREACHABLE}"));
-    let refused = rt.block_on(save_host_in(&f.app, id, ("renamed", "", &port), "", None));
+    assert_eq!(saved, Ok(format!("Saved. {UNREACHABLE}")));
+    let refused = rt
+        .block_on(save_host_in(&f.app, id, ("renamed", "", &port), "", None))
+        .expect_err("an empty address is refused");
     assert!(
         !refused.contains('✗') && !refused.starts_with("Saved."),
         "{refused}"
@@ -259,7 +261,7 @@ fn save_host_probes_after_a_successful_save_only() {
         "tok",
         None,
     ));
-    assert_eq!(unknown, "Skipped — unknown host.");
+    assert_eq!(unknown, Err("Skipped — unknown host.".to_owned()));
 }
 
 /// A credential store that refuses every string read (`secret`).
@@ -307,7 +309,7 @@ fn an_unreadable_credential_store_is_said_not_rounded_to_no_token() {
         "",
         None,
     ));
-    assert_eq!(saved, format!("Saved. {HOST_TOKEN_UNREADABLE_MESSAGE}"));
+    assert_eq!(saved, Ok(format!("Saved. {HOST_TOKEN_UNREADABLE_MESSAGE}")));
 }
 
 #[test]
@@ -319,6 +321,13 @@ fn an_org_another_account_watches_is_refused_and_wakes_nothing() {
     assert_eq!(status(&v), "Skipped — acme is already watched by a.");
     assert_store_free(&f.app);
     assert!(!woke(&f), "a refusal must not wake the GitHub loop");
+    // The page keeps a refused name in its box, so it must be told.
+    assert_eq!(v["saved"], false);
+    assert_eq!(run_bounded(&f.app, &b_id, "globex", true)["saved"], true);
+    assert_eq!(
+        run_bounded(&f.app, "nobody", "globex", true)["saved"],
+        false
+    );
 }
 
 #[test]

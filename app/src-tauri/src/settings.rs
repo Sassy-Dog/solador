@@ -81,6 +81,9 @@ pub const OPEN_LABEL: &str = "Settings";
 /// as painted.
 pub const ACCOUNT_EDIT_LABEL: &str = "Token and organizations…";
 
+/// The heading over what a source's own page asks for: its key, name and IDs.
+pub const SETUP_HEADING: &str = "Setup";
+
 /// What a row, card or credential field says for a key the store would not
 /// answer about.
 const NOT_READ_LABEL: &str = "Not read";
@@ -2377,6 +2380,15 @@ fn connections_section(
             "checkingLabel": "Checking\u{2026}",
             "checkHelp": "Reads with what is saved, not what is typed here.",
         },
+        // What only a source's own page says; the steps never show these.
+        "sourcePage": {
+            "setupHeading": SETUP_HEADING,
+            "partsHeading": "What to read",
+            "addTile": "Also add {tile}",
+            "turnOffTitle": "Turn off {parts}?",
+            "turnOffHelp": "Keys and values nothing else here uses are deleted.",
+            "turnOffLabel": "Save and turn off",
+        },
         "unattributedLabel": "Repositories needing an account",
         "layoutHelp": "Tile names, scope, placement and views are on each tile\u{2019}s own page, under Tiles.",
         "advancedLabel": "Advanced options",
@@ -2864,10 +2876,6 @@ fn account_walk(
     tile_sources: &[String],
 ) -> Value {
     let label = account.map(|a| a.label.as_str()).unwrap_or_default();
-    let orgs = account
-        .and_then(|a| a.orgs.as_ref())
-        .map(|orgs| orgs.join(", "))
-        .unwrap_or_default();
     let mut token = with_secret(
         with_need(
             walk_part(
@@ -2898,13 +2906,18 @@ fn account_walk(
         ),
         "This account\u{2019}s token needs organization read access to Self-hosted runners.",
     );
-    watched["inputs"] = json!([walk_input(
-        "orgs",
-        "Organizations (e.g. acme, globex)",
-        &orgs,
-        false,
-        false
-    )]);
+    // Only the steps that create an account ask for the list. A saved account's
+    // page changes it one organization at a time, and a form that carried a
+    // copy would put an older one back.
+    if account.is_none() {
+        watched["inputs"] = json!([walk_input(
+            "orgs",
+            "Organizations (e.g. acme, globex)",
+            "",
+            false,
+            false
+        )]);
+    }
     watched["tile"] = tile_offer("ghRunners", tile_sources);
     let mut walk = json!({
         "parts": [token, watched],
@@ -3942,6 +3955,7 @@ fn accounts_tab(
         "orgsHeading": "Runner organizations",
         "noOrgsLabel": "No organizations watched",
         "orgAddButtonLabel": "Watch",
+        "orgAddLabel": "Organization",
         "orgRemoveButtonLabel": "Unwatch",
         "accountLabel": "Fetched by",
         "accountOptions": options,
