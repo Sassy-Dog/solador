@@ -2740,19 +2740,14 @@ test("a repo waiting on approval reads Waiting, pulses, and opens GitHub at Rust
   expect(await opened()).toHaveLength(1);
 });
 
-const CADENCE_SOURCES = ["containers", "ghWorkflows", "ghRunners", "services", "aiUsage", "usage", "azureCost", "actionsBilling", "sentryCrons"];
-const cadencesOf = (model, id) => model.sources.find(s => s.id === id).cadences;
-test("a shared cadence is labelled per tile and only a metered one carries the spend sentence (#859)", async ({ page, baseURL }) => {
+test("a shared rate is labelled per tile and only a metered one carries the spend sentence (#859)", async ({ page, baseURL }) => {
   const model = await openDashboard(page, baseURL);
-  const find = (source, id) => cadencesOf(model, source).find(c => c.id === id);
-  expect(find("aiUsage", "usage_providers").label).toMatch(/^API spend and Copilot .* also polls Neon, Sentry and Vercel for Usage/);
-  expect(find("usage", "usage_providers").label).toMatch(/^Neon, Sentry and Vercel .* also polls API spend and Copilot for AI Usage/);
+  const label = (source) => model.sources.find(s => s.id === source).refreshRates.find(c => c.id === "usage_providers").label;
+  expect(label("aiUsage")).toMatch(/^API spend and Copilot .* also polls Neon, Sentry and Vercel for Usage/);
+  expect(label("usage")).toMatch(/^Neon, Sentry and Vercel .* also polls API spend and Copilot for AI Usage/);
   const unmetered = new Set(["containers", "services", "claude_rollups"]);
-  for (const id of CADENCE_SOURCES) {
-    for (const c of cadencesOf(model, id)) {
-      expect(c.help.includes("spend decision"), c.id).toBe(!unmetered.has(c.id));
-    }
-  }
+  for (const rate of model.refreshRates.rows)
+    expect(rate.help.includes("spend decision"), rate.id).toBe(!unmetered.has(rate.id));
 });
 
 const viewItems = (page, source) => tile(page, source).getByRole("menuitem");

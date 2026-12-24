@@ -1420,10 +1420,10 @@ fn source_view(id: &str, title: &str, payload: &Value) -> Value {
         source["emptyGroupMessage"] = payload["emptyGroupMessage"].clone();
         source["groupLabels"] = payload["groupLabels"].clone();
     }
-    if !payload["cadences"].is_null() {
-        // The poll cadences are the source's, shared by every tile of it and
+    if !payload["refreshRates"].is_null() {
+        // The refresh rates are the source's, shared by every tile of it and
         // each tile's Full view (#614), so they ride on the source, never on a tile.
-        source["cadences"] = payload["cadences"].clone();
+        source["refreshRates"] = payload["refreshRates"].clone();
     }
     if id == "azureCost" {
         source["costCard"] = azure_cost_card(payload);
@@ -2334,7 +2334,7 @@ fn presets() -> Value {
 /// source in `fed` feeds it. `fed` is `None` until the credentials have been
 /// read: unknown is not "set up", so no type is listed then.
 pub fn tiles_group(tiles: &[crate::settings::OverviewTile], fed: Option<&[&str]>) -> Value {
-    let page = |tile: &crate::settings::OverviewTile, note: Value| json!({"page": format!("tile:{}", tile.id), "title": title_case(&tile.title), "note": note});
+    let page = |tile: &crate::settings::OverviewTile, note: Value| json!({"page": format!("tile:{}", tile.id), "source": tile.source, "title": title_case(&tile.title), "note": note});
     let (hidden, shown): (Vec<_>, Vec<_>) = tiles.iter().partition(|tile| tile.hidden);
     let mut items: Vec<Value> = shown.into_iter().map(|t| page(t, Value::Null)).collect();
     items.extend(hidden.into_iter().map(|t| page(t, json!("Hidden"))));
@@ -2344,7 +2344,7 @@ pub fn tiles_group(tiles: &[crate::settings::OverviewTile], fed: Option<&[&str]>
             .filter(|(id, _)| fed.is_some_and(|fed| fed.contains(id)))
             .filter(|(id, _)| !tiles.iter().any(|tile| tile.source == *id))
             .map(|(id, title)| {
-                json!({"page": format!("tile-type:{id}"), "title": title_case(title), "note": "Not on dashboard"})
+                json!({"page": format!("tile-type:{id}"), "source": id, "title": title_case(title), "note": "Not on dashboard"})
             }),
     );
     json!({"id": "tiles", "heading": "Tiles", "sections": [], "items": items})
@@ -2429,7 +2429,7 @@ fn page_sections() -> Value {
 }
 
 /// The words and structure of a tile's settings page.
-fn configure() -> Value {
+pub(crate) fn configure() -> Value {
     json!({
         "sections": page_sections(),
         "previewHeading": "Preview",
@@ -2437,6 +2437,8 @@ fn configure() -> Value {
         // Heads what every tile of a source shares. `{source}` is its title.
         "sharedByHeading": "Every {source} tile",
         "sharedNote": "Saved as you change it. Undo does not cover these.",
+        // Heads the line that says what this tile's rate is and where to change it.
+        "refreshHeading": "Refresh rate",
     })
 }
 
@@ -2494,7 +2496,7 @@ pub(crate) fn labels() -> Value {
         ("volumeHideFailed", "Could not save the volume change. Nothing was changed."),
         ("groupLabelsFailed", "Could not save the group labels. Nothing was changed."),
         ("noContainerRules", "No rules \u{2014} every container is listed as it is."),
-        ("cadenceFailed", "Could not save the poll cadence. Nothing was changed."),
+        ("cadenceFailed", "Could not save the refresh rate. Nothing was changed."),
         ("containerRulesFailed", "Could not save the container rules. Nothing was changed."),
         ("machineAlertsFailed", "Could not save the machine alert limits. Nothing was changed."),
         ("billingAlertsFailed", "Could not save the billing alerts. Nothing was changed."),

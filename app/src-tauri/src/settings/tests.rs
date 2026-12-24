@@ -881,12 +881,7 @@ fn the_payload_carries_every_section_the_pages_paint() {
     ] {
         assert!(!vm[section].is_null(), "{section}");
     }
-    for part in [
-        "cadences",
-        "windowSize",
-        "layoutBreakpoints",
-        "crashReporting",
-    ] {
+    for part in ["windowSize", "layoutBreakpoints", "crashReporting"] {
         assert!(!vm["general"][part].is_null(), "general.{part}");
     }
 }
@@ -2663,14 +2658,11 @@ fn the_general_tab_shows_the_stored_values_and_the_offered_choices() {
     let (settings, hosts, repos, stored) = sample();
     let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
     let general = &vm["general"];
-    // The shared Refresh Interval is gone from Settings (#615): each
-    // source's cadence is on its tile's page, and this says so.
-    assert!(general["refreshInterval"].is_null());
-    assert!(general["cadenceNote"].is_null());
-    assert_eq!(
-        general["cadences"]["rows"].as_array().map(Vec::len),
-        Some(store::settings::PanelInterval::ALL.len())
-    );
+    // The refresh rates page is painted from the dashboard's readings
+    // (`cadence::rates`), so a second copy here could only disagree with it.
+    for gone in ["refreshInterval", "cadenceNote", "cadences"] {
+        assert!(general[gone].is_null(), "{gone}");
+    }
     // CPU core rows and Row spacing left Settings for each tile's
     // Configure (#647); nothing here may offer them, or it would write a
     // setting nothing reads.
@@ -5701,4 +5693,275 @@ fn a_check_says_a_host_has_the_plan() {
         .as_str()
         .unwrap()
         .starts_with("Read OK"));
+}
+
+// MARK: - the search index
+
+fn labels_of(entries: &Value) -> Vec<&str> {
+    entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["label"].as_str().unwrap())
+        .collect()
+}
+
+fn focuses_of(entries: &Value) -> Vec<&str> {
+    entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["focus"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn every_tile_setting_is_in_the_index_for_its_source() {
+    let search = &empty_view()["search"];
+    let configure = crate::dashboard::configure();
+    for (source, title) in &crate::dashboard::SOURCES {
+        let mut wanted = Vec::new();
+        for part in configure["sections"].as_array().unwrap() {
+            // The page shows the last two together, under one heading.
+            let section = match part["id"].as_str().unwrap() {
+                "display" | "layout" => &part["heading"],
+                _ => &configure["otherViewsHeading"],
+            };
+            for field in part["fields"].as_array().unwrap() {
+                let sources = field["sources"].as_array();
+                if sources.is_none_or(|ids| ids.iter().any(|id| id == source)) {
+                    wanted.push((&field["label"], section, &field["id"]));
+                }
+            }
+        }
+        let own: Vec<_> = search["tiles"][*source]["own"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (&e["label"], &e["section"], &e["focus"]))
+            .collect();
+        assert_eq!(own, wanted, "{source}");
+        // A tile keeps being found by its type once it is renamed.
+        assert_eq!(search["tiles"][*source]["words"], *title);
+    }
+}
+
+#[test]
+fn shared_settings_use_the_words_on_the_page() {
+    let tiles = &empty_view()["search"]["tiles"];
+    let shared = |source: &str| &tiles[source]["shared"];
+    assert_eq!(
+        focuses_of(shared("hosts")),
+        [
+            "limit:cpuWarning",
+            "limit:cpuCritical",
+            "limit:ramWarning",
+            "limit:ramCritical",
+            "volumes"
+        ]
+    );
+    assert_eq!(shared("hosts")[0]["label"], "CPU warning (%)");
+    assert_eq!(shared("hosts")[0]["section"], "Machine alerts");
+    assert_eq!(labels_of(shared("hosts"))[4], "Volumes shown");
+    assert_eq!(labels_of(shared("containers")), ["Container Group Rules"]);
+    assert_eq!(focuses_of(shared("containers")), ["rules"]);
+    assert_eq!(focuses_of(shared("ghRunners")), ["group-label"]);
+    assert_eq!(shared("ghRunners")[0]["section"], "Group by labels");
+    assert_eq!(
+        focuses_of(shared("actionsBilling")),
+        [
+            "billing:spikeMultiple",
+            "billing:spikeFloorMinutes",
+            "billing:selfHostedRepos"
+        ]
+    );
+    for (source, _) in &crate::dashboard::SOURCES {
+        if !["hosts", "containers", "ghRunners", "actionsBilling"].contains(source) {
+            assert!(labels_of(shared(source)).is_empty(), "{source}");
+        }
+    }
+}
+
+#[test]
+fn every_page_in_the_list_can_be_found() {
+    let vm = every_source_view();
+    let mut seen = 0;
+    for group in vm["nav"]["groups"].as_array().unwrap() {
+        let sections = group["sections"].as_array().unwrap().iter();
+        for item in std::iter::once(group)
+            .chain(sections)
+            .flat_map(|g| g["items"].as_array().unwrap())
+        {
+            let found = item["source"].as_str().map_or_else(
+                || &vm["search"]["pages"][item["page"].as_str().unwrap()],
+                |source| &vm["search"]["tiles"][source],
+            );
+            assert!(found["words"].is_string(), "{item}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 20, "{seen}");
+}
+
+#[test]
+fn every_rate_is_found_by_cadence_poll_and_interval() {
+    let vm = empty_view();
+    let page = &vm["search"]["pages"]["refresh"];
+    let entries = page["settings"].as_array().unwrap();
+    assert_eq!(entries.len(), 9);
+    for words in entries
+        .iter()
+        .map(|e| &e["words"])
+        .chain(std::iter::once(&page["words"]))
+    {
+        for word in ["cadence", "poll", "interval"] {
+            assert!(words.as_str().unwrap().contains(word), "{words}");
+        }
+    }
+    assert_eq!(entries[1]["focus"], "cadence:github");
+    assert!(entries[1]["words"]
+        .as_str()
+        .unwrap()
+        .contains("GitHub Runners"));
+}
+
+/// A field is on the page only while a part that uses it is ticked, so an off
+/// part is found by its fields' names and leads to its tick.
+#[test]
+fn a_part_that_is_off_offers_its_tick_and_not_its_fields() {
+    let sentry = |crons: bool| {
+        let settings = Settings {
+            sentry_usage_enabled: true,
+            sentry_crons_enabled: crons,
+            ..Settings::default()
+        };
+        let stored = StoredSecrets {
+            sentry: StoredKey::Stored,
+            ..StoredSecrets::default()
+        };
+        view_of(&settings, &[], &[], &stored, &facts())["search"]["pages"]["source:sentry"]
+            ["settings"]
+            .clone()
+    };
+    let one = sentry(false);
+    assert_eq!(
+        focuses_of(&one),
+        [
+            "part:usage",
+            "part:crons",
+            "secret",
+            "input:orgSlug",
+            "input:quota"
+        ]
+    );
+    let off = one[1]["words"].as_str().unwrap().to_owned();
+    assert!(
+        off.contains("Organization slug") && off.contains("API token"),
+        "{off}"
+    );
+    assert!(!one[0]["words"]
+        .as_str()
+        .unwrap()
+        .contains("Organization slug"));
+    assert_eq!(one[4]["section"], "Advanced options");
+    // Both parts ask for the organization, and the page asks once.
+    assert_eq!(focuses_of(&sentry(true)), focuses_of(&one));
+}
+
+#[test]
+fn an_off_part_that_needs_a_credential_is_found_by_token() {
+    let settings = Settings {
+        copilot_org_enabled: true,
+        ..Settings::default()
+    };
+    let vm = view_of(&settings, &[], &[], &StoredSecrets::default(), &facts());
+    let found = &vm["search"]["pages"]["source:copilot"]["settings"];
+    for id in ["part:personal", "part:billed"] {
+        let part = found
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["focus"] == id)
+            .unwrap();
+        assert!(part["words"].as_str().unwrap().contains("token"), "{part}");
+    }
+}
+
+#[test]
+fn a_source_not_added_is_found_under_add_source() {
+    let vm = empty_view();
+    let add = &vm["search"]["pages"]["add-source"]["settings"];
+    assert!(labels_of(add).contains(&"Neon"));
+    let vm = every_source_view();
+    let add = focuses_of(&vm["search"]["pages"]["add-source"]["settings"]);
+    // There can always be one more of these; there is only one Azure Cost.
+    for kind in ["add:account", "add:host", "add:vendor"] {
+        assert!(add.contains(&kind), "{add:?}");
+    }
+    assert!(!add.contains(&"add:azure"), "{add:?}");
+}
+
+#[test]
+fn the_index_never_holds_a_saved_value() {
+    let account = crate::dump_accounts().remove(0);
+    let view = |stored: bool| {
+        let settings = Settings {
+            neon_org_id: "zz-neon".into(),
+            neon_usd_per_cu_hour: 4242.5,
+            sentry_org_slug: "zz-sentry".into(),
+            sentry_monthly_event_quota: 424_242,
+            sentry_usage_enabled: true,
+            sentry_crons_enabled: true,
+            azure_storage_account: "zzazure".into(),
+            azure_cost_container: "zz-container".into(),
+            azure_monthly_budget_usd: 4343.0,
+            openclaw_gateway_url: "ws://zz-gateway.invalid".into(),
+            vercel_team_id: "zz-team".into(),
+            actions_billing_org: "zz-billing".into(),
+            copilot_org_enabled: true,
+            copilot_username: "zz-user".into(),
+            copilot_personal_billing_enabled: true,
+            ..Settings::default()
+        };
+        let mut host = Host::new("box", "zz-address.invalid");
+        host.port = 4949;
+        host.id = Uuid::from_u128(7);
+        let accounts = [account.clone()];
+        let secrets = StoredSecrets {
+            sentry: if stored {
+                StoredKey::Stored
+            } else {
+                StoredKey::Absent
+            },
+            actions_billing: if stored {
+                StoredKey::Stored
+            } else {
+                StoredKey::Absent
+            },
+            // On either way: a part whose tick is "a key is stored" follows it.
+            copilot_personal: StoredKey::Stored,
+            hosts: stored.then_some(host.id).into_iter().collect(),
+            ..StoredSecrets::default()
+        };
+        let hosts = [host];
+        super::view(
+            StoreSections {
+                accounts: &accounts,
+                ..sections(&settings, &hosts, &[])
+            },
+            &secrets,
+            &facts(),
+            CrashFacts::default(),
+            no_updates(),
+        )["search"]
+            .clone()
+    };
+    for text in [view(true).to_string(), view(false).to_string()] {
+        for value in ["zz", "4242", "424242", "4343", "4949"] {
+            assert!(!text.contains(value), "{value}");
+        }
+    }
+    // Nor do these say whether a credential is stored. An API key part is the
+    // exception: its tick is "a key is stored", which the page already shows.
+    assert_eq!(view(true), view(false));
 }

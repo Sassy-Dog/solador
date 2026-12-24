@@ -12,7 +12,7 @@
   issues, the board's **Ready** backlog, open PRs — the three also ride on the
   compact dashboard's repo rows in every presentation), local branch/worktree
   counts, self-hosted runners with the absence roster (one poll, one cadence:
-  `PanelInterval::GitHub`, edited on either tile's settings page, #615). READY is a GraphQL read (`crates/github::ready`),
+  `PanelInterval::GitHub`, edited in Settings → Refresh rates, #615). READY is a GraphQL read (`crates/github::ready`),
   issue-side so no board identity lives in config; it needs the PAT's org
   Projects permission and renders `—`, never `0`, without it — and, alone
   among the four counts, says why in the panel footer (`ready_error`); an

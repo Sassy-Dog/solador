@@ -605,20 +605,21 @@
   unconfigured store polls exactly as it always did. Every loop re-reads its
   cadence **after each pass** through `panel_interval` in
   `app/src-tauri/src/main.rs` — capturing it at spawn is what would make a
-  change take up to one full interval (four hours, on Azure) to apply. Each is
-  edited on the **settings page of the tile(s) it feeds** (#614; it was
-  **Panel Poll Cadence** in Settings, #337) — Containers, GitHub Repos *and*
-  GitHub Runners (one `github` cadence, one key, on both tiles: `cadence::source_ids`
-  maps a panel to a list of sources), Service Health, AI Usage (three: the Claude
-  rollups, the plan limits and the metered providers' cadence, which also reads
-  both vendors' API spend and the Copilot card's two halves and its seat meter, and is shared with Usage),
-  Usage (the metered providers), Azure Cost, Actions billing and Sentry
-  Crons — under **Poll cadence**, one control per cadence (a
-  source carries a `cadences` list, so a tile fed by two polls shows both), which names the types of tile it applies to when there is more than one and saves when the field is left (`panel_interval_save` / `panel_interval_clear`,
+  change take up to one full interval (four hours, on Azure) to apply. All nine are
+  edited on **Settings → Refresh rates** (`cadence::rates`, `PanelInterval::ALL`
+  order, painted by `app/ui/refresh-rates.js`), one field each, and nowhere else (they
+  used to be on the page of the tile(s) each feeds, #614). `cadence::source_ids` maps a rate to the sources it
+  feeds (`github` to Repos *and* Runners; the metered providers' to Usage *and* AI
+  Usage, since it also reads both vendors' API spend and the Copilot card's two halves
+  and its seat meter); a row names the types of tile it applies to when there is more
+  than one, and says when nothing feeds it. A tile's page has a **Refresh rate** line
+  per rate (`cadence::attach`; AI Usage has three) with the same status sentence
+  (`cadence::status`, one function for both) and a **Change** link that opens the field
+  (`goTo`, so an unsaved editor asks first). A rate saves when the field is left (`panel_interval_save` / `panel_interval_clear`,
   answering with the re-rendered dashboard). It shows
   its floor *and why that floor exists* (`app/src-tauri/src/cadence.rs`), and a
   below-floor value is **refused with that reason** rather than clamped to a
-  number the operator did not choose. The label is Rust's and is worded per
+  number the operator did not choose. On a tile's page the label is worded for that
   tile where one cadence is shared (#859): the metered providers' reads as
   "API spend and Copilot — also polls Neon, Sentry and Vercel for Usage" on AI
   Usage and the reverse on Usage (`cadence::reach`, an exhaustive `match`), and
@@ -634,17 +635,8 @@
   as `AboveCeiling` (#649), never in serde's. The webview parses nothing, and a
   successful save refills the box with Rust's words. `set_panel_interval_secs` still clamps and
   `panel_interval_secs` still clamps on read, because a hand-edited `store.json`
-  reaches neither gate. No cadence is edited in Settings. Settings → Refresh rates
-  carries a **read-only index** of all nine (#858; `cadence::index`, `PanelInterval::ALL`
-  order): each row has the cadence's general name and the same status sentence the
-  page's control shows (`cadence::status`, one function for both), and per source
-  in `cadence::source_ids` a link to a page that has the field: the **first visible
-  tile of that source in layout order**, else a hidden one, else the type's own
-  page when a source feeds it (`cadence::page_of`). A cadence with none of those
-  carries Rust's sentence and no link. A link is ordinary navigation inside Settings
-  (`goTo`, so an unsaved editor asks first), then focuses that cadence's input in
-  code and scrolls it into view. The host-metrics sentence stays as a line under
-  the list.
+  reaches neither gate. The host-metrics sentence is a line under
+  the rows.
   **The GitHub, Services and Claude-rollup cadences were one setting until
   #615** — the shared Refresh Interval (30s / 1m / 5m), which drove
   `github_loop` (Repos, Runners, and the Services pass inside it) and
@@ -1151,9 +1143,22 @@
   Settings calls `soladorDashboard.returnTo` to go back to the tile.
 - **Where a setting lives**: see `app/README.md`'s section of that name — what
   changes a tile goes on its settings page, what reaches a source in Settings →
-  Sources, what is app-wide in Settings → App. What every tile of a type shares is
+  Sources, what is app-wide and every refresh rate in Settings → App. What every tile of a type shares is
   on each of their pages, under **Every <source> tile**. Its inventory names the follow-up (#616) for the
   settings that do not fit yet.
+- **Settings search** (`app/src-tauri/src/search.rs`, `app/ui/settings-search.js`):
+  the index is derived from the finished settings payload, `dashboard::configure` and
+  the shared editors' own builders, so a setting added there is found without another
+  edit. Written out in `search.rs` is only what no payload lists: the controls of a
+  host's, an account's and a status page's own page, and the other words people use.
+  It holds names, **never a saved value or a token**
+  (`the_index_never_holds_a_saved_value`), and says whether a credential is stored only
+  where the page's own tick does: an API key part's tick is "a key is stored". A part's
+  `summary` is not indexed, because Copilot's quote the saved username and organization. A focus
+  key is a control's `data-setting`; `focusSetting` opens any closed `<details>` around
+  it and falls back to the page's heading. Two specs in `settings-search.spec.js` hold
+  the index and the controls to each other, both ways, on the pages the sample settings
+  have; seven source kinds are not among them.
 - The Actions billing tile's page → **Billing alerts** (#770), modelled on
   Machine alerts, has the spike rule's multiple and floor and the list of repos
   that should run no hosted macOS minutes (`store::actions_billing_alerts`;

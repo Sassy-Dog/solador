@@ -145,8 +145,8 @@ Detail for each is in `docs/APP-INTERNALS.md` and `docs/PANELS.md`.
 - **No seeded container grouping rules**, and matching is first-match-wins.
 - **Another program's credential is read, never kept** (Security below); the
   AI Usage tile's Claude Code rollups have **no account** and a subscription is not an account.
-- **Nine panel cadences are the operator's**, edited on the owning tile's
-  settings page and read after every pass; a below-floor value is refused with its
+- **Nine panel cadences are the operator's**, edited only on Settings → Refresh
+  rates (a tile's page links there) and read after every pass; a below-floor value is refused with its
   reason, not clamped (`set_panel_interval_secs` / `panel_interval_secs` still
   clamp, because a hand-edited `store.json` never reaches the refusal).
 - **Layout is decided in Rust, never re-derived in JS** (`crates/viewmodel/src/cockpit.rs`):
@@ -172,7 +172,10 @@ Detail for each is in `docs/APP-INTERNALS.md` and `docs/PANELS.md`.
   a new account has no row until Finish.
 - **Where a setting lives**: a tile's own, and what its type shares, on its page in
   Settings → Tiles (saved on change, no Apply; `app/ui/fields.js`), source credentials
-  in Settings → Sources, app-wide in Settings → App (`app/README.md`).
+  in Settings → Sources, app-wide and refresh rates in Settings → App (`app/README.md`).
+  A new control needs a `data-setting` key and a place in the search index
+  (`app/src-tauri/src/search.rs`, names only, never a saved value); a spec fails
+  without both on the pages the sample settings have.
 - **The Tauri IPC boundary is deliberately not automated** (#123 closed on it:
   `tauri-driver` has no macOS support). `app/README.md` carries the five-minute
   manual smoke checklist, and that is the only coverage; a test claiming
