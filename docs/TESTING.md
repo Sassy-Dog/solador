@@ -523,7 +523,16 @@ to 5 ms in an init script reproduces it (8 of 12 failed with the locator read,
 12 of 12 passed with one `evaluate`). The repaint waits only while a button is
 pressed (#957), so this still applies to every read; AI Usage's long-reason spec
 failed this way on WebKit (`scrollWidth > clientWidth` false) and now measures
-in one `evaluate` on its card. Reads left as they were: `.db-tile-content` in
+in one `evaluate` on its card. The one-shot reads of this kind in
+`dashboard.spec.js`, and one in `minimize.spec.js`, now measure in one
+`evaluate` on an element the repaint keeps (the tile, or the attention chips'
+row), or use `toHaveCSS` (#978). They were found by repainting on purpose
+between the two round trips and throwing on any measurement of a detached
+element, which needs no load or luck and also catches the reads that pass on
+zeros (`0 <= 0`).
+Reads left as they were: two in `dashboard.spec.js` that find and then measure
+inside `expect.poll`, because a detached element fails the check and the poll
+tries again; `.db-tile-content` in
 `status-layout.spec.js` is never replaced by a render, and the Settings specs
 run while `settingsOpen` stops the overview and panel polls. The one poll
 left running there is the About page's 1.5 s `update_status` (`settings.js`).

@@ -277,8 +277,10 @@ test('Full runners share Detail tables and the saved view choice', { tag: '@webk
   await expect(page.locator('.ctx-menu')).toBeVisible();
   await page.keyboard.press('Escape');
   await panel.getByRole('button',{name:'List',exact:true}).click();
-  for (const status of await panel.locator('.gh-runner-status').all())
-    expect(await status.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await expect(panel.locator('.db-detail-table')).toHaveCount(0);
+  const statuses = await panel.evaluate(p => [...p.querySelectorAll('.gh-runner-status')].map(el => [el.scrollWidth, el.clientWidth]));
+  expect(statuses.length).toBeGreaterThan(0);
+  for (const [scroll, client] of statuses) expect(scroll).toBeLessThanOrEqual(client);
 });
 
 test("a GitHub Runners tile's Full table keeps Status in view, labels on one line", async ({page, baseURL}) => {
@@ -305,9 +307,13 @@ test('machine volumes use sorted aligned columns in both Detail views', async ({
   const mounts = host.volumes.map(v=>v.mount).sort();
   for (const view of ['Table','List']) {
     await page.getByRole('button',{name:view,exact:true}).click();
+    // Both views draw this table, so the button says which one is up.
+    await expect(page.getByRole('button',{name:view,exact:true})).toHaveAttribute('aria-pressed','true');
     await expect(volumes.locator('tbody th')).toHaveText(mounts);
     await expect(volumes.locator('thead th')).toHaveText(['Volume','Used','Total','Use','']);
-    const columns = await volumes.locator('tbody tr').evaluateAll(rows=>rows.map(row=>[...row.cells].map(c=>c.getBoundingClientRect().right)));
+    const columns = await page.locator('.db-inspector-body').evaluate(body=>[...body.querySelectorAll('.db-volume-table tbody tr')].map(row=>[...row.cells].map(c=>c.getBoundingClientRect().right)));
+    expect(columns).toHaveLength(mounts.length);
+    expect(columns[0][0]).toBeGreaterThan(0);
     for (const positions of columns) expect(positions).toEqual(columns[0]);
   }
 });
@@ -374,7 +380,9 @@ test('the Machines tile hides its Disk strip volume from the strip itself', asyn
 
 test('each machine on the Machines tile sits in its own card', async ({page,baseURL}) => {
   await openDashboard(page,baseURL);
-  const cards = await tile(page,'hosts').locator('.db-host').evaluateAll(els => els.map(el => {
+  // One read on the tile, here and below: the tile outlives the 1s repaint, the
+  // elements in it do not, and one replaced since it was found measures 0 (#978).
+  const cards = await tile(page,'hosts').evaluate(t => [...t.querySelectorAll('.db-host')].map(el => {
     const style = getComputedStyle(el), box = el.getBoundingClientRect();
     return {border:style.borderTopWidth, radius:parseFloat(style.borderTopLeftRadius), top:box.top, bottom:box.bottom};
   }));
@@ -634,9 +642,10 @@ test('the AI Usage tile keeps a Claude Code row, reading —, while the logs are
   expect(claude.reason, "Rust's own key").toBe(claude.detail);
   await expect(reason).toHaveText(claude.reason);
   await expect(reason).toBeVisible();
-  const style = await reason.evaluate(el => { const c = getComputedStyle(el); return [c.whiteSpace, c.textOverflow, c.overflow]; });
-  expect(style).toEqual(['nowrap', 'ellipsis', 'hidden']);
-  expect(await reason.evaluate(el => getComputedStyle(el).textAlign), 'after the dash, not at the right edge').toBe('left');
+  await expect(reason).toHaveCSS('white-space', 'nowrap');
+  await expect(reason).toHaveCSS('text-overflow', 'ellipsis');
+  await expect(reason).toHaveCSS('overflow', 'hidden');
+  await expect(reason, 'after the dash, not at the right edge').toHaveCSS('text-align', 'left');
   // Both in one read: the tile is rebuilt on every reading, and an element
   // replaced between finding and measuring it has no style.
   const [dash, plain] = await tile(page, 'aiUsage').evaluate(el => ['.db-item-reasoned', '.db-item:not(.db-item-reasoned)']
@@ -1278,7 +1287,8 @@ test("Rust expanded view renders sorted repos, grouped runners and live meters a
   await expect(tile(page,"hosts").getByRole("meter")).toHaveCount(8);
   for (const width of [375, 1024, 1440]) {
     await page.setViewportSize({width,height:900});
-    const rects = await tile(page,"ghWorkflows").locator('.db-repo-head button').evaluateAll(els=>els.map(e=>({x:e.getBoundingClientRect().x,right:e.getBoundingClientRect().right})));
+    const rects = await tile(page,"ghWorkflows").evaluate(t=>[...t.querySelectorAll('.db-repo-head button')].map(e=>({x:e.getBoundingClientRect().x,right:e.getBoundingClientRect().right})));
+    expect(rects.length).toBeGreaterThan(1);
     for(let i=1;i<rects.length;i++) expect(rects[i].x).toBeGreaterThanOrEqual(rects[i-1].right);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
@@ -2248,7 +2258,8 @@ test("a clipped chip row ends with a +N more button that lists every chip", asyn
 test("no chip label is ellipsized", async ({ page, baseURL }) => {
   await openDashboard(page, baseURL, "chips");
   await page.setViewportSize({ width: 1280, height: 900 });
-  const widths = await page.locator(".db-attention-label").evaluateAll((els) => els.map((e) => [e.scrollWidth, e.clientWidth]));
+  const widths = await page.locator(".db-attention-items").evaluate((row) =>
+    [...row.querySelectorAll(".db-attention-label")].map((e) => [e.scrollWidth, e.clientWidth]));
   expect(widths.length).toBeGreaterThan(0);
   for (const [scroll, client] of widths) expect(scroll).toBeLessThanOrEqual(client);
 });
@@ -2652,20 +2663,18 @@ test("repo rows carry issues, ready and PRs on the row, in summary and in detail
   await expect(item("acme/gadget")).toHaveAttribute("aria-label", /5 open PRs · 3 from Dependabot/);
   // The numbers are columns: every row's three numbers end at the same x as
   // every other row's, whether the row reads `1 PR`, `18 issues` or `—`.
-  const rightEdges = await repos
-    .locator(".db-item .db-row-counts")
-    .evaluateAll((strips) =>
-      strips.map((strip) =>
-        [...strip.querySelectorAll("strong")].map((n) => Math.round(n.getBoundingClientRect().right)),
-      ),
-    );
+  const rightEdges = await repos.evaluate((t) =>
+    [...t.querySelectorAll(".db-item .db-row-counts")].map((strip) =>
+      [...strip.querySelectorAll("strong")].map((n) => Math.round(n.getBoundingClientRect().right)),
+    ),
+  );
   expect(rightEdges.length).toBe(5);
   for (const edges of rightEdges) expect(edges).toEqual(rightEdges[0]);
   // …on the row itself: name, counts and status share one line, and the
   // status is not displaced by the strip.
-  const [name, counts, status] = await item("acme/pipe-fitting")
-    .locator(".db-item-name, .db-row-counts, .db-value")
-    .evaluateAll((els) => els.map((el) => el.getBoundingClientRect()));
+  const [name, counts, status] = await repos.evaluate((t) =>
+    [...t.querySelectorAll('[data-id="acme/pipe-fitting"] :is(.db-item-name, .db-row-counts, .db-value)')]
+      .map((el) => el.getBoundingClientRect().toJSON()));
   const sameLine = (a, b) => Math.abs(a.y - b.y) <= 2 && Math.abs(a.y + a.height - (b.y + b.height)) <= 2;
   expect(sameLine(counts, name)).toBe(true);
   expect(sameLine(status, name)).toBe(true);
@@ -3063,7 +3072,11 @@ test("the View menu of a bottom-row tile stays inside a fitted window and adds n
   const items = page.locator(`[data-tile="${bottom}"]`).getByRole("menuitem");
   await expect(items).toHaveCount(3);
   const viewport = page.viewportSize();
-  for (const box of await items.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()))) {
+  // The open menu is rebuilt with its tile's footer on every reading.
+  const menu = await page.locator(`[data-tile="${bottom}"]`).evaluate((t) =>
+    [...t.querySelectorAll('[role="menuitem"]')].map((e) => e.getBoundingClientRect().toJSON()));
+  expect(menu).toHaveLength(3);
+  for (const box of menu) {
     expect(box.top).toBeGreaterThanOrEqual(0);
     expect(box.bottom).toBeLessThanOrEqual(viewport.height);
   }
@@ -3174,11 +3187,16 @@ test("a half-width Repos tile's cards keep owner and repo names whole", async ({
   await openDashboard(page, baseURL, "owners");
   const five = repoTile(page, "repos-five");
   await expect(five.locator(".db-owner-card")).toHaveCount(3);
-  const cut = (els) => els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent);
+  const cut = async (selector) => {
+    const names = await five.evaluate((t, selector) => [...t.querySelectorAll(selector)]
+      .map((el) => ({ text: el.textContent, cut: el.scrollWidth > el.clientWidth })), selector);
+    expect(names.length, selector).toBeGreaterThan(0);
+    return names.filter((n) => n.cut).map((n) => n.text);
+  };
   // Two cards share each row of a medium tile, so a card is narrower than a
   // small tile; the totals wrap under the name rather than squeezing it.
-  expect(await five.locator(".db-owner-name").evaluateAll(cut)).toEqual([]);
-  expect(await five.locator(".db-item-name").evaluateAll(cut)).toEqual([]);
+  expect(await cut(".db-owner-name")).toEqual([]);
+  expect(await cut(".db-item-name")).toEqual([]);
   // A quarter-window card keeps ISSUES, PRS and DEP (`cardCounts`), as the
   // half-width mockup does. READY and the status word are Sections' and
   // Detail's; the dot carries the status, and the row's name still says it.
@@ -3356,6 +3374,13 @@ test("a visible success notice does not suppress the cockpit failure line", asyn
   await tile(page, "hosts").locator('[data-action="hide"]').click();
   await expect(page.locator(".db-action-note")).toHaveText(model.labels.hideSaved);
   await page.evaluate(() => {
+    // The page asks again every second while the last read failed, so the reads
+    // have to fail too, or the first good answer takes the line down.
+    const { core } = window.__TAURI__, { invoke } = core;
+    core.invoke = async (command, args) => {
+      if (command === "cockpit") throw new Error("the cockpit broke");
+      return invoke(command, args);
+    };
     cockpitFailed = true;
     document.dispatchEvent(new Event("solador:cockpit"));
   });
@@ -3748,22 +3773,18 @@ test("wide AI Usage and Machines tiles pack inset cards into side-by-side column
     }
   });
   // AI Usage: plan cards flow side-by-side on the first row; compact API/log rows span full width below.
-  const aiCards = await tile(page, "aiUsage")
-    .locator(".db-host")
-    .evaluateAll((els) => els.map((e) => e.getBoundingClientRect()));
+  const [aiCards, compact] = await tile(page, "aiUsage").evaluate((t) => [
+    [...t.querySelectorAll(".db-host")].map((e) => e.getBoundingClientRect().toJSON()),
+    t.querySelector(".db-compact-row").getBoundingClientRect().toJSON(),
+  ]);
   expect(aiCards.length).toBeGreaterThanOrEqual(4);
   expect(Math.abs(aiCards[0].top - aiCards[1].top)).toBeLessThan(2);
   expect(aiCards[1].left).toBeGreaterThan(aiCards[0].right - 2);
-  const compact = await tile(page, "aiUsage")
-    .locator(".db-compact-row")
-    .first()
-    .evaluate((e) => e.getBoundingClientRect());
   expect(compact.width).toBeGreaterThan(aiCards[0].width * 1.5);
 
   // Machines: host cards flow side-by-side when wide.
-  const hostCards = await tile(page, "hosts")
-    .locator(".db-host")
-    .evaluateAll((els) => els.map((e) => e.getBoundingClientRect()));
+  const hostCards = await tile(page, "hosts").evaluate((t) =>
+    [...t.querySelectorAll(".db-host")].map((e) => e.getBoundingClientRect().toJSON()));
   expect(hostCards.length).toBeGreaterThanOrEqual(2);
   expect(Math.abs(hostCards[0].top - hostCards[1].top)).toBeLessThan(2);
   expect(hostCards[1].left).toBeGreaterThan(hostCards[0].right - 2);
