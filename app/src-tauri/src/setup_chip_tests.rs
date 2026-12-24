@@ -401,6 +401,7 @@ fn forgetting_the_openclaw_token_refreshes_the_snapshot_and_a_refusal_changes_no
         store::source_save::SaveIntents {
             forget_key: true,
             reuse_url: None,
+            add_tiles_for: None,
         },
     );
     assert_eq!(forgotten["saved"], true, "{}", forgotten["status"]);

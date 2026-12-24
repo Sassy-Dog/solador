@@ -1772,11 +1772,11 @@ const ACCOUNT_DISABLED_MESSAGE: &str = "disabled in Settings";
 const ACCOUNT_TOKEN_MISSING_MESSAGE: &str = "no token saved — add one in Settings";
 
 /// The same finding, worded for Settings' repo discovery: the operator is
-/// already in Settings, so the sentence names the card's button instead.
+/// already in Settings, so the sentence names the page's section instead.
 fn account_token_missing_in_settings_message() -> String {
     format!(
-        "No token saved for this account — add one with {}.",
-        settings::ACCOUNT_EDIT_LABEL
+        "No token saved for this account — add one under {}.",
+        settings::SETUP_HEADING
     )
 }
 
@@ -5997,6 +5997,7 @@ fn settings_set_layout_breakpoints(
 /// `remove_tiles` are the ids of tiles the operator agreed to remove with the
 /// source, sent only when there are any; Rust refuses any that is not a tile
 /// this very save leaves with no source (`store::source_save`).
+/// `add_tiles_for` narrows `add_tile` to the parts a source's page turned on.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 fn settings_save_source(
@@ -6009,6 +6010,7 @@ fn settings_save_source(
     remove_tiles: Option<Vec<String>>,
     forget_key: Option<bool>,
     reuse_url: Option<String>,
+    add_tiles_for: Option<Vec<String>>,
     state: tauri::State<'_, Arc<App>>,
 ) -> Value {
     let inputs: Vec<(String, String)> = inputs.unwrap_or_default().into_iter().collect();
@@ -6024,6 +6026,7 @@ fn settings_save_source(
         store::source_save::SaveIntents {
             forget_key: forget_key.unwrap_or(false),
             reuse_url: reuse_url.as_deref(),
+            add_tiles_for: add_tiles_for.as_deref(),
         },
     )
 }
@@ -6080,11 +6083,7 @@ fn save_source_response_intending(
         remove_tiles,
         intents,
     );
-    let saved = outcome.is_ok();
-    let status = outcome.unwrap_or_else(|refusal| refusal);
-    let mut response = settings_response(app, Some(status));
-    response["saved"] = json!(saved);
-    response
+    saved_response(app, outcome)
 }
 
 /// [`save_source_removing_in`] for a save that offers no tile for removal.
@@ -6451,17 +6450,20 @@ fn settings_set_account_org(
 /// `std::sync::Mutex` locked twice on one thread deadlocks (#630).
 fn account_org_in(app: &App, id: &str, org: &str, selected: bool) -> Value {
     let Ok(id) = Uuid::parse_str(id) else {
-        return settings_response(app, Some(UNKNOWN_ACCOUNT_MESSAGE.into()));
+        return saved_response(app, Err(UNKNOWN_ACCOUNT_MESSAGE.into()));
     };
     match apply_account_org(app, id, org, selected) {
-        Err(refusal) => settings_response(app, Some(refusal)),
+        Err(refusal) => saved_response(app, Err(refusal)),
         Ok(status) => {
             // The selection is what the runners half of the pass polls, so it
             // has to reach the loop now — an org checked and then watched going
             // nowhere for a full GitHub cadence reads as broken. A refusal
             // changed nothing, so it wakes nothing.
             wake_github(app);
-            settings_response(app, status)
+            let kept = !status.as_deref().is_some_and(|s| s.starts_with("Failed"));
+            let mut response = settings_response(app, status);
+            response["saved"] = json!(kept);
+            response
         }
     }
 }
@@ -6485,7 +6487,10 @@ fn apply_account_org(
     };
     let orgs = account.orgs.get_or_insert_with(Vec::new);
     if selected {
-        if !orgs.iter().any(|watched| watched == &org) {
+        if !orgs
+            .iter()
+            .any(|watched| watched.eq_ignore_ascii_case(&org))
+        {
             orgs.push(org);
         }
     } else {
@@ -6687,12 +6692,12 @@ async fn settings_save_host(
     state: tauri::State<'_, Arc<App>>,
 ) -> Result<Value, String> {
     let Ok(id) = Uuid::parse_str(&id) else {
-        return Ok(settings_response(
+        return Ok(saved_response(
             &state,
-            Some("Skipped — unknown host.".into()),
+            Err("Skipped — unknown host.".into()),
         ));
     };
-    let status = save_host_in(
+    let outcome = save_host_in(
         &state,
         id,
         (&name, &address, &port),
@@ -6700,7 +6705,16 @@ async fn settings_save_host(
         tls_fingerprint.as_deref(),
     )
     .await;
-    Ok(settings_response(&state, Some(status)))
+    Ok(saved_response(&state, outcome))
+}
+
+/// A form's answer: the settings as they are now, the sentence for it, and
+/// `saved`, which tells the page whether to keep what was typed.
+fn saved_response(app: &App, outcome: Result<String, String>) -> Value {
+    let saved = outcome.is_ok();
+    let mut response = settings_response(app, Some(outcome.unwrap_or_else(|refusal| refusal)));
+    response["saved"] = json!(saved);
+    response
 }
 
 /// [`settings_save_host`] past its id check, apart from the Tauri state so a
@@ -6712,7 +6726,7 @@ async fn save_host_in(
     fields: (&str, &str, &str),
     token: &str,
     pin: Option<&str>,
-) -> String {
+) -> Result<String, String> {
     // Scoped so the store lock is gone before the probe awaits.
     let result = {
         let mut store = app.store.lock().expect("store poisoned");
@@ -6722,13 +6736,9 @@ async fn save_host_in(
         restart_host_task(app, id);
     }
     reload_hosts(app);
-    match result {
-        Ok(_) => {
-            let probe = probe_saved_host(app, id).await;
-            settings::host_saved_status("Saved.", probe.as_deref())
-        }
-        Err(message) => message,
-    }
+    result?;
+    let probe = probe_saved_host(app, id).await;
+    Ok(settings::host_saved_status("Saved.", probe.as_deref()))
 }
 
 /// Drops host `id`'s poll task, so the next [`reload_hosts`] starts a fresh one.

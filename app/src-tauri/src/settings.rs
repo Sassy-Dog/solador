@@ -76,10 +76,10 @@ fn label_for(version: Option<&str>) -> String {
 /// opened, and the Settings view renders it as its own title.
 pub const OPEN_LABEL: &str = "Settings";
 
-/// The GitHub account card's button to its token and organization steps. One
-/// constant so `settings_discover_repos`' no-token sentence names the button
-/// as painted.
-pub const ACCOUNT_EDIT_LABEL: &str = "Token and organizations…";
+/// The heading over what a source's own page asks for: its key, name and IDs.
+/// One constant so `settings_discover_repos`' no-token sentence names the
+/// section as painted.
+pub const SETUP_HEADING: &str = "Setup";
 
 /// What a row, card or credential field says for a key the store would not
 /// answer about.
@@ -206,12 +206,12 @@ pub struct StoredSecrets {
     /// Each account's token, read once from the credential item
     /// [`VendorAccount::secret_account`] names, in three states: a store that
     /// would not answer is [`StoredKey::Unread`], not "no token". The account's
-    /// steps, its row and its card all read this one answer. An account whose
+    /// page and its row both read this one answer. An account whose
     /// stored item name this build cannot resolve is [`StoredKey::Absent`] --
     /// the weaker claim, and deliberately so: the *distinct* fact
     /// ("unrecognised credential item") is reported on the Repos panel's
-    /// per-account footer, and the account's steps repair it (a token typed on
-    /// the Token step moves the account onto its own `vendor-<id>` item). An id
+    /// per-account footer, and the account's page repairs it (a token typed
+    /// there moves the account onto its own `vendor-<id>` item). An id
     /// missing here is also `Absent`.
     pub account_keys: HashMap<Uuid, StoredKey>,
 }
@@ -2369,13 +2369,21 @@ fn connections_section(
             "removeTiles": "Also remove {tiles}",
             "removeTilesJoin": " and ",
             "notSetUp": "not set up",
-            "turnsOff": "turned off at Finish",
             "removeLabel": "Remove source",
             "alsoFor": "Also for {title}:",
-            "moreLabel": "More about this step",
+            "moreLabel": "More about this",
             "checkLabel": "Check",
             "checkingLabel": "Checking\u{2026}",
             "checkHelp": "Reads with what is saved, not what is typed here.",
+        },
+        // What only a source's own page says; the steps never show these.
+        "sourcePage": {
+            "setupHeading": SETUP_HEADING,
+            "partsHeading": "What to read",
+            "addTile": "Also add {tile}",
+            "turnOffTitle": "Turn off {parts}?",
+            "turnOffHelp": "Keys and values nothing else here uses are deleted.",
+            "turnOffLabel": "Save and turn off",
         },
         "unattributedLabel": "Repositories needing an account",
         "layoutHelp": "Tile names, scope, placement and views are on each tile\u{2019}s own page, under Tiles.",
@@ -2855,8 +2863,8 @@ const GITHUB_ORGS_PART_TITLE: &str = "Organizations";
 ///
 /// `account` is `None` for the steps Add source opens, which have no row until
 /// Finish; the save then creates one. For a row, `row` names it so the save
-/// touches that account and no other. Watched repos stay on the account's card
-/// (`cardLabel` is the way there), since tracking is per repo and repeatable.
+/// touches that account and no other. Watched repos and organizations are not
+/// part of a saved account's form: its page saves each of those at once.
 fn account_walk(
     account: Option<&VendorAccount>,
     key: StoredKey,
@@ -2864,10 +2872,6 @@ fn account_walk(
     tile_sources: &[String],
 ) -> Value {
     let label = account.map(|a| a.label.as_str()).unwrap_or_default();
-    let orgs = account
-        .and_then(|a| a.orgs.as_ref())
-        .map(|orgs| orgs.join(", "))
-        .unwrap_or_default();
     let mut token = with_secret(
         with_need(
             walk_part(
@@ -2898,25 +2902,28 @@ fn account_walk(
         ),
         "This account\u{2019}s token needs organization read access to Self-hosted runners.",
     );
-    watched["inputs"] = json!([walk_input(
-        "orgs",
-        "Organizations (e.g. acme, globex)",
-        &orgs,
-        false,
-        false
-    )]);
+    // Only the steps that create an account ask for the list. A saved account's
+    // page changes it one organization at a time, and a form that carried a
+    // copy would put an older one back.
+    if account.is_none() {
+        watched["inputs"] = json!([walk_input(
+            "orgs",
+            "Organizations (e.g. acme, globex)",
+            "",
+            false,
+            false
+        )]);
+    }
     watched["tile"] = tile_offer("ghRunners", tile_sources);
     let mut walk = json!({
         "parts": [token, watched],
         "tile": tile_offer("ghWorkflows", tile_sources),
         "pick": false,
-        "added": account.is_some(),
         "row": account.map(|a| a.id.to_string()),
         "removeHelp": removal_prompt,
         // The name the removal heading puts in `{title}`: the account's own,
         // since every account row's title is "GitHub".
         "removeName": account.map(|a| a.label.as_str()),
-        "cardLabel": account.map(|_| "Watched repos\u{2026}"),
     });
     stamp_from_save_table("account", &mut walk);
     walk
@@ -3042,9 +3049,7 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
     json!({
         "kind": "sentry", "title": SENTRY_TITLE,
         "feeds": "Usage and scheduled jobs",
-        // `added` is sent, not derived from the parts: a token or slug with both
-        // parts off is still a source that exists, and has something to remove.
-        "walk": {"parts": [usage, crons], "tile": tile("usage"), "added": there},
+        "walk": {"parts": [usage, crons], "tile": tile("usage")},
     })
 }
 
@@ -3180,7 +3185,7 @@ fn openclaw_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String])
     // steps send is the intent, never the token (#911).
     part["secret"]["forget"] = json!({
         "label": "Forget the saved token",
-        "help": "Finish deletes the saved bearer token. The gateway address and this device\u{2019}s pairing stay.",
+        "help": "Saving deletes the saved bearer token. The gateway address and this device\u{2019}s pairing stay.",
     });
     part["secret"]["reuse"] = json!({
         "warning": store::source_save::OPENCLAW_REUSE_WARNING,
@@ -3477,7 +3482,6 @@ fn copilot_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) 
         "walk": {
             "parts": [org, personal, billed],
             "tile": tile_offer("aiUsage", tile_sources),
-            "added": copilot_added(s, stored),
         },
     })
 }
@@ -3520,8 +3524,7 @@ fn local_entry(s: &Settings, tile_sources: &[String]) -> Value {
                 &local_help(),
             )],
             "tile": tile_offer("hosts", tile_sources),
-            // Paused is still added: the steps keep Remove source for it.
-            "added": s.local_source_added(),
+            // Paused is still added: its page keeps Remove source.
             "removeHelp": local_remove_help(),
         },
     })
@@ -3726,6 +3729,10 @@ pub fn validated_org(
     if org.is_empty() {
         return Err("Skipped — an organization name is required.".to_owned());
     }
+    // Stored whole, a list would be one organization that no read can find.
+    if org.contains(|c: char| c == ',' || c.is_whitespace()) {
+        return Err("Skipped — watch one organization at a time.".to_owned());
+    }
     if let Some(owner) = store::accounts::org_watched_elsewhere(accounts, account_id, org) {
         return Err(format!(
             "Skipped — {org} is already watched by {}.",
@@ -3908,7 +3915,6 @@ fn accounts_tab(
     // the macro's recursion limit, and the split is invisible on the wire.
     let mut tab = json!({
         "heading": "Vendor Accounts",
-        "editLabel": ACCOUNT_EDIT_LABEL,
         "tokenStoredLabel": "Token stored",
         "noTokenLabel": "No token",
         "notReadLabel": NOT_READ_LABEL,
@@ -3942,6 +3948,7 @@ fn accounts_tab(
         "orgsHeading": "Runner organizations",
         "noOrgsLabel": "No organizations watched",
         "orgAddButtonLabel": "Watch",
+        "orgAddLabel": "Organization",
         "orgRemoveButtonLabel": "Unwatch",
         "accountLabel": "Fetched by",
         "accountOptions": options,

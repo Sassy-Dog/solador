@@ -1,6 +1,6 @@
 // The overview receives finished rows, scopes, attention, and copy from Rust.
-// Tile edits are persisted before they appear; polling never replaces a draft
-// form. Existing detailed renderers remain the destination for deeper work.
+// Tile edits are persisted before they appear; polling never replaces what
+// is being typed. Existing detailed renderers remain the destination for deeper work.
 (function () {
   const root = document.getElementById("dashboardOverview");
   const fullView = document.getElementById("fullView");
@@ -1215,8 +1215,16 @@
     const at = item === null ? t : [...(t?.ownerGroups || []), ...(t?.rows || [])].find((s) => s.minimizeKey === item);
     if (at) at.minimized = on;
   }
-  function setModel(next) {
+  const layoutDiffers = (next) => JSON.stringify(next.layout) !== JSON.stringify(model.layout);
+  // `own` is a save of the layout made here, which Undo can take back.
+  function setModel(next, { own = false } = {}) {
+    // Something else saved the layout, a source with its tile for one: undoing
+    // past that would take it back too.
+    if (!own && model && layoutDiffers(next)) history = [];
     model = next;
+    // Also while Settings covers it, or an edit and then a removal there would
+    // leave Detail on the tile from before both.
+    if (active) keepDetailTile();
     for (const { id, item } of minimizing.values()) markMinimized(id, item, true);
     window.soladorAutosize.paint(model);
     watcher?.(model);
@@ -1236,11 +1244,7 @@
       if (!next?.layout?.tiles || !Array.isArray(next.sources) || !next.labels)
         return;
       if (model && next.layout.revision < model.layout.revision) return;
-      const configChanged =
-        model && JSON.stringify(next.layout) !== JSON.stringify(model.layout);
-      // Something else saved the layout, a source with its tile for one: undoing
-      // past that would take it back too. This page's own saves set the model.
-      if (configChanged) history = [];
+      const configChanged = model && layoutDiffers(next);
       setModel(next);
       viewFailureLogged = false;
       // The operator's spacing, from the first model on: a tile's Full view
@@ -1532,23 +1536,27 @@
         r.scopes.includes(t.scope),
     );
   }
-  // The Detail's own Table/List: its tile's `detailView`. A Detail with no tile
+  // The Detail's own Table/List: its tile's `detailView`, or a removed tile's
+  // last one. A Detail with no tile
   // behind it (a source in trouble, shown by the trouble panel) shows a table.
   function detailOwner(inspector) {
     return inspector.tile ?? inspector.fromTile ?? null;
   }
   function detailViewOf(inspector) {
     const owner = detailOwner(inspector);
-    return (owner && tile(owner)?.detailView) || "table";
+    return (owner && tile(owner)?.detailView) || inspector.layoutTile?.detailView || "table";
+  }
+  // Once its tile is removed, Detail goes on showing only what the tile last
+  // showed. A hidden tile is still sent.
+  function keepDetailTile() {
+    active.from = projected(detailOwner(active)) ?? active.from;
+    active.layoutTile = tile(detailOwner(active)) ?? active.layoutTile;
   }
   function fillDetails() {
     const box = q(".db-inspector"),
       s = source(active.source);
     if (!s) return;
-    // Once its tile is removed, Detail goes on showing only what the tile last
-    // showed. A hidden tile is still sent.
-    active.from = projected(detailOwner(active)) ?? active.from;
-    active.layoutTile = tile(detailOwner(active)) ?? active.layoutTile;
+    keepDetailTile();
     const from = active.from, selected = active.tile && from;
     const kept = selectedRows(s);
     // One repo's Detail closes when its owner is minimized in the tile it is from.
@@ -1992,7 +2000,7 @@
         history.push({ layout: before, name });
         if (history.length > 20) history.shift();
       }
-      setModel(saved);
+      setModel(saved, { own: true });
       busy = false;
       if (!keep) closeInspector();
       else {

@@ -344,6 +344,11 @@ pub struct SaveIntents<'a> {
     /// The gateway address the operator confirmed the saved bearer token may be
     /// sent to. It counts only if it is the address this very save writes.
     pub reuse_url: Option<&'a str>,
+    /// The parts whose tile an `add_tile` save adds, as their ids; `None` is
+    /// every ticked part, which is what the steps offer. A source's own page
+    /// names the parts it turned on, so that changing one field never brings
+    /// back a tile the operator removed. An unticked part adds none.
+    pub add_tiles_for: Option<&'a [String]>,
 }
 
 /// The gateway's address. Whether it is usable is the session's to say
@@ -1531,8 +1536,17 @@ pub fn save_source_intending(
             },
         )?;
     }
-    let wants_tile = add_tile && !parts.is_empty();
     let tiles = tile_sources(spec, &wants);
+    let chosen = |part: &str| {
+        wants(part)
+            && intents
+                .add_tiles_for
+                .is_none_or(|ids| ids.iter().any(|id| id == part))
+    };
+    let wants_tile = add_tile
+        && !parts.is_empty()
+        && (intents.add_tiles_for.is_none() || spec.parts.iter().any(|part| chosen(part.id)));
+    let added = tile_sources(spec, &chosen);
     // What no ticked part feeds any more: nothing ticked is a removal.
     let kept: Vec<&str> = if parts.is_empty() {
         Vec::new()
@@ -1543,7 +1557,7 @@ pub fn save_source_intending(
     remove_tiles.sort();
     remove_tiles.dedup();
     let removed_saying = removal_check(env, spec, row_id, &kept, &remove_tiles)?;
-    let adds: &[&str] = if wants_tile { &tiles } else { &[] };
+    let adds: &[&str] = if wants_tile { &added } else { &[] };
     if wants_tile || !remove_tiles.is_empty() {
         layout_with_tiles(
             env,
@@ -2341,6 +2355,96 @@ mod tests {
         assert_eq!(*env.woken.borrow(), [SourceWake::UsageProvidersAndCrons]);
     }
 
+    /// Sentry's save with a choice of which parts get a tile; the sources of
+    /// the tiles it added.
+    fn sentry_tiles_added(ticked: &[&str], add_tiles_for: Option<&[String]>) -> Vec<String> {
+        let env = Fake::new();
+        sentry_token_only(&env);
+        let before = layout_sources(&env);
+        save_source_intending(
+            &env,
+            "sentry",
+            None,
+            &parts(ticked),
+            None,
+            &typed(&[("orgSlug", "acme"), ("quota", "")]),
+            true,
+            &[],
+            SaveIntents {
+                add_tiles_for,
+                ..SaveIntents::default()
+            },
+        )
+        .unwrap();
+        layout_sources(&env)
+            .into_iter()
+            .filter(|source| !before.contains(source))
+            .collect()
+    }
+
+    /// A stored token and a dashboard with no tile of Sentry's.
+    fn sentry_token_only(env: &Fake) {
+        env.credentials
+            .set_secret(SecretKey::SentryUsageToken, "sntrys_x")
+            .unwrap();
+        let mut store = env.store.lock().unwrap();
+        let mut layout = DashboardLayout::shipped();
+        layout
+            .tiles
+            .retain(|tile| tile.source != "usage" && tile.source != "sentryCrons");
+        store.save_dashboard(layout).unwrap();
+    }
+
+    fn layout_sources(env: &Fake) -> Vec<String> {
+        let store = env.store.lock().unwrap();
+        let tiles = &store.dashboard().unwrap().tiles;
+        tiles.iter().map(|tile| tile.source.clone()).collect()
+    }
+
+    /// Changing one part must not bring back the tile of another, which the
+    /// operator may have removed on purpose.
+    #[test]
+    fn a_part_turned_on_adds_only_its_own_tile() {
+        let both = ["usage", "crons"];
+        assert_eq!(sentry_tiles_added(&both, None), ["usage", "sentryCrons"]);
+        assert_eq!(
+            sentry_tiles_added(&both, Some(&parts(&["crons"]))),
+            ["sentryCrons"]
+        );
+        assert!(sentry_tiles_added(&["usage"], Some(&parts(&["crons"]))).is_empty());
+    }
+
+    #[test]
+    fn an_empty_tile_choice_adds_nothing() {
+        assert!(sentry_tiles_added(&["usage", "crons"], Some(&[])).is_empty());
+    }
+
+    /// The account's page saves its name and token and leaves the organizations
+    /// out: they are changed one at a time, and an older copy must not come back.
+    #[test]
+    fn an_account_saved_without_orgs_keeps_them() {
+        for orgs in [Some(vec!["acme".to_owned()]), Some(Vec::new()), None] {
+            let env = Fake::new();
+            add_account(&env, "work", "ghp_x", "").unwrap();
+            let mut account = only_account(&env);
+            account.orgs.clone_from(&orgs);
+            let id = account.id.to_string();
+            env.store.lock().unwrap().upsert_account(account);
+            save_source_with(
+                &env,
+                "account",
+                Some(&id),
+                &parts(&["token", "orgs"]),
+                None,
+                &typed(&[("name", "renamed")]),
+                false,
+            )
+            .unwrap();
+            assert_eq!(only_account(&env).label, "renamed");
+            assert_eq!(only_account(&env).orgs, orgs);
+        }
+    }
+
     #[test]
     fn unticking_usage_keeps_the_token_and_slug_for_crons_and_forgets_the_quota() {
         let env = Fake::new();
@@ -3081,6 +3185,7 @@ mod tests {
             SaveIntents {
                 forget_key: false,
                 reuse_url: Some("ws://other.invalid"),
+                add_tiles_for: None,
             },
         )
         .unwrap();
@@ -3139,6 +3244,7 @@ mod tests {
         let forget = SaveIntents {
             forget_key: true,
             reuse_url: None,
+            add_tiles_for: None,
         };
         let status = save_openclaw(&env, None, "ws://new.invalid", forget).unwrap();
         assert_eq!(status, "OpenClaw saved.");
@@ -3155,6 +3261,7 @@ mod tests {
         let forget = SaveIntents {
             forget_key: true,
             reuse_url: None,
+            add_tiles_for: None,
         };
         save_openclaw(&env, None, "ws://gateway.invalid", forget).unwrap();
         assert!(!openclaw_bearer_there(&env));
@@ -3172,6 +3279,7 @@ mod tests {
                 SaveIntents {
                     forget_key: false,
                     reuse_url,
+                    add_tiles_for: None,
                 },
             );
             assert_eq!(refused.unwrap_err(), OPENCLAW_REUSE_WARNING);
@@ -3190,6 +3298,7 @@ mod tests {
         let confirmed = SaveIntents {
             forget_key: false,
             reuse_url: Some(" ws://new.invalid "),
+            add_tiles_for: None,
         };
         save_openclaw(&env, None, "ws://new.invalid", confirmed).unwrap();
         assert!(openclaw_bearer_there(&env), "a confirmed reuse keeps it");
@@ -3217,6 +3326,7 @@ mod tests {
         let forget = SaveIntents {
             forget_key: true,
             reuse_url: None,
+            add_tiles_for: None,
         };
         save_openclaw(&env, None, "ws://third.invalid", forget).unwrap();
         assert!(!openclaw_bearer_there(&env));
@@ -3236,6 +3346,7 @@ mod tests {
         let forget = SaveIntents {
             forget_key: true,
             reuse_url: None,
+            add_tiles_for: None,
         };
         let refused = save_openclaw(&env, Some("another-bearer"), "ws://new.invalid", forget);
         assert_eq!(
@@ -3254,6 +3365,7 @@ mod tests {
         let forget = SaveIntents {
             forget_key: true,
             reuse_url: None,
+            add_tiles_for: None,
         };
         let refused = save_openclaw(&env, None, "ws://new.invalid", forget);
         assert_eq!(
@@ -3282,6 +3394,7 @@ mod tests {
         let forget = SaveIntents {
             forget_key: true,
             reuse_url: None,
+            add_tiles_for: None,
         };
         save_openclaw(&env, None, "ws://gateway.invalid", forget).unwrap();
         assert_eq!(openclaw_url(&env), "ws://gateway.invalid");

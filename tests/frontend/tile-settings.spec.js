@@ -294,6 +294,28 @@ test("Undo from another page brings a removed tile back to the list", async ({ p
   await expect(body(page)).toHaveAttribute("data-page", "about");
 });
 
+test("a layout saved elsewhere drops Undo even while Settings is open", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, REPOS);
+  await page.locator("#tile-rowSpan").selectOption("2");
+  await expect(undo(page)).toBeVisible();
+  // A source saved with its tile, answered by a shared setting's save before
+  // any reading saw it: the one on its way is from before.
+  await page.evaluate(() => { window.__HOLD_READ__ = true; });
+  await page.waitForFunction(() => window.__RELEASE_READ__);
+  await page.evaluate(() => {
+    const layout = window.__LAYOUT__();
+    layout.tiles.push({ ...layout.tiles[0], id: "added-elsewhere" });
+    window.__SET_LAYOUT__(layout);
+  });
+  const cadence = page.locator('#tilePage [id^="tile-cadence-"]').first();
+  await cadence.fill("7 minutes");
+  await cadence.press("Enter");
+  await expect(entry(page, "tile:added-elsewhere")).toBeVisible();
+  await expect(undo(page)).toBeHidden();
+  await page.evaluate(() => window.__RELEASE_READ__());
+  await expect(undo(page)).toBeHidden();
+});
+
 test("Remove tile leaves its page for one that exists", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openPage(page, baseURL, REPOS);
   await page.locator('#tilePage [data-do="remove"]').click();

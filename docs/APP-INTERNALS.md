@@ -570,10 +570,10 @@
   credential store that then will not answer says so under it. Each reading
   has its own generation (`usage::CopilotPersonalGeneration`): dropping one
   moves only its own, so its answer still in flight is dropped when it lands
-  and the other part's lands. Finish on the source's steps applies the same
+  and the other part's lands. Saving the source applies the same
   drop at once (`save_source_intending_in`), so an answer cannot beat the woken
   pass, and a pass takes its generation before it reads the flags, so one
-  that read a part as on just before Finish unticked it neither begins nor
+  that read a part as on just before the save unticked it neither begins nor
   keeps that part's reading. Then the pass begins and requests only the parts that are on, and with
   neither on it reads no credential. The tile's setup sentence waits only on
   the readings whose parts are on. `copilot_personal_unconfigure`
@@ -707,7 +707,7 @@
   read only while the operator has opted in** (`store.json`'s
   `claude_plan_usage_enabled` / `codex_plan_usage_enabled`, both `false` in a
   fresh store and on any store written before them; **Plan limits** in the
-  source's steps, Settings → Sources → Add source, applied at Finish by
+  source's steps, or on its page once it is added, applied by
   `settings_save_source` (`store::source_save`), which changes it only when it differs, so reopening
   a source neither re-reads a sign-in nor un-parks a refused keychain). Claude: the macOS keychain item `Claude
   Code-credentials` (account `$USER`), read by `/usr/bin/security`, or
@@ -724,7 +724,9 @@
   sign-in is `Fault::SignInExpired` (`run it to refresh`), never
   *unreachable*. Reading the keychain item from another binary may make macOS
   ask (unverified: `subscription::keychain` explains why it cannot be); after a refusal the keychain is not asked again until the app restarts, or until the
-  Plan limits part is removed at one Finish and added back at another, so a
+  Plan limits part is turned off in one save and back on in another (on the
+  source's page: untick it, **Save changes**, **Save and turn off**, then tick
+  it and save again), so a
   refused prompt is never asked again on a timer. The memory is the
   schedule's (`Poller::keychain_refusal`, kept through an account switch,
   dropped by a reset, never persisted), and the read records into it before the
@@ -945,15 +947,14 @@
   no parts is that row removed, with its token, and a partial list is refused
   before the first write. Back and Cancel write nothing,
   and a token minted for a row whose save then failed is deleted again. Repos
-  stay tracked on the account's card (`settings_set_repo_tracked`), after Finish.
-- **Source steps (the walk)**: every sentence is Rust's (`walkLabels`, and each
-  part's `help` / `ready`). On a source already added (`walk.added`) the walk
-  offers Finish before Ready (`walkCanFinish` in `app/ui/settings.js`) once
-  something is picked, no tile is on offer to add or to remove (Ready is where it is accepted or
-  declined, so Finish never adds or removes one unasked) and every picked part has its key (stored or typed), its
-  required inputs filled (`required` on the walk input: `SourceInput::required`'s sentence, or null; a part asking for neither must already be on). It is the
-  same `settings_save_source` call; a refusal from Rust keeps the walk open and
-  is drawn above the action row (`walk.refusal`) as well as in the top bar.
+  are tracked on the account's page (`settings_set_repo_tracked`), after Finish.
+- **Source steps (the walk) and source pages**: every sentence is Rust's
+  (`walkLabels`, `sourcePage`, and each part's `help` / `ready`). The steps
+  (`walkEditor` in `app/ui/settings.js`) only add a source; an added one is a
+  page (`sourcePage`), and both keep one draft shape (`S.walk`, `form` on a page)
+  and send the same `settings_save_source` call (`sendSource`). A refusal from
+  Rust keeps either open and is drawn above its buttons (`walk.refusal`) as well
+  as in the top bar.
   Next refuses a missing key and a blank required input at the step that asks,
   in the save table's own sentences: `stamp_from_save_table` puts `secret.missing`
   and each input's `required` on the payload (the catalog test pins them), so no
@@ -963,15 +964,19 @@
   carries a one-sentence `need` (`with_need`), which the step paints first
   (`p.walk-need`); the rest of its `help` is behind `walkLabels.moreLabel`. A part with
   neither has no `need` key. Advanced options open when an advanced input was edited.
-  Removal is Ready with nothing picked and is never offered early. Ready names
-  a part that was on and is now unticked with `turnsOff`. Cancel goes through
+  The page asks a field that several parts share once, above them
+  (`sharedFields`), and refuses every blank at once (`partProblems`). Turning a
+  part off and removing the source go through one question on the page
+  (`askBeforeSave`), whose tile ticks come from Rust's `removeTiles`; a capture
+  listener on the page's fieldset takes the question down when anything is
+  edited, so it never describes a save that has changed. Leaving goes through
   `navigate`, the guard Done uses, so a typed key is not discarded unasked.
-- **Check (`settings_check_source`)**: the steps of a source that reads a vendor
+- **Check (`settings_check_source`)**: the page of a source that reads a vendor
   (`settings::CHECKABLE`, and only while a part that has a loop is on:
   `walk.checkable`, so a plan opt-in alone shows none) carry a
   Check button, worded by `walkLabels`. It is not a second client: it wakes the
   loops that read the source through `wake_source_loops`, the same match a
-  Finish uses minus the Services wake, and waits up to `CHECK_WAIT` (15 s) for
+  save uses minus the Services wake, and waits up to `CHECK_WAIT` (15 s) for
   the pass it forced to finish. "Finished" is `ReadPass` (`settings::ReadPasses`,
   one begin/end counter pair per loop, bumped by the loops themselves around
   each pass): the part states keep only the last success and the last failure,
@@ -992,11 +997,11 @@
   Claude's or Codex's schedules. A source whose parts are all off wakes
   nothing. The usage loop's providers half is one pass for every provider in
   it, so a Check on one of Neon, Sentry, Vercel or Copilot reads all of them,
-  as a Finish does.
+  as a save does.
 - **Usage → Neon**: an *organization* API key. The non-secret `org_id` is a
   normal preference, not a credential-store item. Neon and Vercel (a token and
-  a team id) are added through the source steps, so the key and the id are
-  written together at Finish by `store::source_save`, never by a Save beside the
+  a team id) are saved from the source's steps or page, so the key and the id are
+  written together by `store::source_save`, never by a Save beside the
   key.
 - **Usage → Sentry** and **Sentry Crons**: the *same* read-only `org:read`
   token and org slug — one credential, two panels, so saving or clearing it

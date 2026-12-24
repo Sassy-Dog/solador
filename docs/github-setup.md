@@ -49,19 +49,19 @@ granted, and polls the organizations it watches.
 4. **Finish** saves the account, its token and its organizations together.
    **Back** and **Cancel** save nothing: no account exists until Finish.
 
-To swap a token, rename the account or change its organizations later, click the
-account's row under **Settings → Sources**, then **Token and organizations…** on
-its card, and walk the same steps; leaving the token empty keeps the one stored. **Remove source** on its first step deletes
+Finish opens the account's page. To swap a token or rename the account later,
+open that page again (the account's row under **Settings → Sources**), change
+what you need and press **Save changes**; leaving the token empty keeps the one
+stored. **Remove source**, at the foot of the page, deletes
 only that account, with its token. Its repos stay tracked but become
-unattributed, and it stops watching its organizations; the last step lists both
-before you confirm. Removing the last account also offers, ticked, to remove the
-GitHub Repos and GitHub Runners tiles from the overview; untick it to keep them.
-Finish lands on the account's card, where the repos are tracked (section 3 below).
+unattributed, and it stops watching its organizations; the question it asks
+lists both before you confirm. Removing the last account also offers, ticked, to
+remove the GitHub Repos and GitHub Runners tiles from the overview; untick it to
+keep them.
 
 ## 3. Choose which repos to watch
 
-On the account's card (it opens from the account's row, after Finish, or from
-**Watched repos…** on the account's steps), **Add a repo** searches everything the token was
+On the account's page, **Add a repo** searches everything the token was
 granted: opening the account reads the list once (the box says so while it
 does, then how many repos the token can read), and typing any part of a
 repo's `owner/name` lists the matches as you type. Tick one to watch it; the
@@ -74,7 +74,7 @@ stay in the list and are simply skipped.
 Entries are annotated as you'd hope: `watching`, `archived`, `not in this
 token's grants` for a repo the token can no longer see, and the other account
 that fetches a repo another account already watches. That row carries a **Fetch
-with this account** button, which moves the repo onto the account whose card you
+with this account** button, which moves the repo onto the account whose page you
 are on, at once.
 
 Each repo can name **watched workflows** (comma-separated, e.g. `release.yml`).
@@ -84,12 +84,12 @@ case-insensitively.
 
 ## 4. Watch an organization for runners
 
-On the account's steps, type the orgs into **Organizations**, separated by
-commas, and press **Finish**. Taking a name out of the list stops watching it.
-The card also lists each organization it watches with an **Unwatch** button
-(saved at once), and offers the organizations it found from the repos your token
-can read, each with a **Watch** button. An organization your token cannot list
-is not offered back, so one you unwatch that way is re-added only in the steps. Watched orgs are polled with that account's
+Type them into **Organizations** while adding the account, separated by commas,
+or one at a time into **Organization** on its page, pressing **Watch** after each.
+The page lists each organization the account watches with an **Unwatch** button,
+and offers the ones it found from the repos your token can read, each with a
+**Watch** button. All of these save at once. An organization your token cannot
+list is not offered back, so type it in again if you unwatch it. Watched orgs are polled with that account's
 token, which is why step 1.6's organization permission matters.
 
 An organization can be watched by exactly one account — if you add it to a
@@ -178,7 +178,7 @@ it.
   `—` in those columns specifically, and a missing organization **Projects**
   permission shows `—` under READY with a footer naming it, without breaking
   the rest of the panel — which is the intended behaviour, not a failure.
-- Replace the token from the account's steps (Settings → Sources → the account).
+- Replace the token on the account's page (Settings → Sources → the account).
 
 ### Runners panel is empty but Repos works
 Almost always the missing **Organization permissions → Self-hosted runners**
@@ -194,8 +194,8 @@ nothing is saved until you take it out of the list.
 The token needs **Administration: Read** on the organization, and it must be
 owned by an organization admin: a token from a non-admin, one whose resource
 owner is you rather than the organization, or your account token pasted by
-mistake is refused. Create a new one as above and replace it from the source's
-steps. A **not found** message means the organization login is wrong or it is
+mistake is refused. Create a new one as above and replace it on the source's
+page. A **not found** message means the organization login is wrong or it is
 not on GitHub's enhanced billing platform.
 
 ### Actions billing says "usage through" a few hours ago
@@ -209,10 +209,10 @@ Read** and an organization admin, as above. For **Billed to you** (the warning
 is named `Additional usage · billed to …`), the token must be owned by your own account and
 have the user permission **Plan: Read**. A token whose resource owner is an
 organization can't be given that permission: if yours is one, untick **Billed to
-you** in the source's steps and keep **Personal**, which reads the seat without
+you** on the source's page and keep **Personal**, which reads the seat without
 it. For **Personal** (the warning is named `Copilot · <plan>`), check the token has
 not expired or been revoked: that read needs no permission named for Copilot or
-billing, so a new token, pasted into the source's steps, replaces it. A **not
+billing, so a new token, pasted into the source's page, replaces it. A **not
 found** message means the organization (and its enhanced billing platform) or
 the username is wrong. The **Billed to you** line (with `billed to
 …` beneath it) only counts usage billed to you personally, so a seat a company

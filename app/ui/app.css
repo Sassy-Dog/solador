@@ -865,26 +865,40 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .walk-pick-summary { display:block; color:var(--muted); font-size:11px; margin-top:4px; }
 .walk-pick-lastread { display:block; color:var(--muted); font-size:11px; margin-top:4px; }
 .walk-pick-lastread.walk-problem { color:var(--amber); }
-.walk .walk-lastread-row { margin:0; }
-.walk .walk-lastread.walk-problem { color:var(--amber); }
+:is(.walk, .source-page) .walk-lastread.walk-problem { color:var(--amber); }
 .walk-pick:has(input:disabled) { cursor:default; }
 .walk-pick-blocked { display:block; margin-top:8px; }
-.walk .help { font-size:11px; }
-.walk .walk-need { font-size:13px; color:var(--ink); margin:0; }
-.walk .walk-status { color:var(--ink); }
-.walk .walk-problem { color:var(--amber); }
-.walk .walk-also { font-weight:600; }
+:is(.walk, .source-page) .help { font-size:11px; }
+:is(.walk, .source-page) .walk-need { font-size:13px; color:var(--ink); margin:0; }
+:is(.walk, .source-page) .walk-status { color:var(--ink); }
+:is(.walk, .source-page, .host-details, .walk-check) .walk-problem { color:var(--amber); }
+:is(.walk, .source-page) .walk-also { font-weight:600; }
 .walk-check { display:flex; flex-direction:column; gap:6px; }
 .walk-check-row { align-items:center; gap:10px; }
-.walk .walk-check-help { margin:0; color:var(--muted); }
-.walk .walk-check-line, .walk .walk-check-summary { margin:0; }
+.walk-check .walk-check-help { margin:0; color:var(--muted); }
+.walk-check .walk-check-line, .walk-check .walk-check-summary { margin:0; }
 .walk-summary { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:7px;
   font-size:12px; }
 .walk-off { color:var(--muted); }
-.walk-turns-off { font-weight:600; }
-.walk-tile { display:flex; align-items:center; gap:8px; font-size:12px; cursor:pointer; }
-.walk-tile input { margin-left:0; }
+.walk-tile, .walk-forget, .walk-reuse { display:flex; align-items:center; gap:8px; font-size:12px; cursor:pointer; }
+.walk-tile input, .walk-forget input, .walk-reuse input { margin-left:0; }
 .walk-actions { margin-top:8px; }
+/* An added source's page: the steps' fields, all at once. A fieldset, so one
+   attribute locks every field while a save is on its way. */
+.source-page { display:flex; flex-direction:column; gap:20px; min-width:0; margin:0; padding:0; border:0; }
+.source-setup, .source-parts, .source-actions { max-width:560px; }
+.source-page h3 { font-size:13px; font-weight:700; margin:0; }
+.source-setup, .source-parts, .source-reuse { display:flex; flex-direction:column; gap:12px; }
+.source-reuse:empty { display:none; }
+.source-actions { display:flex; flex-direction:column; gap:12px; }
+.org-add-box { display:flex; align-items:flex-end; gap:10px; max-width:560px; }
+.org-add-box .field { flex:1; min-width:0; }
+.source-ask { display:flex; flex-direction:column; gap:12px; padding:13px; background:var(--panelAlt); border:1px solid var(--amber); border-radius:8px; }
+.source-page details:not([open]) > summary { margin-bottom:0; }
+.source-part { background:var(--panelAlt); border:1px solid var(--line); border-radius:8px; }
+.source-part:has(> .walk-pick input:checked) { border-color:var(--green); }
+.source-part > .walk-pick { background:none; border:0; }
+.source-part-body { display:flex; flex-direction:column; gap:12px; padding:0 13px 13px 13px; }
 .connection-catalog { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:12px; }
 .settings .connection-option { padding:13px; text-align:left; white-space:normal; background:var(--panelAlt); }
 .connection-orphans { margin-top:15px; }
