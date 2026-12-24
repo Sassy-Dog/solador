@@ -142,11 +142,16 @@ test("rows that go away for good give their height back", { tag: "@webkit" }, as
   // Gone for three readings, longer than the wait for a steady height: nothing moves.
   await quiet(page);
   await forget(page);
-  await cut(1);
-  // Counted after `cut`, which reads once itself.
-  const reads = await page.evaluate(() => window.dashboardReadsDone);
-  await expect.poll(() => page.evaluate(() => window.dashboardReadsDone), { intervals: [50] }).toBeGreaterThanOrEqual(reads + 3);
-  await cut(99);
+  // Twice, with the rows back in between: short readings count only in a row.
+  for (let i = 0; i < 2; i++) {
+    await cut(1);
+    // Counted after `cut`, which reads once itself.
+    const reads = await page.evaluate(() => window.dashboardReadsDone);
+    const until = (n) => expect.poll(() => page.evaluate(() => window.dashboardReadsDone), { intervals: [50] }).toBeGreaterThanOrEqual(n);
+    await until(reads + 3);
+    await cut(99);
+    await until(reads + 6);
+  }
   await page.waitForTimeout(3500);
   expect(await fits(page)).toEqual([]);
 

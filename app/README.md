@@ -3689,10 +3689,9 @@ has been shorter for four readings in a row, so the window shrinks when rows go.
 Rust turns it off when the window's height is changed by hand (`judge` in
 `src/window_fit.rs`): more than 4 points from the height the app last set, by a
 drag, a window tool or maximizing, Settings open or not. The page then says so for six
-seconds. A width change keeps it on and refits, and so does another display. Two
-other heights count as the app's own: for 5 seconds after a fit, the one before it or
-before a run of them, which a width drag held across them goes back to (never when
-maximized); and
+seconds. A width change keeps it on and refits, and so does another display. Other
+heights count as the app's own too: for 5 seconds after each fit, the one before it,
+which a width drag held across it goes back to (never when maximized); and
 whatever arrives within 0.3 s of a fit (1 s after leaving the maximized state or full
 screen, or on a new display). macOS calls any window that fills the screen maximized,
 so a window at its fitted height is never taken for one the operator maximized.

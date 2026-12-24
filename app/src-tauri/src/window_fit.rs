@@ -52,34 +52,40 @@ const BEFORE_COUNTS: Duration = Duration::from_secs(5);
 /// The height the app last set, and what else may still read as its own.
 struct Fitted {
     height: f64,
-    /// The height before that fit, and until when it counts: a width drag held
-    /// across the fit goes back there.
-    before: f64,
-    before_until: Instant,
+    /// The heights before the latest fits, each until it stops counting: a width
+    /// drag held across them goes back to the one it began at.
+    before: Vec<(f64, Instant)>,
     /// The display it was fitted on ([`display`]).
     monitor: Option<String>,
     settling_until: Option<Instant>,
 }
 
 impl Fitted {
-    /// A fit from `current` to `height`. A drag held across several fits still
-    /// goes back to where it began, so an earlier `before` is kept while it counts.
+    /// A fit from `current` to `height`. One that `resizes` nothing only reports
+    /// where the window settled, and makes no height count for longer.
     fn next(
         previous: Option<&Self>,
         height: f64,
         current: f64,
         monitor: Option<String>,
+        resizes: bool,
         now: Instant,
         settles: Duration,
     ) -> Self {
+        let mut before = previous.map_or_else(Vec::new, |fitted| fitted.before.clone());
+        before.retain(|(_, until)| now < *until);
+        if resizes {
+            before.push((current, now + BEFORE_COUNTS));
+        }
         Self {
             height,
-            before: previous
-                .filter(|fitted| now < fitted.before_until)
-                .map_or(current, |fitted| fitted.before),
-            before_until: now + BEFORE_COUNTS,
+            before,
             monitor,
-            settling_until: Some(now + settles),
+            settling_until: if resizes {
+                Some(now + settles)
+            } else {
+                previous.and_then(|fitted| fitted.settling_until)
+            },
         }
     }
 
@@ -119,7 +125,11 @@ fn judge(
         return Change::NewDisplay;
     }
     let near = |own: f64| (height - own).abs() <= SLIP;
-    let went_back = !maximized && now < fitted.before_until && near(fitted.before);
+    let went_back = !maximized
+        && fitted
+            .before
+            .iter()
+            .any(|(before, until)| now < *until && near(*before));
     if near(fitted.height) || went_back {
         Change::Ours
     } else if fitted.settling_until.is_some_and(|until| now < until) {
@@ -262,8 +272,7 @@ impl Autosize {
             Change::NewDisplay => {
                 following.fitted = Some(Fitted {
                     height,
-                    before: height,
-                    before_until: now,
+                    before: Vec::new(),
                     monitor,
                     settling_until: Some(now + SETTLES_ANIMATED),
                 });
@@ -368,6 +377,8 @@ pub fn fit(
     let frame = outer.height - inner.height;
     let max = area.map_or(f64::INFINITY, |(_, height)| height - frame);
     let height = fitted_height(inner.height, content, viewport, MIN_HEIGHT, max);
+    // The page also reports the height it settled at, which needs no resize.
+    let resizes = !auto || (height - inner.height).abs() >= 0.5;
     {
         let mut following = autosize.lock();
         // Read again: a drag may have turned it off since this fit was asked for.
@@ -381,12 +392,12 @@ pub fn fit(
             height,
             inner.height,
             monitor.as_ref().map(display),
+            resizes,
             Instant::now(),
             settles,
         ));
     }
-    // The page also reports the height it settled at, which needs no resize.
-    if auto && (height - inner.height).abs() < 0.5 {
+    if !resizes {
         return Ok(true);
     }
     window
@@ -436,8 +447,7 @@ mod tests {
     fn fitted(height: f64) -> Fitted {
         Fitted {
             height,
-            before: 1000.0,
-            before_until: Instant::now() + BEFORE_COUNTS,
+            before: vec![(1000.0, Instant::now() + BEFORE_COUNTS)],
             monitor: Some("A".into()),
             settling_until: None,
         }
@@ -509,29 +519,45 @@ mod tests {
         );
     }
 
-    /// Content taller than the screen is fitted twice while one drag is held.
+    /// Content taller than the screen is asked about twice while one drag is
+    /// held, and a second drag can start right after the first.
     #[test]
-    fn a_second_fit_keeps_the_height_the_drag_began_at() {
+    fn every_recent_height_counts_until_its_own_time_is_up() {
+        let start = Instant::now();
+        let after = |secs: f64| start + Duration::from_secs_f64(secs);
+        let fit = |previous: Option<&Fitted>, from: f64, to: f64, at: Instant| {
+            let resizes = from != to;
+            Fitted::next(previous, to, from, Some("A".into()), resizes, at, SETTLES)
+        };
+        let is =
+            |at: &Fitted, height: f64, now: Instant| judge(Some(at), height, Some("A"), false, now);
+        let first = fit(None, 600.0, 700.0, start);
+        let reported = fit(Some(&first), 700.0, 700.0, after(1.0));
+        assert_eq!(is(&reported, 600.0, after(2.0)), Change::Ours);
+        let second = fit(Some(&reported), 700.0, 800.0, after(3.0));
+        assert_eq!(is(&second, 600.0, after(4.0)), Change::Ours);
+        assert_eq!(is(&second, 700.0, after(4.0)), Change::Ours);
+        // Neither the report nor the second fit made the first height last longer.
+        assert_eq!(is(&second, 600.0, after(5.5)), Change::Dragged);
+        assert_eq!(is(&second, 700.0, after(5.5)), Change::Ours);
+        assert_eq!(is(&second, 700.0, after(8.5)), Change::Dragged);
+    }
+
+    #[test]
+    fn a_report_without_a_resize_adopts_no_new_height() {
         let now = Instant::now();
         let monitor = || Some("A".to_owned());
-        let first = Fitted::next(None, 900.0, 600.0, monitor(), now, SETTLES);
-        let second = Fitted::next(Some(&first), 900.0, 900.0, monitor(), now, SETTLES);
-        let unsettled = now + SETTLES * 2;
+        let reported = Fitted::next(None, 700.0, 700.0, monitor(), false, now, SETTLES);
         assert_eq!(
-            judge(Some(&second), 600.0, Some("A"), false, unsettled),
-            Change::Ours
-        );
-        // Expired, the next fit starts from its own.
-        let later = now + BEFORE_COUNTS * 2;
-        let third = Fitted::next(Some(&second), 700.0, 900.0, monitor(), later, SETTLES);
-        let unsettled = later + SETTLES * 2;
-        assert_eq!(
-            judge(Some(&third), 600.0, Some("A"), false, unsettled),
+            judge(Some(&reported), 760.0, Some("A"), false, now),
             Change::Dragged
         );
+        // One still arriving from the resize before it is.
+        let fit = Fitted::next(None, 700.0, 600.0, monitor(), true, now, SETTLES);
+        let reported = Fitted::next(Some(&fit), 700.0, 700.0, monitor(), false, now, SETTLES);
         assert_eq!(
-            judge(Some(&third), 900.0, Some("A"), false, unsettled),
-            Change::Ours
+            judge(Some(&reported), 760.0, Some("A"), false, now),
+            Change::Settling
         );
     }
 
