@@ -277,8 +277,10 @@ test('Full runners share Detail tables and the saved view choice', { tag: '@webk
   await expect(page.locator('.ctx-menu')).toBeVisible();
   await page.keyboard.press('Escape');
   await panel.getByRole('button',{name:'List',exact:true}).click();
-  for (const status of await panel.locator('.gh-runner-status').all())
-    expect(await status.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await expect(panel.locator('.db-detail-table')).toHaveCount(0);
+  const statuses = await panel.evaluate(p => [...p.querySelectorAll('.gh-runner-status')].map(el => [el.scrollWidth, el.clientWidth]));
+  expect(statuses.length).toBeGreaterThan(0);
+  for (const [scroll, client] of statuses) expect(scroll).toBeLessThanOrEqual(client);
 });
 
 test("a GitHub Runners tile's Full table keeps Status in view, labels on one line", async ({page, baseURL}) => {
@@ -305,9 +307,13 @@ test('machine volumes use sorted aligned columns in both Detail views', async ({
   const mounts = host.volumes.map(v=>v.mount).sort();
   for (const view of ['Table','List']) {
     await page.getByRole('button',{name:view,exact:true}).click();
+    // Both views draw this table, so the button says which one is up.
+    await expect(page.getByRole('button',{name:view,exact:true})).toHaveAttribute('aria-pressed','true');
     await expect(volumes.locator('tbody th')).toHaveText(mounts);
     await expect(volumes.locator('thead th')).toHaveText(['Volume','Used','Total','Use','']);
-    const columns = await volumes.locator('tbody tr').evaluateAll(rows=>rows.map(row=>[...row.cells].map(c=>c.getBoundingClientRect().right)));
+    const columns = await page.locator('.db-inspector-body').evaluate(body=>[...body.querySelectorAll('.db-volume-table tbody tr')].map(row=>[...row.cells].map(c=>c.getBoundingClientRect().right)));
+    expect(columns).toHaveLength(mounts.length);
+    expect(columns[0][0]).toBeGreaterThan(0);
     for (const positions of columns) expect(positions).toEqual(columns[0]);
   }
 });
@@ -3181,8 +3187,12 @@ test("a half-width Repos tile's cards keep owner and repo names whole", async ({
   await openDashboard(page, baseURL, "owners");
   const five = repoTile(page, "repos-five");
   await expect(five.locator(".db-owner-card")).toHaveCount(3);
-  const cut = (selector) => five.evaluate((t, selector) => [...t.querySelectorAll(selector)]
-    .filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent), selector);
+  const cut = async (selector) => {
+    const names = await five.evaluate((t, selector) => [...t.querySelectorAll(selector)]
+      .map((el) => ({ text: el.textContent, cut: el.scrollWidth > el.clientWidth })), selector);
+    expect(names.length, selector).toBeGreaterThan(0);
+    return names.filter((n) => n.cut).map((n) => n.text);
+  };
   // Two cards share each row of a medium tile, so a card is narrower than a
   // small tile; the totals wrap under the name rather than squeezing it.
   expect(await cut(".db-owner-name")).toEqual([]);
