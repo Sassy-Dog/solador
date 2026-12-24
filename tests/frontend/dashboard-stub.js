@@ -70,6 +70,11 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
         t.minimizeLabel = label(t.title, state.tile);
         const shut = (key) => (t.ownerGroups && state.tile) || state.items.includes(key);
         const keys = Object.fromEntries((t.ownerGroups || []).map((g) => [g.owner, g.minimizeKey]));
+        if (t.ownerGroups) {
+          const said = (w) => ({ ...w, text: w.text.replace(/([\w.-]+)\/[\w.-]+/g, (slug, owner) => (shut(keys[owner]) ? "a minimized repo" : slug)) });
+          t.detailWarnings = original.sources.find((s) => s.id === "ghWorkflows").warnings.map(said);
+          t.warnings = t.warnings.map(said);
+        }
         if (t.ownerGroups) t.heldOwners = Object.fromEntries(t.ownerGroups.flatMap((g, i) => (shut(g.minimizeKey) ? [[g.owner, i]] : [])));
         t.ownerGroups &&= t.ownerGroups.map((g) => shutOwner(g, shut(g.minimizeKey), t.minimizedOwners === "nothing", state.tile,
           { rows: [], moreLabel: null }, { runningLabel: null, counts: g.counts.map((c) => ({ ...c, value: "" })) }));

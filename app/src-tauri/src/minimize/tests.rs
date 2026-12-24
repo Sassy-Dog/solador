@@ -452,3 +452,105 @@ fn the_full_view_leaves_out_a_minimized_owners_repos() {
     assert_eq!(naming(&nothing, "acme"), Vec::<String>::new());
     assert!(full(&tile, &state("r", true, &[]))["rows"] == json!([]));
 }
+
+/// The whole tile minimized hides every owner it has, and no other word.
+#[test]
+fn a_whole_minimized_tiles_warning_stays_readable() {
+    let text = "\u{26a0} 1 repo has no account: acme/x \u{b7} Globex: token expired";
+    let mut layout = layout(0, vec![repos("r")]);
+    let said = |layout: &DashboardLayout| {
+        let mut view = json!({
+            "tiles": [{"id": "r", "title": "R", "warnings": [{"text": text}], "ownerGroups": [], "rows": []}],
+            "sources": [{"id": "ghWorkflows", "warnings": [], "rows": [{"id": "globex/y", "owner": "globex"}]}],
+        });
+        apply(&mut view, layout, &state("r", true, &[]));
+        view["tiles"][0]["warnings"][0]["text"].clone()
+    };
+    let named = "\u{26a0} 1 repo has no account: a minimized repo \u{b7} Globex: token expired";
+    assert_eq!(said(&layout), named);
+    layout.tiles[0].minimized_owners = "nothing".into();
+    assert_eq!(said(&layout), named.replace("Globex", "Minimized"));
+}
+
+#[test]
+fn a_short_repo_name_leaves_the_whole_scope_note() {
+    let one = DashboardTile {
+        scope: "item:acme/cop".into(),
+        ..repos("r")
+    };
+    let mut view = json!({"tiles": [{"id": "r", "title": "R", "scopeLabel": "cop",
+        "fullNote": "Scope: cop. More.", "warnings": [], "ownerGroups": [], "rows": []}]});
+    apply(&mut view, &layout(0, vec![one]), &state("r", true, &[]));
+    assert_eq!(view["tiles"][0]["fullNote"], "Scope: One repository. More.");
+}
+
+#[test]
+fn the_full_views_footer_does_not_name_what_is_minimized() {
+    let mut payload = crate::dump_github_owners();
+    payload["footer"] = json!({"text": "1 repo has no account: acme/orphan \u{b7} globex: token refused", "color": "#fff"});
+    let mut tile = repos("r");
+    let said = |tile: &DashboardTile, minimized: &State| {
+        let mut payload = payload.clone();
+        apply_full(&mut payload, tile, minimized);
+        payload["footer"]["text"].clone()
+    };
+    let named = "1 repo has no account: a minimized repo \u{b7} globex: token refused";
+    assert_eq!(
+        said(&tile, &state("r", false, &[&owner_key("acme")])),
+        named
+    );
+    tile.minimized_owners = "nothing".into();
+    assert_eq!(
+        said(&tile, &state("r", true, &[])),
+        named.replace("globex", "Minimized")
+    );
+}
+
+/// The alert's items as the dashboard builds them, not as this file thinks.
+#[test]
+fn the_real_alert_panel_leaves_out_a_minimized_repo() {
+    let trouble = |minimized: &State, show: &str| {
+        let mut payload = crate::dump_github_owners();
+        payload["footer"] = json!({"text": "globex: token refused", "color": "#fff"});
+        let tiles = ["a", "b"].map(|id| DashboardTile {
+            minimized_owners: show.into(),
+            ..repos(id)
+        });
+        let layout = layout(0, tiles.into());
+        let mut view = crate::dashboard::view_with_setup(&layout, &[payload], None);
+        apply(&mut view, &layout, minimized);
+        view["attention"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["source"] == "ghWorkflows")
+            .unwrap()["target"]["trouble"]["items"]
+            .clone()
+    };
+    assert_eq!(
+        naming(&trouble(&State::new(), "totals"), "caliper").len(),
+        1
+    );
+    let key = owner_key("globex");
+    let mut both = state("a", false, &[&key]);
+    both.extend(state("b", false, &[&key]));
+    let named = trouble(&both, "totals");
+    assert_eq!(naming(&named, "caliper"), Vec::<String>::new());
+    assert_eq!(naming(&named, "globex").len(), 1);
+    let nothing = trouble(&both, "nothing");
+    assert_eq!(naming(&nothing, "globex"), Vec::<String>::new());
+    assert_eq!(naming(&nothing, "token refused").len(), 1);
+}
+
+/// Only a repo in trouble is ever asked about, and Healthy never shows one.
+#[test]
+fn a_healthy_tile_does_not_name_a_repo_in_trouble() {
+    let healthy = DashboardTile {
+        scope: "healthy".into(),
+        ..repos("h")
+    };
+    let layout = layout(0, vec![repos("r"), healthy]);
+    let key = owner_key("acme");
+    assert!(held_back(&layout, &state("r", false, &[&key]), "acme/x"));
+    assert!(!held_back(&layout, &state("h", false, &[&key]), "acme/x"));
+}

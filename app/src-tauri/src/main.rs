@@ -3476,11 +3476,12 @@ fn persist_dashboard_copying(
     // In the same save, so a copy never shows a name the original keeps back.
     let before = store.settings().minimized.clone();
     if let Some(state) = copied_from.and_then(|id| before.get(id)) {
-        let known = |id: &str| {
-            store
-                .dashboard()
-                .is_some_and(|saved| saved.tiles.iter().any(|t| t.id == id))
-        };
+        // Before the first save the default tiles are the dashboard's own.
+        let saved = store
+            .dashboard()
+            .cloned()
+            .unwrap_or_else(dashboard::default_layout);
+        let known = |id: &str| saved.tiles.iter().any(|t| t.id == id);
         let copies: Vec<String> = layout
             .tiles
             .iter()

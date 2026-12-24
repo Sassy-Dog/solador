@@ -1541,9 +1541,16 @@
     const box = q(".db-inspector"),
       s = source(active.source);
     if (!s) return;
+    const selected = active.tile && model.tiles.find(t => t.id === active.tile);
+    const from = selected || model.tiles.find((t) => t.id === active.fromTile);
+    // Without its tile, which was hidden or removed, nothing says what to leave out.
+    if (active.tile && !selected) {
+      closeInspector(true);
+      return;
+    }
     const kept = selectedRows(s);
     // One repo's Detail closes when its owner is minimized in the tile it is from.
-    if (active.row && kept.some((r) => detailGroup(model.tiles.find((t) => t.id === active.fromTile), r.owner)?.minimized)) {
+    if (active.row && kept.some((r) => detailGroup(from, r.owner)?.minimized)) {
       closeInspector(true);
       return;
     }
@@ -1553,9 +1560,8 @@
       control.setAttribute("aria-pressed", String(control.dataset.id === view));
       control.disabled = busy;
     }
-    const selected = active.tile && model.tiles.find(t => t.id === active.tile);
     const rows = kept.filter((r) => !detailGroup(selected, r.owner)?.minimized);
-    const sourceWarnings = selected?.detailWarnings ?? s.warnings;
+    const sourceWarnings = from?.detailWarnings ?? s.warnings;
     const group = active.group && s.groups?.find(g => g.id === active.group.id);
     const title = active.group ? group?.label || active.group.label : active.row ? rows[0]?.label || s.title : s.title;
     // A split group says what put its runners there; a plain one has no match.
@@ -2116,7 +2122,7 @@
       minimizing.set(key, click);
       markMinimized(id, item, true);
       render(true);
-      window.soladorGitHub?.minimize(item);
+      window.soladorGitHub?.minimize();
     }
     return enqueue(null, async () => {
       const settle = () => { if (minimizing.get(key) === click) minimizing.delete(key); };
@@ -2751,6 +2757,8 @@
   });
   window.soladorDashboard = {
     // The Repos Full view's own arrows, for the tile it is open on.
+    // Its owners minimized by a press that is not saved yet: a reading does not know.
+    minimizingOwners: () => new Set([...minimizing.values()].filter((c) => c.id === fullTile?.id).map((c) => c.item)),
     ownerArrow: (group) => fullTile && minimizeArrow(fullTile, group.minimizeKey, group),
     // Settings has closed after opening at tile `id`'s page: back to that tile,
     // unless a Full view is what comes back.

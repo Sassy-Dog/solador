@@ -328,7 +328,7 @@ input ended out of view). Both passed the Chromium suite.
 `test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. The selection
 rule for the focus half: a refresh-focus spec focuses an element, waits for a
 `dashboard_view` read from the 1 s interval, then asserts focus. Tagged today
-(80 specs in six files; the two width loops, in `status-layout.spec.js` and
+(81 specs in six files; the two width loops, in `status-layout.spec.js` and
 `tile-settings.spec.js`, that file's touch loop and the layout loop in
 `minimize.spec.js` count as two each):
 
@@ -343,9 +343,9 @@ rule for the focus half: a refresh-focus spec focuses an element, waits for a
 - four Autosize specs (`autosize.spec.js`): the menu's focus, a refit after a
   width change, the height given back once rows are gone for good, and the scroll
   position kept while that is measured;
-- five minimize specs (`minimize.spec.js`): the arrow's focus through the answer and
+- six minimize specs (`minimize.spec.js`): the arrow's focus through the answer and
   later readings, a minimized tile's neighbours keeping their height, the space going
-  at once with Autosize on, and a search of the whole page for a held-back repo's
+  at once with Autosize on and in the Full view, and a search of the whole page for a held-back repo's
   name (two). The page's test double repeats what `minimize.rs` does; the alert
   panel's words and the notification's are covered by Rust tests only;
 - refresh-focus specs: the

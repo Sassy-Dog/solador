@@ -209,7 +209,11 @@ const showNothing = (layout) => (view) => {
 
 for (const layout of ["cards", "sections"]) {
   test(`no trace of a held-back repo or owner is left in the page (${layout})`, { tag: "@webkit" }, async ({ page, baseURL }) => {
-    const view = await openDashboard(page, baseURL, "owners", showNothing(layout));
+    const view = await openDashboard(page, baseURL, "owners", (view) => {
+      showNothing(layout)(view);
+      const orphan = [{ text: "1 repo has no account: acme/orphan", color: "#e0a03a" }];
+      for (const s of [...view.tiles, view.sources.find((s) => s.id === "ghWorkflows")]) s.warnings = orphan;
+    });
     const words = view.sources.find((s) => s.id === "ghWorkflows").rows.map((r) => r.id)
       .filter((id) => id.startsWith("acme/")).flatMap((id) => id.split("/"));
     const all = tile(page, "repos-all"), inspector = page.locator(".db-inspector");
@@ -235,6 +239,11 @@ for (const layout of ["cards", "sections"]) {
       await expect(inspector.locator(".db-detail-owner")).toHaveText(["Minimized", "globex", "jdoe"]);
       expect(await traces(page, words)).toEqual([]);
     }
+    await inspector.locator('[data-action="close"]').click();
+    // One repo's own Detail carries the source's warnings too.
+    await all.locator('.db-item[data-id="globex/caliper"]').click();
+    await expect(inspector).toContainText("1 repo has no account: a minimized repo");
+    expect(await traces(page, words)).toEqual([]);
     await inspector.locator('[data-action="close"]').click();
 
     await openView(page, "repos-all", "Full view");
@@ -298,5 +307,73 @@ test("one repo's Detail closes when its owner is minimized", async ({ page, base
   await all.locator('.db-item[data-id="acme/cogwheel"]').click();
   await expect(page.locator(".db-inspector")).toContainText("cogwheel");
   await arrow(all, "acme").click();
+  await expect(page.locator(".db-inspector")).toBeHidden();
+});
+
+// The Full view polls on its own timer, so its readings race the save too.
+for (const [when, hold] of [["before", "stale"], ["after", "early"]]) {
+  test(`a Full view reading taken ${when} the click does not bring the names back`, async ({ page, baseURL }) => {
+    await openDashboard(page, baseURL, "owners");
+    await openView(page, "repos-all", "Full view");
+    const body = page.locator("#reposBody"), a = arrow(body, "acme");
+    await expect(body).toContainText("cogwheel");
+    await page.evaluate(() => {
+      window.seen = 0;
+      window.watchNames = () => new MutationObserver(() => {
+        if (document.getElementById("reposBody").textContent.includes("cogwheel")) window.seen++;
+      }).observe(document.getElementById("reposBody"), { childList: true, subtree: true });
+    });
+    if (hold === "stale") {
+      await page.evaluate(() => { window.__HOLD_TILE__ = "repos"; window.reading = window.__SOLADOR_GITHUB_TEST__.refresh(); });
+      await page.waitForFunction(() => window.__TILE_PARKED__);
+    } else await page.evaluate(() => { window.__HOLD__ = "dashboard_minimize"; });
+    await a.click();
+    await expect(body).not.toContainText("cogwheel");
+    await page.evaluate(() => window.watchNames());
+    if (hold === "stale") {
+      await page.waitForFunction(() => window.__MINIMIZED__["repos-all"]);
+      await page.evaluate(() => { window.__RELEASE_TILE__(); return window.reading; });
+    } else {
+      await page.evaluate(() => window.__SOLADOR_GITHUB_TEST__.refresh());
+      await page.evaluate(() => window.__RELEASE__());
+      await page.waitForFunction(() => window.__MINIMIZED__["repos-all"]);
+    }
+    await expect(a).toHaveAttribute("aria-expanded", "false");
+    expect(await page.evaluate(() => window.seen)).toBe(0);
+  });
+}
+
+test("the space goes at once in the Full view too", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "owners");
+  await openView(page, "repos-all", "Full view");
+  const body = page.locator("#reposBody");
+  await expect(body).toContainText("caliper");
+  await expect.poll(() => body.evaluate((el) => el.style.minHeight)).not.toBe("");
+  const before = await height(body);
+  await arrow(body, "globex").click();
+  await expect.poll(async () => before - await height(body), { timeout: 1000 }).toBeGreaterThan(80);
+});
+
+test("an owner's totals stay under their columns in the Full view", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "owners", (view) => {
+    for (const t of [...view.tiles, ...view.layout.tiles]) t.repoLayout = "sections";
+  });
+  await openView(page, "repos-all", "Full view");
+  const body = page.locator("#reposBody");
+  await expect(arrow(body, "acme")).toBeVisible();
+  const lefts = (row) => row.locator(".gh-cell").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
+  expect(await lefts(body.locator(".gh-owner").first())).toEqual(await lefts(body.locator(".gh-row-link").first()));
+});
+
+test("Detail closes when its tile is hidden", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "owners");
+  await arrow(tile(page, "repos-all"), "acme").click();
+  await openView(page, "repos-all", "Detail");
+  await expect(page.locator(".db-inspector")).toContainText("caliper");
+  await page.evaluate(() => {
+    const layout = window.__LAYOUT__();
+    layout.tiles.find((t) => t.id === "repos-all").hidden = true;
+    window.__SET_LAYOUT__(layout);
+  });
   await expect(page.locator(".db-inspector")).toBeHidden();
 });

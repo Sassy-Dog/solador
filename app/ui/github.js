@@ -295,7 +295,11 @@ function ownerCards(payload, cardCols, fields) {
   return wrap;
 }
 
+let shutOwners = "";
+
 function renderRepos(payload) {
+  const pending = window.soladorDashboard?.minimizingOwners?.();
+  for (const owner of payload.owners || []) if (pending?.has(owner.minimizeKey)) owner.minimized = true;
   lastRepos = payload;
   $g("reposTitle").textContent = window.soladorDashboard?.tileHeading?.("ghWorkflows") || payload.title;
   renderAvailability("reposAvailability", payload.availability);
@@ -334,6 +338,10 @@ function renderRepos(payload) {
   const held = body.contains(document.activeElement) ? document.activeElement.dataset.item : null;
   body.replaceChildren(...children);
   if (held) body.querySelector(`.db-minimize[data-item="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+  // The space the rows took goes with them, not four readings later.
+  const shut = (payload.owners || []).filter((o) => o.minimized).map((o) => o.minimizeKey).join(" ");
+  if (shut !== shutOwners) window.soladorLayout?.release();
+  shutOwners = shut;
 
   // Which accounts contributed nothing this pass, and which repos no account
   // claims. Same element and same rules as the Runners panel's: in the header
@@ -638,18 +646,14 @@ function renderRunners(payload) {
 
 let reposVersion = 0;
 
-/** An owner of the open Repos Full view was minimized: shown before it is
+/** Something was minimized: the open Repos Full view shows it before it is
  *  saved. With no such view open, the rows of the last one are still in the
  *  page, out of sight, and go. */
-function minimize(key) {
+function minimize() {
   reposVersion++;
   if (!lastRepos) return;
   if (panelWanted("ghWorkflows")) {
-    const owner = lastRepos.owners?.find((o) => o.minimizeKey === key);
-    if (owner) {
-      owner.minimized = true;
-      renderRepos(lastRepos);
-    }
+    renderRepos(lastRepos);
     return;
   }
   lastRepos = null;

@@ -196,7 +196,8 @@ pub struct DashboardTile {
 pub struct Minimized {
     /// The whole tile is its title line.
     pub tile: bool,
-    /// The sections that are one line: a repo owner in lower case, or a row id.
+    /// The sections that are one line: a hash of a repo owner's
+    /// name (`minimize::owner_key` in the app), or a row id.
     pub items: std::collections::BTreeSet<String>,
 }
 

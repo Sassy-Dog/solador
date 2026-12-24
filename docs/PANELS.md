@@ -51,7 +51,7 @@
   its Detail and its Full view, and the header stays, as its name and totals or, with
   the tile's **Minimized owners show** (`minimizedOwners`) on `nothing`, as
   `Minimized` alone. The totals, the panel's counts and its alerts still include
-  them. An approval notification for a repo that no open tile names does not name it.
+  them. An approval notification does not name a repo that visible tiles cover only minimized.
   The org's runners are walked the same way (`org_runners`: 100 per page,
   `Link: rel="next"`, de-duplicated by `id`, refused past `RUNNERS_PAGE_CAP`
   pages with `TooManyToCount`): the roster reads a fetch as the complete

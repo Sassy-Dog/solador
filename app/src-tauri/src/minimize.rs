@@ -4,7 +4,7 @@
 //! layout: a layout save cannot change it and Undo does not reach it.
 
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use store::{DashboardLayout, DashboardTile, Minimized, Store};
 
 /// The tiles whose first-level boxes minimize on their own.
@@ -96,10 +96,11 @@ pub(crate) fn apply(
     minimized: &BTreeMap<String, Minimized>,
 ) {
     let none = Minimized::default();
-    let repo_warnings = view["sources"]
+    let repos = view["sources"]
         .as_array()
-        .and_then(|sources| sources.iter().find(|s| s["id"] == "ghWorkflows"))
-        .map_or(Value::Null, |source| source["warnings"].clone());
+        .and_then(|sources| sources.iter().find(|s| s["id"] == "ghWorkflows"));
+    let repo_warnings = repos.map_or(Value::Null, |source| source["warnings"].clone());
+    let known = repos.map(|s| owner_names(&s["rows"])).unwrap_or_default();
     for list in ["tiles", "hiddenTiles"] {
         for view in view[list].as_array_mut().into_iter().flatten() {
             let Some(tile) = layout.tiles.iter().find(|t| view["id"] == t.id) else {
@@ -110,7 +111,7 @@ pub(crate) fn apply(
             view["minimized"] = json!(state.tile);
             match tile.source.as_str() {
                 "ghWorkflows" => {
-                    let owners = Owners::of(tile, state);
+                    let owners = Owners::of(tile, state, &known);
                     unname_scope(view, tile, &owners);
                     apply_owners(view, &owners, &repo_warnings);
                 }
@@ -119,12 +120,26 @@ pub(crate) fn apply(
             }
         }
     }
-    apply_alerts(view, |repo| held_back(layout, minimized, repo));
+    apply_alerts(
+        view,
+        |repo| held_back(layout, minimized, repo),
+        |owner| known.contains(&owner.to_lowercase()) && unnamed_owner(layout, minimized, owner),
+    );
+}
+
+/// The owners of `rows`, in lower case.
+fn owner_names(rows: &Value) -> BTreeSet<String> {
+    let rows = rows.as_array().into_iter().flatten();
+    rows.map(|row| text(row, "owner").to_lowercase()).collect()
 }
 
 /// The panel a GitHub Repos alert opens when no one tile shows every repo in
 /// it: the repos `held` keeps back are one line that counts them.
-fn apply_alerts(view: &mut Value, held: impl Fn(&str) -> bool) {
+fn apply_alerts(
+    view: &mut Value,
+    held: impl Fn(&str) -> bool,
+    unnamed_owner: impl Fn(&str) -> bool,
+) {
     let alerts = view["attention"].as_array_mut().into_iter().flatten();
     for alert in alerts.filter(|a| a["source"] == "ghWorkflows") {
         let Some(items) = alert
@@ -140,7 +155,7 @@ fn apply_alerts(view: &mut Value, held: impl Fn(&str) -> bool) {
                 Some(id) if held(id.as_str().unwrap_or_default()) => unnamed.push(item),
                 Some(_) => repos.push(item),
                 None => {
-                    item["label"] = json!(redact(text(&item, "label"), &held, |_| false));
+                    item["label"] = json!(redact(text(&item, "label"), &held, &unnamed_owner));
                     notes.push(item);
                 }
             }
@@ -224,13 +239,17 @@ fn apply_rows(tile: &mut Value, state: &Minimized) {
 /// anyway, and only the tile's own arrow opens them.
 struct Owners<'a> {
     state: &'a Minimized,
+    /// The owners there are, in lower case: a tile minimized as a whole hides
+    /// these from a warning, and leaves its other words alone.
+    known: &'a BTreeSet<String>,
     named: bool,
 }
 
 impl<'a> Owners<'a> {
-    fn of(tile: &DashboardTile, state: &'a Minimized) -> Self {
+    fn of(tile: &DashboardTile, state: &'a Minimized, known: &'a BTreeSet<String>) -> Self {
         Owners {
             state,
+            known,
             named: tile.minimized_owners != "nothing",
         }
     }
@@ -265,7 +284,11 @@ impl<'a> Owners<'a> {
         redact(
             text,
             |repo| self.shut(owner_of(repo)),
-            |owner| !self.named && self.shut(owner),
+            |word| {
+                !self.named
+                    && (self.state.items.contains(&owner_key(word))
+                        || self.state.tile && self.known.contains(&word.to_lowercase()))
+            },
         )
     }
 
@@ -285,7 +308,7 @@ fn unname_scope(view: &mut Value, tile: &DashboardTile, owners: &Owners) {
     const ONE: &str = "One repository";
     let label = text(view, "scopeLabel").to_owned();
     if let Some(note) = view["fullNote"].as_str() {
-        view["fullNote"] = json!(note.replacen(&label, ONE, 1));
+        view["fullNote"] = json!(note.replacen(&format!(": {label}"), &format!(": {ONE}"), 1));
     }
     view["scopeLabel"] = json!(ONE);
 }
@@ -327,7 +350,8 @@ pub(crate) fn apply_full(
     minimized: &BTreeMap<String, Minimized>,
 ) {
     let none = Minimized::default();
-    let owners = Owners::of(tile, minimized.get(&tile.id).unwrap_or(&none));
+    let known = owner_names(&payload["owners"]);
+    let owners = Owners::of(tile, minimized.get(&tile.id).unwrap_or(&none), &known);
     if let Some(rows) = payload["rows"].as_array_mut() {
         rows.retain(|row| !owners.shut(text(row, "owner")));
     }
@@ -347,23 +371,39 @@ pub(crate) fn apply_full(
     }
 }
 
-/// `repo` (`owner/name`) is kept unnamed outside the tiles: it is on the
-/// dashboard, and every tile there that includes it has its owner minimized or
-/// is minimized itself. A hidden tile has no say, and with no tile showing the
-/// repo there is nothing minimized to respect.
+/// `repo` (`owner/name`), which is in trouble, is kept unnamed outside the
+/// tiles: it is on the dashboard, and every tile there that shows it has its
+/// owner minimized or is minimized itself. A hidden tile has no say, and with
+/// no tile showing the repo there is nothing minimized to respect. Nor does an
+/// open Healthy tile count as showing it: a repo in trouble is not in one.
 pub(crate) fn held_back(
     layout: &DashboardLayout,
     minimized: &BTreeMap<String, Minimized>,
     repo: &str,
 ) -> bool {
-    let owner = owner_key(owner_of(repo));
-    let mut showing = layout.tiles.iter().filter(|t| includes(t, repo)).peekable();
-    showing.peek().is_some()
-        && showing.all(|t| {
-            minimized
-                .get(&t.id)
-                .is_some_and(|m| m.tile || m.items.contains(&owner))
-        })
+    let shut = |t: &&DashboardTile| owner_shut(minimized, t, owner_of(repo));
+    let mut showing = layout.tiles.iter().filter(|t| includes(t, repo));
+    let mut open = showing.clone().filter(|t| t.scope != "healthy");
+    showing.any(|t| shut(&t)) && open.all(|t| shut(&t))
+}
+
+/// `owner` is kept unnamed outside the tiles: every visible Repos tile has it
+/// minimized and shows nothing of a minimized owner.
+fn unnamed_owner(
+    layout: &DashboardLayout,
+    minimized: &BTreeMap<String, Minimized>,
+    owner: &str,
+) -> bool {
+    let shows = |t: &&DashboardTile| t.source == "ghWorkflows" && !t.hidden;
+    let mut tiles = layout.tiles.iter().filter(shows).peekable();
+    tiles.peek().is_some()
+        && tiles.all(|t| t.minimized_owners == "nothing" && owner_shut(minimized, t, owner))
+}
+
+fn owner_shut(minimized: &BTreeMap<String, Minimized>, tile: &DashboardTile, owner: &str) -> bool {
+    minimized
+        .get(&tile.id)
+        .is_some_and(|m| m.tile || m.items.contains(&owner_key(owner)))
 }
 
 /// A visible Repos tile that can show `repo`. A scope such as Needs attention

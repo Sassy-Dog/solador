@@ -616,13 +616,16 @@ A minimized owner's repos are left out of the tile, its Detail and its Full view
 opening the owner in any of them opens it in all three. Under a tile minimized as a
 whole every owner is minimized, with no arrow of its own. **Minimized owners show**
 on the tile's page is **Name and totals**, or **Nothing**: the line then reads
-`Minimized` beside its dot, with no totals and no tooltip, and nothing on the page
-carries the name (an owner is stored, and its arrow keyed, by a hash of it). Where
-other text would name a repo that no open tile shows (the panel a **GitHub Repos** alert
-opens, a warning, an approval notification), it says a repo without saying which
+`Minimized` beside its dot, with no totals and no tooltip, and nothing painted for
+that tile carries the name (an owner is stored, and its arrow keyed, by a hash of it).
+A tile's own warnings follow its own minimized owners. Text outside the tiles (the
+panel a **GitHub Repos** alert opens, an approval notification) leaves a repo unnamed
+when a visible Repos tile covers it and every one that does has it minimized
 (`minimize::held_back`). **Still named:** the same repo in another Repos tile where
-its owner is open, repos and accounts in Settings, the organization in the GitHub
-Runners tile, and the top repos in the Actions billing tile.
+its owner is open; in an alert or a notification, a repo that no visible Repos tile
+covers (the tile is hidden, or its checklist or scope leaves the repo out); repos and
+accounts in Settings; the organization in the GitHub Runners tile; and the top repos
+in the Actions billing tile.
 
 **Add tile** offers Remote machines, Repos needing attention and Linux runners
 as presets, followed by all tile types. Choosing one saves the tile at the end of
@@ -1835,11 +1838,12 @@ centre anywhere near it:
   `knownApprovalRunIDs` in a `defer` outside its preference guard; skipping that
   would make re-enabling the alert fire a backlog for everything that parked
   while it was off.
-- **A repo no open tile names is not named here either.** When every Repos tile that
-  could show it has its owner, or the whole tile, minimized, the banner is
+- **A minimized repo is not named here either.** When a visible Repos tile covers it,
+  and every one that does has its owner or the whole tile minimized, the banner is
   `A repo needs approval` / `Open Solador to see which one.` The workflow and the
-  branch go too: either can say as much as the repo's name. With no Repos tile on the
-  dashboard there is nothing minimized, and the banner names it.
+  branch go too: either can say as much as the repo's name. With no visible Repos tile
+  covering the repo, a hidden one included, the banner names it. An open tile scoped to
+  Healthy repos does not count: a waiting repo is never in it.
 - **The preference is `notify_on_approval_needed`, default true, and has no
   UI** — exactly as in the original, where `WorkflowDisplayOptions.notifyOnApprovalNeeded`
   likewise persists with no control anywhere in Settings. It is re-read on every
@@ -3165,7 +3169,7 @@ Two things worth knowing about this surface:
   `PanelInterval` to name it, deliberately. Since #647 the **core row span**, **row spacing**,
   **host overflow mode**, the Runners / Detail Table-or-List choices and a
   Repos tile's Cards-or-Sections **Layout** are per-tile fields (`coreRowSpan`,
-  `rowGapPx`, `hostOverflow`, `detailView`, `runnerFullView`, `repoLayout` on
+  `rowGapPx`, `hostOverflow`, `detailView`, `runnerFullView`, `repoLayout`, `minimizedOwners` on
   the overview's tile), edited on that tile's page
   and validated per tile by `dashboard_save`. The range-bounded two
   (`coreRowSpan`, `rowGapPx`) are described by `crates/store`'s

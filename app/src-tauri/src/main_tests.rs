@@ -4645,6 +4645,53 @@ fn a_duplicate_copies_what_is_minimized() {
     assert!(!store.settings().minimized.contains_key("second"));
 }
 
+/// Before the first layout save the default tiles are the dashboard's own, not
+/// copies, so duplicating one leaves the others as they were.
+#[test]
+fn a_duplicate_on_a_never_saved_dashboard_leaves_the_other_tiles_alone() {
+    let (_dir, _rt, app) = app_with_remotes(0);
+    let mut store = app.store.lock().unwrap();
+    assert!(store.dashboard().is_none());
+    let mut layout = dashboard::default_layout();
+    let first = layout.tiles[0].clone();
+    minimize::set(&mut store, &first.id, None, true).unwrap();
+    layout.tiles.push(store::DashboardTile {
+        id: "copy".into(),
+        ..first.clone()
+    });
+    persist_dashboard_copying(&mut store, layout, 0, Some(&first.id)).unwrap();
+    let minimized: Vec<&String> = store.settings().minimized.keys().collect();
+    assert_eq!(minimized, ["copy", first.id.as_str()]);
+}
+
+/// The two answers the page paints repos from: the overview and a tile's Full
+/// view, through the functions the commands call.
+#[test]
+fn what_the_page_is_sent_leaves_out_a_minimized_owners_repos() {
+    let (_dir, _rt, app) = app_with_remotes(0);
+    tile_in(&app, "r", "ghWorkflows", "all", false);
+    *app.github.lock().unwrap() = github::owners_fixture_state(chrono::Utc::now());
+    let sent = || {
+        let view = dashboard_view_in(1400.0, &app);
+        let tile = view["tiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == "r")
+            .unwrap()
+            .clone();
+        let full = scope_to_tile(&app, "ghWorkflows", Some("r"), || repos_unscoped(&app)).unwrap();
+        (tile.to_string(), full.to_string())
+    };
+    let (tile, full) = sent();
+    assert!(tile.contains("cogwheel") && full.contains("cogwheel"));
+    let acme = minimize::owner_key("acme");
+    minimize::set(&mut app.store.lock().unwrap(), "r", Some(&acme), true).unwrap();
+    let (tile, full) = sent();
+    assert!(!tile.contains("cogwheel") && !full.contains("cogwheel"));
+    assert!(tile.contains("caliper") && full.contains("caliper"));
+}
+
 /// A tile's row gap is the tile's own, carried on `dashboard_view`, so a
 /// tile's Full view has it before any `cockpit` response (#646, #647). Zero
 /// travels as a value: the frontend only paints a finite key. Two tiles of
