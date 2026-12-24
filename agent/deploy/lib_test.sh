@@ -1071,8 +1071,12 @@ chmod +x "$TOOLBIN_PERLFAIL/perl"
 # $STUB_FD9_LOG (whether fd 9 reached them) and then exec the real tool.
 # (systemctl and launchctl log the same way, from their own stubs.) `flock`
 # and `perl` are left alone: they are the two children that NEED fd 9.
+# The real tool gets the PATH this suite started with: it may itself be a
+# wrapper that runs the next one on PATH, and on the probe's own PATH that is
+# the probe again (Claude Code puts such an `rm` first in its shells).
 TOOLBIN_FD9PROBE="$TMP/toolbin-fd9probe"
 mkdir -p "$TOOLBIN_FD9PROBE"
+printf -v real_path '%q' "$PATH"
 for f in "$TOOLBIN"/*; do
     ln -s "$f" "$TOOLBIN_FD9PROBE/$(basename "$f")"
 done
@@ -1086,6 +1090,7 @@ if [ -n "\${STUB_FD9_LOG:-}" ]; then
     if { true >&9; } 2>/dev/null; then fd9_state=open; else fd9_state=closed; fi
     printf '%s %s\\n' "$tool" "\$fd9_state" >> "\$STUB_FD9_LOG"
 fi
+export PATH=$real_path
 exec "$real" "\$@"
 STUB
     chmod +x "$TOOLBIN_FD9PROBE/$tool"
