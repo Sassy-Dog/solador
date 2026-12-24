@@ -148,6 +148,10 @@
   function tile(id) {
     return model.layout.tiles.find((t) => t.id === id);
   }
+  // The tile as Rust painted it, hidden ones included.
+  function projected(id) {
+    return [...model.tiles, ...(model.hiddenTiles || [])].find((t) => t.id === id);
+  }
   // What a panel's command is sent: the open tile, for that tile's source only.
   function tileArgs(sourceId) {
     return fullTile?.source === sourceId ? { tile: fullTile.id } : {};
@@ -1207,7 +1211,7 @@
   // is painted with it. Opening waits for Rust, which holds the hidden rows.
   const minimizing = new Map();
   function markMinimized(id, item, on) {
-    const t = model.tiles.find((x) => x.id === id);
+    const t = projected(id);
     const at = item === null ? t : [...(t?.ownerGroups || []), ...(t?.rows || [])].find((s) => s.minimizeKey === item);
     if (at) at.minimized = on;
   }
@@ -1518,7 +1522,7 @@
   function selectedRows(s) {
     if (active.row) return s.rows.filter((r) => r.id === active.row);
     if (active.group) return s.rows.filter((r) => r.groupId === active.group.id);
-    const t = active.tile && tile(active.tile);
+    const t = active.tile && active.layoutTile;
     if (!t) return s.rows;
     return s.rows.filter(r => !t.selectedRepos?.length || t.selectedRepos.includes(r.id)).filter(
       (r) =>
@@ -1541,9 +1545,10 @@
     const box = q(".db-inspector"),
       s = source(active.source);
     if (!s) return;
-    // Once its tile is hidden or removed, Detail goes on leaving out what the
-    // tile last left out.
-    active.from = model.tiles.find((t) => t.id === (active.tile ?? active.fromTile)) ?? active.from;
+    // Once its tile is removed, Detail goes on showing only what the tile last
+    // showed. A hidden tile is still sent.
+    active.from = projected(detailOwner(active)) ?? active.from;
+    active.layoutTile = tile(detailOwner(active)) ?? active.layoutTile;
     const from = active.from, selected = active.tile && from;
     const kept = selectedRows(s);
     // One repo's Detail closes when its owner is minimized in the tile it is from.
@@ -2415,7 +2420,11 @@
       const owner = detailOwner(active);
       if (!owner || detailViewOf(active) === id) return;
       const inspector = active, restoreFocus = document.activeElement === b;
-      const change = (layout) => { layout.tiles.find((t) => t.id === owner).detailView = id; };
+      const change = (layout) => {
+        const t = layout.tiles.find((x) => x.id === owner);
+        if (!t) throw new Error(L("tileGone"));
+        t.detailView = id;
+      };
       if (window.__TAURI__)
         await save(change, { keep: true, name: undoWords("undoNamed", owner, undoField("detailView")) });
       else { change(model.layout); fillDetails(); }

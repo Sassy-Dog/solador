@@ -386,3 +386,44 @@ for (const from of ["tile", "row"]) test(`Detail opened from a ${from} names not
   await expect(inspector).toContainText("caliper");
   for (const name of ["cogwheel", "orphan"]) await expect(inspector).not.toContainText(name);
 });
+
+test("a hidden tile's Detail still follows its arrows", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "owners");
+  const inspector = page.locator(".db-inspector");
+  await openView(page, "repos-all", "Detail");
+  await page.evaluate(() => {
+    const layout = window.__LAYOUT__();
+    layout.tiles.find((t) => t.id === "repos-all").hidden = true;
+    window.__SET_LAYOUT__(layout);
+  });
+  await expect(tile(page, "repos-all")).toHaveCount(0);
+  await expect(inspector).toContainText("cogwheel");
+  await arrow(inspector, "acme").click();
+  await expect(inspector).not.toContainText("cogwheel");
+  await readings(page, 2);
+  await expect(inspector).not.toContainText("cogwheel");
+  await arrow(inspector, "acme").click();
+  await expect(inspector).toContainText("cogwheel");
+});
+
+test("a removed tile's Detail keeps to that tile's repos", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "owners", (view) => {
+    for (const t of [view.tiles[0], view.layout.tiles[0]]) t.selectedRepos = ["globex/caliper"];
+    view.tiles[0].rows = view.tiles[0].rows.filter((r) => r.id === "globex/caliper");
+    view.tiles[0].ownerGroups = view.tiles[0].ownerGroups.filter((g) => g.owner === "globex");
+  });
+  const inspector = page.locator(".db-inspector");
+  await openView(page, "repos-all", "Detail");
+  await expect(inspector).not.toContainText("cogwheel");
+  await page.evaluate(() => {
+    const layout = window.__LAYOUT__();
+    layout.tiles = layout.tiles.filter((t) => t.id !== "repos-all");
+    window.__SET_LAYOUT__(layout);
+  });
+  await expect(tile(page, "repos-all")).toHaveCount(0);
+  await readings(page, 2);
+  await expect(inspector).toContainText("caliper");
+  await expect(inspector).not.toContainText("cogwheel");
+  await inspector.locator('[data-action="detail-view"][data-id="list"]').click();
+  await expect(page.locator(".db-live-note")).toHaveText("That tile is no longer on the overview.");
+});
