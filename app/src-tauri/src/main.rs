@@ -35,6 +35,7 @@ mod panel;
 mod plan_usage;
 mod resume;
 mod runner_groups;
+mod search;
 mod services;
 mod settings;
 #[cfg(test)]

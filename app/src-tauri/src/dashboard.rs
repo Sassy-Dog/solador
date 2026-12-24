@@ -2334,7 +2334,7 @@ fn presets() -> Value {
 /// source in `fed` feeds it. `fed` is `None` until the credentials have been
 /// read: unknown is not "set up", so no type is listed then.
 pub fn tiles_group(tiles: &[crate::settings::OverviewTile], fed: Option<&[&str]>) -> Value {
-    let page = |tile: &crate::settings::OverviewTile, note: Value| json!({"page": format!("tile:{}", tile.id), "title": title_case(&tile.title), "note": note});
+    let page = |tile: &crate::settings::OverviewTile, note: Value| json!({"page": format!("tile:{}", tile.id), "source": tile.source, "title": title_case(&tile.title), "note": note});
     let (hidden, shown): (Vec<_>, Vec<_>) = tiles.iter().partition(|tile| tile.hidden);
     let mut items: Vec<Value> = shown.into_iter().map(|t| page(t, Value::Null)).collect();
     items.extend(hidden.into_iter().map(|t| page(t, json!("Hidden"))));
@@ -2344,7 +2344,7 @@ pub fn tiles_group(tiles: &[crate::settings::OverviewTile], fed: Option<&[&str]>
             .filter(|(id, _)| fed.is_some_and(|fed| fed.contains(id)))
             .filter(|(id, _)| !tiles.iter().any(|tile| tile.source == *id))
             .map(|(id, title)| {
-                json!({"page": format!("tile-type:{id}"), "title": title_case(title), "note": "Not on dashboard"})
+                json!({"page": format!("tile-type:{id}"), "source": id, "title": title_case(title), "note": "Not on dashboard"})
             }),
     );
     json!({"id": "tiles", "heading": "Tiles", "sections": [], "items": items})
@@ -2429,7 +2429,7 @@ fn page_sections() -> Value {
 }
 
 /// The words and structure of a tile's settings page.
-fn configure() -> Value {
+pub(crate) fn configure() -> Value {
     json!({
         "sections": page_sections(),
         "previewHeading": "Preview",

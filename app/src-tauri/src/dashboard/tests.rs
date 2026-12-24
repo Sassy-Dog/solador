@@ -2794,10 +2794,10 @@ fn the_tiles_group_lists_shown_then_hidden_then_types_with_no_tile() {
     assert_eq!(
         group["items"],
         json!([
-            {"page": "tile:b", "title": "My Repos", "note": null},
-            {"page": "tile:c", "title": "Runners", "note": null},
-            {"page": "tile:a", "title": "Machines", "note": "Hidden"},
-            {"page": "tile-type:services", "title": "Service Health", "note": "Not on dashboard"},
+            {"page": "tile:b", "source": "ghWorkflows", "title": "My Repos", "note": null},
+            {"page": "tile:c", "source": "ghRunners", "title": "Runners", "note": null},
+            {"page": "tile:a", "source": "hosts", "title": "Machines", "note": "Hidden"},
+            {"page": "tile-type:services", "source": "services", "title": "Service Health", "note": "Not on dashboard"},
         ])
     );
 }

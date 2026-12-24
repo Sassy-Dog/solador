@@ -1452,7 +1452,7 @@ pub fn view(
     let connections = connections_section(store, stored, openclaw);
     let fed = fed_tile_sources(settings, accounts, hosts, vendors, stored);
     let tiles_group = crate::dashboard::tiles_group(tiles, Some(&fed));
-    json!({
+    let mut view = json!({
         "title": OPEN_LABEL,
         "openLabel": OPEN_LABEL,
         "closeLabel": "Done",
@@ -1475,7 +1475,9 @@ pub fn view(
         "services": services_tab(vendors),
         "openclaw": openclaw_tab(openclaw),
         "about": about_tab(updates),
-    })
+    });
+    view["search"] = crate::search::index(&view);
+    view
 }
 
 #[derive(Debug, serde::Deserialize)]
