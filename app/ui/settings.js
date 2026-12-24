@@ -2816,7 +2816,10 @@ function redrawPage(selector) {
 /** The page's draft, started from what is saved unless one is in progress. */
 function draftOf(entry) {
   if (S.walk && !(S.walk.form && S.walk.entity === (entry.entityId ?? null))) S.walk = null;
-  if (S.walk?.stale) S.walk = { ...startWalk(entry, { form: true }), open: S.walk.open };
+  if (S.walk?.stale) {
+    const { open, ask, dropTiles } = S.walk;
+    S.walk = { ...startWalk(entry, { form: true }), open, ask, dropTiles };
+  }
   return (S.walk ||= startWalk(entry, { form: true }));
 }
 
@@ -3044,9 +3047,10 @@ function saveSource(entry) {
 }
 
 /** Whether `walk` is a page of the source `saved` saved, with nothing on it
- *  that was typed or ticked since it was opened. */
+ *  that was typed or ticked since it was opened. A question only asked is not
+ *  one of those: the new draft keeps it up. */
 const untouched = (walk, saved) => Boolean(walk?.form) && walk.kind === saved.kind && walk.entity === saved.entity &&
-  !walk.saving && !walk.ask && !walk.secret && !walk.forgetKey && !walkInputsEdited(walk) && !walkPicksEdited(walk);
+  !walk.saving && !walk.secret && !walk.forgetKey && !walkInputsEdited(walk) && !walkPicksEdited(walk);
 
 /** Sends the page. It stays open: a saved draft starts again from what Rust
  *  kept, and a refused one keeps everything but the key. A removed source's
@@ -3084,7 +3088,12 @@ async function sendPage(entry, removing) {
   }
   // Left and opened again before the answer: that page started from what was
   // saved before this, and saving it would put the old values back.
-  else if (result?.saved && untouched(S.walk, walk)) S.walk.stale = true;
+  else if (result?.saved && untouched(S.walk, walk)) {
+    S.walk.stale = true;
+    // Its question is drawn again too, so focus on an answer goes back to it.
+    const answer = [".source-ask-no", ".source-ask-yes"].find(name => document.activeElement?.matches(name));
+    if (answer) focusAfter(() => document.querySelector(answer));
+  }
   // What the old token could read, or why it could not, says nothing about the
   // new one: the page asks again.
   if (rekeyed && result?.saved) delete S.search[entry.entityId];

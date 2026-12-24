@@ -545,7 +545,7 @@ stylesheet floor still holds.
 Table inspectors fit their rows without a minimum-height reservation.
 These are floors, never clipping limits. The one exception is the hidden-tile
 library's preview, which scrolls inside `min(440px, 55vh)` like the list beside
-it, so a tall tile's preview cannot push **Restore** and **Remove** off screen. New resources or a first larger reading
+it (440px with Autosize on), so a tall tile's preview cannot push **Restore** and **Remove** off screen. New resources or a first larger reading
 can expand the page; resizing or changing a tile’s source, scope, presentation,
 row limit, repo selection, runner view, or a deliberate Detail expansion,
 filter or view change resets its measured reservation.
@@ -956,7 +956,7 @@ source's page, puts one question in place of the buttons: `Remove {title}?`, wha
 `Turn off {parts}?` the same way (`sourcePage.turnOffTitle`), and with nothing left ticked it asks the removal question.
 Focus lands on **Cancel**, which sends nothing and leaves the page as it was, and any edit to the page takes the question down.
 **Escape** answers it as **Cancel** does. A save landing on a page of the same source that was left and opened again
-before the answer refreshes it, unless something there has been typed or ticked since.
+before the answer refreshes it, unless something there has been typed or ticked since; a question only asked stays up.
 A stored key and a part's typed IDs are cleared by a removal (or by turning the part off). **Removing a
 source offers to remove its tile in the same save.** Rust names, on each walk
 (`removeTiles`), the tiles on the overview, hidden ones included, that only this
@@ -3739,10 +3739,12 @@ Rust turns it off when the window's height is changed by hand (`judge` in
 drag, a window tool or maximizing, Settings open or not. The dashboard then says
 so for six seconds, which Settings covers if it is open. A width change keeps it on and refits, and so does another display. Other
 heights count as the app's own too. A width drag held across a fit goes back to the
-height it began at, so the heights from before the last four fits count while the
-width is not the fitted one, however long the drag was held, and for 5 seconds
-after their fit otherwise (never when maximized). So a window tool that changes the
-width and gives back one of those exact heights keeps Autosize on. And
+height it began at, so the heights from before the last four fits count in a resize
+that changes the width, however long the drag was held, and for 5 seconds after
+their fit, or after a resize last came back to one, otherwise (never when
+maximized). A drag held across more than four fits has lost its starting height. A
+window tool that changes the width and gives a height within 4 points of one of
+those keeps Autosize on. And
 whatever arrives within 0.3 s of a fit (1 s after leaving the maximized state or full
 screen, or on a new display). macOS calls any window that fills the screen maximized,
 so a window at its fitted height is never taken for one the operator maximized.

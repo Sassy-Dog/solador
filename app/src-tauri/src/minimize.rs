@@ -195,41 +195,56 @@ fn redact(text: &str, repo: impl Fn(&str) -> bool, owner: impl Fn(&str) -> bool)
     said
 }
 
-/// [`redact`] for one run.
+/// [`redact`] for one run. Every two neighbours are tried as `owner/name`, not
+/// every other pair: in `repos/acme/api` the owner is the second segment, and a
+/// minimized tile shuts whatever stands where an owner could.
 fn redact_path(
     path: &str,
     repo: &impl Fn(&str) -> bool,
     owner: &impl Fn(&str) -> bool,
     said: &mut String,
 ) {
-    let mut segments = path.split('/').peekable();
-    let mut first = true;
-    while let Some(segment) = segments.next() {
-        if !std::mem::take(&mut first) {
-            said.push('/');
-        }
-        let (before, name, after) = bare(segment);
-        if name.is_empty() {
-            said.push_str(segment);
-            continue;
+    let segments: Vec<&str> = path.split('/').collect();
+    let hidden = |at: usize| {
+        let (_, name, _) = bare(segments[at]);
+        // No owner has a dot in its name, and a URL's host does: it is passed
+        // over unless it and one more name are all there is, with no repo to
+        // leave behind.
+        let alone = || at == 0 && segments.iter().skip(2).all(|s| trim_end(s).0.is_empty());
+        if name.is_empty() || name.contains('.') && !alone() {
+            return false;
         }
         // A repo's name may start with a dot (`.github`), so only its end is
         // trimmed; one asked about by its exact name is found before `.git` too.
-        let second = segments.peek().map(|next| trim_end(next));
-        match second {
-            Some((short, after))
-                if !short.is_empty()
-                    && (repo(&format!("{name}/{short}"))
-                        || short
-                            .strip_suffix(".git")
-                            .is_some_and(|short| repo(&format!("{name}/{short}")))) =>
-            {
-                segments.next();
-                said.extend([before, "a minimized repo", after]);
-            }
-            _ if owner(name) => said.extend([before, UNNAMED_OWNER, after]),
-            _ => said.push_str(segment),
+        segments.get(at + 1).is_some_and(|next| {
+            let (short, _) = trim_end(next);
+            !short.is_empty()
+                && (repo(&format!("{name}/{short}"))
+                    || short
+                        .strip_suffix(".git")
+                        .is_some_and(|short| repo(&format!("{name}/{short}"))))
+        })
+    };
+    let mut at = 0;
+    while at < segments.len() {
+        if at > 0 {
+            said.push('/');
         }
+        let (before, name, after) = bare(segments[at]);
+        if hidden(at) {
+            // Pairs that overlap are said once.
+            let mut last = at + 1;
+            while hidden(last) {
+                last += 1;
+            }
+            said.extend([before, "a minimized repo", trim_end(segments[last]).1]);
+            at = last;
+        } else if !name.is_empty() && owner(name) {
+            said.extend([before, UNNAMED_OWNER, after]);
+        } else {
+            said.push_str(segments[at]);
+        }
+        at += 1;
     }
 }
 

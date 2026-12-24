@@ -332,6 +332,15 @@ test("the Hidden tiles library is fitted in one step", async ({ page, baseURL })
   expect((await fits(page)).map((f) => f.contentHeight)).toEqual([wanted]);
 });
 
+test("a narrow window keeps the hidden list short with Autosize on", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 520, height: 800 });
+  await openOn(page, baseURL);
+  await page.getByRole("button", { name: "Edit dashboard", exact: true }).click();
+  await page.locator('[data-action="catalog"]').first().click();
+  await page.locator('.db-inspector [data-action="hidden"]').click();
+  await expect(page.locator(".db-hidden-list")).toHaveCSS("max-height", "240px");
+});
+
 test("another screen height asks again for the same page", async ({ page, baseURL }) => {
   await openOn(page, baseURL);
   await expect.poll(async () => (await fits(page)).length).toBe(1);

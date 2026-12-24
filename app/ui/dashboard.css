@@ -959,6 +959,8 @@
 @container dashboard (max-width:560px) {
   #dashboardOverview .db-hidden-library { grid-template-columns: minmax(0, 1fr); }
   #dashboardOverview .db-hidden-list { max-height: 240px; }
+  /* Again, over the Autosize cap above, and as specific as it is. */
+  :root[data-autosize] #dashboardOverview .db-hidden-library .db-hidden-list { max-height: 240px; }
   :is(#dashboardOverview, #tilePage) .db-tile,
   :is(#dashboardOverview, #tilePage) .db-tile[data-width],
   :is(#dashboardOverview, #tilePage) .db-preview-tile,

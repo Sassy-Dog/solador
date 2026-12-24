@@ -688,3 +688,42 @@ fn a_repo_is_hidden_beside_what_follows_it() {
         "globex/.github .github"
     );
 }
+
+/// With the whole tile minimized every owner is shut, so a host or a route word
+/// in front of the owner must not be read as one and leave the repo behind.
+#[test]
+fn a_whole_tile_minimized_leaves_no_repo_behind_a_url() {
+    let known = BTreeSet::from(["acme".to_owned()]);
+    for show in ["totals", "nothing"] {
+        let tile = DashboardTile {
+            minimized_owners: show.into(),
+            ..repos("r")
+        };
+        let shut = state("r", true, &[]);
+        let owners = Owners::of(&tile, &shut["r"], &known);
+        for text in [
+            "acme/cogwheel",
+            "https://github.com/acme/cogwheel",
+            "https://github.com/acme/cogwheel/actions/runs/1",
+            "git@github.com:acme/cogwheel.git",
+            "api.github.com/repos/acme/cogwheel",
+            "https://api.github.com/repos/acme/cogwheel/actions/runs/1",
+            "github.com/orgs/acme/cogwheel",
+            "orgs/acme/cogwheel",
+            "host/api/v3/repos/acme/cogwheel",
+            "x/acme/cogwheel",
+        ] {
+            let said = owners.redact(text);
+            assert!(!said.contains("cogwheel"), "{show}: {text} -> {said}");
+            if show == "nothing" {
+                assert!(!said.contains("acme"), "{show}: {text} -> {said}");
+            }
+        }
+        assert_eq!(
+            owners.redact("https://github.com/acme/cogwheel."),
+            "https://github.com/a minimized repo."
+        );
+        // Two names and nothing after them are still hidden whole, a dot or not.
+        assert_eq!(owners.redact("github.com/acme."), "a minimized repo.");
+    }
+}

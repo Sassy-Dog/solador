@@ -963,6 +963,33 @@ for (const [what, type, check] of [
   });
 }
 
+test("a save landing under a Remove question refreshes the page and keeps the question", async ({ page, baseURL }) => {
+  await reopenDuringSave(page, baseURL);
+  await remove(page).click();
+  await release(page);
+  await expect(page.locator("#settingsStatus")).toHaveText("Source saved.");
+  await expect(page.locator("#walk-orgSlug")).toHaveValue("acme-two");
+  await expect(ask(page)).toBeVisible();
+  await expect(askNo(page)).toBeFocused();
+  await askNo(page).click();
+  await expect(page.locator("#walk-orgSlug")).toHaveValue("acme-two");
+});
+
+test("Escape while a question's save is running asks about leaving", async ({ page, baseURL }) => {
+  await openSource(page, baseURL, "sentry");
+  await holdSave(page);
+  await pick(page, "crons").locator("input").uncheck();
+  await save(page).click();
+  await askYes(page).click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await expect(page.locator("#settings")).toBeVisible();
+  await release(page);
+  await expect(page.locator("#settingsStatus")).toHaveText("Source saved.");
+  await expect(page.locator("#settingsConfirm"), "saved, so nothing left to lose").toBeHidden();
+  expect(await saves(page)).toHaveLength(1);
+});
+
 test("a late organization refusal stays on its own account's page", async ({ page, baseURL }) => {
   const view = await fixture(baseURL, "sample-settings.json");
   const { spare } = accountsOf(view);

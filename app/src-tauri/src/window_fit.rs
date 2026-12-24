@@ -47,7 +47,8 @@ const SETTLES: Duration = Duration::from_millis(300);
 const SETTLES_ANIMATED: Duration = Duration::from_secs(1);
 
 /// How long the height from before a fit still counts as the app's own at an
-/// unchanged width. At another width it counts for as long as it is kept.
+/// unchanged width. In a resize that changes the width it counts for as long as
+/// it is kept.
 const BEFORE_COUNTS: Duration = Duration::from_secs(5);
 
 /// How many heights from before fits are kept.
@@ -56,10 +57,11 @@ const KEPT: usize = 4;
 /// The height the app last set, and what else may still read as its own.
 struct Fitted {
     height: f64,
-    /// The width the window had at that fit.
+    /// The width the window had at its last fit or resize.
     width: f64,
     /// The heights before the latest fits, oldest first: a width drag held
-    /// across them goes back to the one it began at.
+    /// across them goes back to the one it began at. Only [`KEPT`] of them, so
+    /// a drag held across more fits than that has lost that height.
     before: Vec<(f64, Instant)>,
     /// The display it was fitted on ([`display`]).
     monitor: Option<String>,
@@ -96,6 +98,33 @@ impl Fitted {
                 previous.and_then(|fitted| fitted.settling_until)
             },
         }
+    }
+
+    /// [`judge`] a resize, and keep what the next one is compared with.
+    fn resized(
+        &mut self,
+        (width, height): (f64, f64),
+        monitor: Option<&str>,
+        maximized: bool,
+        now: Instant,
+    ) -> Change {
+        let change = judge(Some(self), (width, height), monitor, maximized, now);
+        match change {
+            // Back at an earlier height in a drag, which may pass through the
+            // width it was fitted at again before it ends.
+            Change::Ours if (height - self.height).abs() > SLIP => {
+                for (before, until) in &mut self.before {
+                    if (height - *before).abs() <= SLIP {
+                        *until = now + BEFORE_COUNTS;
+                    }
+                }
+            }
+            Change::Ours => {}
+            Change::Settling => self.height = height,
+            Change::Dragged | Change::NewDisplay => return change,
+        }
+        self.width = width;
+        change
     }
 
     /// The window moved, which is all that arrives between two displays of one
@@ -135,7 +164,8 @@ fn judge(
     }
     let near = |own: f64| (height - own).abs() <= SLIP;
     // The operator's drag holds the height it began at, so a width drag held
-    // across a fit puts that height back, however long it stood still.
+    // across a fit puts that height back with its next step, however long it
+    // stood still: the width that step changes is what gives it away.
     let widened = (width - fitted.width).abs() >= 0.5;
     let went_back = !maximized
         && fitted
@@ -266,20 +296,11 @@ impl Autosize {
                 fitted.settling_until = Some(now + SETTLES_ANIMATED);
             }
         }
-        match judge(
-            following.fitted.as_ref(),
-            (width, height),
-            monitor.as_deref(),
-            maximized,
-            now,
-        ) {
-            Change::Ours => false,
-            Change::Settling => {
-                if let Some(fitted) = following.fitted.as_mut() {
-                    fitted.height = height;
-                }
-                false
-            }
+        let Some(fitted) = following.fitted.as_mut() else {
+            return false;
+        };
+        match fitted.resized((width, height), monitor.as_deref(), maximized, now) {
+            Change::Ours | Change::Settling => false,
             // The page refits there; until it has, this is the height to keep.
             Change::NewDisplay => {
                 following.fitted = Some(Fitted {
@@ -598,6 +619,54 @@ mod tests {
             SETTLES,
         );
         assert_eq!(dragged(&at), Change::Dragged);
+    }
+
+    /// A resize as [`Autosize::resized`] takes it.
+    fn step(at: &mut Fitted, size: (f64, f64), now: Instant) -> Change {
+        at.resized(size, Some("A"), false, now)
+    }
+
+    /// A drag that has moved off the fitted width can pass back through it.
+    #[test]
+    fn a_held_width_drag_can_pass_back_through_the_fitted_width() {
+        let start = Instant::now();
+        let mut at = Fitted::next(
+            None,
+            700.0,
+            (760.0, 600.0),
+            Some("A".into()),
+            true,
+            start,
+            SETTLES,
+        );
+        let held = start + Duration::from_secs(8);
+        for (step_no, width) in [775.0, 770.0, 765.0, 755.0, 760.0].into_iter().enumerate() {
+            let now = held + Duration::from_millis(16 * step_no as u64);
+            assert_eq!(step(&mut at, (width, 600.0), now), Change::Ours, "{width}");
+        }
+        // The same size told twice is no change either.
+        let now = held + Duration::from_millis(100);
+        assert_eq!(step(&mut at, (760.0, 600.0), now), Change::Ours);
+        assert_eq!(step(&mut at, (760.0, 640.0), now), Change::Dragged);
+    }
+
+    /// Once a width change is over, a later height change is judged like any.
+    #[test]
+    fn a_width_change_does_not_keep_the_old_heights_for_ever() {
+        let start = Instant::now();
+        let mut at = Fitted::next(
+            None,
+            700.0,
+            (760.0, 600.0),
+            Some("A".into()),
+            true,
+            start,
+            SETTLES,
+        );
+        let soon = start + Duration::from_secs(1);
+        assert_eq!(step(&mut at, (800.0, 700.0), soon), Change::Ours);
+        let later = soon + BEFORE_COUNTS * 4;
+        assert_eq!(step(&mut at, (800.0, 600.0), later), Change::Dragged);
     }
 
     #[test]
