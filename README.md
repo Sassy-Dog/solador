@@ -64,7 +64,9 @@ not failure*, and the code says so in as many words.
 
 The app opens on five compact tiles. **Edit dashboard** lets you move, hide,
 duplicate and scope them, or add a view of any of the eleven sources below.
-**Needs attention** includes hidden sources. A tile's **View** menu opens its
+The arrow beside a tile's name, a repo owner, a machine or an AI Usage card
+minimizes it to one line, and a GitHub Repos tile can leave a minimized owner's name
+off the screen too. **Needs attention** includes hidden sources. A tile's **View** menu opens its
 **Detail**, or its own **Full view**: the source's full panel holding only that
 tile's scope, under the tile's name; **Escape** returns to the overview. Both
 views keep the Solador logo and name and the same **Fit window to tiles**,

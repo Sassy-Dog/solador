@@ -208,11 +208,13 @@ function ownerHeaderRow(owner, columns, continued = false) {
   el.dataset.owner = owner.owner;
   // A column that starts mid-owner says whose rows it continues.
   if (continued) el.dataset.continued = "true";
-  el.title = `${owner.owner} · ${owner.totalsText}`;
+  if (owner.totalsText) el.title = `${owner.owner} · ${owner.totalsText}`;
   const dot = node("span", "dot");
   dot.style.background = owner.dotColor;
   const name = node("span", "gh-repo-name", owner.owner);
   reserveWidth(name, (columns[0] || {}).width);
+  const arrow = continued ? null : window.soladorDashboard?.ownerArrow?.(owner);
+  if (arrow) el.append(arrow);
   el.append(dot, name);
   for (const cell of owner.cells) el.appendChild(cellNode("gh-cell", cell));
   el.appendChild(node("span", "grow"));
@@ -222,7 +224,7 @@ function ownerHeaderRow(owner, columns, continued = false) {
 /** Each owner's rows, in Rust's order, by `rowIds`. */
 function rowsByOwner(payload) {
   const byId = new Map((payload.rows || []).map((r) => [r.repo, r]));
-  return new Map(payload.owners.map((o) => [o, o.rowIds.map((id) => byId.get(id)).filter(Boolean)]));
+  return new Map(payload.owners.map((o) => [o, o.minimized ? [] : o.rowIds.map((id) => byId.get(id)).filter(Boolean)]));
 }
 
 /** Sections: today's column split over the owner headers and their rows. */
@@ -251,7 +253,13 @@ function ownerCard(owner, rows, columns, keep, split) {
   const head = node("div", "gh-card-head");
   const dot = node("span", "dot");
   dot.style.background = owner.dotColor;
-  head.append(dot, node("span", "gh-owner-name", owner.owner), node("span", "grow"), node("span", "gh-owner-totals", owner.totalsText));
+  head.append(dot, node("span", "gh-owner-name", owner.owner), node("span", "grow"), node("span", "gh-owner-totals", owner.totalsText || ""));
+  const arrow = window.soladorDashboard?.ownerArrow?.(owner);
+  if (arrow) head.prepend(arrow);
+  if (owner.minimized) {
+    card.append(head);
+    return card;
+  }
   const body = node("div", "gh-card-cols");
   // CSSOM, never a `style=""` attribute -- `style-src 'self'` blocks it.
   body.style.setProperty("--split", String(split));
@@ -287,7 +295,11 @@ function ownerCards(payload, cardCols, fields) {
   return wrap;
 }
 
+let shutOwners = "";
+
 function renderRepos(payload) {
+  const pending = window.soladorDashboard?.minimizingOwners?.();
+  for (const owner of payload.owners || []) if (pending?.has(owner.minimizeKey)) owner.minimized = true;
   lastRepos = payload;
   $g("reposTitle").textContent = window.soladorDashboard?.tileHeading?.("ghWorkflows") || payload.title;
   renderAvailability("reposAvailability", payload.availability);
@@ -322,7 +334,14 @@ function renderRepos(payload) {
   }
   const body = $g("reposBody");
   body.dataset.layout = !payload.message && payload.owners?.length ? payload.layout : "";
+  // The arrow that was pressed keeps the keyboard when the panel is rebuilt.
+  const held = body.contains(document.activeElement) ? document.activeElement.dataset.item : null;
   body.replaceChildren(...children);
+  if (held) body.querySelector(`.db-minimize[data-item="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+  // The space the rows took goes with them, not four readings later.
+  const shut = (payload.owners || []).filter((o) => o.minimized).map((o) => o.minimizeKey).join(" ");
+  if (shut !== shutOwners) window.soladorLayout?.release();
+  shutOwners = shut;
 
   // Which accounts contributed nothing this pass, and which repos no account
   // claims. Same element and same rules as the Runners panel's: in the header
@@ -625,10 +644,36 @@ function renderRunners(payload) {
   $g("runnersPanel").hidden = false;
 }
 
+let reposVersion = 0;
+
+/** Something was minimized: the open Repos Full view shows it before it is
+ *  saved. With no such view open, the rows of the last one are still in the
+ *  page, out of sight, and go. */
+function minimize() {
+  reposVersion++;
+  if (!lastRepos) return;
+  if (panelWanted("ghWorkflows")) {
+    renderRepos(lastRepos);
+    return;
+  }
+  lastRepos = null;
+  $g("reposBody").replaceChildren();
+  for (const id of ["reposStale", "reposTrailing"]) {
+    $g(id).textContent = "";
+    $g(id).title = "";
+  }
+}
+
+async function reloadRepos() {
+  reposVersion++;
+  if (panelWanted("ghWorkflows")) scheduleRefresh(await refresh());
+}
+
 async function refresh() {
   // Two sources share this file's timer: a tile's Full view reads only its own.
   const wantRepos = panelWanted("ghWorkflows"), wantRunners = panelWanted("ghRunners");
   if (!wantRepos && !wantRunners) return false;
+  const asked = reposVersion;
   // Offline (no Tauri), the dumped-fixture path the cockpit, Settings and the
   // Containers panel all use, so these panels open in a plain browser and in
   // the Playwright suite.
@@ -639,7 +684,8 @@ async function refresh() {
   // A failed poll leaves the last good panel on screen rather than blanking
   // it: Rust already retains last-known rows through a bad fetch, and wiping
   // the DOM here would undo that.
-  if (repos) renderRepos(repos);
+  // One asked for before an owner was minimized would show its repos again.
+  if (repos && asked === reposVersion) renderRepos(repos);
   if (runners) renderRunners(runners);
   // A poll that threw is not "loading" — it is a failure, and retrying it every
   // second would be a busy loop against whatever just broke.
@@ -679,6 +725,6 @@ registerPanelRefresh(async () => scheduleRefresh(await refresh()));
 // Test-only introspection, matching app.js's `window.__SOLADOR_TEST__`:
 // read-only, and no production behaviour depends on it.
 window.__SOLADOR_GITHUB_TEST__ = { renderRepos, renderRunners, refresh };
-window.soladorGitHub = { setRunnerGroup, updateView: () => { if (lastRunners) renderRunners(lastRunners); } };
+window.soladorGitHub = { setRunnerGroup, minimize, reloadRepos, updateView: () => { if (lastRunners) renderRunners(lastRunners); } };
 
 })();

@@ -4599,6 +4599,153 @@ fn autosize_that_cannot_be_saved_still_matches_the_window() {
     assert_eq!(dashboard_view_in(1400.0, &app)["autosize"], false);
 }
 
+/// Minimizing is apart from the layout: saving a layout, Undo's included,
+/// never opens a tile again.
+#[test]
+fn a_layout_save_keeps_what_is_minimized() {
+    let (_dir, _rt, app) = app_with_remotes(0);
+    tile_in(&app, "r", "ghWorkflows", "all", false);
+    let mut store = app.store.lock().unwrap();
+    let acme = minimize::owner_key("acme");
+    minimize::set(&mut store, "r", Some(&acme), true).unwrap();
+    let layout = store.dashboard().cloned().unwrap();
+    let revision = layout.revision;
+    persist_dashboard(&mut store, layout, revision).unwrap();
+    assert!(store.settings().minimized["r"].items.contains(&acme));
+}
+
+/// A copy starts as minimized as its original, or it would show the names the
+/// original keeps back. A save that fails leaves no entry behind.
+#[test]
+fn a_duplicate_copies_what_is_minimized() {
+    let (_dir, _rt, app) = app_with_remotes(0);
+    tile_in(&app, "r", "ghWorkflows", "all", false);
+    let copy_of = |store: &Store, id: &str| {
+        let mut layout = store.dashboard().cloned().unwrap();
+        let mut tile = layout.tiles.iter().find(|t| t.id == "r").unwrap().clone();
+        tile.id = id.into();
+        layout.tiles.push(tile);
+        layout
+    };
+    {
+        let mut store = app.store.lock().unwrap();
+        let acme = minimize::owner_key("acme");
+        minimize::set(&mut store, "r", Some(&acme), true).unwrap();
+        let layout = copy_of(&store, "copy");
+        let revision = layout.revision;
+        persist_dashboard_copying(&mut store, layout, revision, Some("r")).unwrap();
+        let minimized = &store.settings().minimized;
+        assert_eq!(minimized["copy"], minimized["r"]);
+    }
+    break_store_saves(&app);
+    let mut store = app.store.lock().unwrap();
+    let layout = copy_of(&store, "second");
+    let revision = layout.revision;
+    persist_dashboard_copying(&mut store, layout, revision, Some("r")).unwrap_err();
+    assert!(!store.settings().minimized.contains_key("second"));
+}
+
+/// Before the first layout save the default tiles are the dashboard's own, not
+/// copies, so duplicating one leaves the others as they were.
+#[test]
+fn a_duplicate_on_a_never_saved_dashboard_leaves_the_other_tiles_alone() {
+    let (_dir, _rt, app) = app_with_remotes(0);
+    let mut store = app.store.lock().unwrap();
+    assert!(store.dashboard().is_none());
+    let mut layout = dashboard::default_layout();
+    let first = layout.tiles[0].clone();
+    minimize::set(&mut store, &first.id, None, true).unwrap();
+    layout.tiles.push(store::DashboardTile {
+        id: "copy".into(),
+        ..first.clone()
+    });
+    persist_dashboard_copying(&mut store, layout, 0, Some(&first.id)).unwrap();
+    let minimized: Vec<&String> = store.settings().minimized.keys().collect();
+    assert_eq!(minimized, ["copy", first.id.as_str()]);
+}
+
+/// The poller's own path to an approval notification, on the default dashboard
+/// and on a saved one.
+#[test]
+fn an_approval_for_a_minimized_repo_is_announced_without_its_name() {
+    use ::github::workflows::{health, RepoCounts, WorkflowRun};
+    let now = chrono::Utc::now();
+    let run = WorkflowRun {
+        id: 1,
+        name: "Release".into(),
+        event: "push".into(),
+        status: "waiting".into(),
+        html_url: "https://github.com/acme/widget/actions/runs/1".into(),
+        created_at: now.to_rfc3339(),
+        head_branch: Some("main".into()),
+        conclusion: None,
+        run_started_at: None,
+        display_title: None,
+    };
+    let parked = [health(
+        "acme/widget",
+        &[run],
+        None,
+        RepoCounts::default(),
+        now,
+    )];
+    for saved in [false, true] {
+        let (_dir, _rt, app) = app_with_remotes(0);
+        let mut layout = dashboard::default_layout();
+        let tile = layout.tiles.iter_mut().find(|t| t.source == "ghWorkflows");
+        let id = tile.map(|t| {
+            t.id = if saved { "mine".into() } else { t.id.clone() };
+            t.id.clone()
+        });
+        if saved {
+            app.store.lock().unwrap().save_dashboard(layout).unwrap();
+        }
+        let acme = minimize::owner_key("acme");
+        minimize::set(
+            &mut app.store.lock().unwrap(),
+            &id.unwrap(),
+            Some(&acme),
+            true,
+        )
+        .unwrap();
+        assert!(
+            approval_notices(&app, &[]).is_empty(),
+            "the first only seeds"
+        );
+        let notices = approval_notices(&app, &parked);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].title, "A repo needs approval", "saved: {saved}");
+    }
+}
+
+/// The two answers the page paints repos from: the overview and a tile's Full
+/// view, through the functions the commands call.
+#[test]
+fn what_the_page_is_sent_leaves_out_a_minimized_owners_repos() {
+    let (_dir, _rt, app) = app_with_remotes(0);
+    tile_in(&app, "r", "ghWorkflows", "all", false);
+    *app.github.lock().unwrap() = github::owners_fixture_state(chrono::Utc::now());
+    let sent = || {
+        let view = dashboard_view_in(1400.0, &app);
+        let tile = view["tiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == "r")
+            .unwrap()
+            .clone();
+        let full = scope_to_tile(&app, "ghWorkflows", Some("r"), || repos_unscoped(&app)).unwrap();
+        (tile.to_string(), full.to_string())
+    };
+    let (tile, full) = sent();
+    assert!(tile.contains("cogwheel") && full.contains("cogwheel"));
+    let acme = minimize::owner_key("acme");
+    minimize::set(&mut app.store.lock().unwrap(), "r", Some(&acme), true).unwrap();
+    let (tile, full) = sent();
+    assert!(!tile.contains("cogwheel") && !full.contains("cogwheel"));
+    assert!(tile.contains("caliper") && full.contains("caliper"));
+}
+
 /// A tile's row gap is the tile's own, carried on `dashboard_view`, so a
 /// tile's Full view has it before any `cockpit` response (#646, #647). Zero
 /// travels as a value: the frontend only paints a finite key. Two tiles of

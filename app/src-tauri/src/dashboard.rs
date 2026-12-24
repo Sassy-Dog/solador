@@ -214,11 +214,18 @@ fn validate_view_settings(tile: &DashboardTile) -> Result<(), String> {
     {
         return Err("Choose Cards or Sections for a GitHub Repos tile.".into());
     }
+    if tile.source != "ghWorkflows" && tile.minimized_owners != MINIMIZED_OWNERS[0] {
+        return Err("Only a GitHub Repos tile has owners to minimize.".into());
+    }
     Ok(())
 }
 
 /// A GitHub Repos tile's two layouts, the default first.
 const REPO_LAYOUTS: [&str; 2] = ["cards", "sections"];
+
+/// What a minimized owner's line says, the default first
+/// (`DashboardTile::minimized_owners`).
+const MINIMIZED_OWNERS: [&str; 2] = ["totals", "nothing"];
 
 /// The tile "Add tile" starts from for `source`: `DashboardTile::new`'s defaults,
 /// the scope the source opens on, and Machines one width wider. One source of
@@ -2265,7 +2272,8 @@ fn chip_target(source: &Value, tiles: &[&DashboardTile]) -> Value {
     let title = string(source, "title");
     let mut items: Vec<Value> = needing
         .iter()
-        .map(|r| json!({"label":r["label"],"value":r["value"],"color":r["color"]}))
+        // `minimize::apply` reads the id, to keep a name back, and removes it.
+        .map(|r| json!({"id":r["id"],"label":r["label"],"value":r["value"],"color":r["color"]}))
         .collect();
     items.extend(
         list(source, "warnings")
@@ -2389,6 +2397,9 @@ fn page_sections() -> Value {
             page_field("repoLayout", "Layout", "select", &["ghWorkflows"], "layout",
                 &[(json!(REPO_LAYOUTS[0]), "Cards"), (json!(REPO_LAYOUTS[1]), "Sections")],
                 "Cards gives each owner its own box; Sections lists every owner in one table. The tile and its Full view both use it."),
+            page_field("minimizedOwners", "Minimized owners show", "select", &["ghWorkflows"], "what minimized owners show",
+                &[(json!(MINIMIZED_OWNERS[0]), "Name and totals"), (json!(MINIMIZED_OWNERS[1]), "Nothing")],
+                "Minimize an owner with the arrow beside its name. Its repos are hidden in the tile, its Detail and its Full view; Nothing hides the owner\u{2019}s name and totals too."),
         ]},
         {"id": "layout", "heading": "Layout", "fields": [
             page_field("width", "Width", "select", &[], "width",

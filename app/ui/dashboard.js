@@ -148,6 +148,10 @@
   function tile(id) {
     return model.layout.tiles.find((t) => t.id === id);
   }
+  // The tile as Rust painted it, hidden ones included.
+  function projected(id) {
+    return [...model.tiles, ...(model.hiddenTiles || [])].find((t) => t.id === id);
+  }
   // What a panel's command is sent: the open tile, for that tile's source only.
   function tileArgs(sourceId) {
     return fullTile?.source === sourceId ? { tile: fullTile.id } : {};
@@ -442,6 +446,25 @@
     b.dataset.scope = own.scope;
     subtitle.append(b);
   }
+  // The options that change a tile's size, as a number per combination: the
+  // selected repos are among them, and an attribute must not name one that is
+  // minimized. `layout-stability.js` only compares it.
+  const optionKeys = new Map();
+  function optionsKey(t) {
+    const options = JSON.stringify([t.rowLimit, t.runnerView, t.selectedRepos, t.showDisk]);
+    if (!optionKeys.has(options)) optionKeys.set(options, String(optionKeys.size));
+    return optionKeys.get(options);
+  }
+  // The arrow that minimizes a tile (`item` null) or one of its sections, in
+  // Rust's words. Null where Rust sent none: the section has no arrow.
+  function minimizeArrow(t, item, state) {
+    if (!state.minimizeLabel) return null;
+    const b = button("", "minimize", t.id, "db-minimize");
+    if (item !== null) b.dataset.item = item;
+    b.setAttribute("aria-label", state.minimizeLabel);
+    b.setAttribute("aria-expanded", String(!state.minimized));
+    return b;
+  }
   function tileHeading(t, tag, link = true) {
     const heading = node("div", "db-tile-heading");
     const context = `${t.scopeLabel} · ${L(t.presentation)}`;
@@ -536,6 +559,12 @@
     b.title = [row.label, row.value, row.detail].filter(Boolean).join(" · ");
     if (shownCounts?.length) b.setAttribute("aria-label", [row.label, ...shownCounts.map(c => c.title || `${c.value} ${c.label}`), row.value].join(" · "));
     wrap.append(b);
+    if (row.minimizeKey) {
+      wrap.className = "db-host db-section";
+      const arrow = interactive && minimizeArrow(t, row.minimizeKey, row);
+      if (arrow) wrap.prepend(arrow);
+      if (row.minimized) return wrap;
+    }
     if (row.metrics?.length) {
       const stats = node("div", "db-host-stats");
       for (const m of row.metrics) {
@@ -587,6 +616,9 @@
   // `rows` owner by owner — and that owner's own more line. Which owners share
   // a row, which spans and how many columns it splits into are Rust's
   // (`cardOrder`, `cardColumns`, `splitColumns`); nothing here decides them.
+  function hasOwners(t) {
+    return Boolean(t.ownerGroups?.length && (t.rows.length || t.ownerGroups.some((g) => g.minimized)));
+  }
   function ownerRows(t, group) {
     return t.rows.filter((r) => r.owner === group.owner);
   }
@@ -598,13 +630,16 @@
     for (let i = 0; i < items.length; i += per) out.push(items.slice(i, i + per));
     return out;
   }
-  function ownerHead(group, sections) {
+  function ownerHead(t, group, sections, interactive) {
     const head = node("div", sections ? "db-owner db-item-tabular" : "db-owner");
     head.dataset.owner = group.owner;
-    head.title = [group.owner, group.totalsText].join(" · ");
+    // Rust sends no totals for an owner it does not name, which has no tooltip.
+    if (group.totalsText) head.title = [group.owner, group.totalsText].join(" · ");
     const name = node("span", "db-row-label");
     const dot = colored("span", "db-dot", "", group.color);
     dot.setAttribute("aria-hidden", "true");
+    const arrow = interactive && minimizeArrow(t, group.minimizeKey, group);
+    if (arrow) name.append(arrow);
     name.append(dot, node("span", "db-owner-name", group.owner));
     head.append(name);
     if (sections) {
@@ -618,7 +653,7 @@
         counts.append(cell);
       });
       head.append(counts, node("span", "db-value", group.runningLabel || ""));
-    } else head.append(node("span", "db-owner-totals", group.totalsText));
+    } else head.append(node("span", "db-owner-totals", group.totalsText || ""));
     return head;
   }
   function ownerMore(t, group, interactive) {
@@ -726,7 +761,8 @@
     if (sections) {
       box.append(repoHeader(t, interactive));
       for (const group of t.ownerGroups) {
-        box.append(ownerHead(group, true));
+        box.append(ownerHead(t, group, true, interactive));
+        if (group.minimized) continue;
         for (const row of ownerRows(t, group)) box.append(makeRow(row, t, detailed, interactive));
         const more = ownerMore(t, group, interactive);
         if (more) box.append(more);
@@ -742,7 +778,9 @@
       const card = node("section", "db-owner-card");
       card.dataset.owner = group.owner;
       if (group.spans) card.dataset.span = "true";
-      card.append(ownerHead(group, false));
+      card.append(ownerHead(t, group, false, interactive));
+      cards.append(card);
+      if (group.minimized) continue;
       const columns = node("div", "db-owner-cols");
       columns.style.setProperty("--split", String(group.splitColumns || 1));
       for (const part of columnsOf(ownerRows(t, group), group.splitColumns || 1)) {
@@ -754,7 +792,6 @@
       card.append(columns);
       const more = ownerMore(t, group, interactive);
       if (more) card.append(more);
-      cards.append(card);
     }
     box.append(cards);
   }
@@ -834,7 +871,7 @@
       el.dataset.rowSpan = String(t.rowSpan || 1);
       el.dataset.source = t.source;
       el.dataset.presentation = t.presentation;
-      el.dataset.options = JSON.stringify([t.rowLimit, t.runnerView, t.selectedRepos, t.showDisk]);
+      el.dataset.options = optionsKey(t);
       el.dataset.scope = t.scopeLabel;
       el.setAttribute("aria-label", t.title);
       el.classList.toggle("db-editable", editing);
@@ -878,6 +915,7 @@
         config.disabled = busy;
         el.querySelector(".db-tile-head").replaceChildren(heading, config);
       }
+      paintMinimized(el, t);
       if (force || fresh || (!editing && !dragged)) {
         warnings(t.warnings, el.querySelector(".db-tile-head .db-warnings"));
         warningLink(t, el.querySelector(".db-tile-head .db-tile-subtitle"));
@@ -892,9 +930,9 @@
         }
         rows.replaceChildren();
         delete rows.dataset.layout;
-        const byOwner = t.ownerGroups?.length && t.rows.length;
+        const byOwner = hasOwners(t);
         if (t.sortColumns?.length && t.rows.length && !byOwner) rows.append(repoHeader(t));
-        if (!t.rows.length) {
+        if (!t.rows.length && !byOwner) {
           rows.append(node("p", "db-sub", t.empty));
           if (t.emptyAction) {
             const action = button(L(t.emptyAction === "configure" ? "editScope" : "manage"), t.emptyAction, t.id, "db-empty-action");
@@ -914,6 +952,37 @@
         paintFooter(el, t);
       }
     });
+  }
+  // A tile's arrow, and its one line while minimized: the footer's count moves
+  // up beside the title, and the rest of the tile is hidden.
+  function paintMinimized(el, t) {
+    const heading = el.querySelector(".db-tile-heading");
+    const old = heading.querySelector(":scope > .db-minimize"), arrow = minimizeArrow(t, null, t);
+    // Kept while it says the same, so a press or focus on it survives a reading.
+    if (old?.ariaLabel !== arrow?.ariaLabel) {
+      const focused = old && old === document.activeElement;
+      old?.remove();
+      if (arrow) heading.prepend(arrow);
+      if (focused) arrow?.focus({ preventScroll: true });
+    }
+    el.toggleAttribute("data-minimized", Boolean(t.minimized));
+    el.querySelector(".db-tile-content").hidden = Boolean(t.minimized);
+    el.querySelector(".db-tile-footer").hidden = Boolean(t.minimized);
+    let summary = heading.querySelector(".db-tile-summary");
+    if (!t.minimized) summary?.remove();
+    else {
+      if (!summary) heading.append(summary = node("span", "db-tile-summary"));
+      text(summary, t.footer);
+    }
+  }
+  // The space a tile held goes with what was minimized, its row's neighbours'
+  // included: each keeps the others at the old row's height.
+  let minimizedPainted = null;
+  function releaseMinimized() {
+    const now = JSON.stringify(model.tiles.map((t) => [t.id, t.minimized,
+      [...(t.ownerGroups || []), ...t.rows].filter((s) => s.minimized).map((s) => s.minimizeKey)]));
+    if (minimizedPainted !== null && minimizedPainted !== now) window.soladorLayout.release();
+    minimizedPainted = now;
   }
   // A tile's footer: its count and the View button. An open View menu is part
   // of it, so the 1s repaint that rebuilds the footer rebuilds the menu too;
@@ -1085,7 +1154,10 @@
       L("hiddenCount").replace("{count}", () => model.layout.tiles.filter((t) => t.hidden).length),
     );
     q(".db-hidden-count").disabled = busy;
-    if (mode === "overview") updateTiles(force);
+    if (mode === "overview") {
+      updateTiles(force);
+      releaseMinimized();
+    }
     syncChip();
     if (active?.kind === "details") fillDetails();
     if (active?.kind === "hidden") fillHidden();
@@ -1135,8 +1207,17 @@
   // one does, the overview is read behind Settings too, but not repainted: it is
   // hidden there, and every measurement it repaints by would be zero.
   let watcher = null, watcherReads = false, unpainted = false;
+  // Minimized here and not saved yet: a reading that knows nothing of the click
+  // is painted with it. Opening waits for Rust, which holds the hidden rows.
+  const minimizing = new Map();
+  function markMinimized(id, item, on) {
+    const t = projected(id);
+    const at = item === null ? t : [...(t?.ownerGroups || []), ...(t?.rows || [])].find((s) => s.minimizeKey === item);
+    if (at) at.minimized = on;
+  }
   function setModel(next) {
     model = next;
+    for (const { id, item } of minimizing.values()) markMinimized(id, item, true);
     window.soladorAutosize.paint(model);
     watcher?.(model);
   }
@@ -1403,7 +1484,7 @@
     card.dataset.source = t.source;
     card.dataset.presentation = t.presentation;
     card.dataset.scope = t.scopeLabel;
-    card.dataset.options = JSON.stringify([t.rowLimit, t.runnerView, t.selectedRepos, t.showDisk]);
+    card.dataset.options = optionsKey(t);
     const head = node("header", "db-tile-head");
     head.append(tileHeading(t, heading, false));
     const content = node("div", "db-tile-content");
@@ -1411,9 +1492,9 @@
     content.setAttribute("role", "region");
     content.setAttribute("aria-label", t.title);
     const rows = node("div", "db-tile-rows");
-    const byOwner = t.ownerGroups?.length && t.rows.length;
+    const byOwner = hasOwners(t);
     if (t.sortColumns?.length && t.rows.length && !byOwner) rows.append(repoHeader(t, false));
-    if (!t.rows.length) rows.append(node("p", "db-sub", t.empty));
+    if (!t.rows.length && !byOwner) rows.append(node("p", "db-sub", t.empty));
     if (byOwner) paintOwners(rows, t, false);
     else if (t.costCard) paintCostCard(rows, t, false);
     else for (const row of t.rows) rows.append(makeRow(row, t, t.presentation === "detailed", false));
@@ -1441,7 +1522,7 @@
   function selectedRows(s) {
     if (active.row) return s.rows.filter((r) => r.id === active.row);
     if (active.group) return s.rows.filter((r) => r.groupId === active.group.id);
-    const t = active.tile && tile(active.tile);
+    const t = active.tile && active.layoutTile;
     if (!t) return s.rows;
     return s.rows.filter(r => !t.selectedRepos?.length || t.selectedRepos.includes(r.id)).filter(
       (r) =>
@@ -1464,20 +1545,32 @@
     const box = q(".db-inspector"),
       s = source(active.source);
     if (!s) return;
-    const rows = selectedRows(s);
+    // Once its tile is removed, Detail goes on showing only what the tile last
+    // showed. A hidden tile is still sent.
+    active.from = projected(detailOwner(active)) ?? active.from;
+    active.layoutTile = tile(detailOwner(active)) ?? active.layoutTile;
+    const from = active.from, selected = active.tile && from;
+    const kept = selectedRows(s);
+    // One repo's Detail closes when its owner is minimized in the tile it is from.
+    if (active.row && kept.some((r) => detailGroup(from, r.owner)?.minimized)) {
+      closeInspector(true);
+      return;
+    }
     const view = detailViewOf(active);
     box.dataset.detailView = view;
     for (const control of box.querySelectorAll('[data-action="detail-view"]')) {
       control.setAttribute("aria-pressed", String(control.dataset.id === view));
       control.disabled = busy;
     }
-    const selected = active.tile && model.tiles.find(t => t.id === active.tile);
+    const rows = kept.filter((r) => !detailGroup(selected, r.owner)?.minimized);
+    const sourceWarnings = from?.detailWarnings ?? s.warnings;
     const group = active.group && s.groups?.find(g => g.id === active.group.id);
     const title = active.group ? group?.label || active.group.label : active.row ? rows[0]?.label || s.title : s.title;
     // A split group says what put its runners there; a plain one has no match.
     const subtitle = active.group ? [group?.value, group?.detail, group?.match].filter(Boolean).join(" · ") : s.trailing || "";
     const empty = (active.group ? s.message || s.emptyGroupMessage : selected?.empty || s.message) || L("missingReading");
-    const signature = JSON.stringify([view, rows, s.detailColumns, s.warnings, s.message, title, subtitle, empty]);
+    const signature = JSON.stringify([view, rows, s.detailColumns, sourceWarnings, s.message, title, subtitle, empty,
+      selected?.ownerGroups?.map((g) => [g.owner, g.color, g.totalsText, g.minimized, g.minimizeLabel])]);
     if (active.signature === signature) return;
     active.signature = signature;
     text(box.querySelector("h3"), title);
@@ -1488,26 +1581,29 @@
     const focusRow = focused?.closest('[data-resource]')?.dataset.resource;
     const focusAction = focused?.dataset.action;
     const focusMetric = focused?.dataset.metric;
+    const focusItem = focused?.dataset.item ?? "";
     const previousTable = body.querySelector('.db-table-scroll');
     const focusTable = focused === previousTable && !!previousTable;
     if (previousTable) active.tableScroll = previousTable.scrollLeft;
     body.tabIndex = 0;
     body.setAttribute("role", "region");
     body.setAttribute("aria-label", s.title);
-    const notes = warnings(s.warnings);
-    notes.hidden = !s.warnings?.length;
+    const notes = warnings(sourceWarnings);
+    notes.hidden = !sourceWarnings?.length;
     body.replaceChildren(notes);
     if (s.message && rows.length) body.append(node("p", "db-detail-copy", s.message));
     active.expanded ||= new Set(active.row ? [active.row] : []);
     body.dataset.detailState = JSON.stringify([view, [...active.expanded]]);
-    const list = view === "table" ? detailTable(rows, s) : node("div", "db-detail-grid");
+    const list = view === "table" ? detailTable(kept, s, selected) : node("div", "db-detail-grid");
     let listOwner = null;
-    for (const row of view === "list" ? rows : []) {
+    for (const row of view === "list" ? kept : []) {
       // Repos: each owner's repos under its name, in Rust's owner order.
+      const group = detailGroup(selected, row.owner);
       if (row.owner && row.owner !== listOwner) {
         listOwner = row.owner;
-        list.append(node("h4", "db-detail-owner", row.owner));
+        list.append(detailOwnerHead("h4", selected, row.owner, group));
       }
+      if (group?.minimized) continue;
       const item = node("details", "db-detail-resource"),
         summary = node("summary"), head = node("div", "db-row db-detail-title");
       item.dataset.resource = row.id;
@@ -1562,7 +1658,7 @@
       item.append(summary, extra);
       list.append(item);
     }
-    if (!rows.length)
+    if (!kept.length)
       list.append(node("p", "db-muted", empty));
     body.append(list);
     if (view === "table") list.scrollLeft = active.tableScroll || 0;
@@ -1571,9 +1667,30 @@
       const selector = focusAction ? `[data-action="${CSS.escape(focusAction)}"]${focusMetric ? `[data-metric="${CSS.escape(focusMetric)}"]` : ""}` : 'summary, [data-action="detail-toggle"]';
       const target = candidates.map(row => row.querySelector(selector)).find(Boolean);
       (target || box.querySelector('[data-action="close"]')).focus({preventScroll:true});
+    } else if (focusAction === "minimize") {
+      list.querySelector(`.db-minimize[data-item="${CSS.escape(focusItem)}"]`)?.focus({preventScroll:true});
     } else if (focusTable) list.focus({preventScroll:true});
   }
-  function detailTable(rows, s) {
+  // A Repos tile's group for a source row's owner. A minimized one may not be
+  // named, so Rust says where it is (`heldOwners`).
+  function detailGroup(t, owner) {
+    if (!t?.ownerGroups || !owner) return null;
+    return t.ownerGroups[t.heldOwners?.[owner]] ?? t.ownerGroups.find((g) => g.owner === owner) ?? null;
+  }
+  function detailOwnerHead(tag, t, owner, group) {
+    const head = node(tag, "db-detail-owner"), arrow = group && minimizeArrow(t, group.minimizeKey, group);
+    if (arrow) head.append(arrow);
+    if (!group?.minimized) {
+      head.append(owner);
+      return head;
+    }
+    const dot = colored("span", "db-dot", "", group.color);
+    dot.setAttribute("aria-hidden", "true");
+    head.append(dot, node("span", "", group.owner));
+    if (group.totalsText) head.append(" ", node("span", "db-muted db-detail-owner-totals", group.totalsText));
+    return head;
+  }
+  function detailTable(rows, s, selected) {
     const wrap = node("div", "db-table-scroll"), table = node("table", "db-detail-table");
     wrap.tabIndex = 0;
     wrap.setAttribute("role", "region");
@@ -1590,12 +1707,13 @@
     rows.forEach((row, index) => {
       if (row.owner && row.owner !== owner) {
         owner = row.owner;
-        const heading = node("tr", "db-detail-owner-row"), cell = node("th", "db-detail-owner", row.owner);
+        const heading = node("tr", "db-detail-owner-row"), cell = detailOwnerHead("th", selected, row.owner, detailGroup(selected, row.owner));
         cell.colSpan = columns.length;
         cell.scope = "colgroup";
         heading.append(cell);
         body.append(heading);
       }
+      if (detailGroup(selected, row.owner)?.minimized) return;
       const tr = node("tr", "db-detail-resource");
       tr.dataset.resource = row.id;
       const expanded = active.expanded.has(row.id), extraId = `db-resource-extra-${index}`;
@@ -1837,7 +1955,7 @@
   async function save(change, options) {
     return (await enqueue(null, () => saveNow(change, options))).ok;
   }
-  async function saveNow(change, { message, name = null, undo = false, keep = false, quiet = false, retry = false } = {}) {
+  async function saveNow(change, { message, name = null, undo = false, keep = false, quiet = false, retry = false, copiedFrom = null } = {}) {
     if (!window.__TAURI__) {
       if (!quiet) status(L("noSave"), true);
       return { ok: false, error: L("noSave") };
@@ -1860,6 +1978,7 @@
       const saved = await callRust("dashboard_save", {
         layout: next,
         expectedRevision: before.revision,
+        copiedFrom,
         width: layoutWidth(),
       });
       if (
@@ -1950,7 +2069,7 @@
   }
   // What a tile's page does to the whole tile. Each answers `{ok, error}` and
   // leaves saying so to the page.
-  const wholeTile = (change, name) => enqueue(null, () => saveNow(change, { name, keep: true, quiet: true }));
+  const wholeTile = (change, name, copiedFrom = null) => enqueue(null, () => saveNow(change, { name, keep: true, quiet: true, copiedFrom }));
   const removeTile = (id) => wholeTile((layout) => {
     layout.tiles = layout.tiles.filter((t) => t.id !== id);
   }, undoWords("undoRemoved", id));
@@ -1981,7 +2100,7 @@
       // A hidden tile is nobody's neighbour, so its copy goes last.
       return positioned(layout, { ...structuredClone(t), id: copy, hidden: false, title: (t.title + L("duplicateSuffix")).slice(0, 64) },
         t.hidden ? "end" : `after:${id}`);
-    }, undoWords("undoAdded", copy));
+    }, undoWords("undoAdded", copy), id);
     return { ...answer, id: copy };
   }
   // Puts back the layout from before the last change. The history is dropped
@@ -1991,6 +2110,40 @@
       const last = history.at(-1);
       if (!last) return { ok: false, error: null };
       return saveNow(() => structuredClone(last.layout), { ...options, undo: true });
+    });
+  }
+  function minimize(control) {
+    if (!window.__TAURI__) return;
+    const { id, item = null } = control.dataset, on = control.getAttribute("aria-expanded") === "true";
+    const key = JSON.stringify([id, item]), click = { id, item };
+    // A reading already on its way is from before this click, and another may
+    // be from before its save: neither is painted.
+    acknowledgementVersion++;
+    status("");
+    if (on) {
+      minimizing.set(key, click);
+      markMinimized(id, item, true);
+      render(true);
+      window.soladorGitHub?.minimize();
+    }
+    return enqueue(null, async () => {
+      const settle = () => { if (minimizing.get(key) === click) minimizing.delete(key); };
+      try {
+        const saved = await callRust("dashboard_minimize", { tile: id, item, minimized: on, width: layoutWidth() });
+        if (!saved?.layout?.tiles || !Array.isArray(saved.sources) || !saved.labels) throw new Error(L("failed"));
+        settle();
+        setModel(saved);
+        return { ok: true };
+      } catch (error) {
+        settle();
+        if (on && !minimizing.has(key)) markMinimized(id, item, false);
+        status(words(error), true);
+        return { ok: false, error: words(error) };
+      } finally {
+        acknowledgementVersion++;
+        render(true);
+        window.soladorGitHub?.reloadRepos();
+      }
     });
   }
   async function acknowledgeWarning(control) {
@@ -2158,7 +2311,7 @@
   }
   async function handleAction(event) {
     const b = event.target.closest("button[data-action]");
-    if (!b || (!root.contains(b) && !appChrome?.contains(b))) return;
+    if (!b || (!root.contains(b) && !fullView.contains(b) && !appChrome?.contains(b))) return;
     const action = b.dataset.action,
       id = b.dataset.id;
     if (action === "settings") {
@@ -2267,7 +2420,11 @@
       const owner = detailOwner(active);
       if (!owner || detailViewOf(active) === id) return;
       const inspector = active, restoreFocus = document.activeElement === b;
-      const change = (layout) => { layout.tiles.find((t) => t.id === owner).detailView = id; };
+      const change = (layout) => {
+        const t = layout.tiles.find((x) => x.id === owner);
+        if (!t) throw new Error(L("tileGone"));
+        t.detailView = id;
+      };
       if (window.__TAURI__)
         await save(change, { keep: true, name: undoWords("undoNamed", owner, undoField("detailView")) });
       else { change(model.layout); fillDetails(); }
@@ -2278,6 +2435,7 @@
         b.focus({preventScroll:true});
       return;
     }
+    if (action === "minimize") return void minimize(b);
     if (action === "sort") {
       const column = b.dataset.column;
       await save((layout) => {
@@ -2604,6 +2762,10 @@
     }
   });
   window.soladorDashboard = {
+    // The Repos Full view's own arrows, for the tile it is open on.
+    // Its owners minimized by a press that is not saved yet: a reading does not know.
+    minimizingOwners: () => new Set([...minimizing.values()].filter((c) => c.id === fullTile?.id).map((c) => c.item)),
+    ownerArrow: (group) => fullTile && minimizeArrow(fullTile, group.minimizeKey, group),
     // Settings has closed after opening at tile `id`'s page: back to that tile,
     // unless a Full view is what comes back.
     returnTo(id) {

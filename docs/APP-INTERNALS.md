@@ -1101,6 +1101,15 @@
 - Dark mode optimized; glanceable tiles on an overview, each opening into a Full view of its panel.
 - Status indicated by color: green (good), orange (warning), red (error).
 - Designed for persistent full-screen display on a second monitor.
+- **Minimizing** (`app/src-tauri/src/minimize.rs`) is a last step over a finished
+  payload: `apply` for `dashboard_view`, `apply_full` for a Repos tile's Full view.
+  It drops what a minimized tile, owner, machine or AI card no longer shows, so
+  scopes, totals and alerts are worked out as if nothing were minimized. **A new
+  place that prints a repo's name goes through it**: `held_back` answers for text
+  outside the tiles (the approval notification, the alert panel), and an owner's key
+  in the page is `owner_key`, a stored hash that must not change. JS shows a click
+  before it is saved, by blanking the same rows, and never opens anything before
+  Rust answers.
 - Overview Machines has numeric CPU/RAM meters, GPU and GPU-memory meters below
   them (never threshold-coloured; GPU memory always reads `VRAM`, and only when
   the producer sets `gpu.unifiedMemory` do RAM and VRAM carry a "Unified memory"

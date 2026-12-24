@@ -7,7 +7,7 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
     dashboard_view: expanded === "chips" ? "dashboard-chips" : expanded === "owners" ? "dashboard-owners" : expanded === "statusline" ? "dashboard-statusline" : expanded === "missing-logs" ? "dashboard-missing-logs" : expanded === "plan-hosts" ? "dashboard-plan-hosts" : expanded ? "dashboard-expanded" : "dashboard",
     cockpit: "cockpit",
     settings_view: "settings",
-    repos: "repos",
+    repos: expanded === "owners" ? "repos-owners" : "repos",
     runners: "runners",
     containers: "containers",
     services: "services",
@@ -23,6 +23,12 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
     fixtures[command] = await (
       await fetch(`${baseURL}/sample-${name}.json`)
     ).json();
+  }
+  // The unscoped Repos panel belongs to no tile, so its owners have no arrows;
+  // a tile's have the keys Rust gives the same owners on the overview.
+  if (expanded === "owners") {
+    const keys = new Map(fixtures.dashboard_view.tiles[0].ownerGroups.map((g) => [g.owner, g.minimizeKey]));
+    for (const o of fixtures.repos.owners) o.minimizeKey = keys.get(o.owner);
   }
   prepare?.(fixtures.dashboard_view);
   await page.addInitScript(
@@ -41,6 +47,45 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
       window.__SET_SOURCE_ROWS__ = (id, rows) => { original.sources.find(s => s.id === id).rows = structuredClone(rows); };
       window.__SET_RUNNER_SOURCE__ = (source) => { Object.assign(original.sources.find(s => s.id === 'ghRunners'), structuredClone(source)); };
       window.__SET_RUNNER_PAYLOAD__ = (payload) => { fixtures.runners = payload; };
+      // What `minimize::apply` does to a tile, over what this test minimized
+      // (`tile` for the whole of it, else a section's key). Its words and what
+      // it leaves out are pinned by its own Rust tests.
+      const minimized = (window.__MINIMIZED__ = {});
+      const label = (name, on) => `${on ? "Open" : "Minimize"} ${name}`;
+      const shutOwner = (g, on, nothing, whole, under, unnamed) => ({ ...g, minimized: on,
+        minimizeLabel: whole ? null : on && nothing ? "Open minimized owner" : label(g.owner, on),
+        ...(on ? under : {}), ...(on && nothing ? { ...unnamed, owner: "Minimized", totalsText: null } : {}) });
+      // `minimize::apply_full`, over the Repos panel's own payload.
+      const minimizeFull = (payload, t) => {
+        const state = minimized[t.id] || { tile: false, items: [] };
+        const shut = (o) => state.tile || state.items.includes(o.minimizeKey);
+        const gone = payload.owners.filter(shut).map((o) => o.owner);
+        return { ...payload, layout: t.repoLayout, rows: payload.rows.filter((r) => !gone.includes(r.owner)),
+          owners: payload.owners.map((o) => shutOwner(o, shut(o), t.minimizedOwners === "nothing", state.tile,
+            { rowIds: [] }, { cells: o.cells.map((c) => ({ ...c, text: "" })) })) };
+      };
+      const minimize = (t) => {
+        const state = minimized[t.id] || { tile: false, items: [] };
+        t.minimized = state.tile;
+        t.minimizeLabel = label(t.title, state.tile);
+        const shut = (key) => (t.ownerGroups && state.tile) || state.items.includes(key);
+        const keys = Object.fromEntries((t.ownerGroups || []).map((g) => [g.owner, g.minimizeKey]));
+        if (t.ownerGroups) {
+          const said = (w) => ({ ...w, text: w.text.replace(/([\w.-]+)\/[\w.-]+/g, (slug, owner) => (shut(keys[owner]) ? "a minimized repo" : slug)) });
+          t.detailWarnings = original.sources.find((s) => s.id === "ghWorkflows").warnings.map(said);
+          t.warnings = t.warnings.map(said);
+        }
+        if (t.ownerGroups) t.heldOwners = Object.fromEntries(t.ownerGroups.flatMap((g, i) => (shut(g.minimizeKey) ? [[g.owner, i]] : [])));
+        t.ownerGroups &&= t.ownerGroups.map((g) => shutOwner(g, shut(g.minimizeKey), t.minimizedOwners === "nothing", state.tile,
+          { rows: [], moreLabel: null }, { runningLabel: null, counts: g.counts.map((c) => ({ ...c, value: "" })) }));
+        t.rows = t.ownerGroups ? t.rows.filter((r) => !shut(keys[r.owner])) : t.rows.map((r) => {
+          if (!["hosts", "aiUsage"].includes(t.source) || !(r.metrics?.length || r.halves?.length)) return r;
+          const on = shut(r.id);
+          const { metrics, halves, details, detail, source, ...line } = r;
+          return { ...(on ? line : r), minimizeKey: r.id, minimized: on, minimizeLabel: label(r.label, on) };
+        });
+        return t;
+      };
       function project(previewTile) {
         const view = structuredClone(original);
         view.layout = structuredClone(layout);
@@ -93,8 +138,8 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
                   : null,
             };
           };
-        view.tiles = (previewTile ? [previewTile] : layout.tiles.filter(t => !t.hidden)).map(projectTile);
-        view.hiddenTiles = layout.tiles.filter(t => t.hidden).map(projectTile);
+        view.tiles = (previewTile ? [previewTile] : layout.tiles.filter(t => !t.hidden)).map(projectTile).map(minimize);
+        view.hiddenTiles = layout.tiles.filter(t => t.hidden).map(projectTile).map(minimize);
         // `dashboard::tiles_group`'s order; its own Rust tests pin the words.
         const entry = (t) => ({ page: `tile:${t.id}`, title: t.title, note: t.hidden ? "Hidden" : null });
         view.tilesGroup.items = [
@@ -269,6 +314,13 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
                 window.dashboardReadsDone += 1;
               }
             }
+            if (command === "dashboard_minimize") {
+              if (window.__REFUSE_MINIMIZE__) throw window.__REFUSE_MINIMIZE__;
+              const state = (minimized[args.tile] ||= { tile: false, items: [] });
+              if (args.item === null) state.tile = args.minimized;
+              else state.items = [...state.items.filter((i) => i !== args.item), ...(args.minimized ? [args.item] : [])];
+              return project();
+            }
             if (command === "dashboard_save") {
               if (window.__HOLD_SAVE__) {
                 window.__HOLD_SAVE__ = false;
@@ -327,6 +379,7 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
                 scoped = { ...scoped, rows: [], tileEmpty: window.__TILE_EMPTY__ };
                 if (scoped.owners) Object.assign(scoped, { owners: [], cardOrder: [] });
               }
+              if (command === "repos" && scoped.owners?.[0]?.minimizeKey) scoped = minimizeFull(scoped, asked);
               if (window.__REJECT_TILE__ === command) throw "The reading failed.";
               // Every read of this command parks until released, so a poll cannot
               // land between the hold and the assertion (#656).

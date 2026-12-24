@@ -11,6 +11,7 @@
 //! Nothing in here is a secret — credentials live in the OS credential store
 //! (`crate::secrets`), never in this struct or the file it serialises into.
 
+use crate::dashboard::Minimized;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
@@ -954,6 +955,9 @@ pub struct Settings {
     /// The window's height follows its content. The menu beside the toolbar's
     /// Fit window to tiles; changing the height by hand turns it off.
     pub autosize_window: bool,
+    /// What is minimized on the overview, by tile id. A tile with nothing
+    /// minimized has no entry.
+    pub minimized: BTreeMap<String, Minimized>,
     /// Editable CSS-px cutoffs separating the three overview layout breakpoints
     /// (`compact`, `standard`, `wide`). Settings → Window.
     pub layout_breakpoints: LayoutBreakpoints,
@@ -1150,6 +1154,7 @@ impl Default for Settings {
             antigravity_plan_usage_enabled: false,
             show_window_size: false,
             autosize_window: false,
+            minimized: BTreeMap::new(),
             layout_breakpoints: LayoutBreakpoints::default(),
             claude_local_logs_enabled: false,
             local_monitoring_enabled: false,
@@ -1354,6 +1359,32 @@ mod tests {
         assert!(shown.show_window_size);
     }
 
+    /// Nothing is minimized until it is asked for, in a new store and in one
+    /// written before minimizing existed.
+    #[test]
+    fn an_older_store_has_nothing_minimized() {
+        assert!(Settings::default().minimized.is_empty());
+        let older: Settings = serde_json::from_str("{}").expect("deserialize");
+        assert!(older.minimized.is_empty());
+    }
+
+    #[test]
+    fn minimized_sections_survive_the_file() {
+        let settings = Settings {
+            minimized: BTreeMap::from([(
+                "repos".to_owned(),
+                Minimized {
+                    tile: true,
+                    items: ["acme".to_owned()].into(),
+                },
+            )]),
+            ..Settings::default()
+        };
+        let text = serde_json::to_string(&settings).unwrap();
+        let read: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(read.minimized, settings.minimized);
+    }
+
     #[test]
     fn a_store_without_autosize_has_it_off() {
         let s: Settings = serde_json::from_str("{}").expect("deserialize");
@@ -1422,6 +1453,7 @@ mod tests {
             antigravity_plan_usage_enabled: true,
             show_window_size: true,
             autosize_window: true,
+            minimized: BTreeMap::from([("overview-repos".to_owned(), Minimized::default())]),
             layout_breakpoints: LayoutBreakpoints {
                 compact_max_px: 760,
                 wide_min_px: 1440,

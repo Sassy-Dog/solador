@@ -53,7 +53,7 @@ pub use containers::{
     matches_glob, presence_key, records_for_host, seeded_rules, ContainerGroupRule,
     ContainerPresenceRecord, ContainerRuleAction, DEFAULT_GRACE_SECS, LOCAL_HOST_SCOPE,
 };
-pub use dashboard::{DashboardLayout, DashboardTile, SHIPPED_TILES};
+pub use dashboard::{DashboardLayout, DashboardTile, Minimized, SHIPPED_TILES};
 pub use hosts::{Host, DEFAULT_AGENT_PORT};
 pub use repos::{seeded_repos, TrackedRepo};
 pub use runners::RunnerRosterRecord;
@@ -1684,6 +1684,13 @@ mod tests {
             // On, off its default, so the round trip proves it persists.
             show_window_size: true,
             autosize_window: true,
+            minimized: std::collections::BTreeMap::from([(
+                "overview-repos".to_owned(),
+                Minimized {
+                    tile: true,
+                    items: ["acme".to_owned()].into(),
+                },
+            )]),
             layout_breakpoints: LayoutBreakpoints {
                 compact_max_px: 760,
                 wide_min_px: 1440,

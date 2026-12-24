@@ -29,6 +29,7 @@ mod github;
 mod handoff;
 mod local;
 mod machine_alerts;
+mod minimize;
 mod openclaw;
 mod panel;
 mod plan_usage;
@@ -2370,21 +2371,11 @@ async fn poll_github(app: &Arc<App>) {
         }
     }
 
-    // Re-read like the token, so switching the preference off applies on the
-    // next pass rather than on the next launch.
-    let notify_approvals = {
-        let store = app.store.lock().expect("store poisoned");
-        store.settings().notify_on_approval_needed
-    };
     // Diffed before the results are handed to the panel state, because the diff
     // needs the *previous* pass and `apply_repo_accounts` replaces it
-    // wholesale. Its own lock: this is delivery memory, not anything either
-    // panel renders. `merged_health` rather than a second fold of the same
+    // wholesale. `merged_health` rather than a second fold of the same
     // results, so what the watch diffs and what the panel shows cannot drift.
-    let notices = {
-        let mut watch = app.approvals.lock().expect("approval watch poisoned");
-        watch.observe(&github::merged_health(&results), notify_approvals)
-    };
+    let notices = approval_notices(app, &github::merged_health(&results));
 
     {
         let mut state = app.github.lock().expect("github state poisoned");
@@ -2556,6 +2547,30 @@ fn deliver_banners(app: &App, what: &str, banners: &[(&str, &str)]) {
             eprintln!("could not show a {what} notification: {e}");
         }
     }
+}
+
+/// The approval notifications one Repos pass calls for. The preference and what
+/// is minimized are re-read each time, so a change applies on the next pass. Its
+/// own lock: this is delivery memory, not anything either panel renders.
+fn approval_notices(
+    app: &App,
+    health: &[::github::workflows::RepoWorkflowHealth],
+) -> Vec<github::notify::ApprovalNotice> {
+    let (enabled, layout, minimized) = {
+        let store = app.store.lock().expect("store poisoned");
+        (
+            store.settings().notify_on_approval_needed,
+            store
+                .dashboard()
+                .cloned()
+                .unwrap_or_else(dashboard::default_layout),
+            store.settings().minimized.clone(),
+        )
+    };
+    let mut watch = app.approvals.lock().expect("approval watch poisoned");
+    watch.observe_holding_back(health, enabled, |repo| {
+        minimize::held_back(&layout, &minimized, repo)
+    })
 }
 
 fn deliver_approval_notices(app: &App, notices: &[github::notify::ApprovalNotice]) {
@@ -3427,6 +3442,7 @@ fn dashboard_view_in(width: f64, app: &App) -> Value {
         Some(width),
         settings.layout_breakpoints,
     );
+    minimize::apply(&mut view, &layout, &settings.minimized);
     view["windowSize"] = crate::settings::window_size_readout(&settings);
     view["autosize"] = json!(settings.autosize_window);
     view["tilesGroup"] = tiles_group(app);
@@ -3438,8 +3454,19 @@ fn dashboard_view_in(width: f64, app: &App) -> Value {
 
 fn persist_dashboard(
     store: &mut Store,
+    layout: store::DashboardLayout,
+    expected_revision: u64,
+) -> Result<store::DashboardLayout, String> {
+    persist_dashboard_copying(store, layout, expected_revision, None)
+}
+
+/// [`persist_dashboard`], where every tile new to the dashboard is a copy of
+/// `copied_from` and starts as minimized as it.
+fn persist_dashboard_copying(
+    store: &mut Store,
     mut layout: store::DashboardLayout,
     expected_revision: u64,
+    copied_from: Option<&str>,
 ) -> Result<store::DashboardLayout, String> {
     dashboard::validate(&layout)?;
     let saved = store.dashboard().map_or(0, |current| current.tiles.len());
@@ -3451,9 +3478,29 @@ fn persist_dashboard(
     layout.revision = revision
         .checked_add(1)
         .ok_or("The dashboard revision cannot be advanced.")?;
-    store
-        .save_dashboard(layout.clone())
-        .map_err(|error| format!("Could not save the dashboard: {error}"))?;
+    // In the same save, so a copy never shows a name the original keeps back.
+    let before = store.settings().minimized.clone();
+    if let Some(state) = copied_from.and_then(|id| before.get(id)) {
+        // Before the first save the default tiles are the dashboard's own.
+        let saved = store
+            .dashboard()
+            .cloned()
+            .unwrap_or_else(dashboard::default_layout);
+        let known = |id: &str| saved.tiles.iter().any(|t| t.id == id);
+        let copies: Vec<String> = layout
+            .tiles
+            .iter()
+            .filter(|t| !known(&t.id))
+            .map(|t| t.id.clone())
+            .collect();
+        for id in copies {
+            store.settings_mut().minimized.insert(id, state.clone());
+        }
+    }
+    store.save_dashboard(layout.clone()).map_err(|error| {
+        store.settings_mut().minimized = before;
+        format!("Could not save the dashboard: {error}")
+    })?;
     Ok(layout)
 }
 
@@ -3461,19 +3508,40 @@ fn persist_dashboard(
 fn dashboard_save(
     layout: Value,
     expected_revision: u64,
+    copied_from: Option<String>,
     width: f64,
     state: tauri::State<'_, Arc<App>>,
 ) -> Result<Value, String> {
     // Raw JSON, not `DashboardLayout`: the typed read clamps view settings, and an
     // edit over IPC is refused when out of range instead.
     let layout = dashboard::layout_from_ipc(layout)?;
-    persist_dashboard(
+    persist_dashboard_copying(
         &mut state.store.lock().expect("store poisoned"),
         layout,
         expected_revision,
+        copied_from.as_deref(),
     )?;
     // Return the persisted view together: a slow pre-save poll cannot leave
     // freshly saved configuration paired with the previous tile bodies.
+    Ok(dashboard_view(width, state))
+}
+
+/// Minimizes or opens a tile, or one of its sections, and answers the overview
+/// painted with it.
+#[tauri::command]
+fn dashboard_minimize(
+    tile: String,
+    item: Option<String>,
+    minimized: bool,
+    width: f64,
+    state: tauri::State<'_, Arc<App>>,
+) -> Result<Value, String> {
+    minimize::set(
+        &mut state.store.lock().expect("store poisoned"),
+        &tile,
+        item.as_deref(),
+        minimized,
+    )?;
     Ok(dashboard_view(width, state))
 }
 
@@ -3571,7 +3639,12 @@ fn scope_to_tile(
         return Ok(build());
     };
     let tile = tile_from_store(app, id, source)?;
-    Ok(tile_scope::scope_payload(&tile, build()))
+    let mut payload = tile_scope::scope_payload(&tile, build());
+    if source == "ghWorkflows" {
+        let store = app.store.lock().expect("store poisoned");
+        minimize::apply_full(&mut payload, &tile, &store.settings().minimized);
+    }
+    Ok(payload)
 }
 
 /// Everything one cockpit frame reads from the app, before any layout: the
@@ -8630,6 +8703,7 @@ fn dump_dashboard_with(
     ];
     cadence::attach(&mut payloads, &cadences);
     let mut view = dashboard::view_with_setup(layout, &payloads, setup);
+    minimize::apply(&mut view, layout, &cadences.minimized);
     // The real payload's shape, off as in a fresh store: an e2e spec that wants
     // the readout turns it on in its own copy.
     view["windowSize"] = crate::settings::window_size_readout(&cadences);
@@ -9197,6 +9271,9 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if let Err(e) = minimize::forget_gone(&mut store) {
+        eprintln!("could not tidy what is minimized: {e}");
+    }
 
     // One-shot: copy legacy per-item secrets into the consolidated blob
     // (secrets_v1) so steady state reads exactly one keychain item. Must run
@@ -9388,6 +9465,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             dashboard_view,
             dashboard_save,
+            dashboard_minimize,
             cockpit,
             containers,
             repos,
