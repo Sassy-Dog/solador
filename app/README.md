@@ -955,6 +955,8 @@ source's page, puts one question in place of the buttons: `Remove {title}?`, wha
 (`walkLabels.removeTitle` and `removeFinishLabel`). **Save changes** with a part that was on now unticked asks
 `Turn off {parts}?` the same way (`sourcePage.turnOffTitle`), and with nothing left ticked it asks the removal question.
 Focus lands on **Cancel**, which sends nothing and leaves the page as it was, and any edit to the page takes the question down.
+**Escape** answers it as **Cancel** does. A save landing on a page of the same source that was left and opened again
+before the answer refreshes it, unless something there has been typed or ticked since.
 A stored key and a part's typed IDs are cleared by a removal (or by turning the part off). **Removing a
 source offers to remove its tile in the same save.** Rust names, on each walk
 (`removeTiles`), the tiles on the overview, hidden ones included, that only this
@@ -2983,7 +2985,8 @@ limits, which are data and not settings by name.
 At 800px and below the list and the page take turns: the gear opens the list,
 choosing an entry shows its page, and **← Settings** goes back with anything
 typed still there. **Escape** leaves Settings as **Done** does, asking first when
-something is unsaved, and on that question it keeps the edit; the repo search and
+something is unsaved, and on that question it keeps the edit, and on a source page's turn-off or removal
+question it answers no; the repo search and
 the settings search take Escape first, to clear themselves. Leaving returns the overview to the scroll
 position it had.
 
