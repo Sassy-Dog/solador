@@ -447,3 +447,39 @@ test("a removed tile's Detail still does not name what was minimized in it", asy
   await expect(inspector).toContainText("caliper");
   for (const name of ["cogwheel", "orphan"]) await expect(inspector).not.toContainText(name);
 });
+
+const removeLater = (page, id) => page.evaluate((id) => {
+  const layout = window.__LAYOUT__();
+  layout.tiles = layout.tiles.filter((t) => t.id !== id);
+  window.__SET_LAYOUT__(layout);
+}, id);
+
+test("a Detail keeps its tile's last edit when the tile is then removed in the same Settings visit", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "owners");
+  const inspector = page.locator(".db-inspector");
+  await openView(page, "repos-all", "Detail");
+  await expect(inspector).toContainText("cogwheel");
+  await page.evaluate(() => window.soladorSettings.open({ page: "tile:repos-all" }));
+  await page.locator('#tile-selectedRepos input[value="globex/caliper"]').check();
+  await expect.poll(() => page.evaluate(() => window.__LAYOUT__().tiles.find((t) => t.id === "repos-all")?.selectedRepos))
+    .toEqual(["globex/caliper"]);
+  await page.locator('#tilePage [data-do="remove"]').click();
+  await expect.poll(() => page.evaluate(() => window.__LAYOUT__().tiles.some((t) => t.id === "repos-all"))).toBe(false);
+  await page.locator("#settingsClose").click();
+  await readings(page, 2);
+  await expect(inspector).toContainText("caliper");
+  await expect(inspector).not.toContainText("cogwheel");
+});
+
+test("a removed tile's Detail stays on List", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "owners");
+  const inspector = page.locator(".db-inspector"), list = inspector.locator('[data-action="detail-view"][data-id="list"]');
+  await openView(page, "repos-all", "Detail");
+  await list.click();
+  await expect(inspector).toHaveAttribute("data-detail-view", "list");
+  await removeLater(page, "repos-all");
+  await expect(tile(page, "repos-all")).toHaveCount(0);
+  await readings(page, 2);
+  await expect(inspector).toHaveAttribute("data-detail-view", "list");
+  await expect(list).toHaveAttribute("aria-pressed", "true");
+});
