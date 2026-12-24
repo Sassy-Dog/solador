@@ -739,8 +739,9 @@ on here.
 | A refresh rate | on Enter, or when you leave the field | **Use default**; **Undo** does not cover it |
 
 A value Rust refuses stays in its field with Rust's reason under it, and the saved
-value stays in force; nothing is clamped silently. Leaving the page saves what
-was still being typed, except a group label not yet added, which it asks about. If that is refused, Settings asks before dropping it. A
+value stays in force; nothing is clamped silently. The reason waits for a mouse
+press in progress to end, so it never moves a button out from under the click.
+Leaving the page saves what was still being typed, except a group label not yet added, which it asks about. If that is refused, Settings asks before dropping it. A
 reading never changes a field that is being typed in, is on its way to Rust, or
 was refused. Saves go one at a time and none is dropped. **Undo** sits in the top
 bar, also in Settings, and names what it takes back (`Undo GitHub Repos width`).
@@ -2974,8 +2975,8 @@ holds names only, never a saved value. An API key part's tick is "a key is store
 so which of its fields are listed follows that, as the page itself does.
 `app/ui/settings-search.js` matches and paints. Every control carries its key as
 `data-setting`, and a spec fails on one that is missing from the index or the other
-way round, on every page the sample settings have (no Neon, Anthropic, OpenAI,
-Copilot, Antigravity, Actions billing or Service health page). Not searched: repos, container rules, volumes and one machine's own
+way round, on every page of the two sample settings, one of which has every source
+added. Not searched: repos, container rules, volumes and one machine's own
 limits, which are data and not settings by name.
 
 At 800px and below the list and the page take turns: the gear opens the list,
@@ -3861,6 +3862,8 @@ cargo run -p solador-app -- --dump-cockpit sample-cockpit.json # three hosts: li
 #   (the "Show as tabs" overflow mode, which only changes the payload at a
 #   width where the cards were going to stack anyway).
 cargo run -p solador-app -- --dump-settings sample-settings.json # the Settings surface
+cargo run -p solador-app -- --dump-settings sample-settings-every-source.json --every-source
+#   …the same with every source added, for the settings search specs.
 cargo run -p solador-app -- --dump-containers sample-containers.json # the Containers panel
 #   …plus `--empty`, which dumps the no-runtimes state with a failed-tool footer.
 cargo run -p solador-app -- --dump-repos sample-repos.json         # the Repos panel
@@ -3941,12 +3944,14 @@ cargo run -p solador-app -- --dump-dashboard sample-showcase-dashboard.json --sh
 #   marketing counterpart the README and solador.app screenshots render.
 ```
 
-`--dump-settings` is a `settings_view` payload built from a fixed configuration
-(one enabled host with a token and a hidden volume, one disabled host with
+`--dump-settings` is a `settings_view` payload built from a fixed configuration,
+in two forms. `--every-source` adds each source the ordinary one leaves out, by
+marking its key stored or its switch on. The ordinary one has
+one enabled host with a token and a hidden volume, one disabled host with
 neither and a **pinned certificate that has changed**, so the pin line and the
 Re-pair button render, and a third that has reported no agent version — which,
 beside the first two (behind the newest verified release, and at it), gives every
-host row an `agentRelease` line in a different state; the first also reports plan limits, with Claude's failing; two credentials stored, two not) with hard-coded uuids, so it is
+host row an `agentRelease` line in a different state; the first also reports plan limits, with Claude's failing; two credentials stored and two not. Its uuids are hard-coded, so it is
 byte-stable across regenerations and covers both sides of every badge. (Its
 container group rules moved out with the editor, #613; see `--dump-containers`
 below.) The Containers fixture's rules (`ruleEditor`, which carries each row's `first` / `last` flags and the `moveUpLabel` / `moveDownLabel` words) are three written-out rules (seeding ships none) plus

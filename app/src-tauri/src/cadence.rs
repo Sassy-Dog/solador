@@ -404,26 +404,37 @@ mod tests {
 
     #[test]
     fn every_source_links_to_the_rates_that_feed_it_and_nothing_else_does() {
+        // Written out, not read from `source_ids`: that is what is under test.
+        // The host poll must not be settable, so Machines has none.
+        let table: [(&str, &[&str]); 11] = [
+            ("hosts", &[]),
+            ("ghWorkflows", &["github"]),
+            ("ghRunners", &["github"]),
+            ("services", &["services"]),
+            ("sentryCrons", &["crons"]),
+            ("containers", &["containers"]),
+            (
+                "aiUsage",
+                &["claude_rollups", "usage_providers", "plan_usage"],
+            ),
+            ("usage", &["usage_providers"]),
+            ("azureCost", &["azure_cost"]),
+            ("actionsBilling", &["actions_billing"]),
+            ("openclawAgents", &[]),
+        ];
         let mut all = payloads();
         attach(&mut all, &Settings::default());
-        let ids = |source: &str| -> Vec<&str> {
-            links(&all, source)
+        for (source, _) in crate::dashboard::SOURCES {
+            let (_, wanted) = table
+                .iter()
+                .find(|(listed, _)| *listed == source)
+                .unwrap_or_else(|| panic!("{source} is missing from the table"));
+            let ids: Vec<&str> = links(&all, source)
                 .iter()
                 .map(|c| c["id"].as_str().unwrap())
-                .collect()
-        };
-        for (source, _) in crate::dashboard::SOURCES {
-            let wanted: Vec<&str> = PanelInterval::ALL
-                .into_iter()
-                .filter(|panel| source_ids(*panel).contains(&source))
-                .map(|panel| panel.spec().key)
                 .collect();
-            assert_eq!(ids(source), wanted, "{source}");
+            assert_eq!(ids, *wanted, "{source}");
         }
-        assert!(
-            ids("hosts").is_empty(),
-            "the host poll must not be settable"
-        );
     }
 
     /// #859: a rate is worded for none of the sources it feeds or for every one,
