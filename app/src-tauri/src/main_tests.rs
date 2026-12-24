@@ -4599,6 +4599,50 @@ fn autosize_that_cannot_be_saved_still_matches_the_window() {
     assert_eq!(dashboard_view_in(1400.0, &app)["autosize"], false);
 }
 
+/// Minimizing is apart from the layout: saving a layout, Undo's included,
+/// never opens a tile again.
+#[test]
+fn a_layout_save_keeps_what_is_minimized() {
+    let (_dir, _rt, app) = app_with_remotes(0);
+    tile_in(&app, "r", "ghWorkflows", "all", false);
+    let mut store = app.store.lock().unwrap();
+    minimize::set(&mut store, "r", Some("acme"), true).unwrap();
+    let layout = store.dashboard().cloned().unwrap();
+    let revision = layout.revision;
+    persist_dashboard(&mut store, layout, revision).unwrap();
+    assert!(store.settings().minimized["r"].items.contains("acme"));
+}
+
+/// A copy starts as minimized as its original, or it would show the names the
+/// original keeps back. A save that fails leaves no entry behind.
+#[test]
+fn a_duplicate_copies_what_is_minimized() {
+    let (_dir, _rt, app) = app_with_remotes(0);
+    tile_in(&app, "r", "ghWorkflows", "all", false);
+    let copy_of = |store: &Store, id: &str| {
+        let mut layout = store.dashboard().cloned().unwrap();
+        let mut tile = layout.tiles.iter().find(|t| t.id == "r").unwrap().clone();
+        tile.id = id.into();
+        layout.tiles.push(tile);
+        layout
+    };
+    {
+        let mut store = app.store.lock().unwrap();
+        minimize::set(&mut store, "r", Some("acme"), true).unwrap();
+        let layout = copy_of(&store, "copy");
+        let revision = layout.revision;
+        persist_dashboard_copying(&mut store, layout, revision, Some("r")).unwrap();
+        let minimized = &store.settings().minimized;
+        assert_eq!(minimized["copy"], minimized["r"]);
+    }
+    break_store_saves(&app);
+    let mut store = app.store.lock().unwrap();
+    let layout = copy_of(&store, "second");
+    let revision = layout.revision;
+    persist_dashboard_copying(&mut store, layout, revision, Some("r")).unwrap_err();
+    assert!(!store.settings().minimized.contains_key("second"));
+}
+
 /// A tile's row gap is the tile's own, carried on `dashboard_view`, so a
 /// tile's Full view has it before any `cockpit` response (#646, #647). Zero
 /// travels as a value: the frontend only paints a finite key. Two tiles of

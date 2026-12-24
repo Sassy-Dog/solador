@@ -29,6 +29,7 @@ mod github;
 mod handoff;
 mod local;
 mod machine_alerts;
+mod minimize;
 mod openclaw;
 mod panel;
 mod plan_usage;
@@ -3438,8 +3439,19 @@ fn dashboard_view_in(width: f64, app: &App) -> Value {
 
 fn persist_dashboard(
     store: &mut Store,
+    layout: store::DashboardLayout,
+    expected_revision: u64,
+) -> Result<store::DashboardLayout, String> {
+    persist_dashboard_copying(store, layout, expected_revision, None)
+}
+
+/// [`persist_dashboard`], where every tile new to the dashboard is a copy of
+/// `copied_from` and starts as minimized as it.
+fn persist_dashboard_copying(
+    store: &mut Store,
     mut layout: store::DashboardLayout,
     expected_revision: u64,
+    copied_from: Option<&str>,
 ) -> Result<store::DashboardLayout, String> {
     dashboard::validate(&layout)?;
     let saved = store.dashboard().map_or(0, |current| current.tiles.len());
@@ -3451,9 +3463,28 @@ fn persist_dashboard(
     layout.revision = revision
         .checked_add(1)
         .ok_or("The dashboard revision cannot be advanced.")?;
-    store
-        .save_dashboard(layout.clone())
-        .map_err(|error| format!("Could not save the dashboard: {error}"))?;
+    // In the same save, so a copy never shows a name the original keeps back.
+    let before = store.settings().minimized.clone();
+    if let Some(state) = copied_from.and_then(|id| before.get(id)) {
+        let known = |id: &str| {
+            store
+                .dashboard()
+                .is_some_and(|saved| saved.tiles.iter().any(|t| t.id == id))
+        };
+        let copies: Vec<String> = layout
+            .tiles
+            .iter()
+            .filter(|t| !known(&t.id))
+            .map(|t| t.id.clone())
+            .collect();
+        for id in copies {
+            store.settings_mut().minimized.insert(id, state.clone());
+        }
+    }
+    store.save_dashboard(layout.clone()).map_err(|error| {
+        store.settings_mut().minimized = before;
+        format!("Could not save the dashboard: {error}")
+    })?;
     Ok(layout)
 }
 
@@ -3461,19 +3492,40 @@ fn persist_dashboard(
 fn dashboard_save(
     layout: Value,
     expected_revision: u64,
+    copied_from: Option<String>,
     width: f64,
     state: tauri::State<'_, Arc<App>>,
 ) -> Result<Value, String> {
     // Raw JSON, not `DashboardLayout`: the typed read clamps view settings, and an
     // edit over IPC is refused when out of range instead.
     let layout = dashboard::layout_from_ipc(layout)?;
-    persist_dashboard(
+    persist_dashboard_copying(
         &mut state.store.lock().expect("store poisoned"),
         layout,
         expected_revision,
+        copied_from.as_deref(),
     )?;
     // Return the persisted view together: a slow pre-save poll cannot leave
     // freshly saved configuration paired with the previous tile bodies.
+    Ok(dashboard_view(width, state))
+}
+
+/// Minimizes or opens a tile, or one of its sections, and answers the overview
+/// painted with it.
+#[tauri::command]
+fn dashboard_minimize(
+    tile: String,
+    item: Option<String>,
+    minimized: bool,
+    width: f64,
+    state: tauri::State<'_, Arc<App>>,
+) -> Result<Value, String> {
+    minimize::set(
+        &mut state.store.lock().expect("store poisoned"),
+        &tile,
+        item.as_deref(),
+        minimized,
+    )?;
     Ok(dashboard_view(width, state))
 }
 
@@ -9197,6 +9249,9 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if let Err(e) = minimize::forget_gone(&mut store) {
+        eprintln!("could not tidy what is minimized: {e}");
+    }
 
     // One-shot: copy legacy per-item secrets into the consolidated blob
     // (secrets_v1) so steady state reads exactly one keychain item. Must run
@@ -9388,6 +9443,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             dashboard_view,
             dashboard_save,
+            dashboard_minimize,
             cockpit,
             containers,
             repos,

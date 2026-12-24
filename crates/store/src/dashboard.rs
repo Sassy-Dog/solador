@@ -182,6 +182,22 @@ pub struct DashboardTile {
     /// Full view. A store written before the setting reads as Cards.
     #[serde(default = "cards_layout")]
     pub repo_layout: String,
+    /// GitHub Repos tiles only: what a minimized owner's line says, `totals`
+    /// (its name and totals) or `nothing`. Any other word on disk reads as
+    /// `totals`.
+    #[serde(default = "owner_totals", deserialize_with = "de_minimized_owners")]
+    pub minimized_owners: String,
+}
+
+/// What is minimized on one tile, kept in [`crate::Settings::minimized`] and
+/// apart from the layout, so neither a layout save nor Undo changes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Minimized {
+    /// The whole tile is its title line.
+    pub tile: bool,
+    /// The sections that are one line: a repo owner in lower case, or a row id.
+    pub items: std::collections::BTreeSet<String>,
 }
 
 fn automatic_rows() -> String {
@@ -210,6 +226,15 @@ fn table_view() -> String {
 }
 fn cards_layout() -> String {
     "cards".into()
+}
+fn owner_totals() -> String {
+    "totals".into()
+}
+fn de_minimized_owners<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let read = Option::<String>::deserialize(d)?;
+    Ok(read
+        .filter(|value| value == "nothing")
+        .unwrap_or_else(owner_totals))
 }
 fn de_tile_row_span<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     read_ranged(d, TileRangeField::RowSpan)
@@ -258,6 +283,7 @@ impl DashboardTile {
             detail_view: table_view(),
             runner_full_view: table_view(),
             repo_layout: cards_layout(),
+            minimized_owners: owner_totals(),
             source,
         }
     }
@@ -376,6 +402,25 @@ mod tests {
             DashboardTile::new("h", "hosts", "H", "all").repo_layout,
             "cards"
         );
+    }
+
+    /// What a minimized owner shows: a store from before the setting, and one
+    /// edited by hand to a word nothing knows, both read as the default.
+    #[test]
+    fn minimized_owners_reads_totals_unless_it_says_nothing() {
+        let read = |value: Option<Value>| {
+            let mut raw = tile_json();
+            raw.as_object_mut().unwrap().remove("minimizedOwners");
+            if let Some(value) = value {
+                raw["minimizedOwners"] = value;
+            }
+            serde_json::from_value::<DashboardTile>(raw)
+                .unwrap()
+                .minimized_owners
+        };
+        assert_eq!(read(None), "totals");
+        assert_eq!(read(Some(json!("sideways"))), "totals");
+        assert_eq!(read(Some(json!("nothing"))), "nothing");
     }
 
     fn layout_with(key: &str, value: Value) -> Value {
