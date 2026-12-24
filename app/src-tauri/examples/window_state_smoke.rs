@@ -97,6 +97,13 @@ fn autosize(window: &tauri::WebviewWindow) {
     fit(500.0);
     near(height(), 500.0, "the fit after filling the screen");
     assert!(following.is_on());
+    // Maximizing goes back to that same height, and is still the operator's.
+    window.maximize().unwrap();
+    settle();
+    assert!(
+        !following.is_on(),
+        "maximizing to the last height left autosize on"
+    );
 }
 
 fn main() {

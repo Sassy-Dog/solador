@@ -46,14 +46,30 @@ const SETTLES: Duration = Duration::from_millis(300);
 /// The same, after leaving the maximized or full-screen state, which animates.
 const SETTLES_ANIMATED: Duration = Duration::from_secs(1);
 
+/// How long the height from before a fit still counts as the app's own.
+const BEFORE_COUNTS: Duration = Duration::from_secs(5);
+
 /// The height the app last set, and what else may still read as its own.
 struct Fitted {
     height: f64,
-    /// The height before that fit: a width drag held across it goes back there.
+    /// The height before that fit, and until when it counts: a width drag held
+    /// across the fit goes back there.
     before: f64,
+    before_until: Instant,
     /// The display it was fitted on ([`display`]).
     monitor: Option<String>,
     settling_until: Option<Instant>,
+}
+
+impl Fitted {
+    /// The window moved, which is all that arrives between two displays of one
+    /// scale. Still at the fitted height, it takes the fit along; at any other,
+    /// the resize that comes with it decides.
+    fn moved_to(&mut self, height: f64, monitor: Option<String>) {
+        if (height - self.height).abs() <= SLIP {
+            self.monitor = monitor;
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -66,8 +82,15 @@ enum Change {
 }
 
 /// Whose height is this? Compared with the fitted height and never with the
-/// previous event's, so a slow drag adds up.
-fn judge(fitted: Option<&Fitted>, height: f64, monitor: Option<&str>, now: Instant) -> Change {
+/// previous event's, so a slow drag adds up. `maximized` alone decides nothing:
+/// macOS says it of any window that fills the screen, a fitted one included.
+fn judge(
+    fitted: Option<&Fitted>,
+    height: f64,
+    monitor: Option<&str>,
+    maximized: bool,
+    now: Instant,
+) -> Change {
     let Some(fitted) = fitted else {
         return Change::Ours;
     };
@@ -75,7 +98,8 @@ fn judge(fitted: Option<&Fitted>, height: f64, monitor: Option<&str>, now: Insta
         return Change::NewDisplay;
     }
     let near = |own: f64| (height - own).abs() <= SLIP;
-    if near(fitted.height) || near(fitted.before) {
+    let went_back = !maximized && now < fitted.before_until && near(fitted.before);
+    if near(fitted.height) || went_back {
         Change::Ours
     } else if fitted.settling_until.is_some_and(|until| now < until) {
         Change::Settling
@@ -146,11 +170,29 @@ impl Autosize {
     pub fn watch(&self, window: &WebviewWindow, turned_off: impl Fn() + Send + 'static) {
         let autosize = self.clone();
         let tracked = window.clone();
-        window.on_window_event(move |event| {
-            if matches!(event, WindowEvent::Resized(_)) && autosize.resized(&tracked) {
-                turned_off();
-            }
+        window.on_window_event(move |event| match event {
+            WindowEvent::Resized(_) if autosize.resized(&tracked) => turned_off(),
+            WindowEvent::Moved(_) => autosize.moved(&tracked),
+            _ => {}
         });
+    }
+
+    fn moved(&self, window: &WebviewWindow) {
+        if !self.is_on() || window.is_minimized().unwrap_or(true) {
+            return;
+        }
+        let monitor = window
+            .current_monitor()
+            .ok()
+            .flatten()
+            .as_ref()
+            .map(display);
+        let Ok(height) = inner_height(window) else {
+            return;
+        };
+        if let Some(fitted) = self.lock().fitted.as_mut() {
+            fitted.moved_to(height, monitor);
+        }
     }
 
     /// Whether this resize turned autosize off.
@@ -168,6 +210,7 @@ impl Autosize {
         let Ok(height) = inner_height(window) else {
             return false;
         };
+        let maximized = window.is_maximized().unwrap_or(false);
         let now = Instant::now();
         let mut following = self.lock();
         let left_fullscreen = following.fullscreen && !fullscreen;
@@ -180,7 +223,13 @@ impl Autosize {
                 fitted.settling_until = Some(now + SETTLES_ANIMATED);
             }
         }
-        match judge(following.fitted.as_ref(), height, monitor.as_deref(), now) {
+        match judge(
+            following.fitted.as_ref(),
+            height,
+            monitor.as_deref(),
+            maximized,
+            now,
+        ) {
             Change::Ours => false,
             Change::Settling => {
                 if let Some(fitted) = following.fitted.as_mut() {
@@ -193,6 +242,7 @@ impl Autosize {
                 following.fitted = Some(Fitted {
                     height,
                     before: height,
+                    before_until: now,
                     monitor,
                     settling_until: Some(now + SETTLES_ANIMATED),
                 });
@@ -305,11 +355,13 @@ pub fn fit(
         }
         // macOS may send no resize once it has left full screen.
         following.fullscreen = false;
+        let now = Instant::now();
         following.fitted = Some(Fitted {
             height,
             before: inner.height,
+            before_until: now + BEFORE_COUNTS,
             monitor: monitor.as_ref().map(display),
-            settling_until: Some(Instant::now() + settles),
+            settling_until: Some(now + settles),
         });
     }
     window
@@ -360,6 +412,7 @@ mod tests {
         Fitted {
             height,
             before: 1000.0,
+            before_until: Instant::now() + BEFORE_COUNTS,
             monitor: Some("A".into()),
             settling_until: None,
         }
@@ -369,11 +422,17 @@ mod tests {
     fn a_height_near_the_fitted_one_is_ours() {
         let (at, now) = (fitted(800.0), Instant::now());
         for height in [800.0, 804.0, 796.0] {
-            assert_eq!(judge(Some(&at), height, Some("A"), now), Change::Ours);
+            assert_eq!(
+                judge(Some(&at), height, Some("A"), false, now),
+                Change::Ours
+            );
         }
         // Against the fitted height, not the last one, so a slow drag adds up.
         for height in [805.0, 795.0, 700.0] {
-            assert_eq!(judge(Some(&at), height, Some("A"), now), Change::Dragged);
+            assert_eq!(
+                judge(Some(&at), height, Some("A"), false, now),
+                Change::Dragged
+            );
         }
     }
 
@@ -384,9 +443,15 @@ mod tests {
             settling_until: Some(now + Duration::from_secs(1)),
             ..fitted(800.0)
         };
-        assert_eq!(judge(Some(&at), 1200.0, Some("A"), now), Change::Settling);
+        assert_eq!(
+            judge(Some(&at), 1200.0, Some("A"), false, now),
+            Change::Settling
+        );
         let later = now + Duration::from_secs(2);
-        assert_eq!(judge(Some(&at), 1200.0, Some("A"), later), Change::Dragged);
+        assert_eq!(
+            judge(Some(&at), 1200.0, Some("A"), false, later),
+            Change::Dragged
+        );
     }
 
     /// A width drag held across a fit carries on from the size it began with.
@@ -394,21 +459,63 @@ mod tests {
     fn the_height_before_the_last_fit_is_ours() {
         let at = fitted(800.0);
         assert_eq!(
-            judge(Some(&at), 1000.0, Some("A"), Instant::now()),
+            judge(Some(&at), 1000.0, Some("A"), false, Instant::now()),
             Change::Ours
+        );
+    }
+
+    /// Minutes later, or by maximizing, that same height is the operator's.
+    #[test]
+    fn the_height_before_the_last_fit_stops_counting() {
+        let (at, now) = (fitted(800.0), Instant::now());
+        assert_eq!(
+            judge(Some(&at), 1000.0, Some("A"), true, now),
+            Change::Dragged
+        );
+        let later = now + BEFORE_COUNTS + Duration::from_secs(1);
+        assert_eq!(
+            judge(Some(&at), 1000.0, Some("A"), false, later),
+            Change::Dragged
+        );
+        // A window autosize itself made fill the screen is "maximized" on macOS.
+        assert_eq!(
+            judge(Some(&at), 800.0, Some("A"), true, later),
+            Change::Ours
+        );
+    }
+
+    /// Between displays of one scale only a move arrives, never a resize.
+    #[test]
+    fn a_move_to_another_display_takes_the_fit_along() {
+        let mut at = fitted(800.0);
+        at.moved_to(800.0, Some("B".into()));
+        let now = Instant::now();
+        assert_eq!(
+            judge(Some(&at), 700.0, Some("B"), false, now),
+            Change::Dragged
+        );
+        // A height that is not the fit's is left for the resize to judge.
+        let mut at = fitted(800.0);
+        at.moved_to(600.0, Some("B".into()));
+        assert_eq!(
+            judge(Some(&at), 600.0, Some("B"), false, now),
+            Change::NewDisplay
         );
     }
 
     #[test]
     fn nothing_fitted_yet_is_never_a_drag() {
-        assert_eq!(judge(None, 640.0, Some("A"), Instant::now()), Change::Ours);
+        assert_eq!(
+            judge(None, 640.0, Some("A"), false, Instant::now()),
+            Change::Ours
+        );
     }
 
     #[test]
     fn another_display_is_not_a_drag() {
         let at = fitted(800.0);
         assert_eq!(
-            judge(Some(&at), 600.0, Some("B"), Instant::now()),
+            judge(Some(&at), 600.0, Some("B"), false, Instant::now()),
             Change::NewDisplay
         );
     }

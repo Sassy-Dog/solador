@@ -15,8 +15,8 @@ const heights = (page) => page.evaluate(() => ({
   viewportHeight: document.documentElement.clientHeight,
 }));
 const forget = (page) => page.evaluate(() => { window.__CALLS__.length = 0; });
-// Longer than the wait for a steady height, and at least one reading.
-const quiet = (page) => page.waitForTimeout(1300);
+// Longer than the longest wait for a steady height, which spans a reading.
+const quiet = (page) => page.waitForTimeout(2600);
 
 async function openOn(page, baseURL, prepare = null) {
   await openDashboard(page, baseURL, false, (view) => { view.autosize = true; prepare?.(view); });
@@ -120,11 +120,57 @@ test("a height that comes back within the wait asks for nothing", async ({ page,
   await page.evaluate(async () => {
     const el = document.body.appendChild(document.createElement("div"));
     el.style.height = "200px";
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // On screen for one reading, as a row or a load failure can be.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
     el.remove();
   });
   await quiet(page);
   expect(await fits(page)).toEqual([]);
+});
+
+// layout-stability.js holds every tile at its tallest, so removing rows alone
+// leaves the page as tall as it was.
+test("rows that go away for good give their height back", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openOn(page, baseURL);
+  await expect.poll(async () => (await fits(page)).length).toBe(1);
+  const tall = (await fits(page))[0].contentHeight;
+  const cut = (n) => page.evaluate(async (n) => {
+    const view = await window.__TAURI__.core.invoke("dashboard_view", {});
+    window.__ALL_ROWS__ ||= view.sources.map((s) => [s.id, s.rows]);
+    for (const [id, rows] of window.__ALL_ROWS__) window.__SET_SOURCE_ROWS__(id, rows.slice(0, n));
+  }, n);
+  // One empty reading moves nothing.
+  await cut(1);
+  await page.waitForTimeout(1000);
+  await cut(99);
+  await forget(page);
+  await page.waitForTimeout(4500);
+  expect(await fits(page)).toEqual([]);
+
+  await cut(1);
+  await expect.poll(async () => (await fits(page)).at(-1)?.contentHeight ?? tall, { timeout: 12000 }).toBeLessThan(tall - 50);
+  expect((await fits(page)).at(-1)).toEqual({ ...(await heights(page)), auto: true });
+});
+
+test("a width drag that goes back to its old height is fitted again", async ({ page, baseURL }) => {
+  await openOn(page, baseURL);
+  await expect.poll(async () => (await fits(page)).length).toBe(1);
+  const [{ contentHeight, viewportHeight }] = await fits(page);
+  // The window takes the fitted height, then a drag still held puts it back.
+  await page.setViewportSize({ width: 1280, height: contentHeight });
+  await quiet(page);
+  await forget(page);
+  await page.setViewportSize({ width: 1280, height: viewportHeight });
+  await expect.poll(() => fits(page)).toEqual([{ contentHeight, viewportHeight, auto: true }]);
+});
+
+test("a page one point too tall is fitted", async ({ page, baseURL }) => {
+  await openOn(page, baseURL);
+  await expect.poll(async () => (await fits(page)).length).toBe(1);
+  const { contentHeight } = await heights(page);
+  await forget(page);
+  await page.setViewportSize({ width: 1280, height: contentHeight - 1 });
+  await expect.poll(() => fits(page)).toEqual([{ contentHeight, viewportHeight: contentHeight - 1, auto: true }]);
 });
 
 test("a height the screen cannot give is asked for once", async ({ page, baseURL }) => {

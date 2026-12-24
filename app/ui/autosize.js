@@ -2,13 +2,17 @@
 // measures the page and asks; Rust (`window_fit.rs`) resizes the window, and
 // turns Autosize off when its height is changed by hand.
 (function () {
-  // The height has to hold this long, so a passing change moves nothing.
-  const STEADY_MS = 250;
+  // The height has to hold this long, so a passing change moves nothing: longer
+  // than one reading, or shortly after a press, a key or a resize, just a moment.
+  const STEADY_MS = 1250, STEADY_ACTED_MS = 250, ACTED_MS = 1000;
+  // How many readings in a row the page has to be shorter than the space its
+  // tiles hold (layout-stability.js) before that space is given back.
+  const SHORT_READINGS = 4;
   // At launch the window keeps its height until every source has a first
   // reading, or it would shrink to the loading tiles and grow back.
   const LAUNCH_MS = 10000;
   let on = false, ready = false, firstSeen = null;
-  let timer = null;
+  let timer = null, actedAt = -Infinity, shortReadings = 0;
   // The heights last asked about. The same ones are never asked twice, so a
   // height the screen cannot give is not asked for forever.
   let asked = null;
@@ -29,7 +33,8 @@
 
   function schedule() {
     clearTimeout(timer);
-    timer = on ? setTimeout(follow, STEADY_MS) : null;
+    const acted = performance.now() - actedAt < ACTED_MS;
+    timer = on ? setTimeout(follow, acted ? STEADY_ACTED_MS : STEADY_MS) : null;
   }
   async function follow() {
     timer = null;
@@ -40,8 +45,11 @@
     // A larger display may give what the last one could not.
     const key = `${now.contentHeight} ${now.viewportHeight} ${screen.availHeight}`;
     if (key === asked) return;
-    if (asked !== null && Math.abs(now.contentHeight - now.viewportHeight) <= 1) return;
+    const slack = now.viewportHeight - now.contentHeight;
+    const settled = asked !== null && slack >= 0 && slack <= 1;
+    // Kept either way: a window put back to an earlier height is asked about again.
     asked = key;
+    if (settled) return;
     try {
       // `false`: full screen or minimized. Ask again once it is back.
       if (await callRust("window_fit_height", { ...now, auto: true }) === false) asked = null;
@@ -53,11 +61,23 @@
   function show(enabled) {
     if (enabled !== on) {
       on = enabled;
+      shortReadings = 0;
       asked = null;
       schedule();
     }
     fitButton?.setAttribute("aria-pressed", String(on));
     autoItem?.setAttribute("aria-checked", String(on));
+  }
+  function acted() {
+    actedAt = performance.now();
+  }
+  function giveBackSpace() {
+    if (!on || !ready || settingsOpen) { shortReadings = 0; return; }
+    const spare = document.body.getBoundingClientRect().height - window.soladorLayout.naturalHeight();
+    shortReadings = spare > 1 ? shortReadings + 1 : 0;
+    if (shortReadings < SHORT_READINGS) return;
+    shortReadings = 0;
+    window.soladorLayout.release();
   }
   /** A reading arrived. Off without being asked here means the height was
    *  changed by hand. */
@@ -70,6 +90,8 @@
     if (dropped) say(model.labels.autosizeOff);
     // Not `schedule`: a reading a second must not keep putting the wait off.
     if (on && !timer) schedule();
+    // After this reading is painted, not before.
+    requestAnimationFrame(giveBackSpace);
   }
 
   function close(refocus = false) {
@@ -161,7 +183,11 @@
     if (menu && !group.contains(e.target)) close();
   });
   new ResizeObserver(schedule).observe(document.body);
-  addEventListener("resize", schedule);
+  for (const type of ["pointerdown", "pointerup", "keydown"]) addEventListener(type, acted, true);
+  addEventListener("resize", () => {
+    acted();
+    schedule();
+  });
 
   window.soladorAutosize = { mount, paint, fitOnce };
 })();
