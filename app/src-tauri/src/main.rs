@@ -8220,8 +8220,8 @@ fn dump_crons(kind: crons::Fixture, stale: bool) -> Value {
 /// assert an id against. Deliberately mixed — one enabled host with a token
 /// and a hidden volume, one disabled host with neither, two credentials stored
 /// and two not — so the Playwright suite exercises both sides of every badge.
-fn dump_settings() -> Value {
-    let mut view = dump_settings_view();
+fn dump_settings(every_source: bool) -> Value {
+    let mut view = dump_settings_view(every_source);
     // What Settings opened with route `setup` carries, so the specs take the
     // setup page's words and rows from Rust rather than typing them (#871).
     let rows = view["connections"]["rows"]
@@ -8232,7 +8232,10 @@ fn dump_settings() -> Value {
     view
 }
 
-fn dump_settings_view() -> Value {
+/// `every_source` (`--every-source`) also adds each source the ordinary fixture
+/// leaves out, so the settings search specs reach every source's page. Separate,
+/// because the other specs add those sources to the ordinary one themselves.
+fn dump_settings_view(every_source: bool) -> Value {
     let settings = store::Settings {
         local_hidden_volume_mounts: vec!["/Volumes/Time Machine".into()],
         // Sentry's token is stored below, and a token without its slug is a row
@@ -8280,7 +8283,7 @@ fn dump_settings_view() -> Value {
     // disabled with no token and nothing attributed (so the "No token" badge
     // and the *absent* prompt are covered too).
     let accounts = dump_accounts();
-    let stored = StoredSecrets {
+    let mut stored = StoredSecrets {
         neon: settings::StoredKey::Absent,
         sentry: settings::StoredKey::Stored,
         vercel: settings::StoredKey::Stored,
@@ -8324,6 +8327,29 @@ fn dump_settings_view() -> Value {
         // floor is the one that guards spend.
         panel_intervals: std::collections::BTreeMap::from([("azure_cost".to_owned(), 6 * 3600)]),
         ..settings
+    };
+    let settings = if every_source {
+        for key in [
+            &mut stored.neon,
+            &mut stored.actions_billing,
+            &mut stored.anthropic_admin,
+            &mut stored.openai_admin,
+            &mut stored.copilot_personal,
+        ] {
+            *key = settings::StoredKey::Stored;
+        }
+        store::Settings {
+            actions_billing_org: "acme".into(),
+            copilot_org_enabled: true,
+            copilot_username: "sample-user".into(),
+            copilot_seat_enabled: true,
+            copilot_personal_billing_enabled: true,
+            antigravity_plan_usage_enabled: true,
+            service_health_enabled: true,
+            ..settings
+        }
+    } else {
+        settings
     };
     let facts = openclaw::fixture_state(openclaw::Fixture::Pairing).settings_facts();
     // Two, and one of them disabled, so the Services tab's row renders in both
@@ -8593,7 +8619,7 @@ fn dump_dashboard_of(layout: &store::DashboardLayout) -> Value {
 /// Settings fixture's own Sources page marks as needing setup, from the same
 /// builder, so the two fixtures say the same thing.
 fn dump_chips_dashboard() -> Value {
-    let settings = dump_settings();
+    let settings = dump_settings(false);
     let rows = settings["connections"]["rows"]
         .as_array()
         .cloned()
@@ -8882,7 +8908,10 @@ fn run_dump(args: &[String]) -> bool {
         return true;
     }
     if let Some(path) = dump_flag_path(args, "--dump-settings", "sample-settings.json") {
-        write_json(&path, &dump_settings());
+        write_json(
+            &path,
+            &dump_settings(args.iter().any(|arg| arg == "--every-source")),
+        );
         return true;
     }
     if let Some(path) = dump_flag_path(args, "--dump-containers", "sample-containers.json") {

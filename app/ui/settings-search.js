@@ -110,7 +110,6 @@
     window.soladorFields.arrange(results, null, [...shown.values()].map((row) => row.button));
     $("settingsTabs").hidden = Boolean(query);
     results.hidden = !wanted.length;
-    status.hidden = !query;
     const said = !query ? "" : wanted.length === 1 ? search.one
       : wanted.length ? search.many.replace("{count}", String(wanted.length))
         : search.none.replace("{query}", () => query);
