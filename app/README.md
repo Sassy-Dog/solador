@@ -3732,7 +3732,8 @@ screen stops at the screen's height and scrolls. Tiles hold their tallest height
 (`layout-stability.js`); with Autosize on, that space is given back once the page
 has been shorter for four readings in a row, so the window shrinks when rows go.
 With it on, the Hidden tiles library's lists are capped at 440px rather than also
-at a share of the window's height, or each fit would change the next.
+at a share of the window's height, or each fit would change the next. In a dashboard
+560px wide or less the list of tiles is capped at 240px, with Autosize on or off.
 
 Rust turns it off when the window's height is changed by hand (`judge` in
 `src/window_fit.rs`): more than 4 points from the height the app last set, by a

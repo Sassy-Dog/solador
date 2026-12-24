@@ -8231,8 +8231,9 @@ fn dump_crons(kind: crons::Fixture, stale: bool) -> Value {
 /// Fixed uuids (not `Host::new`'s v4) so the file is byte-stable across dumps:
 /// a fixture that changes on every regeneration is a fixture a test cannot
 /// assert an id against. Deliberately mixed — one enabled host with a token
-/// and a hidden volume, one disabled host with neither, two credentials stored
-/// and two not — so the Playwright suite exercises both sides of every badge.
+/// and a hidden volume, one disabled host with neither, Sentry's and Vercel's
+/// keys stored and the other sources' not — so the Playwright suite exercises
+/// both sides of every badge.
 fn dump_settings() -> Value {
     let mut view = dump_settings_view();
     // What Settings opened with route `setup` carries, so the specs take the
