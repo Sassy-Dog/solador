@@ -951,6 +951,9 @@ pub struct Settings {
     /// cockpit. No field-level serde default, so [`Settings::default`] is the
     /// one place the answer lives.
     pub show_window_size: bool,
+    /// The window's height follows its content. The menu beside the toolbar's
+    /// Fit window to tiles; changing the height by hand turns it off.
+    pub autosize_window: bool,
     /// Editable CSS-px cutoffs separating the three overview layout breakpoints
     /// (`compact`, `standard`, `wide`). Settings → Window.
     pub layout_breakpoints: LayoutBreakpoints,
@@ -1146,6 +1149,7 @@ impl Default for Settings {
             codex_plan_usage_enabled: false,
             antigravity_plan_usage_enabled: false,
             show_window_size: false,
+            autosize_window: false,
             layout_breakpoints: LayoutBreakpoints::default(),
             claude_local_logs_enabled: false,
             local_monitoring_enabled: false,
@@ -1350,6 +1354,15 @@ mod tests {
         assert!(shown.show_window_size);
     }
 
+    #[test]
+    fn a_store_without_autosize_has_it_off() {
+        let s: Settings = serde_json::from_str("{}").expect("deserialize");
+        assert!(!s.autosize_window);
+        let on: Settings =
+            serde_json::from_str(r#"{"autosize_window":true}"#).expect("deserialize");
+        assert!(on.autosize_window);
+    }
+
     /// The two preferences with no UI on either side: a store file written
     /// before either existed must still opt *in*, because the original's
     /// `WorkflowDisplayOptions()` default is `true` and an upgrade that
@@ -1408,6 +1421,7 @@ mod tests {
             codex_plan_usage_enabled: true,
             antigravity_plan_usage_enabled: true,
             show_window_size: true,
+            autosize_window: true,
             layout_breakpoints: LayoutBreakpoints {
                 compact_max_px: 760,
                 wide_min_px: 1440,

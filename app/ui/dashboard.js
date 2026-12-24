@@ -266,6 +266,35 @@
     controls.hidden = !controls.childElementCount;
     return controls;
   }
+  function fitControl() {
+    const more = iconButton(L("fitMenu"), "fitMenu", "m7 10 5 5 5-5");
+    more.classList.add("db-fit-more");
+    return window.soladorAutosize.mount({
+      fit: iconButton(L("fitHeight"), "fitHeight", "M4 3h16M4 21h16M12 7v10M9 10l3-3 3 3M9 14l3 3 3-3"),
+      more,
+      labels: model.labels,
+      // In the page it takes room, so it goes away by itself.
+      tell(message) {
+        status(message);
+        setTimeout(() => { if (note?.message === message) status(""); }, 6000);
+      },
+      async change(enabled) {
+        // A reading asked for before the save still says the old state.
+        acknowledgementVersion++;
+        try {
+          await callRust("window_set_autosize", { enabled });
+          model.autosize = enabled;
+          status("");
+          return true;
+        } catch (e) {
+          status(String(e), true, '[data-action="fitHeight"]');
+          return false;
+        } finally {
+          acknowledgementVersion++;
+        }
+      },
+    });
+  }
   function makeChrome() {
     const chrome = node("header", "db-chrome");
     appChrome = chrome;
@@ -295,7 +324,7 @@
     actions.append(
       iconButton(L("add"), "catalog", "M12 5v14M5 12h14"),
       iconButton(L("undo"), "undo", "M9 4 4 9l5 5M4 9h10a6 6 0 0 1 0 12h-3"),
-      iconButton(L("fitHeight"), "fitHeight", "M4 3h16M4 21h16M12 7v10M9 10l3-3 3 3M9 14l3 3 3-3"),
+      fitControl(),
       iconButton(L("edit"), "edit", "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M16 3a2.12 2.12 0 0 1 3 3l-9 9-4 1 1-4ZM14 5l3 3"),
       iconButton(L("settings"), "settings", "m9 3-.5 2-2 1L4.5 5.5l-2 3.5L4 10.5v3L2.5 15l2 3.5 2-.5 2 1 .5 2h4l.5-2 2-1 2 .5 2-3.5-1.5-1.5v-3L19.5 9l-2-3.5-2 .5-2-1-.5-2ZM14.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z"),
     );
@@ -1043,7 +1072,8 @@
     edit.setAttribute("aria-pressed", String(editing && mode === "overview"));
     text(edit.querySelector(".db-tooltip"), editLabel);
     q('[data-action="edit"]').disabled = busy || !window.__TAURI__;
-    q('[data-action="fitHeight"]').disabled = !window.__TAURI__;
+    for (const name of ["fitHeight", "fitMenu"])
+      q(`[data-action="${name}"]`).disabled = !window.__TAURI__;
     q('[data-action="overview"]').hidden = mode !== "full";
     q('[data-action="catalog"]').hidden = !editing || mode !== "overview";
     q('[data-action="undo"]').hidden = !editing || mode !== "overview";
@@ -1107,6 +1137,7 @@
   let watcher = null, watcherReads = false, unpainted = false;
   function setModel(next) {
     model = next;
+    window.soladorAutosize.paint(model);
     watcher?.(model);
   }
   // `covered` reads although Settings is over the dashboard.
@@ -2185,16 +2216,8 @@
       return;
     }
     if (action === "fitHeight") {
-      // The body has no height of its own (no 100vh, no overflow), so its box
-      // is exactly the tiles plus the same padding as the sides.
-      // scrollHeight would never shrink below the viewport. Rust moves the
-      // window by the gap between the two, so the title bar never has to be
-      // known here.
       try {
-        await callRust("window_fit_height", {
-          contentHeight: Math.ceil(document.body.getBoundingClientRect().height),
-          viewportHeight: document.documentElement.clientHeight,
-        });
+        await window.soladorAutosize.fitOnce();
         status("");
       } catch (e) {
         status(String(e), true, '[data-action="fitHeight"]');

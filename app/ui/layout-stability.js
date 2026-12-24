@@ -77,6 +77,25 @@
     });
     schedule();
   };
+  // For Autosize, which has to give the space back once the rows are gone for
+  // good. `naturalHeight` is the page's height without any floor, measured in
+  // one task so nothing is painted in between; `release` drops the floors.
+  window.soladorLayout = {
+    naturalHeight() {
+      const floors = [...tracked.keys()].map((element) => [element, element.style.minHeight]);
+      const { scrollX, scrollY } = window;
+      for (const [element] of floors) element.style.minHeight = '';
+      const height = document.body.getBoundingClientRect().height;
+      for (const [element, floor] of floors) element.style.minHeight = floor;
+      // A page scrolled past the shorter height was moved up by measuring it.
+      if (window.scrollY !== scrollY) window.scrollTo(scrollX, scrollY);
+      return height;
+    },
+    release() {
+      released = true;
+      schedule();
+    },
+  };
   new MutationObserver(discover).observe(document.body, {childList:true, subtree:true, attributes:true, attributeFilter:['data-detail-state', 'data-full-source', 'data-full-tile']});
   discover();
 })();

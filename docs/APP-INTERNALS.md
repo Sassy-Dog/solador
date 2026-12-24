@@ -1291,7 +1291,10 @@
   and keeps its width. No `core:window:*` permission that resizes is granted
   (the only window grants are macOS's two drag-region ones,
   `capabilities/macos-titlebar.json`), so the frontend never resizes the window
-  itself.
+  itself. The arrow beside it opens **Fit now** and **Autosize**
+  (`app/ui/autosize.js`): the same command asked for whenever the content's height
+  settles, until Rust sees the window's height leave the one it last set
+  (app/README.md, **Remembered window size and position**).
   Tooltips appear on hover or keyboard focus. Dashboard action successes are
   announced and also painted as a non-live `.db-action-note` in the open
   inspector (else directly under the sticky toolbar) until

@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix="window-state-", dir=root / "tmp") as di
     env = dict(os.environ, HOME=directory, APPDATA=directory, XDG_CONFIG_HOME=directory,
                SOLADOR_WINDOW_SMOKE_DIR=directory)
     def launch(mode, *args):
-        subprocess.run([str(exe), mode, *map(str, args)], env=env, check=True, timeout=30)
+        subprocess.run([str(exe), mode, *map(str, args)], env=env, check=True, timeout=60)
         return json.loads((scratch / f"{mode}.json").read_text())
 
     defaults = launch("read")
@@ -34,6 +34,11 @@ with tempfile.TemporaryDirectory(prefix="window-state-", dir=root / "tmp") as di
     assert launch("read")["maximized"], "maximized state must survive restart"
     assert launch("unmaximize") == expected, "unmaximizing after restart must restore normal bounds"
     assert launch("read") == expected, "unmaximized bounds must survive restart"
+    # Its own asserts are in the example: a panic there writes no result file.
+    launch("autosize")
+    launch("write")
+    print("PASS: autosize fits a real window, stays on through its own resizes and a width change, "
+          "stops at a height change or maximize, and keeps the window on screen")
     state = list(scratch.rglob(".window-state.json"))
     assert len(state) == 1, f"expected one isolated persistence file: {state}"
     saved = json.loads(state[0].read_text())

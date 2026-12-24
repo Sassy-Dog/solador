@@ -4564,6 +4564,41 @@ fn dashboard_view_carries_the_window_size_readout_only_when_asked() {
     );
 }
 
+/// Autosize is off until asked for, travels on the overview's own reading,
+/// and a drag that turns it off is saved, so a relaunch does not bring it back.
+#[test]
+fn autosize_is_saved_on_and_a_drag_saves_it_off() {
+    let (dir, _rt, app) = app_with_remotes(0);
+    let on_disk = || {
+        let text = std::fs::read_to_string(dir.path().join("store.json")).unwrap();
+        serde_json::from_str::<Value>(&text).unwrap()["settings"]["autosize_window"].clone()
+    };
+    assert_eq!(dashboard_view_in(1400.0, &app)["autosize"], false);
+    set_autosize(&app, true).unwrap();
+    assert_eq!(dashboard_view_in(1400.0, &app)["autosize"], true);
+    assert_eq!(on_disk(), true);
+    autosize_dragged_off(&app);
+    assert_eq!(dashboard_view_in(1400.0, &app)["autosize"], false);
+    assert_eq!(on_disk(), false);
+}
+
+/// A save that fails leaves the setting as it was, except after a drag: the
+/// window has stopped following, so the page must hear that.
+#[test]
+fn autosize_that_cannot_be_saved_still_matches_the_window() {
+    let (_dir, _rt, app) = app_with_remotes(0);
+    set_autosize(&app, true).unwrap();
+    break_store_saves(&app);
+    let refused = set_autosize(&app, false).unwrap_err();
+    assert!(
+        refused.starts_with("Could not save the autosize setting: "),
+        "{refused}"
+    );
+    assert_eq!(dashboard_view_in(1400.0, &app)["autosize"], true);
+    autosize_dragged_off(&app);
+    assert_eq!(dashboard_view_in(1400.0, &app)["autosize"], false);
+}
+
 /// A tile's row gap is the tile's own, carried on `dashboard_view`, so a
 /// tile's Full view has it before any `cockpit` response (#646, #647). Zero
 /// travels as a value: the frontend only paints a finite key. Two tiles of
