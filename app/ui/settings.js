@@ -412,18 +412,19 @@ function navItem(item) {
     if (narrow.matches) focusHeading();
     else currentItem()?.focus({ preventScroll: true });
   };
-  b.addEventListener("click", () => {
-    if (alreadyOpen(item.page)) {
-      dismissQuestion();
-      const covered = narrow.matches && $s("settings").dataset.pane === "list";
-      showPane("page");
-      if (covered) scrollTo(0, pageScroll);
-      land();
-      return;
-    }
-    visit(item.page, {}, land);
-  });
+  b.addEventListener("click", () => choose(item.page, land));
   return b;
+}
+
+/** Opens `page` and then `land`s; one that is `open` stays as it is, typed text
+ *  included. */
+function choose(page, land, open = alreadyOpen(page)) {
+  if (!open) { visit(page, {}, land); return; }
+  dismissQuestion();
+  const covered = narrow.matches && $s("settings").dataset.pane === "list";
+  showPane("page");
+  if (covered) scrollTo(0, pageScroll);
+  land();
 }
 
 /** The list of every page (`settings::nav_section`), painted as Rust sent it. */
@@ -433,6 +434,7 @@ function renderNav() {
   bar.setAttribute("aria-label", nav.label);
   bar.replaceChildren(...nav.groups.map(navGroup));
   $s("settingsBack").textContent = nav.backLabel;
+  window.soladorSettingsSearch.paint(nav, S.view.search);
 }
 
 function navGroup(group) {
@@ -483,6 +485,7 @@ function heard(model) {
   if (JSON.stringify(groups[at]) !== JSON.stringify(model.tilesGroup)) {
     groups[at] = model.tilesGroup;
     paintTilesGroup(model.tilesGroup);
+    window.soladorSettingsSearch.paint();
   }
   paintUndo();
   if (!isTilePage(S.page)) { livePage()?.repaint(); return; }
@@ -1948,6 +1951,14 @@ function leave(next, ticks) {
   keep.focus();
 }
 
+/** Answers the unsaved question, if it is up, by keeping the edit. */
+function keepEditing() {
+  const question = $s("settingsConfirm");
+  if (question.hidden) return false;
+  question.querySelector(".primary").click();
+  return true;
+}
+
 /** The row a `source:` page is for, or undefined once it is gone. */
 const sourceRow = (page) => S.view.connections.rows.find((row) => `source:${row.id}` === page);
 
@@ -2743,7 +2754,7 @@ function walkEditor(entry) {
     const at = document.activeElement;
     if (page.contains(at) && at !== page.querySelector("h2")) return;
     // Chosen from the list, where the operator may be moving on by keyboard.
-    if ($s("settingsTabs").contains(document.activeElement)) return;
+    if ($s("settingsSide").contains(document.activeElement)) return;
     // From the heading, the page stays at its top: the control may be far down.
     page.querySelector("[data-walk-focus]")?.focus({ preventScroll: page.contains(at) });
   });
@@ -3249,6 +3260,7 @@ async function finishCloseSettings() {
   lastUsed = null;
   $s("settingsBody").replaceChildren();
   $s("settingsBody").dataset.livePage = "";
+  window.soladorSettingsSearch.clear();
   window.soladorDashboard?.watch(null);
   dismissQuestion();
   // ...and puts it back.
@@ -3274,11 +3286,9 @@ function closeSettings() {
 // Settings open: one press must not also close the Full view underneath.
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.repeat || event.defaultPrevented || event.isComposing || !settingsOpen) return;
-  const question = $s("settingsConfirm");
   // Unlike Done or Cancel, Escape is easily pressed by accident, so ticks made in
   // a source's steps count as unsaved too.
-  if (question.hidden) navigate(finishCloseSettings, { ticks: true });
-  else question.querySelector(".primary").click();
+  if (!keepEditing()) navigate(finishCloseSettings, { ticks: true });
 });
 
 // The toolbar's Settings button is the overview's (dashboard.js builds it), so
@@ -3292,7 +3302,7 @@ $s("settingsClose").addEventListener("click", closeSettings);
 $s("settingsBack").addEventListener("click", () => {
   pageScroll = scrollY;
   showPane("list");
-  currentItem()?.focus();
+  if (!window.soladorSettingsSearch.back()) currentItem()?.focus();
 });
 
 $s("settingsBody").addEventListener("focusin", (event) => { lastUsed = event.target; });
@@ -3303,6 +3313,11 @@ window.soladorSettings = {
   open: openSettings,
   /** A tile's page asks for another: the one just added, say. */
   goTo,
+  /** A search result: `page` at `focus`, or at its heading. The kinds to add are
+   *  not on Add source while a source's steps are open there. */
+  openAt: (page, focus) => choose(page, () => focusSetting(focus), alreadyOpen(page) && !(focus && page === "add-source")),
+  revealCurrent,
+  keepEditing,
   settleQuestion,
 };
 

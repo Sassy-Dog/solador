@@ -141,11 +141,11 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
         view.tiles = (previewTile ? [previewTile] : layout.tiles.filter(t => !t.hidden)).map(projectTile).map(minimize);
         view.hiddenTiles = layout.tiles.filter(t => t.hidden).map(projectTile).map(minimize);
         // `dashboard::tiles_group`'s order; its own Rust tests pin the words.
-        const entry = (t) => ({ page: `tile:${t.id}`, title: t.title, note: t.hidden ? "Hidden" : null });
+        const entry = (t) => ({ page: `tile:${t.id}`, source: t.source, title: t.title, note: t.hidden ? "Hidden" : null });
         view.tilesGroup.items = [
           ...layout.tiles.filter((t) => !t.hidden).map(entry), ...layout.tiles.filter((t) => t.hidden).map(entry),
           ...view.sources.filter((s) => !layout.tiles.some((t) => t.source === s.id))
-            .map((s) => ({ page: `tile-type:${s.id}`, title: s.title, note: "Not on dashboard" })),
+            .map((s) => ({ page: `tile-type:${s.id}`, source: s.id, title: s.title, note: "Not on dashboard" })),
         ];
         return view;
       }

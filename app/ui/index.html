@@ -247,7 +247,13 @@
       <button class="btn" id="settingsClose" type="button"></button>
     </div>
     <div class="settings-shell">
-      <nav class="tabs settings-nav" id="settingsTabs"></nav>
+      <div class="settings-side" id="settingsSide">
+        <!-- Not an edit, so leaving never asks about it (`unappliedEdits`). -->
+        <input class="input" id="settingsSearch" type="search" autocomplete="off" data-save-on-change="true" />
+        <p class="help" id="settingsFound" role="status" hidden></p>
+        <div class="settings-nav" id="settingsResults" role="group" hidden></div>
+        <nav class="tabs settings-nav" id="settingsTabs"></nav>
+      </div>
       <div class="settings-content">
         <button class="btn" id="settingsBack" type="button"></button>
         <div id="settingsConfirm" hidden></div>
@@ -353,5 +359,6 @@
   <script src="tile-shared.js"></script>
   <script src="tile-settings.js"></script>
   <script src="refresh-rates.js"></script>
+  <script src="settings-search.js"></script>
 </body>
 </html>
