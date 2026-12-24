@@ -427,3 +427,23 @@ test("a removed tile's Detail keeps to that tile's repos", async ({ page, baseUR
   await inspector.locator('[data-action="detail-view"][data-id="list"]').click();
   await expect(page.locator(".db-live-note")).toHaveText("That tile is no longer on the overview.");
 });
+
+test("a removed tile's Detail still does not name what was minimized in it", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "owners", (view) => {
+    for (const s of [...view.tiles, view.sources.find((s) => s.id === "ghWorkflows")])
+      s.warnings = [{ text: "1 repo has no account: acme/orphan", color: "#e0a03a" }];
+  });
+  const inspector = page.locator(".db-inspector");
+  await arrow(tile(page, "repos-all"), "acme").click();
+  await openView(page, "repos-all", "Detail");
+  await expect(inspector).toContainText("a minimized repo");
+  await page.evaluate(() => {
+    const layout = window.__LAYOUT__();
+    layout.tiles = layout.tiles.filter((t) => t.id !== "repos-all");
+    window.__SET_LAYOUT__(layout);
+  });
+  await expect(tile(page, "repos-all")).toHaveCount(0);
+  await readings(page, 2);
+  await expect(inspector).toContainText("caliper");
+  for (const name of ["cogwheel", "orphan"]) await expect(inspector).not.toContainText(name);
+});

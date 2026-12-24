@@ -637,9 +637,12 @@ test('the AI Usage tile keeps a Claude Code row, reading —, while the logs are
   const style = await reason.evaluate(el => { const c = getComputedStyle(el); return [c.whiteSpace, c.textOverflow, c.overflow]; });
   expect(style).toEqual(['nowrap', 'ellipsis', 'hidden']);
   expect(await reason.evaluate(el => getComputedStyle(el).textAlign), 'after the dash, not at the right edge').toBe('left');
-  const sizeOf = (loc) => loc.evaluate(el => getComputedStyle(el).fontSize);
-  const plain = tile(page, 'aiUsage').locator('.db-item:not(.db-item-reasoned) > .db-value').first();
-  expect(await sizeOf(row.locator('.db-value')), 'the dash is sized like any value').toBe(await sizeOf(plain));
+  // Both in one read: the tile is rebuilt on every reading, and an element
+  // replaced between finding and measuring it has no style.
+  const [dash, plain] = await tile(page, 'aiUsage').evaluate(el => ['.db-item-reasoned', '.db-item:not(.db-item-reasoned)']
+    .map(item => getComputedStyle(el.querySelector(`${item} > .db-value`)).fontSize));
+  expect(dash, 'the dash is sized like any value').toBe(plain);
+  expect(dash).toMatch(/px$/);
 });
 
 // #925: a long reason is cut by an ellipsis on the row's one line; the row is as
