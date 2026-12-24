@@ -15,7 +15,11 @@
     // The click follows the release in the same task, so go on in a later one.
     if (waiting.length) setTimeout(() => waiting.splice(0).forEach((go) => go()));
   }
-  addEventListener("pointerdown", (event) => { if (event.button === 0 && event.isPrimary) held = true; }, true);
+  // Not on a menu: it opens on the press, so there is no click to lose, and a
+  // native one may keep the release to itself.
+  addEventListener("pointerdown", (event) => {
+    if (event.button === 0 && event.isPrimary && !event.target.closest?.("select")) held = true;
+  }, true);
   addEventListener("pointermove", (event) => { if (held && event.isPrimary && !event.buttons) endPress(); }, true);
   for (const type of ["pointerup", "pointercancel", "contextmenu"]) addEventListener(type, endPress, true);
   // Not captured: the window's own, as when a dialog or another app takes it.

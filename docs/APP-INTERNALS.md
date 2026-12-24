@@ -1163,7 +1163,7 @@
 - **A save's answer waits for the mouse** (`app/ui/fields.js`): a press on a button
   leaves the field, which saves, and a refusal inserted above that button would move it
   before the release and lose the click. `saving` holds every answer while a press is in
-  progress; a release, a cancel, a context menu, the window losing focus or a move with
+  progress, other than one on a menu; a release, a cancel, a context menu, the window losing focus or a move with
   no button down ends it.
 - The Actions billing tile's page → **Billing alerts** (#770), modelled on
   Machine alerts, has the spike rule's multiple and floor and the list of repos

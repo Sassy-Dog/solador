@@ -198,6 +198,17 @@ for (const [how, end] of [
   });
 }
 
+// A native menu can keep the release to itself, and nothing can move from under
+// a press on one, so it holds no answer.
+test("a menu's refusal does not wait for a release it may never hear", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openPage(page, baseURL, "tile:overview-ghWorkflows");
+  await page.evaluate(() => { window.__REFUSE_SAVE__ = "That rule is refused."; });
+  const menu = page.locator("#tile-rowLimit");
+  await menu.dispatchEvent("pointerdown", { button: 0, isPrimary: true });
+  await menu.selectOption({ index: 1 });
+  await expect(page.locator("#tile-rowLimit-problem")).toHaveText("That rule is refused.");
+});
+
 test("a failed Use default is forgotten once the rate saves", async ({ page, baseURL }) => {
   const model = await openPage(page, baseURL);
   const { id } = model.refreshRates.rows.find((r) => r.configured);
