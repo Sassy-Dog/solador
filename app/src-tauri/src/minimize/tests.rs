@@ -565,3 +565,47 @@ fn a_healthy_tile_does_not_name_a_repo_in_trouble() {
     assert!(held_back(&layout, &state("r", false, &[&key]), "acme/x"));
     assert!(!held_back(&layout, &state("h", false, &[&key]), "acme/x"));
 }
+
+/// A name is a name wherever it is written: in a URL, in a list with no
+/// spaces, before a `'s`. A word that only contains it is not.
+#[test]
+fn a_name_is_hidden_however_it_is_spelled() {
+    let shut = |repo: &str| repo.split('/').next().unwrap().eq_ignore_ascii_case("acme");
+    let owner = |word: &str| word.eq_ignore_ascii_case("acme");
+    for (text, said) in [
+        (
+            "for url (https://api.github.com/repos/acme/api/runs?q=1)",
+            "for url (https://api.github.com/repos/a minimized repo/runs?q=1)",
+        ),
+        (
+            "https://github.com/Acme/api.git.",
+            "https://github.com/a minimized repo.",
+        ),
+        ("https://github.com/acme", "https://github.com/Minimized"),
+        (
+            "acme/api,globex/x,acme/web",
+            "a minimized repo,globex/x,a minimized repo",
+        ),
+        ("globex,acme;jdoe", "globex,Minimized;jdoe"),
+        (
+            "org:acme repo:acme/api",
+            "org:Minimized repo:a minimized repo",
+        ),
+        (
+            "Acme's token, acme\u{2019}s too",
+            "Minimized's token, Minimized\u{2019}s too",
+        ),
+    ] {
+        assert_eq!(redact(text, shut, owner), said);
+    }
+    for text in [
+        "acmeco and/or my-acme, acme_2, acme.com, x@acme.io",
+        "https://acme.github.io/globex/acmeco",
+        "the acme-api/build step",
+    ] {
+        assert_eq!(redact(text, shut, owner), text);
+    }
+    // A short name inside a contraction is not that owner.
+    let short = |word: &str| word == "don";
+    assert_eq!(redact("don't, don", |_| false, short), "don't, Minimized");
+}

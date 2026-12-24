@@ -174,23 +174,69 @@ fn apply_alerts(
     }
 }
 
-/// `text` with every `owner/name` that `repo` hides, and every word that is an
-/// owner `owner` hides, said without the name.
+/// `text` with every `owner/name` that `repo` hides, and every name that is an
+/// owner `owner` hides, said without the name, wherever it is written: in a
+/// URL or a list too. Only a whole name counts, not a word that contains it.
 fn redact(text: &str, repo: impl Fn(&str) -> bool, owner: impl Fn(&str) -> bool) -> String {
-    let part = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/');
-    text.split_inclusive(char::is_whitespace)
-        .map(|word| {
-            let name = word.trim_matches(|c| !part(c)).trim_end_matches(['.', '/']);
-            let said = match name.split('/').collect::<Vec<_>>()[..] {
-                [account, short] if !account.is_empty() && !short.is_empty() && repo(name) => {
-                    "a minimized repo"
-                }
-                [account] if !account.is_empty() && owner(account) => UNNAMED_OWNER,
-                _ => return word.to_owned(),
-            };
-            word.replacen(name, said, 1)
-        })
-        .collect()
+    // A run of these is one name, or names between slashes. An apostrophe is
+    // one of them, or `don't` would hold an owner called `don`.
+    let part =
+        |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '\'' | '\u{2019}');
+    let mut said = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(part) {
+        said.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest.find(|c| !part(c)).unwrap_or(rest.len());
+        redact_path(&rest[..end], &repo, &owner, &mut said);
+        rest = &rest[end..];
+    }
+    said.push_str(rest);
+    said
+}
+
+/// [`redact`] for one run.
+fn redact_path(
+    path: &str,
+    repo: &impl Fn(&str) -> bool,
+    owner: &impl Fn(&str) -> bool,
+    said: &mut String,
+) {
+    let mut segments = path.split('/').peekable();
+    let mut first = true;
+    while let Some(segment) = segments.next() {
+        if !std::mem::take(&mut first) {
+            said.push('/');
+        }
+        let (before, name, after) = bare(segment);
+        if name.is_empty() {
+            said.push_str(segment);
+            continue;
+        }
+        let pair = segments.peek().map(|next| bare(next));
+        match pair {
+            Some(("", short, after)) if !short.is_empty() && repo(&format!("{name}/{short}")) => {
+                segments.next();
+                said.extend([before, "a minimized repo", after]);
+            }
+            _ if owner(name) => said.extend([before, UNNAMED_OWNER, after]),
+            _ => said.push_str(segment),
+        }
+    }
+}
+
+/// `segment` as the name in it, and the punctuation before and after: quotes,
+/// a sentence's full stop, a possessive.
+fn bare(segment: &str) -> (&str, &str, &str) {
+    let mark = |c: char| matches!(c, '.' | '\'' | '\u{2019}');
+    let start = segment.len() - segment.trim_start_matches(mark).len();
+    let mut name = segment[start..].trim_end_matches(mark);
+    name = name
+        .strip_suffix("'s")
+        .or_else(|| name.strip_suffix("\u{2019}s"))
+        .unwrap_or(name);
+    let end = start + name.len();
+    (&segment[..start], name, &segment[end..])
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -343,14 +389,18 @@ fn apply_owners(tile: &mut Value, owners: &Owners, source_warnings: &Value) {
     owners.redact_all(&mut tile["detailWarnings"]);
 }
 
-/// [`apply`] for a Repos tile's Full view, whose payload is the panel's own.
+/// The Repos panel's own payload as a tile's Full view: narrowed to the tile,
+/// then [`apply`]'s marks on it.
 pub(crate) fn apply_full(
     payload: &mut Value,
     tile: &DashboardTile,
     minimized: &BTreeMap<String, Minimized>,
 ) {
     let none = Minimized::default();
-    let known = owner_names(&payload["owners"]);
+    // Before the narrowing: the footer is left whole, so it can name an owner
+    // the tile keeps no repo of.
+    let known = owner_names(&payload["rows"]);
+    *payload = crate::tile_scope::scope_payload(tile, payload.take());
     let owners = Owners::of(tile, minimized.get(&tile.id).unwrap_or(&none), &known);
     if let Some(rows) = payload["rows"].as_array_mut() {
         rows.retain(|row| !owners.shut(text(row, "owner")));

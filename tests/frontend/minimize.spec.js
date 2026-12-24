@@ -398,10 +398,14 @@ test("a hidden tile's Detail still follows its arrows", async ({ page, baseURL }
   });
   await expect(tile(page, "repos-all")).toHaveCount(0);
   await expect(inspector).toContainText("cogwheel");
+  // Before the save answers: a hidden tile is marked like any other.
+  await page.evaluate(() => { window.__HOLD__ = "dashboard_minimize"; });
   await arrow(inspector, "acme").click();
   await expect(inspector).not.toContainText("cogwheel");
   await readings(page, 2);
   await expect(inspector).not.toContainText("cogwheel");
+  expect(await page.evaluate(() => window.__MINIMIZED__["repos-all"])).toBeUndefined();
+  await page.evaluate(() => window.__RELEASE__());
   await arrow(inspector, "acme").click();
   await expect(inspector).toContainText("cogwheel");
 });
@@ -482,4 +486,14 @@ test("a removed tile's Detail stays on List", async ({ page, baseURL }) => {
   await readings(page, 2);
   await expect(inspector).toHaveAttribute("data-detail-view", "list");
   await expect(list).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a removed tile's arrow is refused as Rust refuses it", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "owners");
+  await openView(page, "repos-all", "Detail");
+  await removeLater(page, "repos-all");
+  await expect(tile(page, "repos-all")).toHaveCount(0);
+  await readings(page, 2);
+  await arrow(page.locator(".db-inspector"), "acme").click();
+  await expect(page.locator(".db-live-note")).toHaveText("That tile is no longer on the dashboard.");
 });

@@ -3642,11 +3642,12 @@ fn scope_to_tile(
         return Ok(build());
     };
     let tile = tile_from_store(app, id, source)?;
-    let mut payload = tile_scope::scope_payload(&tile, build());
-    if source == "ghWorkflows" {
-        let store = app.store.lock().expect("store poisoned");
-        minimize::apply_full(&mut payload, &tile, &store.settings().minimized);
+    let mut payload = build();
+    if source != "ghWorkflows" {
+        return Ok(tile_scope::scope_payload(&tile, payload));
     }
+    let store = app.store.lock().expect("store poisoned");
+    minimize::apply_full(&mut payload, &tile, &store.settings().minimized);
     Ok(payload)
 }
 
@@ -6273,7 +6274,19 @@ impl store::source_save::SourceSaveEnv for AppSourceSave<'_> {
         layout: store::DashboardLayout,
         expected_revision: u64,
     ) -> Result<(), String> {
-        persist_dashboard(store, layout, expected_revision).map(drop)
+        // A source's tile takes the lowest free id, which a removed tile may
+        // have had: what was minimized on that one is not the new one's.
+        let current = store
+            .dashboard()
+            .cloned()
+            .unwrap_or_else(dashboard::default_layout);
+        let before = store.settings().minimized.clone();
+        store.settings_mut().minimized.retain(|id, _| {
+            current.tiles.iter().any(|t| t.id == *id) || !layout.tiles.iter().any(|t| t.id == *id)
+        });
+        persist_dashboard(store, layout, expected_revision)
+            .map(drop)
+            .inspect_err(|_| store.settings_mut().minimized = before)
     }
 
     fn plan_enabled(&self, provider: store::source_save::PlanProvider) -> bool {

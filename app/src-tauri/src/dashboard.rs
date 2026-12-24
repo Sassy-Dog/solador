@@ -268,6 +268,9 @@ pub fn layout_from_ipc(raw: Value) -> Result<DashboardLayout, String> {
         TileReadError::OutOfRange(TileRangeField::RowSpan) => tile_row_span_refusal(),
         TileReadError::OutOfRange(TileRangeField::CoreRowSpan) => core_rows_refusal(),
         TileReadError::OutOfRange(TileRangeField::RowGapPx) => row_gap_refusal(),
+        TileReadError::MinimizedOwners => {
+            "Choose Name and totals or Nothing for minimized owners.".into()
+        }
         TileReadError::Unreadable => "That dashboard edit could not be read.".to_string(),
     })?;
     // Spaces around a pasted name are not part of it, nor of its length.

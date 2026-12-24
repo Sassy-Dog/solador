@@ -609,7 +609,7 @@ at once, and the window follows with Autosize on. Beside a taller tile a minimiz
 one shrinks where it is and leaves a gap. Alerts still count everything in it.
 What is minimized is kept per tile (`Settings.minimized`, by tile id), apart from the layout: it survives a
 relaunch, is not an Undo step, and is dropped at launch for a tile that no longer
-exists. A duplicate starts out as its original was. Something new under a minimized
+exists, or when a source adds a new tile under the same id. A duplicate starts out as its original was. Something new under a minimized
 owner is minimized with it. `minimize.rs` applies it to the finished
 `dashboard_view` payload, so the scope, totals and order never depend on it.
 
@@ -619,7 +619,9 @@ whole every owner is minimized, with no arrow of its own. **Minimized owners sho
 on the tile's page is **Name and totals**, or **Nothing**: the line then reads
 `Minimized` beside its dot, with no totals and no tooltip, and nothing painted for
 that tile carries the name (an owner is stored, and its arrow keyed, by a hash of it).
-A tile's own warnings follow its own minimized owners. Text outside the tiles (the
+A tile's own warnings follow its own minimized owners, a name in a URL or a list
+included. A word neither choice offers is refused when saved; in a hand-edited
+`store.json` it reads as **Name and totals**. Text outside the tiles (the
 panel a **GitHub Repos** alert opens, an approval notification) leaves a repo unnamed
 when a visible Repos tile covers it and every one that does has it minimized
 (`minimize::held_back`). **Still named:** the same repo in another Repos tile where
