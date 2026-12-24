@@ -307,9 +307,7 @@ test("a layout saved elsewhere drops Undo even while Settings is open", async ({
     layout.tiles.push({ ...layout.tiles[0], id: "added-elsewhere" });
     window.__SET_LAYOUT__(layout);
   });
-  const cadence = page.locator('#tilePage [id^="tile-cadence-"]').first();
-  await cadence.fill("7 minutes");
-  await cadence.press("Enter");
+  await page.evaluate(() => { window.soladorDashboard.change("cadence:github", "panel_interval_save", { panel: "github", text: "7 minutes" }, "cadenceFailed"); });
   await expect(entry(page, "tile:added-elsewhere")).toBeVisible();
   await expect(undo(page)).toBeHidden();
   await page.evaluate(() => window.__RELEASE_READ__());
@@ -458,7 +456,7 @@ test("volumes are ticked for the machine picked", async ({ page, baseURL }) => {
 
 test("a type with no tile offers Add to dashboard and its shared settings only", async ({ page, baseURL }) => {
   await openPage(page, baseURL, "tile-type:containers");
-  expect(await headings(page)).toEqual(["Every Containers / VMs tile"]);
+  expect(await headings(page)).toEqual(["Refresh rate", "Every Containers / VMs tile"]);
   await expect(page.locator("#tilePage [data-field]")).toHaveCount(0);
   await expect(page.locator("[data-rule]").first()).toBeVisible();
   await page.getByRole("button", { name: "Add to dashboard" }).click();
@@ -468,24 +466,6 @@ test("a type with no tile offers Add to dashboard and its shared settings only",
   expect((await saves(page)).at(-1).at(-1).source).toBe("containers");
 });
 const currentEntry = (page) => page.locator('.nav-item[aria-current="page"]');
-
-test("a refresh rate saves when the field is left", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  await openPage(page, baseURL, "tile:overview-services");
-  const rate = page.locator("#tile-cadence-services"), box = page.locator('[data-cadence="services"]');
-  await rate.fill("2m");
-  await page.locator("#tile-title").focus();
-  await expect.poll(() => lastCall(page, "panel_interval_save")).toMatchObject({ panel: "services", text: "2m" });
-  // Rust's spelling of it comes back.
-  await expect(rate).toHaveValue("2 minutes");
-  await rate.fill("soon");
-  await rate.press("Enter");
-  await expect(box.locator('[role="alert"]')).toContainText("needs a whole number and a unit");
-  await expect(rate).toHaveValue("soon");
-  await rate.press("Escape");
-  await box.getByRole("button", { name: /^Use default/ }).click();
-  await expect.poll(() => lastCall(page, "panel_interval_clear")).toMatchObject({ panel: "services" });
-  await expect(box.getByRole("button", { name: /^Use default/ })).toBeDisabled();
-});
 
 test("a container rule saves field by field, and text typed in the next one stays", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openPage(page, baseURL, "tile-type:containers");
@@ -692,22 +672,6 @@ test("a tile that could not be added says why and opens nothing", async ({ page,
   await expect(page.locator("#settings")).toBeHidden();
 });
 
-test("a refresh rate link opens the page at its field", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL);
-  await page.locator('.db-chrome [data-action="settings"]').click();
-  const link = (key) => page.locator(`.cadence-row[data-cadence="${key}"] .open-tile`);
-  await entry(page, "refresh").click();
-  await link("github").first().click();
-  await expect(currentEntry(page)).toHaveAttribute("data-page", REPOS);
-  await expect(page.locator("#tile-cadence-github")).toBeFocused();
-  await expect(page.locator("#tile-cadence-github")).toBeInViewport();
-  // A type with no tile has a page too.
-  await entry(page, "refresh").click();
-  await link("containers").click();
-  await expect(currentEntry(page)).toHaveAttribute("data-page", "tile-type:containers");
-  await expect(page.locator("#tile-cadence-containers")).toBeFocused();
-});
-
 // Kept from the Configure sheet's specs (tmp/step2-specs.md lists them all).
 test("the runners page lists labels, who carries them, and those seen", async ({ page, baseURL }) => {
   const model = await openPage(page, baseURL, RUNNERS);
@@ -812,52 +776,6 @@ test("a position after a tile that has gone is refused", async ({ page, baseURL 
   expect(await page.evaluate(() => window.__LAYOUT__().tiles[0].id)).toBe("overview-hosts");
 });
 
-test("every type of tile shows its refresh rates", async ({ page, baseURL }) => {
-  const model = await openPage(page, baseURL, HOSTS);
-  const pages = await page.locator(".nav-item").evaluateAll((els) => els.map((el) => el.dataset.page));
-  for (const s of model.sources) {
-    const id = [`tile:overview-${s.id}`, `tile-type:${s.id}`].find((p) => pages.includes(p));
-    if (!id) continue;
-    await entry(page, id).click();
-    await expect(entry(page, id)).toHaveAttribute("aria-current", "page");
-    expect(await page.locator("[data-cadence]").evaluateAll((els) => els.map((el) => el.dataset.cadence))).toEqual((s.cadences || []).map((c) => c.id));
-    for (const c of s.cadences || []) {
-      await expect(page.locator(`[data-cadence="${c.id}"]`)).toContainText(c.help);
-      await expect(page.locator(`#tile-cadence-${c.id}`)).toHaveValue(c.valueText);
-    }
-  }
-});
-
-test("AI Usage saves each of its rates on its own", async ({ page, baseURL }) => {
-  const model = await openPage(page, baseURL, HOSTS);
-  await page.evaluate(() => {
-    const next = window.__LAYOUT__();
-    next.revision += 1;
-    next.tiles.push({ ...next.tiles[0], id: "ai", source: "aiUsage", title: "AI Usage" });
-    window.__SET_LAYOUT__(next);
-  });
-  await entry(page, "tile:ai").click();
-  const [first, , plans] = model.sources.find((s) => s.id === "aiUsage").cadences;
-  await page.locator(`#tile-cadence-${plans.id}`).fill("10 minutes");
-  await page.locator(`#tile-cadence-${plans.id}`).press("Enter");
-  await expect.poll(() => calls(page, "panel_interval_save").then((all) => all.map((c) => [c.panel, c.text]))).toEqual([[plans.id, "10 minutes"]]);
-  await expect(page.locator(`[data-cadence="${plans.id}"]`)).toContainText("Set to 10 minutes.");
-  await expect(page.locator(`[data-cadence="${first.id}"]`)).toContainText(first.status);
-  await page.locator(`#tile-cadence-${plans.id}`).fill("30 seconds");
-  await page.locator(`#tile-cadence-${plans.id}`).press("Enter");
-  await expect(page.locator(`[data-cadence="${plans.id}"] [role="alert"]`)).toContainText("below the 1 minute floor");
-  await expect(page.locator(`[data-cadence="${first.id}"] [role="alert"]`)).toHaveCount(0);
-});
-
-test("one GitHub rate is on both of its tiles", async ({ page, baseURL }) => {
-  await openPage(page, baseURL, REPOS);
-  await page.locator("#tile-cadence-github").fill("5 minutes");
-  await page.locator("#tile-cadence-github").press("Enter");
-  await expect(page.locator('[data-cadence="github"]')).toContainText("Set to 5 minutes.");
-  await entry(page, RUNNERS).click();
-  await expect(page.locator("#tile-cadence-github")).toHaveValue("5 minutes");
-});
-
 test("a runners tile keeps its Detail and Full view choices apart", async ({ page, baseURL }) => {
   await openPage(page, baseURL, RUNNERS);
   await page.locator("#tile-runnerFullView").selectOption("list");
@@ -879,24 +797,6 @@ test("a number outside Rust's range is refused in its field", async ({ page, bas
 const hold = (page, command) => page.evaluate((c) => { window.__HOLD__ = c; }, command);
 const release = (page) => page.evaluate(() => window.__RELEASE__());
 const held = (page) => expect.poll(() => page.evaluate(() => Boolean(window.__RELEASE__))).toBe(true);
-
-test("Use default pressed while a rate is still saving is not undone by leaving", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  await openPage(page, baseURL, "tile:overview-services");
-  const rate = page.locator("#tile-cadence-services"), box = page.locator('[data-cadence="services"]');
-  await rate.fill("2 minutes");
-  await rate.press("Enter");
-  await expect(box.getByRole("button", { name: /^Use default/ })).toBeEnabled();
-  await hold(page, "panel_interval_save");
-  await rate.fill("5 minutes");
-  await box.getByRole("button", { name: /^Use default/ }).click();
-  await held(page);
-  await release(page);
-  await expect.poll(() => calls(page, "panel_interval_clear")).toHaveLength(1);
-  await expect(box).toContainText("Using the default.");
-  await page.locator("#settingsClose").click();
-  await expect(page.locator("#settings")).toBeHidden();
-  expect((await calls(page, "panel_interval_save")).map((c) => c.text)).toEqual(["2 minutes", "5 minutes"]);
-});
 
 test("Follow all machines pressed while its row is saving is not undone by leaving", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openPage(page, baseURL, HOSTS);
@@ -1006,23 +906,20 @@ test("Undo is dropped when a source has changed the tiles", async ({ page, baseU
   await expect(undo(page)).toBeHidden();
 });
 
-test("Refresh rates shows a rate changed on a tile's page", async ({ page, baseURL }) => {
-  await openPage(page, baseURL, "tile:overview-services");
-  await page.evaluate(async () => {
-    const view = await window.__TAURI__.core.invoke("settings_view", {});
-    const text = JSON.stringify(view);
-    const next = JSON.parse(text), find = (o) => {
-      if (!o || typeof o !== "object") return null;
-      if (o.id === "services" && typeof o.status === "string" && o.links) return o;
-      for (const v of Object.values(o)) { const hit = find(v); if (hit) return hit; }
-      return null;
-    };
-    find(next).status = "Set to 2 minutes.";
-    window.__SETTINGS_VIEW__ = next;
+// What these pages change (a source's tile, how often its plan is read) is in
+// Settings' own payload, which they do not wait for.
+for (const id of ["tile:overview-services", "refresh"]) {
+  test(`leaving ${id} reads Settings again`, async ({ page, baseURL }) => {
+    await openPage(page, baseURL, id);
+    await page.evaluate(async () => {
+      const next = structuredClone(await window.__TAURI__.core.invoke("settings_view", {}));
+      next.general.windowSize.label = "As it is now";
+      window.__SETTINGS_VIEW__ = next;
+    });
+    await entry(page, "window").click();
+    await expect(page.getByLabel("As it is now")).toBeVisible();
   });
-  await entry(page, "refresh").click();
-  await expect(page.locator('.cadence-row[data-cadence="services"] .cadence-status')).toHaveText("Set to 2 minutes.");
-});
+}
 
 test("Remove on a group label still asks its question when a reading changes a count", { tag: "@webkit" }, async ({ page, baseURL }) => {
   const model = await openPage(page, baseURL, RUNNERS);

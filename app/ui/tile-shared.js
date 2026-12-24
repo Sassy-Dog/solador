@@ -1,5 +1,5 @@
 // What every tile of one type shares: machine limits and volumes, container
-// rules, runner group labels, billing alerts and refresh rates. The same section
+// rules, runner group labels and billing alerts. The same section
 // is on each tile's page and on the page of a type with no tile. None of it is
 // the tile's, so none of it is in the layout and Undo does not cover it.
 //
@@ -427,44 +427,6 @@
     };
   }
 
-  function cadence(source, page, labels, id) {
-    const c = source.cadences.find((x) => x.id === id);
-    const input = textInput(`tile-cadence-${id}`), label = node("label", "lbl", c.label), line = node("div", "tile-line");
-    const status = node("p", "help"), why = problem(), wrap = node("div", "field");
-    label.htmlFor = input.id;
-    const field = saving({
-      root: input, inputs: [input], alertIn: wrap,
-      read: () => input.value, write: (value) => { input.value = value; },
-      tidy: (saved) => { if (!input.value.trim()) input.value = saved; },
-      // As typed: Rust reads the duration and says why it cannot.
-      send: (text) => dashboard().change(`cadence:${id}`, "panel_interval_save", { panel: id, text }, "cadenceFailed"),
-      after: page.repaint,
-    });
-    const reset = button("cadence-reset", c.resetLabel, async () => {
-      tell(why, "");
-      field.reset();
-      const { ok, error } = await dashboard().change(`cadence:${id}`, "panel_interval_clear", { panel: id }, "cadenceFailed");
-      if (!ok) tell(why, error);
-      else if (document.activeElement === document.body) input.focus({ preventScroll: true });
-    });
-    reset.setAttribute("aria-label", `${c.resetLabel} ${c.label}`);
-    line.append(input, reset);
-    wrap.append(label, line, status);
-    const box = group("tile-cadence", c.heading, wrap, why, node("p", "help", c.help), ...(c.shared ? [node("p", "help", c.shared)] : []));
-    box.dataset.cadence = id;
-    return {
-      node: box,
-      paint(from) {
-        const now = from.cadences.find((x) => x.id === id);
-        if (!now) return;
-        field.paint(now.valueText);
-        setText(status, now.status);
-        reset.disabled = !now.configured;
-      },
-      controls: () => [field],
-    };
-  }
-
   /** The parts `source` has, in page order. */
   function build(source, labels, page) {
     return [
@@ -472,7 +434,6 @@
       ...(source.ruleEditor ? [rules] : []),
       ...(source.groupLabels ? [groupLabels] : []),
       ...(source.billingAlerts ? [billing] : []),
-      ...(source.cadences || []).map((c) => (from, on, words) => cadence(from, on, words, c.id)),
     ].map((part) => part(source, page, labels));
   }
 

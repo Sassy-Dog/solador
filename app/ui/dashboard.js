@@ -2804,6 +2804,7 @@
       if (reading) refresh(false, true);
     },
     page: settingsPage,
+    refreshRates: () => model?.refreshRates,
     previewCard,
     change: sharedChange,
     addTile,

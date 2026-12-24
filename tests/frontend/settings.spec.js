@@ -120,7 +120,7 @@ test("a source just added is open and marked in the list", async ({ page, baseUR
 
 test("each app page shows only its own settings", async ({ page, baseURL }) => {
   await openSettings(page, baseURL);
-  const here = { refresh: ".cadence-index", window: "#general-window-size, #general-bp-compact", privacy: "#general-crash-reporting", about: ".about-name" };
+  const here = { refresh: "#ratesPage", window: "#general-window-size, #general-bp-compact", privacy: "#general-crash-reporting", about: ".about-name" };
   for (const id of Object.keys(here)) {
     await tab(page, id).click();
     for (const [other, control] of Object.entries(here)) {
@@ -745,7 +745,7 @@ test("every text and password field in Settings opts out of system capitalizatio
 
   let checked = 0;
 
-  // The app's own pages, which carry no text fields.
+  // The app's own pages: Refresh rates and Window have fields.
   for (const id of ["refresh", "window", "privacy", "about"]) {
     await tab(page, id).click();
     checked += await expectOptedOut();
@@ -814,72 +814,11 @@ test("Settings holds no view settings: they are on each tile's page (#647)", asy
   await expect(page.locator("#general-overflow")).toHaveCount(0);
   // Nothing in this tab is saved with Apply, so there is no Apply to press.
   await expect(page.locator(".btn.apply")).toHaveCount(0);
-  // The shared Refresh Interval left this tab (#615): no picker, and Rust's
-  // read-only index says where each cadence is (#858).
+  // The shared Refresh Interval left this tab (#615): no picker. Each source's
+  // rate is on Refresh rates; see refresh-rates.spec.js.
   await expect(page.locator("#general-interval")).toHaveCount(0);
   expect(g.refreshInterval).toBeUndefined();
   expect(g.cadenceNote).toBeUndefined();
-  await goToPage(page, "refresh");
-  await expect(page.getByText(g.cadences.hostNote)).toBeVisible();
-});
-
-test("Settings no longer carries the panel poll cadences (#614)", async ({ page, baseURL }) => {
-  const settings = await openSettings(page, baseURL);
-  await tab(page, "refresh").click();
-  // They live on each tile's page; see tile-settings.spec.js. This page
-  // only lists them (#858), and nothing in that list can edit one.
-  expect(settings.general.panelIntervals).toBeUndefined();
-  await expect(page.locator(".cadence-item")).toHaveCount(0);
-  await expect(page.getByText("Panel Poll Cadence")).toHaveCount(0);
-  await expect(page.locator(".cadence-index input, .cadence-index select")).toHaveCount(0);
-  const buttons = page.locator(".cadence-index button");
-  expect(await buttons.count()).toBeGreaterThan(0);
-  for (const cls of await buttons.evaluateAll((all) => all.map((b) => b.className))) {
-    expect(cls).toContain("open-tile");
-  }
-});
-
-test("Refresh rates lists all nine cadences in Rust's words, and one with no page has no link (#858)", async ({ page, baseURL }) => {
-  const settings = await openSettings(page, baseURL);
-  await tab(page, "refresh").click();
-  const index = settings.general.cadences;
-  expect(index.rows).toHaveLength(9);
-  expect(index.rows.map((r) => r.id)).toContain("actions_billing");
-  const rows = page.locator(".cadence-row");
-  await expect(rows).toHaveCount(9);
-  for (const [i, row] of index.rows.entries()) {
-    await expect(rows.nth(i).locator(".cadence-name")).toHaveText(row.name);
-    await expect(rows.nth(i).locator(".cadence-status")).toHaveText(row.status);
-    await expect(rows.nth(i).locator(".open-tile")).toHaveCount(row.links.length);
-  }
-  // Nothing in the sample feeds an Azure Cost tile: the row says so.
-  const none = index.rows.find((r) => !r.links.length);
-  expect(none, "the fixture must carry a cadence with no page").toBeTruthy();
-  await expect(page.locator(`.cadence-row[data-cadence="${none.id}"] .cadence-note`)).toHaveText(none.note);
-  // GitHub has two owning tiles, so two links.
-  await expect(page.locator('.cadence-row[data-cadence="github"] .open-tile')).toHaveCount(2);
-  await expect(page.getByText(index.hostNote)).toBeVisible();
-});
-
-test("a cadence link asks before leaving an unsaved Settings editor (#858)", async ({ page, baseURL }) => {
-  const settings = await openSettings(page, baseURL);
-  await tab(page, "refresh").click();
-  // Refresh rates has no editor of its own, and leaving another page already asks,
-  // so the dirty state `navigate` reads is planted: a typed, unsaved password.
-  await page.evaluate(() => {
-    const typed = document.createElement("input");
-    typed.type = "password";
-    typed.value = "typed-but-unsaved";
-    document.querySelector("#settings").append(typed);
-  });
-  await page.locator('.cadence-row[data-cadence="services"] .open-tile').click();
-  await expect(page.locator("#settingsConfirm h2")).toHaveText(settings.connections.unsavedHeading);
-  await expect(page.locator("#settings")).toBeVisible();
-  await page.locator("#settingsConfirm .primary").click();
-  await expect(page.locator("#settings")).toBeVisible();
-  await page.locator('.cadence-row[data-cadence="services"] .open-tile').click();
-  await page.locator("#settingsConfirm .discard").click();
-  await expect(page.locator("#tile-cadence-services")).toBeFocused();
 });
 
 test("the crash-reporting toggle saves on the spot and paints Rust's sentence", async ({

@@ -236,11 +236,11 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
               return project();
             }
             if (command === "panel_interval_save" || command === "panel_interval_clear") {
-              if (window.__FAIL_CADENCE__) throw "Could not save the poll cadence.";
-              // Every source carrying the id, as in Rust: one cadence, one value
-              // (GitHub's is on both the Repos and the GitHub Runners tile).
-              const all = original.sources.flatMap(x => x.cadences || []).filter(x => x.id === args.panel);
-              const [c] = all;
+              if (window.__FAIL_CADENCE__) throw "Could not save the refresh rate.";
+              // The rate, and every tile type's line saying what it is: one
+              // value (GitHub's is on both the Repos and the Runners pages).
+              const c = original.refreshRates.rows.find(x => x.id === args.panel);
+              const says = [c, ...original.sources.flatMap(x => x.refreshRates || []).filter(x => x.id === args.panel)];
               if (command === "panel_interval_save") {
                 // The duration decode and the floor are Rust's (`parse_interval`,
                 // `PanelInterval::check_secs`); this double only refuses the way
@@ -249,23 +249,18 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
                 // text checks the webview's plumbing and says nothing about Rust's
                 // words. The typed text arrives as `args.text`, untouched.
                 const typed = /^(\d+)\s*(s|seconds?|m|minutes?|h|hours?)$/i.exec(args.text.trim());
-                if (!typed) throw `Not saved \u2014 ${c.label} needs a whole number and a unit, such as 90 seconds, 15 minutes or 4 hours (or 90s, 15m, 4h).`;
+                if (!typed) throw `Not saved \u2014 ${c.name} needs a whole number and a unit, such as 90 seconds, 15 minutes or 4 hours (or 90s, 15m, 4h).`;
                 const unit = typed[2][0].toLowerCase();
                 const secs = Number(typed[1]) * (unit === "h" ? 3600 : unit === "m" ? 60 : 1);
-                if (secs > 4294967295) throw `Not saved \u2014 ${c.label} polls at most every 4294967295 seconds, the largest cadence that can be stored. You asked for ${secs} seconds.`;
-                if (secs < 60) throw `${c.label}: ${args.text} is below the 1 minute floor. ${c.help}`;
+                if (secs > 4294967295) throw `Not saved \u2014 ${c.name} polls at most every 4294967295 seconds, the largest cadence that can be stored. You asked for ${secs} seconds.`;
+                if (secs < 60) throw `${c.name}: ${args.text} is below the 1 minute floor. ${c.help}`;
                 const said = secs % 3600 === 0 ? `${secs / 3600} hour${secs === 3600 ? "" : "s"}`
                   : secs % 60 === 0 ? `${secs / 60} minute${secs === 60 ? "" : "s"}` : `${secs} seconds`;
-                for (const x of all) {
-                  x.valueText = said;
-                  x.configured = true;
-                  x.status = `Set to ${said}.`;
-                }
+                Object.assign(c, { valueText: said, configured: true });
+                for (const x of says) x.status = `Set to ${said}.`;
               } else {
-                for (const x of all) {
-                  x.configured = false;
-                  x.status = "Using the default.";
-                }
+                Object.assign(c, { valueText: "the default", configured: false });
+                for (const x of says) x.status = "Using the default.";
               }
               return project();
             }

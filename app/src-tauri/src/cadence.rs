@@ -146,7 +146,7 @@ fn tiles_sentence(titles: &[&str]) -> String {
 }
 
 /// Closes the help of a cadence that spends something (`IntervalSpec::metered`).
-const SPEND_SENTENCE: &str = " A refresh rate on a metered source is a spend decision, so a value below the floor is refused rather than rounded up.";
+const SPEND_SENTENCE: &str = " A refresh rate on a metered source is a spend decision, so a value below the minimum is refused rather than rounded up.";
 
 /// Whether a cadence is a choice or the default, and its value, in one
 /// sentence. Refresh rates and a tile's page both say it, so both call this:

@@ -203,8 +203,8 @@ function group(heading) {
 function unappliedEdits() {
   const edits = [];
   for (const el of document.querySelectorAll("#settings input[id], #settings select[id]")) {
-    // A tile's page saves each field itself.
-    if (el.closest("#tilePage")) continue;
+    // A live page saves each field itself.
+    if (el.closest("#tilePage, #ratesPage")) continue;
     if (el.type === "password") continue;
     if (el.type === "checkbox") {
       if (el.dataset.applyGated === "true" && el.checked !== el.defaultChecked) edits.push([el.id, el.checked]);
@@ -442,6 +442,12 @@ function navGroup(group) {
 
 const isTilePage = (page) => page.startsWith("tile:") || page.startsWith("tile-type:");
 
+/** What draws `page` from the dashboard's readings and saves each of its fields
+ *  as it is left: a tile's page or Refresh rates. Null for a page painted from
+ *  Settings' own payload. */
+const livePage = (page = S.page) => (isTilePage(page) ? window.soladorTileSettings
+  : page === "refresh" ? window.soladorRefreshRates : null);
+
 /** Repaints the Tiles group entry by entry. A name saved by leaving its field
  *  comes back while the press that left it is still down on an entry: one that
  *  was replaced, or moved, would never get its click. */
@@ -461,10 +467,10 @@ function paintTilesGroup(group) {
   }));
 }
 
-/** A reading or a save while a tile's page is open. The dashboard sends the
- *  same Tiles group Settings does, so the list follows a rename or a new tile
+/** A reading or a save while Settings is open. The dashboard sends the same
+ *  Tiles group Settings does, so the list follows a rename or a new tile
  *  without asking for all of Settings again. */
-function tileReading(model) {
+function heard(model) {
   const { groups } = S.view.nav;
   const at = groups.findIndex((g) => g.id === model.tilesGroup.id);
   if (JSON.stringify(groups[at]) !== JSON.stringify(model.tilesGroup)) {
@@ -472,7 +478,7 @@ function tileReading(model) {
     paintTilesGroup(model.tilesGroup);
   }
   paintUndo();
-  if (!isTilePage(S.page)) return;
+  if (!isTilePage(S.page)) { livePage()?.repaint(); return; }
   const items = model.tilesGroup.items.map((item) => item.page);
   if (items.includes(S.page)) { window.soladorTileSettings.repaint(); return; }
   // Its tile has gone, or its type now has a tile: the page that took its place,
@@ -493,32 +499,6 @@ $s("settingsUndo").addEventListener("click", async () => {
   // The button goes once there is nothing left to undo.
   if (settingsOpen && document.activeElement === document.body) focusHeading();
 });
-
-/** Refresh rates -> the read-only index of every poll cadence (#858). Rust names
- *  the rows, the wording and each link; this paints them. Nothing here edits a
- *  cadence: a link opens the page of the tile it feeds, at its field. */
-function cadenceIndexGroup(c) {
-  const box = group(c.heading);
-  box.classList.add("cadence-index");
-  box.append(help(c.help));
-  const rows = node("ul", "cadence-rows");
-  for (const row of c.rows) {
-    const item = node("li", "cadence-row");
-    item.dataset.cadence = row.id;
-    item.append(node("span", "lbl cadence-name", row.name), node("span", "help cadence-status", row.status));
-    for (const link of row.links) {
-      const open = button(link.label, "open-tile");
-      open.setAttribute("aria-label", link.ariaLabel);
-      open.dataset.page = link.page;
-      open.addEventListener("click", () => goTo(link.page, { focus: link.focus }));
-      item.append(open);
-    }
-    if (row.note) item.append(node("span", "help cadence-note", row.note));
-    rows.append(item);
-  }
-  box.append(rows, help(c.hostNote));
-  return box;
-}
 
 /** Window → Show the window size. Saves on `change`, like the crash box:
  *  it changes only what is painted, so there is no draft to hold. The readout
@@ -1917,8 +1897,8 @@ function disclosure(className, summary, ...content) {
  *  source's steps too, which only Escape asks about; a source's page always
  *  counts its own. */
 const unsaved = (ticks) => unappliedEdits().length > 0 ||
-    // A tile's page saves as it goes: only a refused value is left to lose.
-    (isTilePage(S.page) && window.soladorTileSettings.refused()) ||
+    // A live page saves as it goes: only a refused value is left to lose.
+    livePage()?.refused() ||
     Array.from(document.querySelectorAll('#settings input[type="password"]')).some(el => el.value) ||
     // A key typed in a walk lives in `walk.secret` once its step is left, and
     // so does a value typed into one of its inputs.
@@ -1946,9 +1926,9 @@ let lastUsed = null;
 // Navigation never serializes a draft or a password. Keep the current DOM
 // alive until the operator either returns to it or explicitly discards it.
 function navigate(next, { ticks = false } = {}) {
-  // What is typed in a tile's field is saved on the way out, and Rust may
-  // refuse it.
-  if (isTilePage(S.page)) window.soladorTileSettings.commit().then(() => leave(next, ticks));
+  // What is typed on a live page is saved on the way out, and Rust may refuse it.
+  const live = livePage();
+  if (live) live.commit().then(() => leave(next, ticks));
   else leave(next, ticks);
 }
 
@@ -2009,9 +1989,9 @@ let going = null;
 function visit(page, options, land) {
   navigate(async () => {
     const asked = (going = {});
-    // A tile's page saves without Settings' own payload, which the other pages
-    // are painted from (Refresh rates lists what was just changed there).
-    if (isTilePage(S.page) && !isTilePage(page)) {
+    // A live page saves without Settings' own payload, which the other pages are
+    // painted from (a source says how often its plan is read, say).
+    if (livePage() && !livePage(page)) {
       let view = null;
       try { view = await callRust("settings_view", {}, "sample-settings.json"); }
       catch (error) { console.error("settings_view failed:", String(error?.message ?? error)); }
@@ -2031,10 +2011,11 @@ function goTo(page, options = {}) {
   visit(page, options, () => focusSetting(options.focus));
 }
 
-/** Moves to one setting of a tile's page, by its field's id or as
- *  `cadence:<key>`; to the page's heading without one. */
+/** Moves to one setting of the page, by its field's id or as `cadence:<key>`;
+ *  to the page's heading without one. */
 function focusSetting(setting) {
-  const at = setting && document.getElementById(`tile-${setting.replace(":", "-")}`);
+  const at = setting && ($s("settingsBody").querySelector(`[data-setting="${CSS.escape(setting)}"]`)
+    || document.getElementById(`tile-${setting}`));
   if (!at) { focusHeading(); return; }
   at.focus({ preventScroll: true });
   at.scrollIntoView({ block: "center" });
@@ -3139,19 +3120,18 @@ function connectionEditor() {
 
 function renderBody() {
   const body = $s("settingsBody");
-  const tile = isTilePage(S.page);
+  const live = livePage();
   // Already up: it keeps itself current, and a rebuild would drop typed text.
-  if (tile && body.dataset.tilePage === S.page) return;
-  body.dataset.tilePage = tile ? S.page : "";
-  window.soladorDashboard?.watch(tileReading, tile);
-  if (tile) {
-    body.dataset.page = "tile";
-    body.replaceChildren(...window.soladorTileSettings.build(S.page));
+  if (live && body.dataset.livePage === S.page) return;
+  body.dataset.livePage = live ? S.page : "";
+  window.soladorDashboard?.watch(heard, Boolean(live));
+  if (live) {
+    body.dataset.page = isTilePage(S.page) ? "tile" : S.page;
+    body.replaceChildren(...live.build(S.page));
     return;
   }
   const { general } = S.view;
   const pages = {
-    refresh: () => [cadenceIndexGroup(general.cadences)],
     window: () => [windowSizeGroup(general.windowSize), layoutBreakpointsGroup(general.layoutBreakpoints)],
     privacy: () => [crashReportingGroup(general.crashReporting)],
     about: () => aboutTab(S.view.about),
@@ -3259,7 +3239,7 @@ async function finishCloseSettings() {
   S.hostToken = null;
   lastUsed = null;
   $s("settingsBody").replaceChildren();
-  $s("settingsBody").dataset.tilePage = "";
+  $s("settingsBody").dataset.livePage = "";
   window.soladorDashboard?.watch(null);
   dismissQuestion();
   // ...and puts it back.

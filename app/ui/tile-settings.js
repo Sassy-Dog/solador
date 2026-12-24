@@ -169,6 +169,19 @@
     return b;
   }
 
+  /** What one of this tile's refresh rates is, and the way to where it is changed. */
+  function rateLine(rate) {
+    const line = node("div", "tile-rate"), words = node("div", "stack"), status = node("span", "help", rate.status);
+    line.dataset.rate = rate.id;
+    words.append(node("span", "lbl", rate.label), status);
+    const change = node("button", "btn", rate.changeLabel);
+    change.type = "button";
+    change.setAttribute("aria-label", rate.changeAria);
+    change.addEventListener("click", () => window.soladorSettings.goTo("refresh", { focus: `cadence:${rate.id}` }));
+    line.append(words, change);
+    return { id: rate.id, line, status };
+  }
+
   function fill(root, shown) {
     const { words, source, tile, labels } = shown;
     const heading = node("div", "connection-heading"), actions = node("div", "row tile-actions");
@@ -203,6 +216,8 @@
       }
       root.append(views);
     }
+    open.rates = (source.refreshRates || []).map(rateLine);
+    if (open.rates.length) root.append(section(words.refreshHeading, ...open.rates.map((rate) => rate.line)));
     open.shared = window.soladorTileShared.build(source, labels, { repaint });
     if (open.shared.length) {
       root.append(section(words.sharedByHeading.replace("{source}", () => source.title),
@@ -214,7 +229,7 @@
   function build(page) {
     const root = node("div");
     root.id = "tilePage";
-    open = { page, root, fields: new Map(), preview: null, shared: [], shown: null, hide: null, problem: null, source: null };
+    open = { page, root, fields: new Map(), preview: null, rates: [], shared: [], shown: null, hide: null, problem: null, source: null };
     repaint();
     return [root];
   }
@@ -233,6 +248,10 @@
       if (open.hide.textContent !== words) open.hide.textContent = words;
     }
     for (const field of open.fields.values()) paintField(field, shown);
+    for (const { id, status } of open.rates) {
+      const now = (shown.source.refreshRates || []).find((rate) => rate.id === id);
+      if (now && status.textContent !== now.status) status.textContent = now.status;
+    }
     for (const part of open.shared) part.paint(shown.source);
   }
 
