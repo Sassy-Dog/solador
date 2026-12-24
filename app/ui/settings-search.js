@@ -75,8 +75,10 @@
     button.append(label, where);
     const row = { entry, button };
     button.addEventListener("click", () => {
+      const query = input.value;
       chosen = row.entry.key;
-      settings().openAt(row.entry.page, row.entry.focus);
+      // Typing on in the box meanwhile keeps the caret there.
+      settings().openAt(row.entry.page, row.entry.focus, () => input.value === query);
     });
     return row;
   }

@@ -1151,12 +1151,14 @@
   the shared editors' own builders, so a setting added there is found without another
   edit. Written out in `search.rs` is only what no payload lists: the controls of a
   host's, an account's and a status page's own page, and the other words people use.
-  It holds names, **never a value, a token or whether one is stored**
-  (`the_index_never_holds_a_saved_value`; an API key part's tick is "a key is stored",
-  so whether its field is listed follows what the same payload already says). A focus
+  It holds names, **never a saved value or a token**
+  (`the_index_never_holds_a_saved_value`), and says whether a credential is stored only
+  where the page's own tick does: an API key part's tick is "a key is stored". A part's
+  `summary` is not indexed, because Copilot's quote the saved username and organization. A focus
   key is a control's `data-setting`; `focusSetting` opens any closed `<details>` around
   it and falls back to the page's heading. Two specs in `settings-search.spec.js` hold
-  the index and the controls to each other, both ways.
+  the index and the controls to each other, both ways, on the pages the sample settings
+  have; seven source kinds are not among them.
 - The Actions billing tile's page → **Billing alerts** (#770), modelled on
   Machine alerts, has the spike rule's multiple and floor and the list of repos
   that should run no hosted macOS minutes (`store::actions_billing_alerts`;

@@ -420,6 +420,8 @@ function navItem(item) {
  *  included. */
 function choose(page, land, open = alreadyOpen(page)) {
   if (!open) { visit(page, {}, land); return; }
+  // The page last asked for wins, over one still waiting for a reading.
+  going = null;
   dismissQuestion();
   const covered = narrow.matches && $s("settings").dataset.pane === "list";
   showPane("page");
@@ -3314,8 +3316,11 @@ window.soladorSettings = {
   /** A tile's page asks for another: the one just added, say. */
   goTo,
   /** A search result: `page` at `focus`, or at its heading. The kinds to add are
-   *  not on Add source while a source's steps are open there. */
-  openAt: (page, focus) => choose(page, () => focusSetting(focus), alreadyOpen(page) && !(focus && page === "add-source")),
+   *  not on Add source while a source's steps are open there. A page can open
+   *  late, so focus moves only if it is still `wanted()`; in a narrow window the
+   *  page covers what has it. */
+  openAt: (page, focus, wanted) => choose(page, () => { if (wanted() || narrow.matches) focusSetting(focus); },
+    alreadyOpen(page) && !(focus && page === "add-source")),
   revealCurrent,
   keepEditing,
   settleQuestion,

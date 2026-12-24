@@ -330,3 +330,41 @@ test("the search box stays in view while the list scrolls", { tag: "@webkit" }, 
     await expect(inside.locator("button").last()).toBeInViewport({ ratio: 1 });
   }
 });
+
+/** Holds the next read of Settings, which leaving a tile's page or Refresh
+ *  rates waits for, until `release`. */
+const holdRead = (page) => page.evaluate(() => { window.__HOLD__ = "settings_view"; });
+const readHeld = (page) => page.waitForFunction(() => Boolean(window.__RELEASE__));
+const release = (page) => page.evaluate(() => window.__RELEASE__());
+
+test("a result chosen on the open page drops the page still being opened", async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await entry(page, "refresh").click();
+  await box(page).fill("crash reports");
+  await holdRead(page);
+  await results(page).first().click();
+  await readHeld(page);
+  await box(page).fill("cadence services");
+  await result(page, "Services").click();
+  await expect(page.locator("#rate-services")).toBeFocused();
+  await release(page);
+  await page.waitForTimeout(200);
+  await expect(page.locator("#rate-services")).toBeFocused();
+  await expect(entry(page, "refresh")).toHaveAttribute("aria-current", "page");
+});
+
+test("a result that opens late does not take the caret from the search box", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await entry(page, "refresh").click();
+  await box(page).fill("crash reports");
+  await holdRead(page);
+  await box(page).press("Enter");
+  await readHeld(page);
+  await box(page).press("End");
+  await page.keyboard.type(" and");
+  await release(page);
+  await expect(entry(page, "privacy")).toHaveAttribute("aria-current", "page");
+  await page.keyboard.type(" more");
+  await expect(box(page)).toHaveValue("crash reports and more");
+  await expect(box(page)).toBeFocused();
+});

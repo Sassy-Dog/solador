@@ -351,7 +351,7 @@ struct App {
     /// the Usage card.
     crons: Mutex<CronsState>,
     /// Cuts the crons loop's sleep short after the Sentry token or org slug
-    /// changes, after a Crons cadence edit from its page, and on a resume
+    /// changes, after a Crons rate edit on Refresh rates, and on a resume
     /// from sleep. A long cadence is long enough that waiting one out is
     /// indistinguishable from the credential having been rejected.
     crons_wake: tokio::sync::Notify,
@@ -1760,7 +1760,7 @@ fn containers_view_in(state: &App, now: u64) -> Value {
 //
 // One loop for both, because they share a credential and a cadence: the token
 // that authenticates one authenticates the other, and a single pass fills both.
-// Its cadence is `PanelInterval::GitHub`, edited from either tile's page
+// Its cadence is `PanelInterval::GitHub`, edited in Settings, Refresh rates
 // (#615): the retired shared Refresh Interval used to drive this, the Services
 // pass and the Claude rollups from one number.
 

@@ -5869,6 +5869,25 @@ fn a_part_that_is_off_offers_its_tick_and_not_its_fields() {
 }
 
 #[test]
+fn an_off_part_that_needs_a_credential_is_found_by_token() {
+    let settings = Settings {
+        copilot_org_enabled: true,
+        ..Settings::default()
+    };
+    let vm = view_of(&settings, &[], &[], &StoredSecrets::default(), &facts());
+    let found = &vm["search"]["pages"]["source:copilot"]["settings"];
+    for id in ["part:personal", "part:billed"] {
+        let part = found
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["focus"] == id)
+            .unwrap();
+        assert!(part["words"].as_str().unwrap().contains("token"), "{part}");
+    }
+}
+
+#[test]
 fn a_source_not_added_is_found_under_add_source() {
     let vm = empty_view();
     let add = &vm["search"]["pages"]["add-source"]["settings"];
@@ -5897,6 +5916,11 @@ fn the_index_never_holds_a_saved_value() {
             azure_cost_container: "zz-container".into(),
             azure_monthly_budget_usd: 4343.0,
             openclaw_gateway_url: "ws://zz-gateway.invalid".into(),
+            vercel_team_id: "zz-team".into(),
+            actions_billing_org: "zz-billing".into(),
+            copilot_org_enabled: true,
+            copilot_username: "zz-user".into(),
+            copilot_personal_billing_enabled: true,
             ..Settings::default()
         };
         let mut host = Host::new("box", "zz-address.invalid");
@@ -5909,6 +5933,13 @@ fn the_index_never_holds_a_saved_value() {
             } else {
                 StoredKey::Absent
             },
+            actions_billing: if stored {
+                StoredKey::Stored
+            } else {
+                StoredKey::Absent
+            },
+            // On either way: a part whose tick is "a key is stored" follows it.
+            copilot_personal: StoredKey::Stored,
             hosts: stored.then_some(host.id).into_iter().collect(),
             ..StoredSecrets::default()
         };
@@ -5925,10 +5956,12 @@ fn the_index_never_holds_a_saved_value() {
         )["search"]
             .clone()
     };
-    let text = view(true).to_string();
-    for value in ["zz", "4242", "424242", "4343", "4949"] {
-        assert!(!text.contains(value), "{value}");
+    for text in [view(true).to_string(), view(false).to_string()] {
+        for value in ["zz", "4242", "424242", "4343", "4949"] {
+            assert!(!text.contains(value), "{value}");
+        }
     }
-    // Neither says whether a credential is stored.
+    // Nor do these say whether a credential is stored. An API key part is the
+    // exception: its tick is "a key is stored", which the page already shows.
     assert_eq!(view(true), view(false));
 }

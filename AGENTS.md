@@ -174,7 +174,8 @@ Detail for each is in `docs/APP-INTERNALS.md` and `docs/PANELS.md`.
   Settings → Tiles (saved on change, no Apply; `app/ui/fields.js`), source credentials
   in Settings → Sources, app-wide and refresh rates in Settings → App (`app/README.md`).
   A new control needs a `data-setting` key and a place in the search index
-  (`app/src-tauri/src/search.rs`, names only); a spec fails without both.
+  (`app/src-tauri/src/search.rs`, names only, never a saved value); a spec fails
+  without both on the pages the sample settings have.
 - **The Tauri IPC boundary is deliberately not automated** (#123 closed on it:
   `tauri-driver` has no macOS support). `app/README.md` carries the five-minute
   manual smoke checklist, and that is the only coverage; a test claiming

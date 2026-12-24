@@ -1598,8 +1598,8 @@ dropped. The editor's payload rides on the Containers source as `ruleEditor`
 
 The CI-visibility half of the cockpit, both fed by one poll pass over
 [`crates/github`](../crates/github) and both on
-**`PanelInterval::GitHub`** — one poll, one cadence, edited on either tile's
-page (30s floor, 60s default). It was the store's shared
+**`PanelInterval::GitHub`** — one poll, one cadence, edited in Settings →
+**Refresh rates** (30s floor, 60s default). It was the store's shared
 `refresh_interval_secs` until [#615](https://github.com/Sassy-Dog/solador/issues/615).
 
 ```js
@@ -2970,10 +2970,12 @@ What every tile of a type shares is listed once. A part of a source that is off 
 found by its fields' names and leads to its tick. It is not an edit: leaving never
 asks about it. `app/src-tauri/src/search.rs` builds the index from the payloads the
 pages are painted from, so a setting added there is found without another edit; it
-holds names only, never a saved value or whether a credential is stored.
+holds names only, never a saved value. An API key part's tick is "a key is stored",
+so which of its fields are listed follows that, as the page itself does.
 `app/ui/settings-search.js` matches and paints. Every control carries its key as
 `data-setting`, and a spec fails on one that is missing from the index or the other
-way round. Not searched: repos, container rules, volumes and one machine's own
+way round, on every page the sample settings have (no Neon, Anthropic, OpenAI,
+Copilot, Antigravity, Actions billing or Service health page). Not searched: repos, container rules, volumes and one machine's own
 limits, which are data and not settings by name.
 
 At 800px and below the list and the page take turns: the gear opens the list,

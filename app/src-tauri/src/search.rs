@@ -6,8 +6,10 @@
 //! written out below is only what no payload lists: which controls a machine, an
 //! account or a status page has, and the other words people use.
 //!
-//! It holds names, never values: nothing here reads what a field contains or
-//! whether a credential is stored. The page does the matching
+//! It holds names, never values: nothing here reads what a field contains, and a
+//! part's `summary` is left out because Copilot's quote saved names. Which
+//! fields a part has on the page follows its tick, and an API key part's tick is
+//! "a key is stored"; nothing else says whether a credential is. The page does the matching
 //! (`app/ui/settings-search.js`), and a focus key is a control's
 //! `data-setting`.
 
@@ -302,9 +304,11 @@ fn part_settings(connections: &Value, walk: &Value) -> Vec<Value> {
     let mut all = Vec::new();
     if picks {
         for part in parts {
-            let mut words = vec![text(&part["summary"])];
+            let mut words = vec![text(&part["ready"])];
             if part["on"] != true {
-                words.push(text(&part["secret"]["label"]));
+                if !part["secret"].is_null() {
+                    words.extend([text(&part["secret"]["label"]), SECRET_WORDS]);
+                }
                 words.extend(list(&part["inputs"]).iter().map(|i| text(&i["label"])));
             }
             let focus = format!("part:{}", text(&part["id"]));

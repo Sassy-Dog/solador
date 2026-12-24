@@ -426,6 +426,22 @@ mod tests {
         );
     }
 
+    /// #859: a rate is worded for none of the sources it feeds or for every one,
+    /// so a tile added to a shared rate must say what it moves there.
+    #[test]
+    fn a_shared_rate_is_worded_for_every_source_it_feeds_or_for_none() {
+        for panel in PanelInterval::ALL {
+            let mut worded: Vec<_> = reach(panel).iter().map(|(source, ..)| *source).collect();
+            for (_, _, _, also) in reach(panel) {
+                assert!(source_ids(panel).contains(also), "{panel:?}: {also}");
+            }
+            let mut fed = source_ids(panel).to_vec();
+            worded.sort_unstable();
+            fed.sort_unstable();
+            assert!(worded.is_empty() || worded == fed, "{panel:?}: {worded:?}");
+        }
+    }
+
     /// A tile's page says what its rate is and where to change it. The value,
     /// its floor and its default are on Refresh rates alone.
     #[test]
