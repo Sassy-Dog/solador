@@ -87,7 +87,11 @@ test("a machine and an AI card minimize to their line", async ({ page, baseURL }
     await expect(card.locator(".db-host-stats")).toHaveCount(0);
     await expect(card.locator(".db-item-name")).toHaveText(name);
     await expect(card.locator(".db-value")).toHaveText(value);
-    expect(await height(card)).toBeLessThan(50);
+    // One read on the tile: the 1s repaint replaces the card, and a replaced one measures 0 (#978).
+    const line = await tile(page, id).evaluate((t, name) => [...t.querySelectorAll(".db-host")]
+      .find((c) => c.querySelector(".db-item-name").textContent === name).getBoundingClientRect().height, name);
+    expect(line).toBeGreaterThan(0);
+    expect(line).toBeLessThan(50);
   }
 });
 
