@@ -122,5 +122,14 @@
     if (held?.isConnected && document.activeElement !== held) held.focus({ preventScroll: true });
   }
 
-  window.soladorFields = { saving, arrange };
+  /** Text read exactly as typed: names, labels and patterns, never prose, so
+   *  macOS does not capitalize, correct or spell-check it (#435). */
+  function exact(input) {
+    input.autocapitalize = "off";
+    input.setAttribute("autocorrect", "off");
+    input.spellcheck = false;
+    return input;
+  }
+
+  window.soladorFields = { saving, arrange, exact };
 })();

@@ -128,6 +128,13 @@ function field(id, labelText, input) {
   return wrap;
 }
 
+/** `el` as the place `focusSetting` lands for `setting`, a focus key from
+ *  Rust's search index (`search.rs`). */
+function mark(setting, el) {
+  el.dataset.setting = setting;
+  return el;
+}
+
 function textInput(value, type = "text") {
   const input = node("input", "input");
   input.type = type;
@@ -505,7 +512,7 @@ $s("settingsUndo").addEventListener("click", async () => {
  *  itself is painted by `render`, from whatever Rust answered. */
 function windowSizeGroup(w) {
   const box = group(w.heading);
-  const toggle = checkbox(w.value);
+  const toggle = mark("window-size", checkbox(w.value));
   toggle.addEventListener("change", () =>
     mutate("settings_set_show_window_size", { enabled: toggle.checked })
   );
@@ -518,8 +525,8 @@ function windowSizeGroup(w) {
  *  Compact, Standard and Wide overview tiers. Rust validates range and gap. */
 function layoutBreakpointsGroup(bp) {
   const box = group(bp.heading);
-  const compact = numberInput(bp.compactMaxPx, bp.minPx, bp.maxPx);
-  const wide = numberInput(bp.wideMinPx, bp.minPx, bp.maxPx);
+  const compact = mark("bp-compact", numberInput(bp.compactMaxPx, bp.minPx, bp.maxPx));
+  const wide = mark("bp-wide", numberInput(bp.wideMinPx, bp.minPx, bp.maxPx));
   box.appendChild(field("general-bp-compact", bp.compactLabel, compact));
   box.appendChild(field("general-bp-wide", bp.wideLabel, wide));
   const saveBtn = button(bp.saveLabel, "primary");
@@ -560,7 +567,7 @@ function layoutBreakpointsGroup(bp) {
  *  actually reporting" are different facts, and only Rust knows the second. */
 function crashReportingGroup(c) {
   const box = group(c.heading);
-  const toggle = checkbox(c.value);
+  const toggle = mark("crash-reports", checkbox(c.value));
   toggle.addEventListener("change", () =>
     mutate("settings_set_crash_reporting", { enabled: toggle.checked })
   );
@@ -725,14 +732,7 @@ function hostsTab(t, options = {}) {
       }
     });
 
-    const enabled = checkbox(host.enabled);
-    enabled.setAttribute("aria-label", S.view.connections.monitorLabel);
-    enabled.addEventListener("change", () =>
-      mutate("settings_set_host_enabled", { id: host.id, enabled: enabled.checked })
-    );
-
-    const monitor = node("label", "connection-toggle");
-    monitor.append(enabled, node("span", null, S.view.connections.monitorLabel));
+    const monitor = monitorToggle(host.enabled, (enabled) => mutate("settings_set_host_enabled", { id: host.id, enabled }));
     head.append(test);
     row.prepend(head, result);
     row.appendChild(monitor);
@@ -832,9 +832,9 @@ function hostDetails(t, host) {
   const labels = S.view.connections;
   const box = node("div", "host-details stack");
   const fields = node("div", "connection-fields");
-  const name = textInput(host.name);
-  const address = textInput(host.address);
-  const port = textInput(host.port);
+  const name = mark("host-name", textInput(host.name));
+  const address = mark("host-address", textInput(host.address));
+  const port = mark("host-port", textInput(host.port));
   const token = textInput("", "password");
   token.autocomplete = "new-password";
   token.value = S.hostToken || "";
@@ -843,11 +843,11 @@ function hostDetails(t, host) {
     field("host-edit-address", labels.hostAddressLabel, address),
     field("host-edit-port", labels.hostPortLabel, port));
   const replace = button(host.tokenStored ? labels.replaceLabel : labels.addCredentialLabel, "host-replace-token");
-  const credential = field("host-edit-token", t.add.tokenLabel, token);
+  const credential = mark("host-token", field("host-edit-token", t.add.tokenLabel, token));
   credential.hidden = S.hostToken === null;
   // The field carries its own label, so the caption goes with the button
   // rather than reading "Agent token" twice.
-  const caption = actionRow(node("span", "lbl", t.add.tokenLabel), replace);
+  const caption = mark("host-token", actionRow(node("span", "lbl", t.add.tokenLabel), replace));
   caption.hidden = !credential.hidden;
   replace.addEventListener("click", () => {
     S.hostToken = "";
@@ -1151,7 +1151,14 @@ async function discoverRepos(accountId) {
   if (!account) return;
   // In place, like the results: a whole-card render here would pull the
   // caret out of whatever the operator started typing while the walk ran.
-  document.querySelector(`[data-repo-search="${accountId}"]`)?.replaceWith(repoSearch(t, account));
+  const pending = document.querySelector(`[data-repo-search="${accountId}"]`);
+  if (pending) {
+    // Search can land here before the box can be typed in; focus waits in it.
+    const waiting = pending.contains(document.activeElement);
+    const ready = repoSearch(t, account);
+    pending.replaceWith(ready);
+    if (waiting) ready.querySelector("input").focus({ preventScroll: true });
+  }
   document.querySelector(`[data-discovered-orgs="${accountId}"]`)?.replaceWith(discoveredOrgs(t, account));
 }
 
@@ -1162,7 +1169,7 @@ async function discoverRepos(accountId) {
  *  full owner/name can still be added by name. */
 function repoSearch(t, account) {
   const state = S.search[account.id];
-  const box = node("div", "stack repo-search");
+  const box = mark("repo-search", node("div", "stack repo-search"));
   box.dataset.repoSearch = account.id;
   const input = textInput(state.query);
   input.placeholder = t.searchPlaceholder;
@@ -1280,14 +1287,7 @@ function accountPage(t, account, entry) {
       : node("span", account.stored ? "badge-ok" : "badge-dim",
         account.stored ? t.tokenStoredLabel : t.noTokenLabel)
   );
-  const enabled = checkbox(account.enabled);
-  enabled.setAttribute("aria-label", S.view.connections.monitorLabel);
-  enabled.addEventListener("change", () =>
-    mutate("settings_set_account_enabled", { id: account.id, enabled: enabled.checked })
-  );
-
-  const monitor = node("label", "connection-toggle");
-  monitor.append(enabled, node("span", null, S.view.connections.monitorLabel));
+  const monitor = monitorToggle(account.enabled, (enabled) => mutate("settings_set_account_enabled", { id: account.id, enabled }));
 
   // The repos this account fetches, under one heading per owner the way the
   // Repos tile groups them (Rust's `repoGroups`), everything editable behind
@@ -1357,7 +1357,7 @@ function accountPage(t, account, entry) {
 /** The box that watches an organization the token's repos did not suggest. It
  *  saves at once, as Watch does; one Rust refuses stays, with the reason. */
 function addOrg(t, account) {
-  const input = textInput("");
+  const input = mark("org-add", textInput(""));
   const wrap = field("account-org", t.orgAddLabel, input);
   if (S.refused["account-org"]) wrap.appendChild(node("p", "help walk-problem", S.refused["account-org"]));
   const add = button(t.orgAddButtonLabel, "org-add");
@@ -1435,20 +1435,14 @@ function vendorRow(t, vendor) {
   names.appendChild(component);
   head.append(names, node("span", "grow"));
 
-  const enabled = checkbox(vendor.enabled);
-  enabled.setAttribute("aria-label", S.view.connections.monitorLabel);
-  enabled.addEventListener("change", () =>
-    mutate("settings_set_status_vendor_enabled", { id: vendor.id, enabled: enabled.checked })
-  );
   const { remove, confirm } = removeControl(t.removeLabel, vendor.removePrompt, () =>
     mutate("settings_remove_status_vendor", { id: vendor.id })
   );
-  const monitor = node("label", "connection-toggle");
-  monitor.append(enabled, node("span", null, S.view.connections.monitorLabel));
+  const monitor = monitorToggle(vendor.enabled, (enabled) => mutate("settings_set_status_vendor_enabled", { id: vendor.id, enabled }));
 
   // Probes the address already stored: nothing is retyped. The answer is held
   // under this row's id (`S.change`), never in the Add form's `S.probe`.
-  const change = button(t.change.label, "vendor-change");
+  const change = mark("component", button(t.change.label, "vendor-change"));
   change.addEventListener("click", async () => {
     change.disabled = true;
     change.textContent = t.change.probingLabel;
@@ -1488,7 +1482,7 @@ function vendorChange(t, vendor, probe) {
     // The component being watched now, when the page still lists it; otherwise
     // the first, since nothing is chosen for the operator beyond what is stored.
     const current = choices.find((c) => c.value === vendor.componentId);
-    const picker = select(choices, (current || choices[0]).value);
+    const picker = mark("component", select(choices, (current || choices[0]).value));
     const name = textInput(vendor.label);
     form.append(
       field("vendor-change-component", t.change.componentSelectLabel, picker),
@@ -2014,9 +2008,18 @@ function goTo(page, options = {}) {
 /** Moves to one setting of the page, by its field's id or as `cadence:<key>`;
  *  to the page's heading without one. */
 function focusSetting(setting) {
-  const at = setting && ($s("settingsBody").querySelector(`[data-setting="${CSS.escape(setting)}"]`)
-    || document.getElementById(`tile-${setting}`));
-  if (!at) { focusHeading(); return; }
+  const marked = setting
+    ? [...$s("settingsBody").querySelectorAll(`[data-setting="${CSS.escape(setting)}"]`)].filter(el => !el.closest("[hidden]"))
+    : [];
+  if (!marked.length) { focusHeading(); return; }
+  for (const el of marked) {
+    for (let box = el.closest("details"); box; box = box.parentElement.closest("details")) box.open = true;
+  }
+  const takes = "input:enabled, select:enabled, button:enabled";
+  const control = marked.map(el => el.matches(takes) ? el : el.querySelector(takes)).find(Boolean);
+  const at = control || marked[0];
+  // Nothing in it can be used yet: its place on the page still takes focus.
+  if (!control) at.tabIndex = -1;
   at.focus({ preventScroll: true });
   at.scrollIntoView({ block: "center" });
 }
@@ -2040,6 +2043,17 @@ function agentReleaseLine(release) {
   line.dataset.state = release.state;
   line.style.color = release.color;
   return line;
+}
+
+/** A source's Monitor toggle, saved at once: `save(on)`. */
+function monitorToggle(on, save) {
+  const words = S.view.connections.monitorLabel;
+  const box = checkbox(on);
+  box.setAttribute("aria-label", words);
+  box.addEventListener("change", () => save(box.checked));
+  const label = mark("monitor", node("label", "connection-toggle"));
+  label.append(box, node("span", null, words));
+  return label;
 }
 
 function connectionButton(entry, cls) {
@@ -2091,7 +2105,8 @@ function connectionsTab(t) {
       // Providers have one persisted configuration; the catalog opens that
       // same editor, while accounts/hosts/status pages can be added again.
       const existing = t.rows.find(row => row.kind === entry.kind && !row.entityId);
-      catalog.appendChild(connectionButton(existing || entry, "connection-option"));
+      const option = connectionButton(existing || entry, "connection-option");
+      catalog.appendChild(existing ? option : mark(`add:${entry.kind}`, option));
     }
     return [heading, catalog];
   }
@@ -2266,7 +2281,7 @@ const walkPicksEdited = walk => Boolean(walk) &&
  *  Next, and goes to Rust only at Finish. A blank one Next refused carries
  *  Rust's sentence under it. */
 function walkInput(item, walk, onEnter, onEdit = () => {}) {
-  const input = item.number ? numberInput(walk.inputs[item.id], 0) : textInput(walk.inputs[item.id]);
+  const input = mark(`input:${item.id}`, item.number ? numberInput(walk.inputs[item.id], 0) : textInput(walk.inputs[item.id]));
   if (item.placeholder) input.placeholder = item.placeholder;
   // Rates are fractional; the default step of 1 would flag 0.106 invalid.
   if (item.number) input.step = "any";
@@ -2295,7 +2310,7 @@ function lastReadNode(item, className) {
 
 /** One part's tick, with its summary, its last read and what blocks it. */
 function partTick(part, walk, onChange) {
-  const row = node("label", "walk-pick");
+  const row = mark(`part:${part.id}`, node("label", "walk-pick"));
   row.dataset.part = part.id;
   const box = checkbox(walk.picked.has(part.id));
   box.addEventListener("change", () => {
@@ -2338,7 +2353,7 @@ function walkPickStep(parts, walk, onChange) {
 function partFields(part, walk, onEnter, onEdit = () => {}) {
   const content = [];
   if (part.secret) {
-    const input = textInput("", "password");
+    const input = mark("secret", textInput("", "password"));
     input.value = walk.secret;
     input.placeholder = part.secret.placeholder;
     input.dataset.walkFocus = "true";
@@ -2350,7 +2365,7 @@ function partFields(part, walk, onEnter, onEdit = () => {}) {
     // Only while a key is stored. Forgetting and typing a replacement are
     // alternatives, so ticking it empties and locks the field.
     if (part.secret.stored && part.secret.forget) {
-      const forget = node("label", "walk-forget");
+      const forget = mark("secret", node("label", "walk-forget"));
       const box = checkbox(walk.forgetKey);
       box.dataset.walkForget = "true";
       const lock = () => { input.disabled = box.checked; };
@@ -3059,13 +3074,7 @@ async function sendPage(entry, removing) {
 function localEditor(t, current) {
   const entry = t.catalog.find(item => item.kind === "local" && item.walk);
   const page = pageFrame(entry);
-  const enabled = checkbox(current.enabled);
-  enabled.setAttribute("aria-label", t.monitorLabel);
-  enabled.addEventListener("change", () =>
-    mutate("settings_set_local_enabled", { enabled: enabled.checked })
-  );
-  const monitor = node("label", "connection-toggle");
-  monitor.append(enabled, node("span", null, t.monitorLabel));
+  const monitor = monitorToggle(current.enabled, (enabled) => mutate("settings_set_local_enabled", { enabled }));
   page.append(help(current.help), monitor, pageActions(entry, null));
   return [page];
 }

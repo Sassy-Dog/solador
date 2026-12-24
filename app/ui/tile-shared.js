@@ -6,7 +6,7 @@
 // Every word is Rust's, and Rust judges every value; this file only sends them.
 (function () {
   const dashboard = () => window.soladorDashboard;
-  const { saving, arrange } = window.soladorFields;
+  const { saving, arrange, exact } = window.soladorFields;
 
   function node(tag, cls, text) {
     const n = document.createElement(tag);
@@ -26,8 +26,7 @@
     input.id = id;
     input.type = type;
     input.autocomplete = "off";
-    input.spellcheck = false;
-    return input;
+    return exact(input);
   }
   function options(select, choices) {
     const signature = JSON.stringify(choices);
@@ -125,6 +124,8 @@
       const inputs = names.map((id) => {
         const input = textInput(`tile-limit-${key}-${id}`, "number");
         input.dataset.limit = id;
+        // One machine's own limits are found by the machine, not by name.
+        if (!hostId) input.dataset.setting = `limit:${id}`;
         Object.assign(input, { min: defaults.min, max: defaults.max, step: 1 });
         return input;
       });
@@ -227,10 +228,9 @@
     // Start on a machine that has volumes to tick.
     options(picker, source.rows.map((r) => ({ value: r.id, label: r.label })));
     picker.value = (source.rows.find((r) => r.volumes?.length || r.hiddenVolumes?.length) || source.rows[0])?.id ?? "";
-    return {
-      node: group("tile-volumes", labels.hiddenVolumes, field, list, why, node("p", "help", labels.hiddenVolumesHelp)),
-      paint, controls: () => [],
-    };
+    const box = group("tile-volumes", labels.hiddenVolumes, field, list, why, node("p", "help", labels.hiddenVolumesHelp));
+    box.dataset.setting = "volumes";
+    return { node: box, paint, controls: () => [] };
   }
 
   function rules(source, page, labels) {
@@ -253,6 +253,7 @@
       button("rule-add", source.ruleEditor.addLabel, () => inTurn(box, why, change("container_rule_add", {}),
         () => list.lastElementChild?.querySelector('[data-rule-field="pattern"]'))),
       node("p", "help", source.ruleEditor.help));
+    box.dataset.setting = "rules";
 
     function build(rule, r) {
       const row = node("div", "tile-rule"), controls = new Map();
@@ -333,6 +334,7 @@
   function groupLabels(source) {
     const g = source.groupLabels, why = problem(), rows = node("ol", "tile-labels"), seen = node("div", "row tile-seen");
     const empty = node("p", "help", g.empty), input = textInput("tile-group-label");
+    input.dataset.setting = "group-label";
     const change = (command, args) => () => dashboard().change(null, command, args, "groupLabelsFailed");
     let seenShown = null;
     const sync = () => { add.disabled = !input.value.trim(); };
@@ -402,6 +404,7 @@
     for (const f of g.fields) {
       const wrap = node("div", "field"), label = node("label", "lbl", f.label), input = textInput(`tile-billing-${f.id}`, f.kind);
       wrap.dataset.billing = f.id;
+      input.dataset.setting = `billing:${f.id}`;
       if (f.step) input.step = f.step;
       label.htmlFor = input.id;
       wrap.append(label, input);

@@ -23,8 +23,8 @@
     const id = rate.id, box = node("section", "rate"), wrap = node("div", "field"), line = node("div", "tile-line");
     box.dataset.cadence = id;
     const input = node("input", "input"), label = node("label", "lbl", rate.name);
-    Object.assign(input, { id: `rate-${id}`, type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: false });
-    input.setAttribute("autocorrect", "off");
+    Object.assign(input, { id: `rate-${id}`, type: "text", autocomplete: "off" });
+    window.soladorFields.exact(input);
     input.dataset.setting = `cadence:${id}`;
     label.htmlFor = input.id;
     const status = node("p", "help"), shared = node("p", "help"), note = node("p", "help"), why = node("p", "field-problem");

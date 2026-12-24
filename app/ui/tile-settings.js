@@ -43,7 +43,7 @@
       control = node(def.kind === "select" ? "select" : "input", "input");
       if (def.kind !== "select") {
         control.type = def.kind;
-        control.spellcheck = false;
+        window.soladorFields.exact(control);
         if (def.kind === "number") Object.assign(control, { min: def.min, max: def.max, step: 1 });
       }
       const label = node("label", "lbl", def.id === "width" ? `${def.label} (${shown.sizeLabel})` : def.label);
@@ -51,6 +51,7 @@
       wrap.append(label);
     }
     control.id = id;
+    control.dataset.setting = def.id;
     wrap.append(control);
     if (def.help) wrap.append(node("p", "help", def.help));
     const field = { def, wrap, control, choices: "" };
