@@ -213,9 +213,17 @@ fn redact_path(
             said.push_str(segment);
             continue;
         }
-        let pair = segments.peek().map(|next| bare(next));
-        match pair {
-            Some(("", short, after)) if !short.is_empty() && repo(&format!("{name}/{short}")) => {
+        // A repo's name may start with a dot (`.github`), so only its end is
+        // trimmed; one asked about by its exact name is found before `.git` too.
+        let second = segments.peek().map(|next| trim_end(next));
+        match second {
+            Some((short, after))
+                if !short.is_empty()
+                    && (repo(&format!("{name}/{short}"))
+                        || short
+                            .strip_suffix(".git")
+                            .is_some_and(|short| repo(&format!("{name}/{short}")))) =>
+            {
                 segments.next();
                 said.extend([before, "a minimized repo", after]);
             }
@@ -225,18 +233,30 @@ fn redact_path(
     }
 }
 
-/// `segment` as the name in it, and the punctuation before and after: quotes,
-/// a sentence's full stop, a possessive.
-fn bare(segment: &str) -> (&str, &str, &str) {
+/// `segment` without what trails a name (a quote, a full stop, a possessive),
+/// and what that was.
+fn trim_end(segment: &str) -> (&str, &str) {
     let mark = |c: char| matches!(c, '.' | '\'' | '\u{2019}');
-    let start = segment.len() - segment.trim_start_matches(mark).len();
-    let mut name = segment[start..].trim_end_matches(mark);
+    let mut name = segment.trim_end_matches(mark);
     name = name
         .strip_suffix("'s")
         .or_else(|| name.strip_suffix("\u{2019}s"))
         .unwrap_or(name);
-    let end = start + name.len();
-    (&segment[..start], name, &segment[end..])
+    segment.split_at(name.len())
+}
+
+/// `segment` as the punctuation before an owner's name, the name, and what
+/// trails it. A single dot is part of the name: `.github` is no owner.
+fn bare(segment: &str) -> (&str, &str, &str) {
+    let unquoted = segment.trim_start_matches(['\'', '\u{2019}']);
+    let name = if unquoted.starts_with("..") {
+        unquoted.trim_start_matches('.')
+    } else {
+        unquoted
+    };
+    let (before, rest) = segment.split_at(segment.len() - name.len());
+    let (name, after) = trim_end(rest);
+    (before, name, after)
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
