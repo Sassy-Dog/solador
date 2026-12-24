@@ -63,6 +63,8 @@
       asked = null;
       schedule();
     }
+    // The stylesheet's caps that are shares of the window's height come off.
+    document.documentElement.toggleAttribute("data-autosize", on);
     fitButton?.setAttribute("aria-pressed", String(on));
     autoItem?.setAttribute("aria-checked", String(on));
   }

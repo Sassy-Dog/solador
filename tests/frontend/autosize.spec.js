@@ -308,3 +308,74 @@ test("a refused save leaves Autosize as it was and says why", async ({ page, bas
   await expect(autosize(page)).toHaveAttribute("aria-checked", "false");
   expect(await fits(page)).toEqual([]);
 });
+
+// A tile list capped by the window's height would make the library's own height
+// follow each fit, and the window creep up on it.
+test("the Hidden tiles library is fitted in one step", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await openOn(page, baseURL);
+  await page.evaluate(() => {
+    const layout = window.__LAYOUT__();
+    for (const t of layout.tiles.slice(1)) t.hidden = true;
+    window.__SET_LAYOUT__(layout);
+  });
+  await expect(page.locator(".db-tile")).toHaveCount(1);
+  await page.getByRole("button", { name: "Edit dashboard", exact: true }).click();
+  await page.locator('[data-action="catalog"]').first().click();
+  await page.locator('.db-inspector [data-action="hidden"]').click();
+  await expect(page.locator(".db-hidden-preview .db-preview-tile")).toBeVisible();
+  await quiet(page);
+  const wanted = (await fits(page)).at(-1).contentHeight;
+  await forget(page);
+  await page.setViewportSize({ width: 1280, height: wanted });
+  await quiet(page);
+  expect((await fits(page)).map((f) => f.contentHeight)).toEqual([wanted]);
+});
+
+test("another screen height asks again for the same page", async ({ page, baseURL }) => {
+  await openOn(page, baseURL);
+  await expect.poll(async () => (await fits(page)).length).toBe(1);
+  await quiet(page);
+  await forget(page);
+  // A display that can show more: nothing about the page changed.
+  await page.evaluate(() => Object.defineProperty(screen, "availHeight", { configurable: true, value: screen.availHeight + 500 }));
+  await expect.poll(() => fits(page)).toEqual([{ ...(await heights(page)), auto: true }]);
+  await quiet(page);
+  expect((await fits(page)).length).toBe(1);
+});
+
+// The clock is the test's, so the two waits are told apart without timing luck.
+test("a press, a key or a resize cuts the wait for a steady height", async ({ page, baseURL }) => {
+  await page.clock.install();
+  await openOn(page, baseURL);
+  await expect.poll(async () => (await fits(page)).length).toBe(1);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+  // Grown, and seen by Autosize's own observer, which was made first.
+  const grow = (px) => page.evaluate((px) => new Promise((resolve) => {
+    const el = document.body.appendChild(document.createElement("div"));
+    el.style.height = `${px}px`;
+    new ResizeObserver(resolve).observe(document.body);
+  }), px);
+  const asksAfter = async (ms) => {
+    await page.clock.runFor(ms);
+    const asked = (await fits(page)).length;
+    await forget(page);
+    return asked;
+  };
+  await asksAfter(3000);
+
+  await grow(100);
+  expect(await asksAfter(1000), "untouched, it waits past a reading").toBe(0);
+  expect(await asksAfter(500)).toBe(1);
+
+  for (const [what, act] of [
+    ["a key", () => page.keyboard.press("Shift")],
+    ["a press", () => page.mouse.click(3, 3)],
+    ["a resize", () => page.setViewportSize({ width: 1280, height: 660 })],
+  ]) {
+    await asksAfter(3000);
+    await act();
+    await grow(100);
+    expect(await asksAfter(400), what).toBe(1);
+  }
+});

@@ -3728,13 +3728,18 @@ The same heights are not asked for twice in a row, so content taller than the
 screen stops at the screen's height and scrolls. Tiles hold their tallest height
 (`layout-stability.js`); with Autosize on, that space is given back once the page
 has been shorter for four readings in a row, so the window shrinks when rows go.
+With it on, the Hidden tiles library's lists are capped at 440px rather than also
+at a share of the window's height, or each fit would change the next.
 
 Rust turns it off when the window's height is changed by hand (`judge` in
 `src/window_fit.rs`): more than 4 points from the height the app last set, by a
 drag, a window tool or maximizing, Settings open or not. The dashboard then says
 so for six seconds, which Settings covers if it is open. A width change keeps it on and refits, and so does another display. Other
-heights count as the app's own too: for 5 seconds after each fit, the one before it,
-which a width drag held across it goes back to (never when maximized); and
+heights count as the app's own too. A width drag held across a fit goes back to the
+height it began at, so the heights from before the last four fits count while the
+width is not the fitted one, however long the drag was held, and for 5 seconds
+after their fit otherwise (never when maximized). So a window tool that changes the
+width and gives back one of those exact heights keeps Autosize on. And
 whatever arrives within 0.3 s of a fit (1 s after leaving the maximized state or full
 screen, or on a new display). macOS calls any window that fills the screen maximized,
 so a window at its fitted height is never taken for one the operator maximized.
@@ -3758,7 +3763,8 @@ It checks size, position and maximized state across separate processes, proves
 minimizing and unmaximizing after restart preserve normal bounds, ignores a
 saved hidden state, recovers from an off-screen position, and opens with
 defaults after malformed JSON. It also runs Autosize on that window: its own fits, a
-width change, a height change, maximizing, a window near the bottom of the screen and
+width change, a width drag held past a fit, a height change, maximizing, turning it
+on over a maximized window, a window near the bottom of the screen and
 content taller than it. It is deliberately separate from headless `./dev test` and
 the frontend suite: browsers cannot verify native window placement. The
 2026-10-07 macOS run also passed three successive restarts on each of three

@@ -915,6 +915,9 @@
    is four meter rows per host) scrolls inside itself and never pushes Restore
    and Remove below the fold. */
 #dashboardOverview .db-hidden-preview .db-preview-grid { max-height: min(440px, 55vh); overflow-y: auto; }
+/* With Autosize on the window follows the page, so a share of the window's own
+   height would move with every fit and take several to settle. */
+:root[data-autosize] #dashboardOverview :is(.db-hidden-list, .db-hidden-preview .db-preview-grid) { max-height: 440px; }
 :is(#dashboardOverview, #tilePage) .db-removal-note { margin-top: 10px; }
 :is(#dashboardOverview, .db-chrome) button.db-remove { color: var(--db-red); background: transparent; }
 :is(#dashboardOverview, #tilePage) .db-preview-grid { margin-top: 10px; }
