@@ -139,12 +139,15 @@ test("rows that go away for good give their height back", { tag: "@webkit" }, as
     window.__ALL_ROWS__ ||= view.sources.map((s) => [s.id, s.rows]);
     for (const [id, rows] of window.__ALL_ROWS__) window.__SET_SOURCE_ROWS__(id, rows.slice(0, n));
   }, n);
-  // One empty reading moves nothing.
-  await cut(1);
-  await page.waitForTimeout(1000);
-  await cut(99);
+  // Gone for three readings, longer than the wait for a steady height: nothing moves.
+  await quiet(page);
   await forget(page);
-  await page.waitForTimeout(4500);
+  await cut(1);
+  // Counted after `cut`, which reads once itself.
+  const reads = await page.evaluate(() => window.dashboardReadsDone);
+  await expect.poll(() => page.evaluate(() => window.dashboardReadsDone), { intervals: [50] }).toBeGreaterThanOrEqual(reads + 3);
+  await cut(99);
+  await page.waitForTimeout(3500);
   expect(await fits(page)).toEqual([]);
 
   await cut(1);
@@ -157,7 +160,9 @@ test("a width drag that goes back to its old height is fitted again", async ({ p
   await expect.poll(async () => (await fits(page)).length).toBe(1);
   const [{ contentHeight, viewportHeight }] = await fits(page);
   // The window takes the fitted height, then a drag still held puts it back.
+  // Rust hears the height it settled at too, to know a later drag from it.
   await page.setViewportSize({ width: 1280, height: contentHeight });
+  await expect.poll(async () => (await fits(page)).at(-1)).toEqual({ contentHeight, viewportHeight: contentHeight, auto: true });
   await quiet(page);
   await forget(page);
   await page.setViewportSize({ width: 1280, height: viewportHeight });
@@ -171,6 +176,24 @@ test("a page one point too tall is fitted", async ({ page, baseURL }) => {
   await forget(page);
   await page.setViewportSize({ width: 1280, height: contentHeight - 1 });
   await expect.poll(() => fits(page)).toEqual([{ contentHeight, viewportHeight: contentHeight - 1, auto: true }]);
+});
+
+test("measuring for rows that went away leaves the page where it was scrolled", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await openOn(page, baseURL);
+  await expect.poll(async () => (await fits(page)).length).toBe(1);
+  const at = await page.evaluate(async () => {
+    const view = await window.__TAURI__.core.invoke("dashboard_view", {});
+    for (const s of view.sources) window.__SET_SOURCE_ROWS__(s.id, s.rows.slice(0, 1));
+    const reads = window.dashboardReadsDone;
+    while (window.dashboardReadsDone < reads + 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    scrollTo(0, document.body.scrollHeight);
+    const before = scrollY, natural = window.soladorLayout.naturalHeight();
+    return { before, after: scrollY, moved: natural < before + innerHeight - 50 };
+  });
+  expect(at.moved, "the page is shorter than where it is scrolled").toBe(true);
+  expect(at.after).toBe(at.before);
 });
 
 test("a height the screen cannot give is asked for once", async ({ page, baseURL }) => {
@@ -233,6 +256,26 @@ test("at launch the window keeps its height until the sources have reported", as
     window.__SET_DASHBOARD__({ sources: view.sources });
   });
   await expect.poll(async () => (await fits(page)).at(-1)).toEqual({ ...(await heights(page)), auto: true });
+});
+
+test("a source that never reports holds the first fit for ten seconds at most", async ({ page, baseURL }) => {
+  await openOn(page, baseURL, (view) => { view.sources[0].loading = true; });
+  await expect.poll(async () => (await fits(page)).at(-1), { timeout: 16000 }).toEqual({ ...(await heights(page)), auto: true });
+});
+
+test("a reading asked for before Autosize was turned on does not turn it off", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL);
+  await page.evaluate(() => { window.__HOLD_READ__ = true; });
+  await expect.poll(() => page.evaluate(() => Boolean(window.__RELEASE_READ__))).toBe(true);
+  await arrow(page).click();
+  await autosize(page).click();
+  await expect(icon(page)).toHaveAttribute("aria-pressed", "true");
+  await page.evaluate(() => window.__RELEASE_READ__());
+  for (let i = 0; i < 15; i++) {
+    expect(await icon(page).getAttribute("aria-pressed")).toBe("true");
+    await page.waitForTimeout(50);
+  }
+  await expect(page.locator(".db-action-note")).toHaveCount(0);
 });
 
 test("Autosize turned off by a drag says so and loses its highlight", async ({ page, baseURL }) => {

@@ -92,7 +92,11 @@ fn autosize(window: &tauri::WebviewWindow) {
     // Taller than the screen: as tall as it goes, and still on.
     fit(9000.0);
     settle();
-    assert!(height() <= bottom - top.y + 1.0);
+    near(
+        window.outer_size().unwrap().to_logical::<f64>(scale).height,
+        bottom - top.y,
+        "the fit to content taller than the screen",
+    );
     assert!(following.is_on(), "filling the screen turned autosize off");
     fit(500.0);
     near(height(), 500.0, "the fit after filling the screen");

@@ -526,8 +526,9 @@ capitalize each word, preserving brand/acronym casing, including saved names.
 Tile bodies, hidden previews, the Detail inspector, full panels and host
 cards grow to fit their content in the **page's** scroll. `layout-stability.js`
 retains their largest measured height at the current width, so temporary empty
-or failed polls do not collapse them; only Autosize releases it for rows that stay
-gone (see Remembered window size and position). Minimum reservations are 196px for Machines,
+or failed polls do not collapse them; with Autosize on, a page that stays shorter
+for four readings, an empty or failed one included, gives it back (see Remembered
+window size and position). Minimum reservations are 196px for Machines,
 144px for other summary tiles, 360px for detailed tiles/List inspectors, 200px for
 list panels, 300px for Usage/Azure Cost/Actions billing/OpenClaw, and 960px for host cards. The
 200px and 300px panel floors hold outside a tile's Full view; inside one a panel
@@ -3668,9 +3669,9 @@ work area. The resize is relative because Tauri on macOS reports
 `inner_size` and `outer_size` both as the frame, title bar included, so an
 absolute content height cut 28pt off the bottom. It does not use the JS window API,
 because the frontend is granted no window command that resizes (its only window
-grants are macOS's two title-bar ones; see [The title bar](#the-title-bar)). A maximized
-window is unmaximized first; a fullscreen one is refused with a sentence under
-the toolbar. Growing that would push the bottom off the screen moves the window
+grants are macOS's two title-bar ones; see [The title bar](#the-title-bar)). For the
+icon and **Fit now**, a maximized window is unmaximized first and a fullscreen one is
+refused with a sentence under the toolbar. Growing that would push the bottom off the screen moves the window
 up. The fitted size is saved like any other resize.
 
 **Autosize** (`autosize_window` in `store.json`, off by default) is that fit asked
@@ -3679,7 +3680,8 @@ seconds, longer than one reading, or a quarter of a second just after a press, a
 or a resize. It works on the overview and in a Full view, waits while Settings is
 open, in full screen and while minimized, and fits again on the way back. At launch
 it keeps the restored height until every source has a first reading, 10 seconds at
-most. The same heights are not asked for twice in a row, so content taller than the
+most. Turning Autosize on leaves the maximized state; an automatic fit never does.
+The same heights are not asked for twice in a row, so content taller than the
 screen stops at the screen's height and scrolls. Tiles hold their tallest height
 (`layout-stability.js`); with Autosize on, that space is given back once the page
 has been shorter for four readings in a row, so the window shrinks when rows go.
@@ -3688,8 +3690,9 @@ Rust turns it off when the window's height is changed by hand (`judge` in
 `src/window_fit.rs`): more than 4 points from the height the app last set, by a
 drag, a window tool or maximizing, Settings open or not. The page then says so for six
 seconds. A width change keeps it on and refits, and so does another display. Two
-other heights count as the app's own: for 5 seconds, the one before the last fit,
-which a width drag held across that fit goes back to (never when maximized); and
+other heights count as the app's own: for 5 seconds after a fit, the one before it or
+before a run of them, which a width drag held across them goes back to (never when
+maximized); and
 whatever arrives within 0.3 s of a fit (1 s after leaving the maximized state or full
 screen, or on a new display). macOS calls any window that fills the screen maximized,
 so a window at its fitted height is never taken for one the operator maximized.

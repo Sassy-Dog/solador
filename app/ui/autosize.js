@@ -45,11 +45,9 @@
     // A larger display may give what the last one could not.
     const key = `${now.contentHeight} ${now.viewportHeight} ${screen.availHeight}`;
     if (key === asked) return;
-    const slack = now.viewportHeight - now.contentHeight;
-    const settled = asked !== null && slack >= 0 && slack <= 1;
-    // Kept either way: a window put back to an earlier height is asked about again.
+    // Also when the page already fits: Rust has to know the height to keep, or a
+    // later change of width there would read as a drag.
     asked = key;
-    if (settled) return;
     try {
       // `false`: full screen or minimized. Ask again once it is back.
       if (await callRust("window_fit_height", { ...now, auto: true }) === false) asked = null;

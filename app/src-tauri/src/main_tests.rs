@@ -4582,6 +4582,23 @@ fn autosize_is_saved_on_and_a_drag_saves_it_off() {
     assert_eq!(on_disk(), false);
 }
 
+/// A save that fails leaves the setting as it was, except after a drag: the
+/// window has stopped following, so the page must hear that.
+#[test]
+fn autosize_that_cannot_be_saved_still_matches_the_window() {
+    let (_dir, _rt, app) = app_with_remotes(0);
+    set_autosize(&app, true).unwrap();
+    break_store_saves(&app);
+    let refused = set_autosize(&app, false).unwrap_err();
+    assert!(
+        refused.starts_with("Could not save the autosize setting: "),
+        "{refused}"
+    );
+    assert_eq!(dashboard_view_in(1400.0, &app)["autosize"], true);
+    autosize_dragged_off(&app);
+    assert_eq!(dashboard_view_in(1400.0, &app)["autosize"], false);
+}
+
 /// A tile's row gap is the tile's own, carried on `dashboard_view`, so a
 /// tile's Full view has it before any `cockpit` response (#646, #647). Zero
 /// travels as a value: the frontend only paints a finite key. Two tiles of

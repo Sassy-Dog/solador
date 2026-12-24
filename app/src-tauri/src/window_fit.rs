@@ -62,6 +62,27 @@ struct Fitted {
 }
 
 impl Fitted {
+    /// A fit from `current` to `height`. A drag held across several fits still
+    /// goes back to where it began, so an earlier `before` is kept while it counts.
+    fn next(
+        previous: Option<&Self>,
+        height: f64,
+        current: f64,
+        monitor: Option<String>,
+        now: Instant,
+        settles: Duration,
+    ) -> Self {
+        Self {
+            height,
+            before: previous
+                .filter(|fitted| now < fitted.before_until)
+                .map_or(current, |fitted| fitted.before),
+            before_until: now + BEFORE_COUNTS,
+            monitor,
+            settling_until: Some(now + settles),
+        }
+    }
+
     /// The window moved, which is all that arrives between two displays of one
     /// scale. Still at the fitted height, it takes the fit along; at any other,
     /// the resize that comes with it decides.
@@ -355,14 +376,18 @@ pub fn fit(
         }
         // macOS may send no resize once it has left full screen.
         following.fullscreen = false;
-        let now = Instant::now();
-        following.fitted = Some(Fitted {
+        following.fitted = Some(Fitted::next(
+            following.fitted.as_ref(),
             height,
-            before: inner.height,
-            before_until: now + BEFORE_COUNTS,
-            monitor: monitor.as_ref().map(display),
-            settling_until: Some(now + settles),
-        });
+            inner.height,
+            monitor.as_ref().map(display),
+            Instant::now(),
+            settles,
+        ));
+    }
+    // The page also reports the height it settled at, which needs no resize.
+    if auto && (height - inner.height).abs() < 0.5 {
+        return Ok(true);
     }
     window
         .set_size(LogicalSize::new(inner.width, height))
@@ -480,6 +505,32 @@ mod tests {
         // A window autosize itself made fill the screen is "maximized" on macOS.
         assert_eq!(
             judge(Some(&at), 800.0, Some("A"), true, later),
+            Change::Ours
+        );
+    }
+
+    /// Content taller than the screen is fitted twice while one drag is held.
+    #[test]
+    fn a_second_fit_keeps_the_height_the_drag_began_at() {
+        let now = Instant::now();
+        let monitor = || Some("A".to_owned());
+        let first = Fitted::next(None, 900.0, 600.0, monitor(), now, SETTLES);
+        let second = Fitted::next(Some(&first), 900.0, 900.0, monitor(), now, SETTLES);
+        let unsettled = now + SETTLES * 2;
+        assert_eq!(
+            judge(Some(&second), 600.0, Some("A"), false, unsettled),
+            Change::Ours
+        );
+        // Expired, the next fit starts from its own.
+        let later = now + BEFORE_COUNTS * 2;
+        let third = Fitted::next(Some(&second), 700.0, 900.0, monitor(), later, SETTLES);
+        let unsettled = later + SETTLES * 2;
+        assert_eq!(
+            judge(Some(&third), 600.0, Some("A"), false, unsettled),
+            Change::Dragged
+        );
+        assert_eq!(
+            judge(Some(&third), 900.0, Some("A"), false, unsettled),
             Change::Ours
         );
     }
