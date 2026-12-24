@@ -900,7 +900,9 @@ function hostDetails(t, host) {
       refusedAs: host.id,
       settled: result => {
         if (result?.saved === false) return;
-        S.hostToken = null;
+        // The answer waits on a probe: by now this may be another machine's
+        // page, or a second token may be half typed here.
+        if (S.hostToken === "" && S.page === `source:host:${host.id}`) S.hostToken = null;
         delete S.pair[host.id];
         S.repair.delete(host.id);
         S.unpaired.delete(host.id);
@@ -1251,9 +1253,9 @@ function repoSearch(t, account) {
 /** The organizations the walk derived that this account doesn't watch yet,
  *  offered beside the ones it does. Which are watched reads the live view
  *  (`account.orgs`), so a Watch click stops the offer on the next render, and
- *  an Unwatch on the card above puts an org back on offer; who else watches one
+ *  an Unwatch above puts an org back on offer; who else watches one
  *  is the walk's. An organization the token cannot list is never offered, so
- *  one dropped here is re-added only through the account's steps. */
+ *  one dropped here has to be typed into the Organization box again. */
 function discoveredOrgs(t, account) {
   const box = node("div", "stack");
   box.dataset.discoveredOrgs = account.id;
@@ -2440,10 +2442,10 @@ function walkPartStep(part, walk, labels, onEnter, folded = []) {
   return content;
 }
 
-/** The Check button on a source's steps: Rust wakes the loops that read it and
+/** The Check button on a source's page: Rust wakes the loops that read it and
  *  answers with each part's line, `{id, title, line: {text, attention, detail?,
  *  note?}}`, and a `summary`. Every word is Rust's. The answer lives on the
- *  draft, so it goes with the steps when they close, and a refreshed payload
+ *  draft, so it goes with the page when it closes, and a refreshed payload
  *  rides back with it (`apply`), which is what puts the fresh read on the
  *  parts' own `lastRead` lines. The row's status is configuration and does
  *  not move. */
@@ -2796,7 +2798,7 @@ const asks = part => Boolean(part.secret) || part.inputs.length > 0;
 
 /** Redraws the page for a tick, and puts focus back where it was. */
 function redrawPage(selector) {
-  render();
+  renderKeepingEdits();
   document.querySelector(selector)?.focus({ preventScroll: true });
 }
 
@@ -2972,7 +2974,7 @@ function pageActions(entry, save, { refusal = true } = {}) {
 
 function askFirst(walk, ask) {
   walk.ask = ask;
-  render();
+  renderKeepingEdits();
   // The safe answer, so a second Enter does not go through with it.
   document.querySelector(".source-ask-no").focus();
 }
@@ -3016,7 +3018,7 @@ function saveSource(entry) {
   clearWalkProblems(walk);
   Object.assign(walk, partProblems(pickedParts(parts, walk), walk));
   if (walk.problem || Object.keys(walk.problems).length) {
-    render();
+    renderKeepingEdits();
     const field = document.querySelector(".source-page .field:has(.walk-problem)");
     (walk.problem ? $s("walk-secret") : field.querySelector("input")).focus();
     return;
@@ -3038,6 +3040,7 @@ async function sendPage(entry, removing) {
   walk.saving = true;
   const page = document.querySelector(".source-page");
   page.disabled = true;
+  const rekeyed = entry.kind === "account" && !removing && Boolean(walk.secret);
   const result = await sendSource(entry, removing ? removalOf(walk) : walk);
   const list = result?.saved && S.walk === walk ? await setupListAgain() : null;
   walk.saving = false;
@@ -3062,6 +3065,9 @@ async function sendPage(entry, removing) {
       focusAfter(...[...(removing ? [".source-remove"] : [".source-save"]), "#settingsBody h2"].map(find => () => document.querySelector(find)));
     }
   }
+  // What the old token could read, or why it could not, says nothing about the
+  // new one: the page asks again.
+  if (rekeyed && result?.saved) delete S.search[entry.entityId];
   if (result) { apply(result); return; }
   renderKeepingEdits();
   landFocus();
@@ -3162,6 +3168,7 @@ function render() {
     S.page = "sources";
     S.editor = null;
     S.walk = null;
+    S.hostToken = null;
   }
   $s("settingsTitle").textContent = S.view.title;
   $s("settingsClose").textContent = S.view.closeLabel;
@@ -3249,6 +3256,7 @@ async function finishCloseSettings() {
   $s("settings").hidden = true;
   // Closing must remove a discarded password, not merely hide its input.
   S.walk = null;
+  S.hostToken = null;
   lastUsed = null;
   $s("settingsBody").replaceChildren();
   $s("settingsBody").dataset.tilePage = "";
@@ -3311,6 +3319,7 @@ window.soladorSettings = {
 
 // Test-only introspection, matching app.js's `window.__SOLADOR_TEST__`:
 // read-only, and no production behaviour depends on it.
-window.__SOLADOR_SETTINGS_TEST__ = { open: openSettings, close: closeSettings, page: () => S.page };
+window.__SOLADOR_SETTINGS_TEST__ = { open: openSettings, close: closeSettings, page: () => S.page,
+  holdsHostToken: () => S.hostToken !== null };
 
 })();

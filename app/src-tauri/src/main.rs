@@ -6487,7 +6487,10 @@ fn apply_account_org(
     };
     let orgs = account.orgs.get_or_insert_with(Vec::new);
     if selected {
-        if !orgs.iter().any(|watched| watched == &org) {
+        if !orgs
+            .iter()
+            .any(|watched| watched.eq_ignore_ascii_case(&org))
+        {
             orgs.push(org);
         }
     } else {

@@ -206,12 +206,12 @@ pub struct StoredSecrets {
     /// Each account's token, read once from the credential item
     /// [`VendorAccount::secret_account`] names, in three states: a store that
     /// would not answer is [`StoredKey::Unread`], not "no token". The account's
-    /// steps, its row and its card all read this one answer. An account whose
+    /// page and its row both read this one answer. An account whose
     /// stored item name this build cannot resolve is [`StoredKey::Absent`] --
     /// the weaker claim, and deliberately so: the *distinct* fact
     /// ("unrecognised credential item") is reported on the Repos panel's
-    /// per-account footer, and the account's steps repair it (a token typed on
-    /// the Token step moves the account onto its own `vendor-<id>` item). An id
+    /// per-account footer, and the account's page repairs it (a token typed
+    /// there moves the account onto its own `vendor-<id>` item). An id
     /// missing here is also `Absent`.
     pub account_keys: HashMap<Uuid, StoredKey>,
 }
@@ -3049,8 +3049,6 @@ fn sentry_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String]) -
     json!({
         "kind": "sentry", "title": SENTRY_TITLE,
         "feeds": "Usage and scheduled jobs",
-        // `added` is sent, not derived from the parts: a token or slug with both
-        // parts off is still a source that exists, and has something to remove.
         "walk": {"parts": [usage, crons], "tile": tile("usage")},
     })
 }
@@ -3526,7 +3524,7 @@ fn local_entry(s: &Settings, tile_sources: &[String]) -> Value {
                 &local_help(),
             )],
             "tile": tile_offer("hosts", tile_sources),
-            // Paused is still added: the steps keep Remove source for it.
+            // Paused is still added: its page keeps Remove source.
             "removeHelp": local_remove_help(),
         },
     })
@@ -3730,6 +3728,10 @@ pub fn validated_org(
     let org = org.trim();
     if org.is_empty() {
         return Err("Skipped — an organization name is required.".to_owned());
+    }
+    // Stored whole, a list would be one organization that no read can find.
+    if org.contains(|c: char| c == ',' || c.is_whitespace()) {
+        return Err("Skipped — watch one organization at a time.".to_owned());
     }
     if let Some(owner) = store::accounts::org_watched_elsewhere(accounts, account_id, org) {
         return Err(format!(

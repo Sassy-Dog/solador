@@ -432,3 +432,19 @@ fn reload_hosts_while_the_store_is_held_trips_the_wire() {
     let f = fixture(vec![]);
     tripwire_fires(&f, "reload_hosts", reload_hosts);
 }
+
+/// GitHub logins ignore case, so a second spelling is the same organization:
+/// stored twice, its runners would be fetched and listed twice.
+#[test]
+fn an_organization_already_watched_in_another_case_is_not_added_twice() {
+    let work = account("work", Some(vec!["acme"]));
+    let id = work.id;
+    let f = fixture(vec![work]);
+    let status = apply_account_org(&f.app, id, "Acme", true);
+    assert_eq!(status, Ok(Some("Saved.".to_owned())));
+    let store = f.app.store.lock().unwrap();
+    assert_eq!(
+        store.account(id).unwrap().orgs,
+        Some(vec!["acme".to_owned()])
+    );
+}

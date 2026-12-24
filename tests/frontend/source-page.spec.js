@@ -811,3 +811,79 @@ test("Check calls the command once, shows Rust's checking label, and paints Rust
   expect(await calls(page, "settings_check_source")).toEqual([{ command: "settings_check_source", args: { kind: "copilot" } }]);
   expect(await writesOf(page), "a Check writes nothing").toEqual(["settings_check_source"]);
 });
+
+// MARK: from the reviews
+
+test("a refused Check is painted as a problem", async ({ page, baseURL }) => {
+  const settings = await openSource(page, baseURL, "copilot", copilotCheckable);
+  await page.evaluate((answer) => { window.__CHECK__ = () => answer; }, checkAnswer(settings));
+  await page.locator(".walk-check-button").click();
+  const color = (id) => page.locator(`[data-check="${id}"]`).evaluate((el) => getComputedStyle(el).color);
+  const amber = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.className = "walk-pick-lastread walk-problem";
+    const { color: painted } = getComputedStyle(probe);
+    probe.remove();
+    return painted;
+  });
+  await expect(page.locator('[data-check="billed"]')).toHaveClass(/walk-problem/);
+  expect(await color("billed")).toBe(amber);
+  expect(await color("personal")).not.toBe(amber);
+});
+
+test("a saved token reads the account's repos again", async ({ page, baseURL }) => {
+  await openAccount(page, baseURL);
+  await expect.poll(async () => (await calls(page, "settings_discover_repos")).length).toBe(1);
+  await save(page).click();
+  await expect.poll(async () => (await saves(page)).length).toBe(1);
+  expect(await calls(page, "settings_discover_repos"), "the token did not change").toHaveLength(1);
+  await secret(page).fill("ghp_new");
+  await save(page).click();
+  await expect.poll(async () => (await calls(page, "settings_discover_repos")).length).toBe(2);
+});
+
+test("a machine's late answer leaves the token typed for another alone", async ({ page, baseURL }) => {
+  const { settings, token, hostSave } = await openHost(page, baseURL);
+  await page.evaluate(() => {
+    const { invoke } = window.__TAURI__.core;
+    window.__TAURI__.core.invoke = async (command, args) => {
+      if (command === "settings_save_host") await new Promise((done) => { window.__RELEASE_HOST__ = done; });
+      return invoke(command, args);
+    };
+  });
+  await page.locator(".host-replace-token").click();
+  await token.fill("first-token");
+  await hostSave.click();
+  await page.locator(`.nav-item[data-page="source:host:${settings.hosts.rows[1].id}"]`).click();
+  await page.locator(".host-replace-token").click();
+  await token.fill("second-token");
+  await page.evaluate(() => window.__RELEASE_HOST__());
+  await expect.poll(async () => (await calls(page, "settings_save_host")).length).toBe(1);
+  await expect(page.locator("#settingsStatus")).not.toHaveText("");
+  await expect(token).toBeVisible();
+  await expect(token).toHaveValue("second-token");
+});
+
+test("a discarded machine token does not outlive Settings", async ({ page, baseURL }) => {
+  const { token } = await openHost(page, baseURL);
+  await page.locator(".host-replace-token").click();
+  await token.fill("typed-token");
+  await page.locator("#settingsClose").click();
+  await page.locator("#settingsConfirm .discard").click();
+  await expect(page.locator("#settings")).toBeHidden();
+  expect(await page.evaluate(() => window.__SOLADOR_SETTINGS_TEST__.holdsHostToken())).toBe(false);
+});
+
+test("an organization being typed survives the question and a refused Save", async ({ page, baseURL }) => {
+  const { name, org } = await openAccount(page, baseURL);
+  await org.fill("typed-org");
+  await remove(page).click();
+  await expect(ask(page)).toBeVisible();
+  await expect(org).toHaveValue("typed-org");
+  await page.locator(".source-ask-no").click();
+  await expect(org).toHaveValue("typed-org");
+  await name.fill("");
+  await save(page).click();
+  await expect(problems(page)).toHaveCount(1);
+  await expect(org).toHaveValue("typed-org");
+});

@@ -4835,6 +4835,14 @@ fn an_org_already_watched_by_another_account_is_refused() {
         validated_org("beta", personal.id, &accounts).expect("a free org"),
         "beta"
     );
+    // One name a time: a list would be stored as one organization that no
+    // read can find.
+    for list in ["beta, gamma", "beta gamma", "beta,gamma"] {
+        assert_eq!(
+            validated_org(list, personal.id, &accounts),
+            Err("Skipped \u{2014} watch one organization at a time.".to_owned())
+        );
+    }
 }
 
 /// The removal consequence now has two halves, worded from one place: the

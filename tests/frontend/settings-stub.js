@@ -389,7 +389,6 @@ export const writesOf = (page) =>
  *  reads: a token stored, the username saved. */
 export function withCopilotPersonal(settings) {
   const entry = catalogEntry(settings, "copilot");
-  entry.walk.added = true;
   for (const id of ["personal", "billed"]) {
     const part = partOf(entry, id);
     part.on = true;
@@ -431,7 +430,6 @@ export const billedRefused = (settings) => {
 /** A store where Sentry is not added, whatever the fixture holds. */
 export function withoutSentry(settings) {
   const entry = catalogEntry(settings, "sentry");
-  entry.walk.added = false;
   for (const part of entry.walk.parts) {
     part.on = false;
     part.secret.stored = false;
@@ -449,7 +447,6 @@ export const removeTickText = (labels, ...nouns) =>
 /** A store where OpenClaw is not added: the steps Add source opens, blank. */
 export function withoutOpenClaw(settings) {
   const entry = catalogEntry(settings, "openclaw");
-  entry.walk.added = false;
   for (const part of entry.walk.parts) {
     part.on = false;
     part.secret.stored = false;

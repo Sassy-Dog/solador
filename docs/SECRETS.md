@@ -45,7 +45,7 @@ the source's only typed key, kept while either part is ticked.
 
 The **plan limits** on the AI Usage tile are off until you pick
 **Plan limits** in that source's steps (Settings → Sources → Add source) and
-press Finish. While one is on, each time Solador reads the plan it
+press Finish, or tick it on an added source's page and press **Save changes**. While one is on, each time Solador reads the plan it
 reads that tool's *own* saved sign-in, sends one read-only request, and drops
 the token. Once it has heard from a host whose agent has a current reading of the
 same subscription, it makes no such read until that one is out of date. Before the

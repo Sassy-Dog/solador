@@ -707,7 +707,7 @@
   read only while the operator has opted in** (`store.json`'s
   `claude_plan_usage_enabled` / `codex_plan_usage_enabled`, both `false` in a
   fresh store and on any store written before them; **Plan limits** in the
-  source's steps, Settings → Sources → Add source, applied at Finish by
+  source's steps, or on its page once it is added, applied by
   `settings_save_source` (`store::source_save`), which changes it only when it differs, so reopening
   a source neither re-reads a sign-in nor un-parks a refused keychain). Claude: the macOS keychain item `Claude
   Code-credentials` (account `$USER`), read by `/usr/bin/security`, or
@@ -724,7 +724,9 @@
   sign-in is `Fault::SignInExpired` (`run it to refresh`), never
   *unreachable*. Reading the keychain item from another binary may make macOS
   ask (unverified: `subscription::keychain` explains why it cannot be); after a refusal the keychain is not asked again until the app restarts, or until the
-  Plan limits part is removed at one Finish and added back at another, so a
+  Plan limits part is turned off in one save and back on in another (on the
+  source's page: untick it, **Save changes**, **Save and turn off**, then tick
+  it and save again), so a
   refused prompt is never asked again on a timer. The memory is the
   schedule's (`Poller::keychain_refusal`, kept through an account switch,
   dropped by a reset, never persisted), and the read records into it before the

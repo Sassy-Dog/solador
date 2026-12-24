@@ -871,7 +871,7 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 :is(.walk, .source-page) .help { font-size:11px; }
 :is(.walk, .source-page) .walk-need { font-size:13px; color:var(--ink); margin:0; }
 :is(.walk, .source-page) .walk-status { color:var(--ink); }
-:is(.walk, .source-page, .host-details) .walk-problem { color:var(--amber); }
+:is(.walk, .source-page, .host-details, .walk-check) .walk-problem { color:var(--amber); }
 :is(.walk, .source-page) .walk-also { font-weight:600; }
 .walk-check { display:flex; flex-direction:column; gap:6px; }
 .walk-check-row { align-items:center; gap:10px; }
