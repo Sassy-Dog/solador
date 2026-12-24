@@ -887,3 +887,232 @@ test("an organization being typed survives the question and a refused Save", asy
   await expect(problems(page)).toHaveCount(1);
   await expect(org).toHaveValue("typed-org");
 });
+
+// MARK: Escape, a late answer, and what a save keeps
+
+test("Escape on the turn-off question answers no, and Escape again leaves", async ({ page, baseURL }) => {
+  await openSource(page, baseURL, "sentry");
+  await pick(page, "crons").locator("input").uncheck();
+  await save(page).click();
+  await expect(askNo(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(ask(page)).toHaveCount(0);
+  await expect(page.locator("#settings")).toBeVisible();
+  await expect(save(page)).toBeFocused();
+  await expect(pick(page, "crons").locator("input"), "the draft is kept").not.toBeChecked();
+  expect(await writesOf(page)).toEqual([]);
+  // With no question up it is Settings' again, which asks about the draft, and
+  // its own question is the one the next press answers.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settingsConfirm")).toBeHidden();
+  await expect(page.locator("#settings")).toBeVisible();
+});
+
+test("Escape on the Remove question answers no", async ({ page, baseURL }) => {
+  await openSource(page, baseURL, "sentry");
+  await remove(page).click();
+  await page.keyboard.press("Escape");
+  await expect(ask(page)).toHaveCount(0);
+  await expect(remove(page)).toBeFocused();
+  await expect(page.locator("#settings")).toBeVisible();
+});
+
+/** Saves Sentry's page with a new slug, leaves while the save is held, and
+ *  comes back to it. Rust's answer will carry `kept`. */
+async function reopenDuringSave(page, baseURL, kept = "acme-two") {
+  const settings = await openSource(page, baseURL, "sentry");
+  const next = structuredClone(settings);
+  for (const p of catalogEntry(next, "sentry").walk.parts) {
+    for (const input of p.inputs) if (input.id === "orgSlug") input.value = kept;
+  }
+  await answerSave(page, { status: "Source saved.", settings: next, saved: true });
+  await holdSave(page);
+  await page.locator("#walk-orgSlug").fill("acme-two");
+  await save(page).click();
+  await goToPage(page, "about");
+  await page.locator("#settingsConfirm .discard").click();
+  await goToPage(page, "source:sentry");
+  await expect(page.locator("#walk-orgSlug")).toHaveValue("sample-org");
+}
+
+test("a page reopened while its save runs shows what was saved once it lands", async ({ page, baseURL }) => {
+  await reopenDuringSave(page, baseURL);
+  await release(page);
+  await expect(page.locator("#walk-orgSlug")).toHaveValue("acme-two");
+  // Saved, so there is nothing to lose by leaving.
+  await goToPage(page, "about");
+  await expect(page.locator("#settingsConfirm")).toBeHidden();
+});
+
+for (const [what, type, check] of [
+  ["a field", (page) => page.locator("#walk-orgSlug").fill("typed-since"),
+    (page) => expect(page.locator("#walk-orgSlug")).toHaveValue("typed-since")],
+  ["a token", (page) => secret(page).fill("sntrys_since"),
+    (page) => expect(secret(page)).toHaveValue("sntrys_since")],
+  ["a tick", (page) => pick(page, "crons").locator("input").uncheck(),
+    (page) => expect(pick(page, "crons").locator("input")).not.toBeChecked()],
+]) {
+  test(`a save landing on a reopened page leaves ${what} changed since alone`, async ({ page, baseURL }) => {
+    await reopenDuringSave(page, baseURL);
+    await type(page);
+    await release(page);
+    await expect(page.locator("#settingsStatus")).toHaveText("Source saved.");
+    await check(page);
+  });
+}
+
+test("a save landing under a Remove question refreshes the page and keeps the question", async ({ page, baseURL }) => {
+  await reopenDuringSave(page, baseURL);
+  await remove(page).click();
+  await release(page);
+  await expect(page.locator("#settingsStatus")).toHaveText("Source saved.");
+  await expect(page.locator("#walk-orgSlug")).toHaveValue("acme-two");
+  await expect(ask(page)).toBeVisible();
+  await expect(askNo(page)).toBeFocused();
+  await askNo(page).click();
+  await expect(page.locator("#walk-orgSlug")).toHaveValue("acme-two");
+});
+
+test("Escape while a question's save is running asks about leaving", async ({ page, baseURL }) => {
+  await openSource(page, baseURL, "sentry");
+  await holdSave(page);
+  await pick(page, "crons").locator("input").uncheck();
+  await save(page).click();
+  await askYes(page).click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await expect(page.locator("#settings")).toBeVisible();
+  await release(page);
+  await expect(page.locator("#settingsStatus")).toHaveText("Source saved.");
+  await expect(page.locator("#settingsConfirm"), "saved, so nothing left to lose").toBeHidden();
+  expect(await saves(page)).toHaveLength(1);
+});
+
+test("a late organization refusal stays on its own account's page", async ({ page, baseURL }) => {
+  const view = await fixture(baseURL, "sample-settings.json");
+  const { spare } = accountsOf(view);
+  const { settings, account, org } = await openAccount(page, baseURL);
+  const reason = "Skipped — personal already watches globex.";
+  await page.evaluate((answer) => {
+    const { invoke } = window.__TAURI__.core;
+    window.__TAURI__.core.invoke = async (command, args) => {
+      if (command !== "settings_set_account_org") return invoke(command, args);
+      await new Promise((done) => { window.__RELEASE_ORG__ = done; });
+      return answer;
+    };
+  }, { status: reason, settings, saved: false });
+  await org.fill("globex");
+  await page.locator(".org-add").click();
+  await goToPage(page, `source:account:${spare.id}`);
+  // The other account's page may still be asking about what was typed.
+  if (await page.locator("#settingsConfirm").isVisible()) await page.locator("#settingsConfirm .discard").click();
+  await expect(page.locator(`[data-account="${spare.id}"]`)).toBeVisible();
+  await page.locator("#walk-name").focus();
+  await page.evaluate(() => window.__RELEASE_ORG__());
+  await expect(page.locator("#settingsStatus")).toHaveText(reason);
+  await expect(page.locator(".field:has(#account-org) .walk-problem")).toHaveCount(0);
+  await expect(page.locator("#walk-name")).toBeFocused();
+});
+
+test("Escape while the list covers a page's question closes Settings", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 700, height: 800 });
+  await openSource(page, baseURL, "sentry");
+  await remove(page).click();
+  await page.locator("#settingsBack").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settings")).toBeHidden();
+});
+
+test("Plan limits stays off when another field of the same source is saved", async ({ page, baseURL }) => {
+  await openSource(page, baseURL, "anthropic", (view) => {
+    withAnthropic(view);
+    partOf(catalogEntry(view, "anthropic"), "subscription").on = false;
+  });
+  await secret(page).fill("sk-ant-admin-x");
+  await save(page).click();
+  await expect(ask(page), "nothing was on to turn off").toHaveCount(0);
+  const [{ args }] = await saves(page);
+  expect(args.secret).toBe("sk-ant-admin-x");
+  expect(args.parts).not.toContain("subscription");
+  expect(args).not.toHaveProperty("addTilesFor");
+});
+
+test("Forget the saved token drops a typed one and needs no confirmation of a new address", async ({ page, baseURL }) => {
+  const settings = await openSource(page, baseURL, "openclaw", withOpenClawToken(true));
+  const forget = page.locator("[data-walk-forget]");
+  await secret(page).fill("typed-token");
+  await forget.check();
+  await expect(secret(page)).toHaveValue("");
+  await forget.uncheck();
+  await expect(secret(page), "dropped, not hidden").toHaveValue("");
+  await page.locator("#walk-gatewayUrl").fill("wss://new.example");
+  await expect(page.locator("[data-walk-reuse]")).toBeVisible();
+  await forget.check();
+  await expect(page.locator("[data-walk-reuse]")).toHaveCount(0);
+  await expect(save(page)).toBeEnabled();
+  await save(page).click();
+  const [{ args }] = await saves(page);
+  expect(args).toMatchObject({ secret: null, forgetKey: true, inputs: { gatewayUrl: "wss://new.example" } });
+  expect(args).not.toHaveProperty("reuseUrl");
+});
+
+test("leaving asks when forgetting the token is the only change", async ({ page, baseURL }) => {
+  await openSource(page, baseURL, "openclaw", withOpenClawToken(true));
+  await page.locator("[data-walk-forget]").check();
+  await goToPage(page, "about");
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await expect(page.locator(".source-page")).toBeVisible();
+});
+
+test("a trusted certificate is still sent after a refused machine save", async ({ page, baseURL }) => {
+  const { hostSave } = await openHost(page, baseURL);
+  const fingerprint = Array(32).fill("4A").join(":");
+  await page.evaluate((fingerprint) => {
+    const { invoke } = window.__TAURI__.core;
+    window.__TAURI__.core.invoke = async (command, args) => command === "settings_probe_host_certificate"
+      ? { address: args.address, port: Number(args.port), status: "tls", fingerprint, message: "A certificate." }
+      : invoke(command, args);
+    window.__HOST_REFUSAL__ = "Skipped — a machine with that name already exists.";
+  }, fingerprint);
+  await page.locator(".pair-check").click();
+  await page.locator(".pair-trust").click();
+  await hostSave.click();
+  await expect(page.locator(".host-details .walk-problem")).toBeVisible();
+  await expect(page.locator(".pair-trusted")).toBeVisible();
+  await page.evaluate(() => { window.__HOST_REFUSAL__ = null; });
+  await hostSave.click();
+  const sent = (await calls(page, "settings_save_host")).map((call) => call.args.tlsFingerprint);
+  expect(sent).toEqual([fingerprint, fingerprint]);
+});
+
+test("a saved page shows what Rust kept, not what was typed", async ({ page, baseURL }) => {
+  const settings = await openSource(page, baseURL, "sentry");
+  const next = structuredClone(settings);
+  for (const p of catalogEntry(next, "sentry").walk.parts) {
+    for (const input of p.inputs) if (input.id === "orgSlug") input.value = "acme-two";
+  }
+  partOf(catalogEntry(next, "sentry"), "crons").on = false;
+  await answerSave(page, { status: "Source saved.", settings: next, saved: true });
+  await page.locator("#walk-orgSlug").fill("  Acme-Two  ");
+  await save(page).click();
+  await expect(page.locator("#walk-orgSlug")).toHaveValue("acme-two");
+  await expect(pick(page, "crons").locator("input")).not.toBeChecked();
+  await goToPage(page, "about");
+  await expect(page.locator("#settingsConfirm")).toBeHidden();
+});
+
+test("Finish returns to the setup list the steps were opened from", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  const { rows: needing, heading } = settings.connectionRoute;
+  await page.evaluate(() => window.__SOLADOR_SETTINGS_TEST__.open({ source: "setup" }));
+  await expect(page.locator(".connection-row")).toHaveCount(needing.length);
+  await page.locator(".connection-add").click();
+  await page.locator('.connection-option[data-setting="add:openai"]').click();
+  await page.evaluate((view) => { window.__SETTINGS_VIEW__ = () => view; }, settings);
+  await finishOpenai(page, settings);
+  await expect(page.locator(".connection-heading h2")).toHaveText(heading);
+  await expect(page.locator(".connection-heading h2")).toBeFocused();
+  await expect(page.locator(".source-page, .walk")).toHaveCount(0);
+});

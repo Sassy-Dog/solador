@@ -75,6 +75,8 @@ pub enum TileReadError {
     /// A range-bounded field held a value outside its range, or no whole
     /// number at all (a string, a float, a negative).
     OutOfRange(TileRangeField),
+    /// `minimizedOwners` held a word no picker offers.
+    MinimizedOwners,
     /// The payload is not a layout.
     Unreadable,
 }
@@ -85,7 +87,8 @@ impl DashboardLayout {
     /// hand-edited `store.json` and wrong here: a request no picker can
     /// produce would be silently rewritten instead of refused. Each field of
     /// [`RANGE_BOUNDED_TILE_FIELDS`] is checked against its range first. Absent
-    /// and `null` read as the default; a float such as `3.5` is refused.
+    /// and `null` read as the default; a float such as `3.5` is refused. So
+    /// is a `minimizedOwners` word the read would take for `totals`.
     pub fn from_ipc_value(raw: Value) -> Result<Self, TileReadError> {
         for tile in raw["tiles"].as_array().into_iter().flatten() {
             for field in RANGE_BOUNDED_TILE_FIELDS {
@@ -98,6 +101,10 @@ impl DashboardLayout {
                 if outside {
                     return Err(TileReadError::OutOfRange(field));
                 }
+            }
+            let said = |v: &Value| v.is_null() || matches!(v.as_str(), Some("totals" | "nothing"));
+            if tile.get("minimizedOwners").is_some_and(|v| !said(v)) {
+                return Err(TileReadError::MinimizedOwners);
             }
         }
         serde_json::from_value(raw).map_err(|_| TileReadError::Unreadable)
@@ -508,6 +515,23 @@ mod tests {
                 tile[key].is_number(),
                 "{key} is listed but not a tile number"
             );
+        }
+    }
+
+    /// A word no picker offers is refused over IPC; `store.json` still reads
+    /// it as totals (`minimized_owners_reads_totals_unless_it_says_nothing`).
+    #[test]
+    fn an_unknown_minimized_owners_word_is_refused_over_ipc() {
+        for bad in [json!("Nothing"), json!(""), json!("count"), json!(1)] {
+            assert_eq!(
+                DashboardLayout::from_ipc_value(layout_with("minimizedOwners", bad.clone())),
+                Err(TileReadError::MinimizedOwners),
+                "{bad}"
+            );
+        }
+        for ok in [json!("totals"), json!("nothing"), Value::Null] {
+            let raw = layout_with("minimizedOwners", ok.clone());
+            assert!(DashboardLayout::from_ipc_value(raw).is_ok(), "{ok}");
         }
     }
 

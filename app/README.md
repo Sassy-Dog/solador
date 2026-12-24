@@ -545,7 +545,7 @@ stylesheet floor still holds.
 Table inspectors fit their rows without a minimum-height reservation.
 These are floors, never clipping limits. The one exception is the hidden-tile
 library's preview, which scrolls inside `min(440px, 55vh)` like the list beside
-it, so a tall tile's preview cannot push **Restore** and **Remove** off screen. New resources or a first larger reading
+it (440px with Autosize on), so a tall tile's preview cannot push **Restore** and **Remove** off screen. New resources or a first larger reading
 can expand the page; resizing or changing a tile’s source, scope, presentation,
 row limit, repo selection, runner view, or a deliberate Detail expansion,
 filter or view change resets its measured reservation.
@@ -609,7 +609,7 @@ at once, and the window follows with Autosize on. Beside a taller tile a minimiz
 one shrinks where it is and leaves a gap. Alerts still count everything in it.
 What is minimized is kept per tile (`Settings.minimized`, by tile id), apart from the layout: it survives a
 relaunch, is not an Undo step, and is dropped at launch for a tile that no longer
-exists. A duplicate starts out as its original was. Something new under a minimized
+exists, or when a source adds a new tile under the same id. A duplicate starts out as its original was. Something new under a minimized
 owner is minimized with it. `minimize.rs` applies it to the finished
 `dashboard_view` payload, so the scope, totals and order never depend on it.
 
@@ -619,7 +619,9 @@ whole every owner is minimized, with no arrow of its own. **Minimized owners sho
 on the tile's page is **Name and totals**, or **Nothing**: the line then reads
 `Minimized` beside its dot, with no totals and no tooltip, and nothing painted for
 that tile carries the name (an owner is stored, and its arrow keyed, by a hash of it).
-A tile's own warnings follow its own minimized owners. Text outside the tiles (the
+A tile's own warnings follow its own minimized owners, a name in a URL or a list
+included. A word neither choice offers is refused when saved; in a hand-edited
+`store.json` it reads as **Name and totals**. Text outside the tiles (the
 panel a **GitHub Repos** alert opens, an approval notification) leaves a repo unnamed
 when a visible Repos tile covers it and every one that does has it minimized
 (`minimize::held_back`). **Still named:** the same repo in another Repos tile where
@@ -954,6 +956,8 @@ source's page, puts one question in place of the buttons: `Remove {title}?`, wha
 (`walkLabels.removeTitle` and `removeFinishLabel`). **Save changes** with a part that was on now unticked asks
 `Turn off {parts}?` the same way (`sourcePage.turnOffTitle`), and with nothing left ticked it asks the removal question.
 Focus lands on **Cancel**, which sends nothing and leaves the page as it was, and any edit to the page takes the question down.
+**Escape** answers it as **Cancel** does. A save landing on a page of the same source that was left and opened again
+before the answer refreshes it, unless something there has been typed or ticked since; a question only asked stays up.
 A stored key and a part's typed IDs are cleared by a removal (or by turning the part off). **Removing a
 source offers to remove its tile in the same save.** Rust names, on each walk
 (`removeTiles`), the tiles on the overview, hidden ones included, that only this
@@ -2982,7 +2986,8 @@ limits, which are data and not settings by name.
 At 800px and below the list and the page take turns: the gear opens the list,
 choosing an entry shows its page, and **← Settings** goes back with anything
 typed still there. **Escape** leaves Settings as **Done** does, asking first when
-something is unsaved, and on that question it keeps the edit; the repo search and
+something is unsaved, and on that question it keeps the edit, and on a source page's turn-off or removal
+question it answers no; the repo search and
 the settings search take Escape first, to clear themselves. Leaving returns the overview to the scroll
 position it had.
 
@@ -3727,13 +3732,21 @@ The same heights are not asked for twice in a row, so content taller than the
 screen stops at the screen's height and scrolls. Tiles hold their tallest height
 (`layout-stability.js`); with Autosize on, that space is given back once the page
 has been shorter for four readings in a row, so the window shrinks when rows go.
+With it on, the Hidden tiles library's lists are capped at 440px rather than also
+at a share of the window's height, or each fit would change the next. In a dashboard
+560px wide or less the list of tiles is capped at 240px, with Autosize on or off.
 
 Rust turns it off when the window's height is changed by hand (`judge` in
 `src/window_fit.rs`): more than 4 points from the height the app last set, by a
 drag, a window tool or maximizing, Settings open or not. The dashboard then says
 so for six seconds, which Settings covers if it is open. A width change keeps it on and refits, and so does another display. Other
-heights count as the app's own too: for 5 seconds after each fit, the one before it,
-which a width drag held across it goes back to (never when maximized); and
+heights count as the app's own too. A width drag held across a fit goes back to the
+height it began at, so the heights from before the last four fits count in a resize
+that changes the width, however long the drag was held, and for 5 seconds after
+their fit, or after a resize last came back to one, otherwise (never when
+maximized). A drag held across more than four fits has lost its starting height. A
+window tool that changes the width and gives a height within 4 points of one of
+those keeps Autosize on. And
 whatever arrives within 0.3 s of a fit (1 s after leaving the maximized state or full
 screen, or on a new display). macOS calls any window that fills the screen maximized,
 so a window at its fitted height is never taken for one the operator maximized.
@@ -3757,7 +3770,8 @@ It checks size, position and maximized state across separate processes, proves
 minimizing and unmaximizing after restart preserve normal bounds, ignores a
 saved hidden state, recovers from an off-screen position, and opens with
 defaults after malformed JSON. It also runs Autosize on that window: its own fits, a
-width change, a height change, maximizing, a window near the bottom of the screen and
+width change, a width drag held past a fit, a height change, maximizing, turning it
+on over a maximized window, a window near the bottom of the screen and
 content taller than it. It is deliberately separate from headless `./dev test` and
 the frontend suite: browsers cannot verify native window placement. The
 2026-10-07 macOS run also passed three successive restarts on each of three
@@ -3951,7 +3965,7 @@ one enabled host with a token and a hidden volume, one disabled host with
 neither and a **pinned certificate that has changed**, so the pin line and the
 Re-pair button render, and a third that has reported no agent version — which,
 beside the first two (behind the newest verified release, and at it), gives every
-host row an `agentRelease` line in a different state; the first also reports plan limits, with Claude's failing; two credentials stored and two not. Its uuids are hard-coded, so it is
+host row an `agentRelease` line in a different state; the first also reports plan limits, with Claude's failing; Sentry's and Vercel's keys and one GitHub account's token stored, the other sources' not. Its uuids are hard-coded, so it is
 byte-stable across regenerations and covers both sides of every badge. (Its
 container group rules moved out with the editor, #613; see `--dump-containers`
 below.) The Containers fixture's rules (`ruleEditor`, which carries each row's `first` / `last` flags and the `moveUpLabel` / `moveDownLabel` words) are three written-out rules (seeding ships none) plus

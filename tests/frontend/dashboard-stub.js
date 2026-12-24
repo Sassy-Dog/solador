@@ -311,6 +311,8 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
             }
             if (command === "dashboard_minimize") {
               if (window.__REFUSE_MINIMIZE__) throw window.__REFUSE_MINIMIZE__;
+              // Refused as `minimize::set` refuses it.
+              if (!layout.tiles.some((t) => t.id === args.tile)) throw "That tile is no longer on the dashboard.";
               const state = (minimized[args.tile] ||= { tile: false, items: [] });
               if (args.item === null) state.tile = args.minimized;
               else state.items = [...state.items.filter((i) => i !== args.item), ...(args.minimized ? [args.item] : [])];

@@ -4758,6 +4758,60 @@ fn what_the_page_is_sent_leaves_out_a_minimized_owners_repos() {
     assert!(tile.contains("caliper") && full.contains("caliper"));
 }
 
+/// The footer is left whole by a tile's scope, so it can name an owner the
+/// tile keeps no repo of. Minimizing the tile hides that name too.
+#[test]
+fn a_full_views_footer_hides_an_owner_outside_the_tiles_repos() {
+    let (_dir, _rt, app) = app_with_remotes(0);
+    tile_in(&app, "r", "ghWorkflows", "all", false);
+    let mut layout = app.store.lock().unwrap().dashboard().cloned().unwrap();
+    let tile = layout.tiles.iter_mut().find(|t| t.id == "r").unwrap();
+    tile.selected_repos = vec!["acme/cogwheel".into()];
+    tile.minimized_owners = "nothing".into();
+    app.store.lock().unwrap().save_dashboard(layout).unwrap();
+    *app.github.lock().unwrap() = github::owners_fixture_state(chrono::Utc::now());
+    minimize::set(&mut app.store.lock().unwrap(), "r", None, true).unwrap();
+    let full = scope_to_tile(&app, "ghWorkflows", Some("r"), || {
+        let mut payload = repos_unscoped(&app);
+        payload["footer"] = json!({"text": "globex: token refused", "color": "#fff"});
+        payload
+    })
+    .unwrap();
+    assert_eq!(full["footer"]["text"], "Minimized: token refused");
+}
+
+/// A source's tile id is the lowest free one, so a source added again takes
+/// the id its removed tile had. The new tile is not the old one. A tile already
+/// there keeps what is minimized on it.
+#[test]
+fn a_source_added_again_brings_an_open_tile() {
+    let (_dir, _rt, app) = test_app();
+    let minimized = |app: &App, id: &str| {
+        let store = app.store.lock().unwrap();
+        store.settings().minimized.contains_key(id)
+    };
+    let has = |app: &App| minimized(app, "added-usage-1");
+    save_source_in(&app, "neon", &parts(&["neon"]), Some("nk"), true).unwrap();
+    for id in ["added-usage-1", "overview-hosts"] {
+        minimize::set(&mut app.store.lock().unwrap(), id, None, true).unwrap();
+    }
+    save_source_removing_in(
+        &app,
+        "neon",
+        None,
+        &parts(&[]),
+        None,
+        &[],
+        false,
+        &["added-usage-1".to_owned()],
+    )
+    .unwrap();
+    assert!(has(&app), "kept until something takes the id");
+    save_source_in(&app, "neon", &parts(&["neon"]), Some("nk"), true).unwrap();
+    assert!(!has(&app));
+    assert!(minimized(&app, "overview-hosts"));
+}
+
 /// A tile's row gap is the tile's own, carried on `dashboard_view`, so a
 /// tile's Full view has it before any `cockpit` response (#646, #647). Zero
 /// travels as a value: the frontend only paints a finite key. Two tiles of

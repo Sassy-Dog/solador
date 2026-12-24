@@ -53,6 +53,10 @@ fn autosize(window: &tauri::WebviewWindow) {
     assert!(following.is_on(), "the app's own fit turned autosize off");
     resize(760.0, 600.0);
     assert!(following.is_on(), "a width change turned autosize off");
+    // A width drag held past the fit goes back to the height it began at.
+    std::thread::sleep(Duration::from_secs(5));
+    resize(800.0, 520.0);
+    assert!(following.is_on(), "a held width drag turned autosize off");
     resize(760.0, 640.0);
     assert!(!following.is_on(), "a height change left autosize on");
     assert_eq!(turned_off.load(Ordering::SeqCst), 1);
@@ -107,6 +111,24 @@ fn autosize(window: &tauri::WebviewWindow) {
     assert!(
         !following.is_on(),
         "maximizing to the last height left autosize on"
+    );
+
+    // Turned on while maximized, it leaves that state first and stays on.
+    assert!(
+        window.is_maximized().unwrap(),
+        "the window is not maximized"
+    );
+    following.set(window, true);
+    settle();
+    assert!(
+        !window.is_maximized().unwrap(),
+        "autosize on left the window maximized"
+    );
+    fit(450.0);
+    near(height(), 450.0, "the fit after turning on while maximized");
+    assert!(
+        following.is_on(),
+        "leaving the maximized state turned it off"
     );
 }
 

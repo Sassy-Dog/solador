@@ -174,23 +174,104 @@ fn apply_alerts(
     }
 }
 
-/// `text` with every `owner/name` that `repo` hides, and every word that is an
-/// owner `owner` hides, said without the name.
+/// `text` with every `owner/name` that `repo` hides, and every name that is an
+/// owner `owner` hides, said without the name, wherever it is written: in a
+/// URL or a list too. Only a whole name counts, not a word that contains it.
 fn redact(text: &str, repo: impl Fn(&str) -> bool, owner: impl Fn(&str) -> bool) -> String {
-    let part = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/');
-    text.split_inclusive(char::is_whitespace)
-        .map(|word| {
-            let name = word.trim_matches(|c| !part(c)).trim_end_matches(['.', '/']);
-            let said = match name.split('/').collect::<Vec<_>>()[..] {
-                [account, short] if !account.is_empty() && !short.is_empty() && repo(name) => {
-                    "a minimized repo"
-                }
-                [account] if !account.is_empty() && owner(account) => UNNAMED_OWNER,
-                _ => return word.to_owned(),
-            };
-            word.replacen(name, said, 1)
+    // A run of these is one name, or names between slashes. An apostrophe is
+    // one of them, or `don't` would hold an owner called `don`.
+    let part =
+        |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '\'' | '\u{2019}');
+    let mut said = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(part) {
+        said.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest.find(|c| !part(c)).unwrap_or(rest.len());
+        redact_path(&rest[..end], &repo, &owner, &mut said);
+        rest = &rest[end..];
+    }
+    said.push_str(rest);
+    said
+}
+
+/// [`redact`] for one run. Every two neighbours are tried as `owner/name`, not
+/// every other pair: in `repos/acme/api` the owner is the second segment, and a
+/// minimized tile shuts whatever stands where an owner could.
+fn redact_path(
+    path: &str,
+    repo: &impl Fn(&str) -> bool,
+    owner: &impl Fn(&str) -> bool,
+    said: &mut String,
+) {
+    let segments: Vec<&str> = path.split('/').collect();
+    let hidden = |at: usize| {
+        let (_, name, _) = bare(segments[at]);
+        // No owner has a dot in its name, and a URL's host does: it is passed
+        // over unless it and one more name are all there is, with no repo to
+        // leave behind.
+        let alone = || at == 0 && segments.iter().skip(2).all(|s| trim_end(s).0.is_empty());
+        if name.is_empty() || name.contains('.') && !alone() {
+            return false;
+        }
+        // A repo's name may start with a dot (`.github`), so only its end is
+        // trimmed; one asked about by its exact name is found before `.git` too.
+        segments.get(at + 1).is_some_and(|next| {
+            let (short, _) = trim_end(next);
+            !short.is_empty()
+                && (repo(&format!("{name}/{short}"))
+                    || short
+                        .strip_suffix(".git")
+                        .is_some_and(|short| repo(&format!("{name}/{short}"))))
         })
-        .collect()
+    };
+    let mut at = 0;
+    while at < segments.len() {
+        if at > 0 {
+            said.push('/');
+        }
+        let (before, name, after) = bare(segments[at]);
+        if hidden(at) {
+            // Pairs that overlap are said once.
+            let mut last = at + 1;
+            while hidden(last) {
+                last += 1;
+            }
+            said.extend([before, "a minimized repo", trim_end(segments[last]).1]);
+            at = last;
+        } else if !name.is_empty() && owner(name) {
+            said.extend([before, UNNAMED_OWNER, after]);
+        } else {
+            said.push_str(segments[at]);
+        }
+        at += 1;
+    }
+}
+
+/// `segment` without what trails a name (a quote, a full stop, a possessive),
+/// and what that was.
+fn trim_end(segment: &str) -> (&str, &str) {
+    let mark = |c: char| matches!(c, '.' | '\'' | '\u{2019}');
+    let mut name = segment.trim_end_matches(mark);
+    name = name
+        .strip_suffix("'s")
+        .or_else(|| name.strip_suffix("\u{2019}s"))
+        .unwrap_or(name);
+    segment.split_at(name.len())
+}
+
+/// `segment` as the punctuation before an owner's name, the name, and what
+/// trails it. A single dot is part of the name: `.github` is no owner.
+fn bare(segment: &str) -> (&str, &str, &str) {
+    let unquoted = segment.trim_start_matches(['\'', '\u{2019}']);
+    let name = if unquoted.starts_with("..") {
+        unquoted.trim_start_matches('.')
+    } else {
+        unquoted
+    };
+    let (before, rest) = segment.split_at(segment.len() - name.len());
+    let (name, after) = trim_end(rest);
+    (before, name, after)
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -343,14 +424,18 @@ fn apply_owners(tile: &mut Value, owners: &Owners, source_warnings: &Value) {
     owners.redact_all(&mut tile["detailWarnings"]);
 }
 
-/// [`apply`] for a Repos tile's Full view, whose payload is the panel's own.
+/// The Repos panel's own payload as a tile's Full view: narrowed to the tile,
+/// then [`apply`]'s marks on it.
 pub(crate) fn apply_full(
     payload: &mut Value,
     tile: &DashboardTile,
     minimized: &BTreeMap<String, Minimized>,
 ) {
     let none = Minimized::default();
-    let known = owner_names(&payload["owners"]);
+    // Before the narrowing: the footer is left whole, so it can name an owner
+    // the tile keeps no repo of.
+    let known = owner_names(&payload["rows"]);
+    *payload = crate::tile_scope::scope_payload(tile, payload.take());
     let owners = Owners::of(tile, minimized.get(&tile.id).unwrap_or(&none), &known);
     if let Some(rows) = payload["rows"].as_array_mut() {
         rows.retain(|row| !owners.shut(text(row, "owner")));

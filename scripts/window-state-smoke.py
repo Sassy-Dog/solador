@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory(prefix="window-state-", dir=root / "tmp") as di
     launch("autosize")
     launch("write")
     print("PASS: autosize fits a real window, stays on through its own resizes and a width change, "
-          "stops at a height change or maximize, and keeps the window on screen")
+          "stops at a height change or maximize, turns on over a maximized window, and keeps the window on screen")
     state = list(scratch.rglob(".window-state.json"))
     assert len(state) == 1, f"expected one isolated persistence file: {state}"
     saved = json.loads(state[0].read_text())

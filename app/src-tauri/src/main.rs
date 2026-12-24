@@ -3642,11 +3642,12 @@ fn scope_to_tile(
         return Ok(build());
     };
     let tile = tile_from_store(app, id, source)?;
-    let mut payload = tile_scope::scope_payload(&tile, build());
-    if source == "ghWorkflows" {
-        let store = app.store.lock().expect("store poisoned");
-        minimize::apply_full(&mut payload, &tile, &store.settings().minimized);
+    let mut payload = build();
+    if source != "ghWorkflows" {
+        return Ok(tile_scope::scope_payload(&tile, payload));
     }
+    let store = app.store.lock().expect("store poisoned");
+    minimize::apply_full(&mut payload, &tile, &store.settings().minimized);
     Ok(payload)
 }
 
@@ -6273,7 +6274,19 @@ impl store::source_save::SourceSaveEnv for AppSourceSave<'_> {
         layout: store::DashboardLayout,
         expected_revision: u64,
     ) -> Result<(), String> {
-        persist_dashboard(store, layout, expected_revision).map(drop)
+        // A source's tile takes the lowest free id, which a removed tile may
+        // have had: what was minimized on that one is not the new one's.
+        let current = store
+            .dashboard()
+            .cloned()
+            .unwrap_or_else(dashboard::default_layout);
+        let before = store.settings().minimized.clone();
+        store.settings_mut().minimized.retain(|id, _| {
+            current.tiles.iter().any(|t| t.id == *id) || !layout.tiles.iter().any(|t| t.id == *id)
+        });
+        persist_dashboard(store, layout, expected_revision)
+            .map(drop)
+            .inspect_err(|_| store.settings_mut().minimized = before)
     }
 
     fn plan_enabled(&self, provider: store::source_save::PlanProvider) -> bool {
@@ -8218,8 +8231,9 @@ fn dump_crons(kind: crons::Fixture, stale: bool) -> Value {
 /// Fixed uuids (not `Host::new`'s v4) so the file is byte-stable across dumps:
 /// a fixture that changes on every regeneration is a fixture a test cannot
 /// assert an id against. Deliberately mixed — one enabled host with a token
-/// and a hidden volume, one disabled host with neither, two credentials stored
-/// and two not — so the Playwright suite exercises both sides of every badge.
+/// and a hidden volume, one disabled host with neither, Sentry's and Vercel's
+/// keys and one GitHub account's token stored, the other sources' not — so the
+/// Playwright suite exercises both sides of every badge.
 fn dump_settings(every_source: bool) -> Value {
     let mut view = dump_settings_view(every_source);
     // What Settings opened with route `setup` carries, so the specs take the

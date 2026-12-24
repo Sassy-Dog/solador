@@ -961,7 +961,9 @@
   part off and removing the source go through one question on the page
   (`askBeforeSave`), whose tile ticks come from Rust's `removeTiles`; a capture
   listener on the page's fieldset takes the question down when anything is
-  edited, so it never describes a save that has changed. Leaving goes through
+  edited, so it never describes a save that has changed, and Escape answers it
+  no. A save landing on a reopened page of its source rebuilds that page only
+  while nothing on it has changed (`untouched`). Leaving goes through
   `navigate`, the guard Done uses, so a typed key is not discarded unasked.
 - **Check (`settings_check_source`)**: the page of a source that reads a vendor
   (`settings::CHECKABLE`, and only while a part that has a loop is on:

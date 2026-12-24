@@ -565,3 +565,165 @@ fn a_healthy_tile_does_not_name_a_repo_in_trouble() {
     assert!(held_back(&layout, &state("r", false, &[&key]), "acme/x"));
     assert!(!held_back(&layout, &state("h", false, &[&key]), "acme/x"));
 }
+
+/// A name is a name wherever it is written: in a URL, in a list with no
+/// spaces, before a `'s`. A word that only contains it is not.
+#[test]
+fn a_name_is_hidden_however_it_is_spelled() {
+    let shut = |repo: &str| repo.split('/').next().unwrap().eq_ignore_ascii_case("acme");
+    let owner = |word: &str| word.eq_ignore_ascii_case("acme");
+    for (text, said) in [
+        (
+            "for url (https://api.github.com/repos/acme/api/runs?q=1)",
+            "for url (https://api.github.com/repos/a minimized repo/runs?q=1)",
+        ),
+        (
+            "https://github.com/Acme/api.git.",
+            "https://github.com/a minimized repo.",
+        ),
+        ("https://github.com/acme", "https://github.com/Minimized"),
+        (
+            "acme/api,globex/x,acme/web",
+            "a minimized repo,globex/x,a minimized repo",
+        ),
+        ("globex,acme;jdoe", "globex,Minimized;jdoe"),
+        (
+            "org:acme repo:acme/api",
+            "org:Minimized repo:a minimized repo",
+        ),
+        (
+            "Acme's token, acme\u{2019}s too",
+            "Minimized's token, Minimized\u{2019}s too",
+        ),
+    ] {
+        assert_eq!(redact(text, shut, owner), said);
+    }
+    for text in [
+        "acmeco and/or my-acme, acme_2, acme.com, x@acme.io",
+        "https://acme.github.io/globex/acmeco",
+        "the acme-api/build step",
+    ] {
+        assert_eq!(redact(text, shut, owner), text);
+    }
+    // A short name inside a contraction is not that owner.
+    let short = |word: &str| word == "don";
+    assert_eq!(redact("don't, don", |_| false, short), "don't, Minimized");
+}
+
+/// `.github` is a repo's name like any other, wherever it is written, whether
+/// the tile still names the owner or shows nothing of it.
+#[test]
+fn a_repo_whose_name_starts_with_a_dot_is_hidden() {
+    for show in ["totals", "nothing"] {
+        let tile = DashboardTile {
+            minimized_owners: show.into(),
+            ..repos("r")
+        };
+        let shut = state("r", false, &[&owner_key("acme")]);
+        let owners_known = BTreeSet::new();
+        let owners = Owners::of(&tile, &shut["r"], &owners_known);
+        for (text, said) in [
+            ("acme/.github", "a minimized repo"),
+            (
+                "no account for acme/.github.",
+                "no account for a minimized repo.",
+            ),
+            (
+                "\"acme/.github\" and 'acme/.github'",
+                "\"a minimized repo\" and 'a minimized repo'",
+            ),
+            (
+                "acme/.github,acme/.github-private",
+                "a minimized repo,a minimized repo",
+            ),
+            (
+                "https://github.com/acme/.github",
+                "https://github.com/a minimized repo",
+            ),
+            (
+                "https://github.com/acme/.github/actions/runs/1",
+                "https://github.com/a minimized repo/actions/runs/1",
+            ),
+        ] {
+            assert_eq!(owners.redact(text), said, "{show}");
+        }
+    }
+}
+
+/// Spellings a warning or an alert may use, each leaving no part of the name.
+#[test]
+fn a_repo_is_hidden_beside_what_follows_it() {
+    let shut = |repo: &str| owner_of(repo).eq_ignore_ascii_case("acme");
+    for (text, said) in [
+        (
+            "acme/site.io acme/a.b.c",
+            "a minimized repo a minimized repo",
+        ),
+        ("acme/api#123", "a minimized repo#123"),
+        ("acme/api@9f3c1e2", "a minimized repo@9f3c1e2"),
+        ("acme/api:main", "a minimized repo:main"),
+        (
+            "acme/api/ and /acme/api",
+            "a minimized repo/ and /a minimized repo",
+        ),
+        ("ACME/Api", "a minimized repo"),
+        ("acme/api.git", "a minimized repo"),
+        ("...acme/api", "...a minimized repo"),
+        ("acme/api's run", "a minimized repo's run"),
+        (
+            "(acme/_x), [acme/-y];",
+            "(a minimized repo), [a minimized repo];",
+        ),
+    ] {
+        assert_eq!(redact(text, shut, |_| false), said);
+    }
+    // A repo asked about by its exact name is found with `.git` after it.
+    let exact = |repo: &str| repo == "acme/api";
+    let said = redact("acme/api.git acme/api.github", exact, |_| false);
+    assert_eq!(said, "a minimized repo acme/api.github");
+    // A dot-name is nobody's owner.
+    let owner = |word: &str| word == "github";
+    assert_eq!(
+        redact("globex/.github .github", |_| false, owner),
+        "globex/.github .github"
+    );
+}
+
+/// With the whole tile minimized every owner is shut, so a host or a route word
+/// in front of the owner must not be read as one and leave the repo behind.
+#[test]
+fn a_whole_tile_minimized_leaves_no_repo_behind_a_url() {
+    let known = BTreeSet::from(["acme".to_owned()]);
+    for show in ["totals", "nothing"] {
+        let tile = DashboardTile {
+            minimized_owners: show.into(),
+            ..repos("r")
+        };
+        let shut = state("r", true, &[]);
+        let owners = Owners::of(&tile, &shut["r"], &known);
+        for text in [
+            "acme/cogwheel",
+            "https://github.com/acme/cogwheel",
+            "https://github.com/acme/cogwheel/actions/runs/1",
+            "git@github.com:acme/cogwheel.git",
+            "api.github.com/repos/acme/cogwheel",
+            "https://api.github.com/repos/acme/cogwheel/actions/runs/1",
+            "github.com/orgs/acme/cogwheel",
+            "orgs/acme/cogwheel",
+            "host/api/v3/repos/acme/cogwheel",
+            "x/acme/cogwheel",
+        ] {
+            let said = owners.redact(text);
+            assert!(!said.contains("cogwheel"), "{show}: {text} -> {said}");
+            if show == "nothing" {
+                assert!(!said.contains("acme"), "{show}: {text} -> {said}");
+            }
+        }
+        assert_eq!(
+            owners.redact("https://github.com/acme/cogwheel."),
+            "https://github.com/a minimized repo."
+        );
+        // Two names and nothing after them are still hidden whole, a dot or not.
+        assert_eq!(owners.redact("github.com/acme."), "a minimized repo.");
+    }
+}

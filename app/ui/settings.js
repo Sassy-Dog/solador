@@ -1364,15 +1364,17 @@ function accountPage(t, account, entry) {
 function addOrg(t, account) {
   const input = mark("org-add", textInput(""));
   const wrap = field("account-org", t.orgAddLabel, input);
-  if (S.refused["account-org"]) wrap.appendChild(node("p", "help walk-problem", S.refused["account-org"]));
+  // By account: an answer can land after another account's page has opened.
+  const key = `account-org:${account.id}`;
+  if (S.refused[key]) wrap.appendChild(node("p", "help walk-problem", S.refused[key]));
   const add = button(t.orgAddButtonLabel, "org-add");
   const submit = async () => {
     const org = input.value.trim();
     if (add.disabled) return;
     if (!org) { input.focus(); return; }
     add.disabled = true;
-    focusAfter(() => $s("account-org"));
-    await mutate("settings_set_account_org", { id: account.id, org, selected: true }, [input], { refusedAs: "account-org" });
+    focusAfter(() => document.querySelector(`[data-account="${account.id}"] #account-org`));
+    await mutate("settings_set_account_org", { id: account.id, org, selected: true }, [input], { refusedAs: key });
     // Still here when the call failed and nothing was redrawn.
     add.disabled = false;
   };
@@ -2814,6 +2816,10 @@ function redrawPage(selector) {
 /** The page's draft, started from what is saved unless one is in progress. */
 function draftOf(entry) {
   if (S.walk && !(S.walk.form && S.walk.entity === (entry.entityId ?? null))) S.walk = null;
+  if (S.walk?.stale) {
+    const { open, ask, dropTiles } = S.walk;
+    S.walk = { ...startWalk(entry, { form: true }), open, ask, dropTiles };
+  }
   return (S.walk ||= startWalk(entry, { form: true }));
 }
 
@@ -3040,6 +3046,12 @@ function saveSource(entry) {
   sendPage(entry, false);
 }
 
+/** Whether `walk` is a page of the source `saved` saved, with nothing on it
+ *  that was typed or ticked since it was opened. A question only asked is not
+ *  one of those: the new draft keeps it up. */
+const untouched = (walk, saved) => Boolean(walk?.form) && walk.kind === saved.kind && walk.entity === saved.entity &&
+  !walk.saving && !walk.secret && !walk.forgetKey && !walkInputsEdited(walk) && !walkPicksEdited(walk);
+
 /** Sends the page. It stays open: a saved draft starts again from what Rust
  *  kept, and a refused one keeps everything but the key. A removed source's
  *  page goes with its row (`render`). */
@@ -3073,6 +3085,14 @@ async function sendPage(entry, removing) {
     if (at === document.body || page.contains(at)) {
       focusAfter(...[...(removing ? [".source-remove"] : [".source-save"]), "#settingsBody h2"].map(find => () => document.querySelector(find)));
     }
+  }
+  // Left and opened again before the answer: that page started from what was
+  // saved before this, and saving it would put the old values back.
+  else if (result?.saved && untouched(S.walk, walk)) {
+    S.walk.stale = true;
+    // Its question is drawn again too, so focus on an answer goes back to it.
+    const answer = [".source-ask-no", ".source-ask-yes"].find(name => document.activeElement?.matches(name));
+    if (answer) focusAfter(() => document.querySelector(answer));
   }
   // What the old token could read, or why it could not, says nothing about the
   // new one: the page asks again.
@@ -3284,13 +3304,17 @@ function closeSettings() {
 }
 
 // Escape leaves Settings, asking first as Done does; on that question it keeps
-// the edit. On `window`, so the dashboard's own Escape has already run and seen
+// the edit, and on a source page's question it answers no. On `window`, so the dashboard's own Escape has already run and seen
 // Settings open: one press must not also close the Full view underneath.
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.repeat || event.defaultPrevented || event.isComposing || !settingsOpen) return;
   // Unlike Done or Cancel, Escape is easily pressed by accident, so ticks made in
   // a source's steps count as unsaved too.
-  if (!keepEditing()) navigate(finishCloseSettings, { ticks: true });
+  if (keepEditing()) return;
+  // Not one out of sight behind the list, or locked while its save runs.
+  const no = document.querySelector(".source-ask-no:enabled");
+  if (no?.offsetParent) no.click();
+  else navigate(finishCloseSettings, { ticks: true });
 });
 
 // The toolbar's Settings button is the overview's (dashboard.js builds it), so
