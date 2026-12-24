@@ -187,11 +187,22 @@ for (const [how, end] of [
   ["cancelled", (page) => page.evaluate(() => document.dispatchEvent(new PointerEvent("pointercancel", { isPrimary: true })))],
   ["lost to another window", (page) => page.evaluate(() => window.dispatchEvent(new Event("blur")))],
   ["released unheard", (page) => page.evaluate(() => document.dispatchEvent(new PointerEvent("pointermove", { isPrimary: true, buttons: 0 })))],
+  ["taken by a context menu", (page) => page.evaluate(() => document.dispatchEvent(new MouseEvent("contextmenu")))],
 ]) {
   test(`a refusal is shown when the press is ${how}`, { tag: "@webkit" }, async ({ page, baseURL }) => {
     await openPage(page, baseURL);
+    await page.evaluate(() => {
+      const { core } = window.__TAURI__, { invoke } = core;
+      core.invoke = async (command, args) => {
+        try { return await invoke(command, args); }
+        finally { if (command === "panel_interval_save") window.__ANSWERED__ = true; }
+      };
+    });
     await field(page, "services").fill("30 seconds");
     await holdDown(page, useDefault(page, "azure_cost"));
+    // Rust has refused, and the press is what keeps that off the page.
+    await page.waitForFunction(() => window.__ANSWERED__);
+    expect(await row(page, "services").locator('[role="alert"]').count()).toBe(0);
     await end(page);
     await expect(row(page, "services").locator('[role="alert"]')).toContainText("below the 1 minute floor");
     expect(await calls(page, "panel_interval_clear")).toEqual([]);

@@ -3862,6 +3862,8 @@ cargo run -p solador-app -- --dump-cockpit sample-cockpit.json # three hosts: li
 #   (the "Show as tabs" overflow mode, which only changes the payload at a
 #   width where the cards were going to stack anyway).
 cargo run -p solador-app -- --dump-settings sample-settings.json # the Settings surface
+cargo run -p solador-app -- --dump-settings sample-settings-every-source.json --every-source
+#   …the same with every source added, for the settings search specs.
 cargo run -p solador-app -- --dump-containers sample-containers.json # the Containers panel
 #   …plus `--empty`, which dumps the no-runtimes state with a failed-tool footer.
 cargo run -p solador-app -- --dump-repos sample-repos.json         # the Repos panel
@@ -3942,7 +3944,10 @@ cargo run -p solador-app -- --dump-dashboard sample-showcase-dashboard.json --sh
 #   marketing counterpart the README and solador.app screenshots render.
 ```
 
-`--dump-settings` is a `settings_view` payload built from a fixed configuration
+`--dump-settings` is a `settings_view` payload built from a fixed configuration,
+in two forms. `--every-source` adds each source the ordinary one leaves out, by
+marking its key stored or its switch on. The ordinary one, which the rest of
+this paragraph describes, has
 (one enabled host with a token and a hidden volume, one disabled host with
 neither and a **pinned certificate that has changed**, so the pin line and the
 Re-pair button render, and a third that has reported no agent version — which,
