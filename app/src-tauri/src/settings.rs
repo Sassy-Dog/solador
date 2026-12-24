@@ -2375,7 +2375,7 @@ fn connections_section(
             "turnsOff": "turned off at Finish",
             "removeLabel": "Remove source",
             "alsoFor": "Also for {title}:",
-            "moreLabel": "More about this step",
+            "moreLabel": "More about this",
             "checkLabel": "Check",
             "checkingLabel": "Checking\u{2026}",
             "checkHelp": "Reads with what is saved, not what is typed here.",
@@ -3193,7 +3193,7 @@ fn openclaw_entry(s: &Settings, stored: &StoredSecrets, tile_sources: &[String])
     // steps send is the intent, never the token (#911).
     part["secret"]["forget"] = json!({
         "label": "Forget the saved token",
-        "help": "Finish deletes the saved bearer token. The gateway address and this device\u{2019}s pairing stay.",
+        "help": "Saving deletes the saved bearer token. The gateway address and this device\u{2019}s pairing stay.",
     });
     part["secret"]["reuse"] = json!({
         "warning": store::source_save::OPENCLAW_REUSE_WARNING,

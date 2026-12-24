@@ -34,10 +34,11 @@ const S = {
   route: null,
   /** What was asked of `settings_view` for `route`, so it can be asked again. */
   routeAsk: null,
-  /** A source's steps in progress: `{kind, picked, added, index, secret,
-   *  addTile, dropTiles, problem}`. Everything the operator chose so far lives here and
-   *  nowhere else until Finish, so Cancel has nothing to undo. Dropped with the
-   *  editor; the key, if one was typed, goes with it. */
+  /** A source's draft (`startWalk`): its steps while it is being added, its
+   *  page's fields and ticks after (`form`). Everything the operator chose so
+   *  far lives here and nowhere else until Finish or Save, so leaving has
+   *  nothing to undo. Dropped with the editor; the key, if one was typed, goes
+   *  with it. */
   walk: null,
   /** Slugs of the watched repos whose Configure is open (#862). Held here, not
    *  in the DOM, because every save re-renders the card and the disclosure is
@@ -240,11 +241,11 @@ async function apply(result) {
   if (!result) return;
   const edits = unappliedEdits();
   const expanded = Array.from(document.querySelectorAll("#settingsBody .connection-advanced"), el => el.open);
-  // A field that asks for it gets its focus back across the render, caret at
-  // the end: Enter in the repo search ticks a row, and the operator's next
-  // keystroke belongs in the same box.
+  // A field being typed in keeps its focus and caret across the render: the
+  // answer may be another page's save, or a tick made by Enter in the search.
   const focused = document.activeElement;
-  const refocus = focused?.dataset?.keepFocus === "true" ? focused.id : null;
+  const refocus = focused?.matches?.("#settingsBody input[id]") ? focused.id : null;
+  const caret = refocus && focused.selectionStart;
   S.view = result.settings;
   S.status = result.status || "";
   const listed = new Set([
@@ -258,8 +259,9 @@ async function apply(result) {
   settleQuestion();
   const again = refocus && document.getElementById(refocus);
   if (again && !again.disabled) {
-    again.focus();
-    again.setSelectionRange(again.value.length, again.value.length);
+    again.focus({ preventScroll: true });
+    // A number field and a checkbox have no caret.
+    if (caret !== null) again.setSelectionRange(caret, caret);
   }
   landFocus();
 }
@@ -366,7 +368,7 @@ function alreadyOpen(page) {
   if (page !== S.page || page === "sources") return false;
   if (page === "add-source") return narrow.matches;
   if (!page.startsWith("source:")) return true;
-  if (S.walk && !S.walk.picked.size) return false;
+  if (S.walk && !S.walk.form && !S.walk.picked.size) return false;
   return Boolean(editorFor(page)?.walk) === Boolean(S.editor?.walk);
 }
 
@@ -1890,14 +1892,16 @@ function disclosure(className, summary, ...content) {
 }
 
 /** Whether leaving now would lose something. `ticks` counts parts ticked in a
- *  source's steps too, which only Escape asks about. */
+ *  source's steps too, which only Escape asks about; a source's page always
+ *  counts its own. */
 const unsaved = (ticks) => unappliedEdits().length > 0 ||
     // A tile's page saves as it goes: only a refused value is left to lose.
     (isTilePage(S.page) && window.soladorTileSettings.refused()) ||
     Array.from(document.querySelectorAll('#settings input[type="password"]')).some(el => el.value) ||
     // A key typed in a walk lives in `walk.secret` once its step is left, and
     // so does a value typed into one of its inputs.
-    Boolean(S.walk?.secret) || walkInputsEdited(S.walk) || ticks && walkPicksEdited(S.walk);
+    Boolean(S.walk?.secret) || walkInputsEdited(S.walk) ||
+    (S.walk?.form && S.walk.forgetKey) || (ticks || S.walk?.form) && walkPicksEdited(S.walk);
 
 /** While the unsaved question is up, whether it was asked with `ticks`. */
 let asking = null;
@@ -2023,7 +2027,9 @@ function openConnection(entry) {
   const saved = S.view.connections.rows.find((row) =>
     entry.entityId ? row.id === entry.id : row.kind === entry.kind && !row.entityId);
   const page = entry.kind === "unattributed" ? "sources" : saved ? `source:${saved.id}` : "add-source";
-  goTo(page, { route: S.route, editor: { ...entry } });
+  // An added source with one configuration has a page of its own, whichever
+  // list it was chosen from.
+  goTo(page, { route: S.route, editor: saved && !entry.entityId ? null : { ...entry } });
 }
 
 // A host's agent-release line (#489), painted the same in the host's editor and
@@ -2130,9 +2136,9 @@ function connectionsTab(t) {
 
 // MARK: a source's steps
 
-/** The first draft of a source's steps, from what is on now. A source with one
- *  part has nothing to ask, so that part starts picked. */
-function startWalk(entry) {
+/** The first draft of a source's steps, or of its page (`form`), from what is on
+ *  now. A source with one part has nothing to ask, so that part starts picked. */
+function startWalk(entry, { form = false } = {}) {
   const { parts } = entry.walk;
   // What each part's inputs hold now, so leaving can tell an edit from a
   // reopened step, and a value is shown before it is ever sent.
@@ -2145,6 +2151,12 @@ function startWalk(entry) {
   const on = parts.filter(part => fixed || part.on || parts.length === 1).map(part => part.id);
   return {
     kind: entry.kind,
+    form,
+    // The tile sources whose offer on the page was unticked, the details left
+    // open there, and whether its Save is waiting for an answer.
+    noTile: new Set(),
+    open: new Set(),
+    saving: false,
     // The row these steps are for, so a draft is never carried onto another
     // account's steps: `null` for a source with one configuration and for an
     // account that has no row until Finish.
@@ -2272,9 +2284,10 @@ function walkCanFinish(entryWalk, walk) {
 const walkInputsEdited = walk =>
   Boolean(walk) && Object.keys(walk.inputs).some(id => walk.inputs[id] !== walk.inputsStart[id]);
 
-/** Whether the ticked parts differ from what the steps opened with. A removal
- *  (nothing ticked) is not work to lose: it is one press to ask for again. */
-const walkPicksEdited = walk => Boolean(walk) && walk.picked.size > 0 &&
+/** Whether the ticked parts differ from what the draft opened with. In the
+ *  steps a removal (nothing ticked) is not work to lose: it is one press to ask
+ *  for again. */
+const walkPicksEdited = walk => Boolean(walk) && (walk.form || walk.picked.size > 0) &&
   (walk.picked.size !== walk.pickedStart.size || [...walk.picked].some(id => !walk.pickedStart.has(id)));
 
 /** One typed, non-secret value. It lives in the draft, so it survives Back and
@@ -2308,42 +2321,110 @@ function lastReadNode(item, className) {
   return line;
 }
 
+/** One part's tick, with its summary, its last read and what blocks it. */
+function partTick(part, walk, onChange) {
+  const row = node("label", "walk-pick");
+  row.dataset.part = part.id;
+  const box = checkbox(walk.picked.has(part.id));
+  box.addEventListener("change", () => {
+    if (box.checked) walk.picked.add(part.id);
+    else walk.picked.delete(part.id);
+    // A blocked part is tickable only while it is ticked: unticking it blocks it at once.
+    if (part.blockedBy) box.disabled = !box.checked;
+    onChange();
+  });
+  const copy = node("span", "walk-pick-copy");
+  copy.append(node("span", "walk-pick-title", part.title), node("span", "walk-pick-summary", part.summary));
+  const lastRead = lastReadNode(part, "walk-pick-lastread");
+  if (lastRead) copy.appendChild(lastRead);
+  // Rust says a part cannot be picked until another source is set up. A part
+  // that is already on can still be unticked, and the button leads to the
+  // source it names, with Rust's words.
+  const blocker = part.blockedBy
+    && S.view.connections.catalog.find(item => item.kind === part.blockedBy.kind && item.walk);
+  if (blocker) {
+    box.disabled = !walk.picked.has(part.id);
+    const go = button(part.blockedBy.label, "walk-pick-blocked");
+    go.dataset.blockedBy = part.blockedBy.kind;
+    go.addEventListener("click", event => {
+      event.preventDefault();
+      openConnection(blocker);
+    });
+    copy.appendChild(go);
+  }
+  row.append(box, copy);
+  return row;
+}
+
 function walkPickStep(parts, walk, onChange) {
   const list = node("div", "walk-picks");
-  for (const part of parts) {
-    const row = node("label", "walk-pick");
-    row.dataset.part = part.id;
-    const box = checkbox(walk.picked.has(part.id));
-    box.addEventListener("change", () => {
-      if (box.checked) walk.picked.add(part.id);
-      else walk.picked.delete(part.id);
-      // A blocked part is tickable only while it is ticked: unticking it blocks it at once.
-      if (part.blockedBy) box.disabled = !box.checked;
-      onChange();
-    });
-    const copy = node("span", "walk-pick-copy");
-    copy.append(node("span", "walk-pick-title", part.title), node("span", "walk-pick-summary", part.summary));
-    const lastRead = lastReadNode(part, "walk-pick-lastread");
-    if (lastRead) copy.appendChild(lastRead);
-    // Rust says a part cannot be picked until another source is set up. A part
-    // that is already on can still be unticked, and the button leads to the
-    // source it names, with Rust's words.
-    const blocker = part.blockedBy
-      && S.view.connections.catalog.find(item => item.kind === part.blockedBy.kind && item.walk);
-    if (blocker) {
-      box.disabled = !walk.picked.has(part.id);
-      const go = button(part.blockedBy.label, "walk-pick-blocked");
-      go.dataset.blockedBy = part.blockedBy.kind;
-      go.addEventListener("click", event => {
-        event.preventDefault();
-        openConnection(blocker);
-      });
-      copy.appendChild(go);
-    }
-    row.append(box, copy);
-    list.appendChild(row);
-  }
+  list.append(...parts.map(part => partTick(part, walk, onChange)));
   return [list];
+}
+
+/** The key and the plain inputs `part` asks for, on a step or a page. */
+function partFields(part, walk, onEnter, onEdit) {
+  const content = [];
+  if (part.secret) {
+    const input = textInput("", "password");
+    input.value = walk.secret;
+    input.placeholder = part.secret.placeholder;
+    input.dataset.walkFocus = "true";
+    input.addEventListener("input", () => { walk.secret = input.value; onEdit(); });
+    input.addEventListener("keydown", event => { if (event.key === "Enter") onEnter(); });
+    content.push(field("walk-secret", part.secret.label, input));
+    if (part.secret.help) content.push(help(part.secret.help));
+    if (part.secret.stored) content.push(node("p", "help walk-stored", part.secret.storedLabel));
+    // Only while a key is stored. Forgetting and typing a replacement are
+    // alternatives, so ticking it empties and locks the field.
+    if (part.secret.stored && part.secret.forget) {
+      const forget = node("label", "walk-forget");
+      const box = checkbox(walk.forgetKey);
+      box.dataset.walkForget = "true";
+      const lock = () => { input.disabled = box.checked; };
+      box.addEventListener("change", () => {
+        walk.forgetKey = box.checked;
+        if (box.checked) { walk.secret = ""; input.value = ""; }
+        lock();
+        onEdit();
+      });
+      lock();
+      forget.append(box, node("span", null, part.secret.forget.label));
+      content.push(forget, help(part.secret.forget.help));
+    }
+    if (walk.problem) content.push(node("p", "help walk-problem", walk.problem));
+  }
+  for (const item of (part.inputs || []).filter(item => !item.advanced)) {
+    content.push(walkInput(item, walk, onEnter, onEdit));
+  }
+  if (part.inputsHelp) content.push(help(part.inputsHelp));
+  return content;
+}
+
+/** The inputs `part` keeps behind Advanced options, if it has any. */
+function partAdvanced(part, walk, onEnter, onEdit) {
+  const extra = (part.inputs || []).filter(item => item.advanced);
+  if (!extra.length) return [];
+  const more = advanced(
+    ...extra.map(item => walkInput(item, walk, onEnter, onEdit)),
+    ...(part.advancedHelp ? [help(part.advancedHelp)] : []),
+  );
+  // A value changed or refused in here is open when it is drawn again, or it
+  // would be hidden.
+  more.open = extra.some(item => walk.problems[item.id] || walk.inputs[item.id] !== walk.inputsStart[item.id]);
+  return [more];
+}
+
+/** What `parts` still need: the key's own sentence, and each blank required
+ *  input's by its id. Rust wrote them all; an optional key has none. */
+function partProblems(parts, walk) {
+  const keyless = parts.find(part => part.secret?.missing && !part.secret.stored && !walk.secret.trim());
+  return {
+    problem: keyless ? keyless.secret.missing : "",
+    problems: Object.fromEntries(parts.flatMap(part => part.inputs || [])
+      .filter(item => item.required && String(walk.inputs[item.id] ?? "").trim() === "")
+      .map(item => [item.id, item.required])),
+  };
 }
 
 /** One part. Its status only ever comes from a source that is already on: a
@@ -2376,49 +2457,9 @@ function walkPartStep(part, walk, labels, onEnter, onEdit = () => {}, folded = [
     line.appendChild(lastRead);
     content.push(line);
   }
-  if (part.secret) {
-    const input = textInput("", "password");
-    input.value = walk.secret;
-    input.placeholder = part.secret.placeholder;
-    input.dataset.walkFocus = "true";
-    input.addEventListener("input", () => { walk.secret = input.value; onEdit(); });
-    input.addEventListener("keydown", event => { if (event.key === "Enter") onEnter(); });
-    content.push(field("walk-secret", part.secret.label, input));
-    if (part.secret.help) content.push(help(part.secret.help));
-    if (part.secret.stored) content.push(node("p", "help walk-stored", part.secret.storedLabel));
-    // Only while a key is stored. Forgetting and typing a replacement are
-    // alternatives, so ticking it empties and locks the field.
-    if (part.secret.stored && part.secret.forget) {
-      const forget = node("label", "walk-forget");
-      const box = checkbox(walk.forgetKey);
-      box.dataset.walkForget = "true";
-      const lock = () => { input.disabled = box.checked; };
-      box.addEventListener("change", () => {
-        walk.forgetKey = box.checked;
-        if (box.checked) { walk.secret = ""; input.value = ""; }
-        lock();
-        onEdit();
-      });
-      lock();
-      forget.append(box, node("span", null, part.secret.forget.label));
-      content.push(forget, help(part.secret.forget.help));
-    }
-    if (walk.problem) content.push(node("p", "help walk-problem", walk.problem));
-  }
-  const inputs = part.inputs || [];
-  for (const item of inputs.filter(item => !item.advanced)) content.push(walkInput(item, walk, onEnter, onEdit));
-  if (part.inputsHelp) content.push(help(part.inputsHelp));
+  content.push(...partFields(part, walk, onEnter, onEdit));
   if (rest.length) content.push(disclosure("walk-more", labels.moreLabel, ...rest));
-  const extra = inputs.filter(item => item.advanced);
-  if (extra.length) {
-    const more = advanced(
-      ...extra.map(item => walkInput(item, walk, onEnter, onEdit)),
-      ...(part.advancedHelp ? [help(part.advancedHelp)] : []),
-    );
-    // A value changed in here is open when the step is, or Back would hide it.
-    more.open = extra.some(item => walk.inputs[item.id] !== walk.inputsStart[item.id]);
-    content.push(more);
-  }
+  content.push(...partAdvanced(part, walk, onEnter, onEdit));
   return content;
 }
 
@@ -2504,6 +2545,24 @@ function walkRemoveTick(removals, walk, labels) {
   return offer;
 }
 
+/** A stored key about to go to an address it was not saved for: Rust's warning,
+ *  and a box that confirms this address only. Nothing otherwise. */
+function reuseConfirm(parts, walk, onChange) {
+  const address = walkReuseAddress(parts, walk);
+  if (walk.reuseUrl !== address) walk.reuseUrl = "";
+  if (!address) return [];
+  const { reuse } = pickedParts(parts, walk).find(part => part.secret?.reuse).secret;
+  const confirm = node("label", "walk-reuse");
+  const box = checkbox(walk.reuseUrl === address);
+  box.dataset.walkReuse = "true";
+  box.addEventListener("change", () => { walk.reuseUrl = box.checked ? address : ""; onChange(); });
+  confirm.append(box, node("span", null, reuse.label));
+  return [node("p", "help walk-problem walk-reuse-warning", reuse.warning), confirm];
+}
+
+/** Whether a stored key's new address still waits for that confirmation. */
+const reuseUnconfirmed = (parts, walk) => walkReuseAddress(parts, walk) !== walk.reuseUrl;
+
 function walkReadyStep(entryWalk, walk, labels) {
   const { parts, tile } = entryWalk;
   const removals = walkTileRemovals(entryWalk, walk);
@@ -2526,20 +2585,7 @@ function walkReadyStep(entryWalk, walk, labels) {
         : `\u2014 ${part.ready}: ${turnsOff ? labels.turnsOff : labels.notSetUp}`));
   }
   const content = [help(labels.readyHelp), summary];
-  // A stored key about to go to an address it was not saved for: Rust's warning,
-  // and a box that confirms this address only.
-  const reuseAddress = walkReuseAddress(parts, walk);
-  if (walk.reuseUrl !== reuseAddress) walk.reuseUrl = "";
-  if (reuseAddress) {
-    const reuse = pickedParts(parts, walk).find(part => part.secret?.reuse).secret.reuse;
-    const confirm = node("label", "walk-reuse");
-    const box = checkbox(walk.reuseUrl === reuseAddress);
-    box.dataset.walkReuse = "true";
-    box.addEventListener("change", () => { walk.reuseUrl = box.checked ? reuseAddress : ""; render(); });
-    content.push(node("p", "help walk-problem walk-reuse-warning", reuse.warning));
-    confirm.append(box, node("span", null, reuse.label));
-    content.push(confirm);
-  }
+  content.push(...reuseConfirm(parts, walk, render));
   const offers = walkTileOffers(parts, tile, walk);
   if (offers.length) {
     const offer = node("label", "walk-tile");
@@ -2556,37 +2602,36 @@ function walkReadyStep(entryWalk, walk, labels) {
   return content;
 }
 
-/** Everything chosen goes to Rust in one call, and only here. A refusal leaves
- *  the steps open with the choices and the key intact. */
-async function finishWalk(entry, control) {
-  const walk = S.walk;
+/** Hands a draft to Rust in one call, the only one that writes a source. `null`
+ *  when the call itself failed, with the status line saying so. */
+async function sendSource(entry, walk) {
   const { parts } = entry.walk;
-  control.disabled = true;
-  // What Next or an earlier Finish refused is stale once Finish is tried again.
-  clearWalkProblems(walk);
-  let result;
   const picked = pickedParts(parts, walk);
-  const previous = new Set(S.view.connections.rows.map(row => row.id));
-  // The tiles Rust named that this save leaves with no source, unless declined.
   // The two intents of a key, sent only when chosen and never the key itself.
   const forgetKey = walk.forgetKey && picked.some(part => part.secret?.stored && part.secret.forget);
-  const reuseUrl = walkReuseAddress(parts, walk) === walk.reuseUrl ? walk.reuseUrl : "";
+  const reuseUrl = reuseUnconfirmed(parts, walk) ? "" : walk.reuseUrl;
+  // The tiles Rust named that this save leaves with no source, unless declined.
   const removeTiles = walk.dropTiles ? walkTileRemovals(entry.walk, walk).map(item => item.id) : [];
   // Only a picked part's inputs are sent; an unpicked part's are forgotten.
   const inputs = Object.fromEntries(
     picked.flatMap(part => (part.inputs || []).map(input => [input.id, walk.inputs[input.id]])),
   );
+  // A page turns parts on one at a time, so it names the ones whose tile to add.
+  const tilesFor = walk.form
+    ? pageTileOffers(entry.walk, walk).filter(offer => !walk.noTile.has(offer.tile.source)).map(offer => offer.part)
+    : [];
   try {
-    result = await callRust("settings_save_source", {
+    return await callRust("settings_save_source", {
       kind: walk.kind,
-      // The account these steps are for; absent from a source with one
+      // The account this draft is for; absent from a source with one
       // configuration, and null for an account Finish creates.
       ...("row" in entry.walk ? { row: entry.walk.row } : {}),
       parts: picked.map(part => part.id),
       secret: picked.some(part => part.secret) && walk.secret ? walk.secret : null,
       // Left out for a source with none, so its call is the one it always was.
       ...(Object.keys(inputs).length ? { inputs } : {}),
-      addTile: walk.addTile,
+      addTile: walk.form ? tilesFor.length > 0 : walk.addTile,
+      ...(tilesFor.length ? { addTilesFor: tilesFor } : {}),
       // Sent only when there is something to remove, as `inputs` is, so every
       // call that offers none is the call it always was.
       ...(removeTiles.length ? { removeTiles } : {}),
@@ -2594,21 +2639,36 @@ async function finishWalk(entry, control) {
       ...(reuseUrl ? { reuseUrl } : {}),
     });
   } catch {
-    control.disabled = false;
     S.status = S.view.connections.saveFailed;
+    return null;
+  }
+}
+
+/** The steps' Finish. A refusal leaves them open with the choices and the key
+ *  intact. */
+async function finishWalk(entry, control) {
+  const walk = S.walk;
+  control.disabled = true;
+  // What Next or an earlier Finish refused is stale once Finish is tried again.
+  clearWalkProblems(walk);
+  const picked = pickedParts(entry.walk.parts, walk);
+  const previous = new Set(S.view.connections.rows.map(row => row.id));
+  const result = await sendSource(entry, walk);
+  if (!result) {
+    control.disabled = false;
     // Repaint so the walk shows no refusal beside the failure. The operator may
     // be on another page by now, with something typed there.
     renderKeepingEdits();
     return;
   }
-  if (result && !result.saved) walk.refusal = result.status || "";
+  if (!result.saved) walk.refusal = result.status || "";
   // A page of rows chosen by Rust (the overview's setup chip) is Rust's to
   // choose again: the saved row may no longer belong on it.
-  const fresh = result?.saved && S.walk === walk && S.route?.rows && S.routeAsk
+  const fresh = result.saved && S.walk === walk && S.route?.rows && S.routeAsk
     ? await callRust("settings_view", { route: S.routeAsk }, "sample-settings.json") : null;
   // Only while these steps are still on screen: an operator who has gone to
   // another page stays there, with what they typed.
-  if (result?.saved && S.walk === walk) {
+  if (result.saved && S.walk === walk) {
     S.walk = null;
     S.page = "sources";
     S.editor = null;
@@ -2627,7 +2687,7 @@ async function finishWalk(entry, control) {
     }
   }
   apply(result);
-  if (result?.saved) revealCurrent();
+  if (result.saved) revealCurrent();
 }
 
 /** The steps of a source that has any. A source with one configuration has
@@ -2655,12 +2715,7 @@ function walkEditor(entry) {
   paintProgress();
 
   const advance = () => {
-    // Rust's own sentences: the key's, and each blank required input's.
-    // An optional key has no `missing` sentence, so it is never refused.
-    const problem = part?.secret?.missing && !part.secret.stored && !walk.secret.trim() ? part.secret.missing : "";
-    const problems = Object.fromEntries((part?.inputs || [])
-      .filter(item => item.required && String(walk.inputs[item.id] ?? "").trim() === "")
-      .map(item => [item.id, item.required]));
+    const { problem, problems } = partProblems(part ? [part] : [], walk);
     clearWalkProblems(walk);
     if (problem || Object.keys(problems).length) {
       walk.problem = problem;
@@ -2682,10 +2737,7 @@ function walkEditor(entry) {
   else forward.addEventListener("click", advance);
   // An added source may have everything unticked: that is how it is removed.
   // Ready's Finish waits for the operator to confirm a stored key's new address.
-  const unconfirmed = () => {
-    const address = step === "ready" ? walkReuseAddress(parts, walk) : "";
-    return address !== "" && walk.reuseUrl !== address;
-  };
+  const unconfirmed = () => step === "ready" && reuseUnconfirmed(parts, walk);
   const allowForward = () => {
     forward.disabled = (step === "pick" && !walk.picked.size && !walk.added) || unconfirmed();
   };
@@ -2765,6 +2817,211 @@ function walkEditor(entry) {
   return entry.kind === "openclaw" ? [page, openclawPairing(S.view.openclaw)] : [page];
 }
 
+// MARK: an added source's page
+
+/** The tiles the page offers to add: one for each part being turned on that has
+ *  none, as `{part, tile}`. A part that was already on offers nothing, because
+ *  its tile was taken off the overview on purpose. */
+function pageTileOffers(entryWalk, walk) {
+  const offers = [];
+  for (const part of pickedParts(entryWalk.parts, walk)) {
+    const tile = part.tile || entryWalk.tile;
+    if (part.on || tile.present || offers.some(seen => seen.tile.source === tile.source)) continue;
+    offers.push({ part: part.id, tile });
+  }
+  return offers;
+}
+
+/** What more than one part asks for: a key, and inputs by id. The page asks for
+ *  those once, above the parts. A source with one part asks for everything
+ *  there, since it has no parts to put them under. */
+function sharedFields(parts) {
+  const all = parts.length === 1;
+  const many = has => all || parts.filter(has).length > 1;
+  const key = many(part => part.secret);
+  const ids = new Set(parts.flatMap(part => part.inputs || []).map(input => input.id)
+    .filter(id => many(part => (part.inputs || []).some(input => input.id === id))));
+  return { key, ids };
+}
+
+/** `part` with only the fields asked above the parts, or only its own. */
+function fieldsOf(part, shared, above) {
+  const inputs = (part.inputs || []).filter(input => shared.ids.has(input.id) === above);
+  return {
+    ...part,
+    secret: shared.key === above ? part.secret : null,
+    inputs,
+    // About the key as much as the inputs, so it is said where the key is.
+    inputsHelp: (part.secret ? shared.key === above : inputs.length) ? part.inputsHelp : null,
+  };
+}
+
+const asks = part => Boolean(part.secret) || part.inputs.length > 0;
+
+/** Redraws the page for a tick, and puts focus back where it was. */
+function redrawPage(selector) {
+  render();
+  document.querySelector(selector)?.focus({ preventScroll: true });
+}
+
+/** The page's draft, started from what is saved unless one is in progress. */
+function draftOf(entry) {
+  if (S.walk && !(S.walk.form && S.walk.entity === (entry.entityId ?? null))) S.walk = null;
+  return (S.walk ||= startWalk(entry, { form: true }));
+}
+
+/** An added source on one page: what it needs, what it reads, one Save. */
+function sourcePage(entry) {
+  const t = S.view.connections, labels = t.walkLabels, words = t.sourcePage;
+  const { parts } = entry.walk;
+  const walk = draftOf(entry);
+  const shared = sharedFields(parts);
+  const page = node("fieldset", "source-page");
+  page.disabled = walk.saving;
+
+  const save = button(t.saveLabel, "primary source-save");
+  const submit = () => { if (!save.disabled) saveSource(entry); };
+  save.addEventListener("click", submit);
+  const reuse = node("div", "source-reuse");
+  reuse.setAttribute("aria-live", "polite");
+  let reuseFor = null;
+  // Redrawn beside the field being typed in, never the field itself.
+  const edited = () => {
+    const address = walkReuseAddress(parts, walk);
+    if (address !== reuseFor) reuse.replaceChildren(...reuseConfirm(parts, walk, edited));
+    reuseFor = address;
+    save.disabled = reuseUnconfirmed(parts, walk);
+  };
+
+  const remembered = (key, details) => {
+    details.open ||= walk.open.has(key);
+    details.addEventListener("toggle", () => details.open ? walk.open.add(key) : walk.open.delete(key));
+    return details;
+  };
+  // What a part requires, and the rest of its help behind a details; a part
+  // that asks for nothing says its help outright, because Save consents to it.
+  const lead = (part) => part.need
+    ? { said: node("p", "walk-need", part.need), more: part.help ? [help(part.help)] : [] }
+    : { said: help(part.help), more: [] };
+  const fields = (asked, key) => {
+    const at = asked.secret || asked.inputs.length ? partFields(asked, walk, submit, edited) : [];
+    return [...at, ...partAdvanced(asked, walk, submit, edited).map(more => remembered(`${key}-advanced`, more))];
+  };
+
+  const using = pickedParts(parts, walk).filter(part => parts.length === 1 || asks(fieldsOf(part, shared, true)));
+  if (using.length) {
+    const setup = node("section", "source-setup");
+    if (asks(fieldsOf(using[0], shared, true))) setup.appendChild(node("h3", null, words.setupHeading));
+    const more = [];
+    using.forEach((part, index) => {
+      if (index) setup.appendChild(node("p", "help walk-also", labels.alsoFor.replace("{title}", part.title)));
+      const { said, more: rest } = lead(part);
+      setup.appendChild(said);
+      more.push(...rest);
+    });
+    // A source with one part has no tick to put these beside.
+    if (parts.length === 1) {
+      if (parts[0].on && parts[0].status) setup.appendChild(node("p", "help walk-status", parts[0].status));
+      const lastRead = lastReadNode(parts[0], "walk-lastread");
+      if (lastRead) setup.appendChild(lastRead);
+    }
+    // Each shared field once, from the first part that asks for it.
+    const seen = new Set();
+    const inputs = using.flatMap(part => fieldsOf(part, shared, true).inputs)
+      .filter(input => !seen.has(input.id) && seen.add(input.id));
+    const first = fieldsOf(using[0], shared, true);
+    setup.append(...fields({ ...first, secret: using.map(part => fieldsOf(part, shared, true).secret).find(Boolean), inputs }, "setup"));
+    setup.appendChild(reuse);
+    if (more.length) setup.appendChild(remembered("setup", disclosure("walk-more", labels.moreLabel, ...more)));
+    page.appendChild(setup);
+  }
+
+  if (parts.length > 1) {
+    const list = node("section", "source-parts");
+    list.appendChild(node("h3", null, words.partsHeading));
+    const offers = pageTileOffers(entry.walk, walk);
+    for (const part of parts) {
+      const box = node("div", "source-part");
+      box.dataset.part = part.id;
+      box.appendChild(partTick(part, walk, () => {
+        // A key no ticked part asks for is dropped, not kept out of sight.
+        if (!pickedParts(parts, walk).some(item => item.secret)) {
+          walk.secret = "";
+          walk.forgetKey = false;
+        }
+        clearWalkProblems(walk);
+        redrawPage(`.walk-pick[data-part="${part.id}"] input`);
+      }));
+      if (walk.picked.has(part.id)) {
+        const own = fieldsOf(part, shared, false);
+        const inside = node("div", "source-part-body");
+        // Said above already when the part uses what is asked there.
+        if (!using.includes(part)) {
+          const { said, more } = lead(part);
+          inside.appendChild(said);
+          if (part.on && part.status) inside.appendChild(node("p", "help walk-status", part.status));
+          inside.append(...fields(own, part.id));
+          if (more.length) inside.appendChild(remembered(part.id, disclosure("walk-more", labels.moreLabel, ...more)));
+        } else {
+          inside.append(...fields(own, part.id));
+        }
+        const offer = offers.find(item => item.part === part.id)?.tile;
+        if (offer) {
+          const add = node("label", "walk-tile");
+          const tick = checkbox(!walk.noTile.has(offer.source));
+          tick.addEventListener("change", () => tick.checked ? walk.noTile.delete(offer.source) : walk.noTile.add(offer.source));
+          add.append(tick, node("span", null, words.addTile.replace("{tile}", offer.noun)));
+          inside.appendChild(add);
+        }
+        if (inside.childElementCount) box.appendChild(inside);
+      }
+      list.appendChild(box);
+    }
+    page.appendChild(list);
+  }
+
+  if (walk.refusal) page.appendChild(node("p", "help walk-problem source-refusal", walk.refusal));
+  // Nothing to fill in or tick, nothing to save.
+  if (parts.length > 1 || asks(fieldsOf(parts[0], shared, true))) page.appendChild(actionRow(save));
+  edited();
+  return page;
+}
+
+/** The page's Save. It stays on the page: a saved draft starts again from what
+ *  Rust kept, and a refused one keeps everything but the key. */
+async function saveSource(entry) {
+  const walk = S.walk;
+  if (walk.saving) return;
+  clearWalkProblems(walk);
+  Object.assign(walk, partProblems(pickedParts(entry.walk.parts, walk), walk));
+  if (walk.problem || Object.keys(walk.problems).length) {
+    render();
+    const field = document.querySelector(".source-page .field:has(.walk-problem), .source-page .field:has(+ .walk-problem)");
+    (walk.problem ? $s("walk-secret") : field?.querySelector("input"))?.focus();
+    return;
+  }
+  walk.saving = true;
+  const page = document.querySelector(".source-page");
+  page.disabled = true;
+  const result = await sendSource(entry, walk);
+  walk.saving = false;
+  // Handed to Rust, so gone from here, whatever the answer.
+  walk.secret = "";
+  if (S.walk === walk) {
+    if (result?.saved) {
+      S.walk = null;
+      // Saved, so not an edit to carry across the render.
+      for (const input of page.querySelectorAll("input")) input.defaultValue = input.value;
+    } else if (result) walk.refusal = result.status || "";
+    // Save was locked, so it dropped focus; unless focus has gone elsewhere.
+    const at = document.activeElement;
+    if (at === document.body || page.contains(at)) focusAfter(() => document.querySelector(".source-save"));
+  }
+  if (result) { apply(result); return; }
+  renderKeepingEdits();
+  landFocus();
+}
+
 /** An added This machine's editor: Rust's help, the Monitor toggle (saved at
  *  once, as a host's is) and Remove source, which opens the catalog's steps at
  *  their removal step so the removal still goes through Finish. */
@@ -2801,7 +3058,9 @@ function connectionEditor() {
   const stepped = entry.card || (current && entry.kind === "local") ? null
     : current?.walk ? current
     : t.catalog.find(item => item.kind === entry.kind && item.walk);
-  if (stepped) return walkEditor(stepped);
+  // An account's row still opens its steps from its card.
+  const paged = stepped && current && entry.kind !== "account";
+  if (stepped && !paged) return walkEditor(stepped);
   const heading = node("div", "connection-heading row");
   const title = node("div", "stack");
   title.append(node("h2", null, current?.title || entry.title),
@@ -2813,7 +3072,13 @@ function connectionEditor() {
     heading.appendChild(status);
   }
   let content = [];
-  if (entry.kind === "account") {
+  if (paged) {
+    content = [
+      ...(stepped.walk.checkable ? [walkCheck(stepped, draftOf(stepped))] : []),
+      sourcePage(stepped),
+      ...(entry.kind === "openclaw" ? [openclawPairing(S.view.openclaw)] : []),
+    ];
+  } else if (entry.kind === "account") {
     const accounts = S.view.accounts;
     content = accountsTab({ ...accounts, rows: accounts.rows.filter(a => a.id === entry.entityId), unattributed: [] });
   } else if (entry.kind === "host") {
