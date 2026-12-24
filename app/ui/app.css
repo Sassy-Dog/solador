@@ -810,6 +810,8 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
   top:var(--titlebar-height, 40px); align-self:start; height:calc(100vh - var(--titlebar-height, 40px) - 34px); min-height:280px; }
 #settingsSearch { flex:none; min-height:30px; max-width:none; margin:0 12px 14px 11px; }
 #settingsFound { flex:none; margin:0 12px 8px 0; padding:0 11px; overflow-wrap:anywhere; }
+/* Out of the column while it says nothing, and still in the page to be read. */
+#settingsFound:empty { position:absolute; margin:0; padding:0; }
 .settings-nav { display:flex; flex:1; flex-direction:column; flex-wrap:nowrap; align-items:stretch; gap:18px; min-height:0;
   overflow-y:auto; overscroll-behavior:contain; padding:0 12px 20px 0; }
 #settingsResults { gap:2px; }

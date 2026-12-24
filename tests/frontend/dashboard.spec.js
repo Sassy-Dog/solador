@@ -3206,10 +3206,13 @@ test("a Sections tile lists owners in name order with totals in the count slots"
   // One column header for the whole table, and its numbers line up with
   // the owners' totals.
   await expect(all.locator(".db-repo-head")).toHaveCount(1);
-  const right = (l) => l.evaluate((el) => Math.round(el.getBoundingClientRect().right));
-  expect(await right(acme.locator('.db-count[data-header="PRS"] > strong'))).toBe(
-    await right(all.locator('.db-item .db-count[data-header="PRS"] > strong').first()),
+  const prs = '.db-count[data-header="PRS"] > strong';
+  const [total, count] = await boxes(
+    page,
+    [`.db-owner[data-owner="acme"] ${prs}`, `.db-item[data-id="acme/cogwheel"] ${prs}`],
+    '[data-tile="repos-all"]',
   );
+  expect(Math.round(total.x + total.width)).toBe(Math.round(count.x + count.width));
   expect(page.dashboardErrors).toEqual([]);
 });
 

@@ -8361,8 +8361,12 @@ fn the_plan_hosts_dashboard_tile_saved_for_claudes_plan_keeps_both_cards() {
 /// it drives are only ever exercising one branch.
 #[test]
 fn the_settings_dump_is_stable_and_covers_both_sides_of_every_badge() {
-    let vm = dump_settings();
-    assert_eq!(vm, dump_settings(), "the fixture must not vary per run");
+    let vm = dump_settings(false);
+    assert_eq!(
+        vm,
+        dump_settings(false),
+        "the fixture must not vary per run"
+    );
 
     let rows = vm["hosts"]["rows"].as_array().expect("host rows");
     assert_eq!(rows.len(), 3);
@@ -8495,7 +8499,7 @@ fn the_containers_fixture_covers_every_rule_rendering_the_editor_has() {
 /// half of the tab covered by nothing at all.
 #[test]
 fn the_settings_fixture_covers_both_states_of_a_status_vendor_row() {
-    let rows = dump_settings()["services"]["rows"]
+    let rows = dump_settings(false)["services"]["rows"]
         .as_array()
         .expect("vendor rows")
         .clone();
@@ -8525,7 +8529,7 @@ fn the_settings_fixture_covers_both_states_of_a_status_vendor_row() {
 /// the tab covered by nothing.
 #[test]
 fn the_settings_fixture_covers_both_states_of_an_account_row() {
-    let view = dump_settings();
+    let view = dump_settings(false);
     let rows = view["accounts"]["rows"]
         .as_array()
         .expect("account rows")

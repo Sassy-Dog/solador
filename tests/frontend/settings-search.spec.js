@@ -7,12 +7,24 @@ import { defaultDiscovery, fixture, openSettings as openStubbed } from "./settin
 
 const entry = (page, id) => page.locator(`.nav-item[data-page="${id}"]`);
 
-async function openSettings(page, baseURL, prepare = null) {
-  await openDashboard(page, baseURL, false, prepare);
+async function openSettings(page, baseURL, sample = "sample-settings") {
+  await openDashboard(page, baseURL);
+  const view = await fixture(baseURL, `${sample}.json`);
+  await page.evaluate((view) => { window.__SETTINGS_VIEW__ = view; }, view);
   await page.locator('.db-chrome [data-action="settings"]').click();
   await expect(page.locator("#settings")).toBeVisible();
-  return (await fetch(`${baseURL}/sample-settings.json`)).json();
+  return view;
 }
+
+// The two index checks run over both: the ordinary sample has parts that are
+// off, and the other has every source added.
+const SAMPLES = ["sample-settings", "sample-settings-every-source"];
+
+test("the every-source sample leaves no source out", async ({ baseURL }) => {
+  const { connections } = await fixture(baseURL, "sample-settings-every-source.json");
+  const added = new Set(connections.rows.map((row) => row.kind));
+  expect(connections.catalog.map((c) => c.kind).filter((kind) => !added.has(kind))).toEqual([]);
+});
 
 /** Every page in the list with the settings the index gives it. */
 function indexed({ nav, search }) {
@@ -27,53 +39,55 @@ function indexed({ nav, search }) {
 
 const goTo = (page, id, focus) => page.evaluate(([id, focus]) => window.soladorSettings.goTo(id, { focus }), [id, focus]);
 
-test("every entry in the index lands on its control", { tag: "@webkit" }, async ({ page, baseURL }) => {
-  test.setTimeout(60_000);
-  const view = await openSettings(page, baseURL);
-  const lost = [];
-  let count = 0;
-  for (const { page: id, settings } of indexed(view)) {
-    for (const { focus } of settings) {
-      count++;
-      await goTo(page, id, focus);
-      await expect(entry(page, id)).toHaveAttribute("aria-current", "page");
-      const landed = () => page.evaluate((focus) => {
-        const on = document.activeElement, box = on.getBoundingClientRect();
-        return Boolean(on.closest(`#settingsBody [data-setting="${CSS.escape(focus)}"]`)) &&
-          box.height > 0 && box.top >= 0 && box.bottom <= innerHeight;
-      }, focus);
-      // Leaving a tile's page reads Settings first, so the landing is not at once.
-      await expect.poll(landed, { timeout: 1500 }).toBe(true).catch(() => lost.push(`${id} ${focus}`));
+for (const sample of SAMPLES) {
+  test(`every entry in the index lands on its control (${sample})`, { tag: "@webkit" }, async ({ page, baseURL }) => {
+    test.setTimeout(60_000);
+    const view = await openSettings(page, baseURL, sample);
+    const lost = [];
+    let count = 0;
+    for (const { page: id, settings } of indexed(view)) {
+      for (const { focus } of settings) {
+        count++;
+        await goTo(page, id, focus);
+        await expect(entry(page, id)).toHaveAttribute("aria-current", "page");
+        const landed = () => page.evaluate((focus) => {
+          const on = document.activeElement, box = on.getBoundingClientRect();
+          return Boolean(on.closest(`#settingsBody [data-setting="${CSS.escape(focus)}"]`)) &&
+            box.height > 0 && box.top >= 0 && box.bottom <= innerHeight;
+        }, focus);
+        // Leaving a tile's page reads Settings first, so the landing is not at once.
+        await expect.poll(landed, { timeout: 1500 }).toBe(true).catch(() => lost.push(`${id} ${focus}`));
+      }
     }
-  }
-  expect(lost).toEqual([]);
-  expect(count).toBeGreaterThan(100);
-});
+    expect(lost).toEqual([]);
+    expect(count).toBeGreaterThan(100);
+  });
 
-test("every control on every page is in the index", async ({ page, baseURL }) => {
-  const view = await openSettings(page, baseURL);
-  const missing = [];
-  for (const { page: id, settings } of indexed(view)) {
-    await entry(page, id).click();
-    await expect(entry(page, id)).toHaveAttribute("aria-current", "page");
-    const known = new Set(settings.map((s) => s.focus));
-    const found = await page.evaluate(() => {
-      const body = document.getElementById("settingsBody");
-      // Not settings by name: one machine's own limits, a rule's fields, a
-      // repo's row, and the tick that offers a part's tile.
-      const data = ".tile-limits tr:not([data-machine=\"all\"]), [data-rule], [data-repo], .repo-row, .walk-tile";
-      return {
-        marked: [...body.querySelectorAll("[data-setting]")].map((el) => el.dataset.setting),
-        bare: [...body.querySelectorAll("input, select")]
-          .filter((el) => !el.closest("[hidden]") && !el.closest("[data-setting]") && !el.closest(data))
-          .map((el) => el.id || el.outerHTML.slice(0, 90)),
-      };
-    });
-    for (const focus of found.marked) if (!known.has(focus)) missing.push(`${id}: ${focus} is not in the index`);
-    for (const el of found.bare) missing.push(`${id}: ${el} has no data-setting`);
-  }
-  expect([...new Set(missing)]).toEqual([]);
-});
+  test(`every control on every page is in the index (${sample})`, async ({ page, baseURL }) => {
+    const view = await openSettings(page, baseURL, sample);
+    const missing = [];
+    for (const { page: id, settings } of indexed(view)) {
+      await entry(page, id).click();
+      await expect(entry(page, id)).toHaveAttribute("aria-current", "page");
+      const known = new Set(settings.map((s) => s.focus));
+      const found = await page.evaluate(() => {
+        const body = document.getElementById("settingsBody");
+        // Not settings by name: one machine's own limits, a rule's fields, a
+        // repo's row, and the tick that offers a part's tile.
+        const data = ".tile-limits tr:not([data-machine=\"all\"]), [data-rule], [data-repo], .repo-row, .walk-tile";
+        return {
+          marked: [...body.querySelectorAll("[data-setting]")].map((el) => el.dataset.setting),
+          bare: [...body.querySelectorAll("input, select")]
+            .filter((el) => !el.closest("[hidden]") && !el.closest("[data-setting]") && !el.closest(data))
+            .map((el) => el.id || el.outerHTML.slice(0, 90)),
+        };
+      });
+      for (const focus of found.marked) if (!known.has(focus)) missing.push(`${id}: ${focus} is not in the index`);
+      for (const el of found.bare) missing.push(`${id}: ${el} has no data-setting`);
+    }
+    expect([...new Set(missing)]).toEqual([]);
+  });
+}
 
 test("a setting inside Advanced options is opened and focused", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openSettings(page, baseURL);
@@ -150,6 +164,19 @@ test("typing shows matching settings and where they are", async ({ page, baseURL
   await expect(list(page)).toBeVisible();
   await expect(results(page)).toHaveCount(0);
   await expect(found(page)).toBeHidden();
+});
+
+// A live region that appears together with its words is skipped by some screen
+// readers, so it is on the page, empty, before anything is typed.
+test("the result count is in place before anything is typed", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openSettings(page, baseURL);
+  await expect(page.getByRole("status").and(found(page))).toHaveCount(1);
+  await expect(found(page)).toHaveText("");
+  // Empty, it takes no room: the list starts where it would without it.
+  const top = () => list(page).evaluate((el) => el.getBoundingClientRect().top);
+  const before = await top();
+  await found(page).evaluate((el) => { el.style.display = "none"; });
+  expect(await top()).toBe(before);
 });
 
 test("cadence, poll and interval find Refresh rates", async ({ page, baseURL }) => {
@@ -316,6 +343,20 @@ test("Back returns to the results in a narrow window", { tag: "@webkit" }, async
   await page.locator("#settingsBack").click();
   await expect(box(page)).toHaveValue("cadence");
   await expect(page.locator("#settingsResults button:focus")).toContainText(label);
+});
+
+// A narrow window keeps an open page as it is, and Add source's steps have no
+// entry for a kind of source to land on.
+test("an Add source result opens the list of sources over its open steps", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 700, height: 900 });
+  await openSettings(page, baseURL);
+  await goTo(page, "add-source");
+  await page.locator('#settingsBody [data-setting="add:host"]').click();
+  await expect(page.locator('#settingsBody [data-setting="add:host"]')).toHaveCount(0);
+  await page.locator("#settingsBack").click();
+  await box(page).fill("remote host");
+  await result(page, "Remote host").click();
+  await expect(page.locator('#settingsBody [data-setting="add:host"]')).toBeFocused();
 });
 
 test("the search box stays in view while the list scrolls", { tag: "@webkit" }, async ({ page, baseURL }) => {

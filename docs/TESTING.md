@@ -328,7 +328,7 @@ input ended out of view). Both passed the Chromium suite.
 `test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. The selection
 rule for the focus half: a refresh-focus spec focuses an element, waits for a
 `dashboard_view` read from the 1 s interval, then asserts focus. Tagged today
-(96 specs in nine files; the two width loops, in `status-layout.spec.js` and
+(107 specs in nine files; the two width loops, in `status-layout.spec.js` and
 `tile-settings.spec.js`, that file's touch loop and the layout loop in
 `minimize.spec.js` count as two each):
 
@@ -339,11 +339,15 @@ rule for the focus half: a refresh-focus spec focuses an element, waits for a
   as text boxes, at a touch screen's text size too (WebKit ignores a `<select>`'s
   vertical padding and least height, so Chromium cannot catch a short menu); and
   how the page and its rule rows line up;
-- five refresh-rate specs (`refresh-rates.spec.js`): a rate saved by leaving its
+- thirteen refresh-rate specs (`refresh-rates.spec.js`): a rate saved by leaving its
   field, a half-typed one left alone by a reading, a refused one asking first, **Use
   default** during a slow save, and a tile's link focusing the field in view (#858);
-- ten search specs (`settings-search.spec.js`): landing on every setting in the
-  index, one in **Advanced options**, a machine's token and a repo search still
+  a refusal leaving the click on a button further down, here and on a tile's page,
+  and still shown when the press ends elsewhere (five), or was on a menu;
+- thirteen search specs (`settings-search.spec.js`): landing on every setting in the
+  index (once per sample), the result count in place before typing, an Add source
+  result over its open steps in a narrow window, one in **Advanced options**, a
+  machine's token and a repo search still
   loading; opening a result, by click and by keyboard; a result pressed while a
   rename is saved; Back to the results in a narrow window; the box staying in view; and a page that
   opens late leaving the caret in the box;
