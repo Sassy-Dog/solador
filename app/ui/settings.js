@@ -49,6 +49,13 @@ const S = {
    *  it leave. Cleared wherever `search` is. */
   openRepos: new Set(),
   status: "",
+  /** Why Rust refused what a field on this page asked for, by the field's or
+   *  the host's id, shown beside it (`mutate`). */
+  refused: {},
+  /** A replacement token being typed on a host's page, or null while its field
+   *  is shut. Held here because no render carries a password field. Dropped by
+   *  Save and by leaving. */
+  hostToken: null,
   /** Host id -> its last Test result line. Survives a re-render. */
   tests: new Map(),
   /** The last `settings_probe_status_vendor` answer, or `null` before anything
@@ -293,7 +300,10 @@ function landFocus() {
   }
 }
 
-async function mutate(command, args, submitted = []) {
+/** Runs a command that saves, and redraws from its answer. `submitted` are the
+ *  fields it saved. `refusedAs` keeps a refusal's reason for the field that
+ *  shows it. `settled` sees the answer before the redraw. */
+async function mutate(command, args, submitted = [], { refusedAs = null, settled = () => {} } = {}) {
   const submittedValues = submitted.map(input => [input,
     input.type === "checkbox" ? input.checked : input.value]);
   const previous = new Set(S.view.connections.rows.map(row => row.id));
@@ -308,6 +318,11 @@ async function mutate(command, args, submitted = []) {
     $s("settingsStatus").textContent = S.status;
     return;
   }
+  if (refusedAs) {
+    delete S.refused[refusedAs];
+    if (result?.saved === false) S.refused[refusedAs] = result.status;
+  }
+  settled(result);
   let created;
   if (result?.settings && editor && S.editor === editor && !editor.entityId) {
     created = result.settings.connections.rows.find(row =>
@@ -847,16 +862,20 @@ function hostDetails(t, host) {
   const port = textInput(host.port);
   const token = textInput("", "password");
   token.autocomplete = "new-password";
+  token.value = S.hostToken || "";
+  token.addEventListener("input", () => { S.hostToken = token.value; });
   fields.append(field("host-edit-name", labels.hostNameLabel, name),
     field("host-edit-address", labels.hostAddressLabel, address),
     field("host-edit-port", labels.hostPortLabel, port));
   const replace = button(host.tokenStored ? labels.replaceLabel : labels.addCredentialLabel, "host-replace-token");
   const credential = field("host-edit-token", t.add.tokenLabel, token);
-  credential.hidden = true;
+  credential.hidden = S.hostToken === null;
   // The field carries its own label, so the caption goes with the button
   // rather than reading "Agent token" twice.
   const caption = actionRow(node("span", "lbl", t.add.tokenLabel), replace);
+  caption.hidden = !credential.hidden;
   replace.addEventListener("click", () => {
+    S.hostToken = "";
     credential.hidden = false;
     caption.hidden = true;
     token.focus();
@@ -879,11 +898,19 @@ function hostDetails(t, host) {
     // the pin exactly as it is, so a rename can never touch it.
     const trusted = pair && pair.trusted();
     if (trusted) args.tlsFingerprint = trusted;
+    // Sent, so gone from here. A refused one leaves its field open to retype.
     token.value = "";
-    delete S.pair[host.id];
-    S.repair.delete(host.id);
-    S.unpaired.delete(host.id);
-    mutate("settings_save_host", args);
+    if (S.hostToken !== null) S.hostToken = "";
+    mutate("settings_save_host", args, [name, address, port], {
+      refusedAs: host.id,
+      settled: result => {
+        if (result?.saved === false) return;
+        S.hostToken = null;
+        delete S.pair[host.id];
+        S.repair.delete(host.id);
+        S.unpaired.delete(host.id);
+      },
+    });
   });
   box.append(fields);
   if (pair) {
@@ -901,7 +928,8 @@ function hostDetails(t, host) {
     S.tests.delete(host.id);
     mutate("settings_remove_host", { id: host.id });
   });
-  box.append(caption, credential, actionRow(save, remove), confirm);
+  const refused = S.refused[host.id] ? [node("p", "help walk-problem", S.refused[host.id])] : [];
+  box.append(caption, credential, ...refused, actionRow(save, remove), confirm);
   return box;
 }
 
@@ -1164,7 +1192,6 @@ function repoSearch(t, account) {
   // A query is not an edit: `unappliedEdits` skips it (no unsaved prompt,
   // no restore), and `S.search` is what puts it back after a render.
   input.dataset.saveOnChange = "true";
-  input.dataset.keepFocus = "true";
   const pending = state.summary === "pending";
   input.disabled = pending;
   box.appendChild(field(`repo-search-${account.id}`, t.searchLabel, input));
@@ -1258,14 +1285,11 @@ function discoveredOrgs(t, account) {
   return box;
 }
 
-/** One vendor account as a card: identity and badge on top, the repos it
- *  fetches and the organizations it watches below. Its token and name are
- *  edited in the account's steps (Rust's `walk`), reached from the button here,
- *  and saved together at Finish. What stays on the card is what is per repo and
- *  repeatable: watching a discovered organization and dropping a watched one
- *  (each saves at once), and moving another account's repo here from the
- *  search. The steps still edit the organization list as a whole. */
-function accountCard(t, account) {
+/** One GitHub account's page: its name and token with their Save, then the
+ *  repos it fetches and the organizations it watches, which save on each press.
+ *  The token goes with Save alone, so ticking a repo never sends or drops one
+ *  being typed. */
+function accountPage(t, account, entry) {
   const card = group(account.label);
   card.dataset.account = account.id;
 
@@ -1285,12 +1309,6 @@ function accountCard(t, account) {
     mutate("settings_set_account_enabled", { id: account.id, enabled: enabled.checked })
   );
 
-  const edit = button(t.editLabel, "edit-account");
-  edit.addEventListener("click", () => {
-    const row = S.view.connections.rows.find(item => item.entityId === account.id);
-    if (row) openConnection({ ...row });
-  });
-  head.append(edit);
   const monitor = node("label", "connection-toggle");
   monitor.append(enabled, node("span", null, S.view.connections.monitorLabel));
 
@@ -1353,10 +1371,34 @@ function accountCard(t, account) {
     orgRow.appendChild(unwatch);
     orgs.appendChild(orgRow);
   }
-  orgs.appendChild(discoveredOrgs(t, account));
+  orgs.append(discoveredOrgs(t, account), addOrg(t, account));
 
-  card.append(head, monitor, repos, orgs);
+  card.append(sourcePage(entry, { before: [head, monitor], after: [repos, orgs] }));
   return card;
+}
+
+/** The box that watches an organization the token's repos did not suggest. It
+ *  saves at once, as Watch does; one Rust refuses stays, with the reason. */
+function addOrg(t, account) {
+  const input = textInput("");
+  const wrap = field("account-org", t.orgAddLabel, input);
+  if (S.refused["account-org"]) wrap.appendChild(node("p", "help walk-problem", S.refused["account-org"]));
+  const add = button(t.orgAddButtonLabel, "org-add");
+  const submit = async () => {
+    const org = input.value.trim();
+    if (add.disabled) return;
+    if (!org) { input.focus(); return; }
+    add.disabled = true;
+    focusAfter(() => $s("account-org"));
+    await mutate("settings_set_account_org", { id: account.id, org, selected: true }, [input], { refusedAs: "account-org" });
+    // Still here when the call failed and nothing was redrawn.
+    add.disabled = false;
+  };
+  add.addEventListener("click", submit);
+  input.addEventListener("keydown", event => { if (event.key === "Enter") submit(); });
+  const box = node("div", "org-add-box");
+  box.append(wrap, add);
+  return box;
 }
 
 /** The repos no account fetches: each with its own Configure…, and above them
@@ -1397,23 +1439,6 @@ function unattributedGroup(t) {
   for (const repo of t.unattributed) orphans.appendChild(repoRow(t, null, repo));
   orphans.appendChild(help(t.unattributedHelp));
   return orphans;
-}
-
-/**
- * The GitHub accounts' cards: one per account, and the unattributed repos no
- * card can claim. Creating, changing and removing an account are the steps'
- * (Add source, or the account's row), so nothing here writes a token or a name.
- * Re-homing an orphaned repo is the operator's pick, never this file's guess:
- * the per-repo "Fetched by" picker and "Fetch all with…" both send the account
- * the operator chose, and Rust refuses one it does not know. Nothing is
- * preselected, so the page never invents an owner, even for a lone account.
- */
-function accountsTab(t) {
-  const out = [];
-  for (const account of t.rows) out.push(accountCard(t, account));
-
-  if (t.unattributed.length > 0) out.push(unattributedGroup(t));
-  return out;
 }
 
 /** One watched status page: its name, its address, the component it is watched
@@ -1974,6 +1999,8 @@ function showPage(page, { route = null, editor = null } = {}) {
   S.change = null;
   S.search = {};
   S.openRepos = new Set();
+  S.refused = {};
+  S.hostToken = null;
   S.status = "";
   showPane("page");
   render();
@@ -2159,6 +2186,8 @@ function startWalk(entry, { form = false } = {}) {
     open: new Set(),
     ask: null,
     saving: false,
+    // Whether `refusal` is about Remove rather than Save.
+    refusedRemoval: false,
     // The row these steps are for, so a draft is never carried onto another
     // account's steps: `null` for a source with one configuration and for an
     // account that has no row until Finish.
@@ -2872,10 +2901,15 @@ function draftOf(entry) {
   return (S.walk ||= startWalk(entry, { form: true }));
 }
 
-/** An added source on one page: what it needs, what it reads, one Save. */
-function sourcePage(entry) {
+/** An added source on one page: what it needs, what it reads, one Save. A
+ *  GitHub account puts its own controls around that: `before` it, and `after`,
+ *  which parts Save from Remove. */
+function sourcePage(entry, { before = [], after = [] } = {}) {
   const t = S.view.connections, labels = t.walkLabels, words = t.sourcePage;
-  const { parts } = entry.walk;
+  // Parts that are always on have no tick, so one with nothing to ask is not
+  // shown (an account's organizations are listed under it).
+  const parts = entry.walk.pick === false
+    ? entry.walk.parts.filter(part => part.secret || part.inputs?.length) : entry.walk.parts;
   const walk = draftOf(entry);
   const shared = sharedFields(parts);
   // Nothing to fill in or tick, nothing to save.
@@ -2883,7 +2917,9 @@ function sourcePage(entry) {
     ? button(t.saveLabel, "primary source-save") : null;
   const submit = () => { if (!save.disabled) saveSource(entry); };
   save?.addEventListener("click", submit);
-  const page = pageFrame(entry, save);
+  const split = after.length > 0;
+  const page = pageFrame(entry, split ? null : save);
+  page.append(...before);
   const reuse = node("div", "source-reuse");
   reuse.setAttribute("aria-live", "polite");
   let reuseFor = null;
@@ -2982,7 +3018,12 @@ function sourcePage(entry) {
     page.appendChild(list);
   }
 
-  page.appendChild(pageActions(entry, save));
+  if (split) {
+    const own = node("div", "source-actions");
+    if (walk.refusal && !walk.refusedRemoval) own.appendChild(node("p", "help walk-problem", walk.refusal));
+    own.appendChild(actionRow(save));
+    page.append(own, ...after, pageActions(entry, null, { refusal: walk.refusedRemoval }));
+  } else page.appendChild(pageActions(entry, save));
   edited();
   return page;
 }
@@ -2998,7 +3039,7 @@ function pageFrame(entry, save = null) {
     // An edit put back after a render does not bubble, and is not a change.
     if (!walk.ask || !event.bubbles || event.target.closest(".source-ask")) return;
     walk.ask = null;
-    page.querySelector(".source-actions").replaceWith(pageActions(entry, save));
+    page.querySelector(".source-actions:has(> .source-ask)").replaceWith(pageActions(entry, save));
   };
   // On the way down, before a tick redraws the page.
   for (const type of ["input", "change"]) page.addEventListener(type, changed, true);
@@ -3007,14 +3048,14 @@ function pageFrame(entry, save = null) {
 
 /** Save and Remove, under whatever Rust refused; or the question one of them
  *  is asking, in their place. `save` is null on a page with nothing to save. */
-function pageActions(entry, save) {
+function pageActions(entry, save, { refusal = true } = {}) {
   const walk = draftOf(entry);
   const box = node("div", "source-actions");
   if (walk.ask) {
     box.appendChild(askBeforeSave(entry, walk.ask));
     return box;
   }
-  if (walk.refusal) box.appendChild(node("p", "help walk-problem", walk.refusal));
+  if (refusal && walk.refusal) box.appendChild(node("p", "help walk-problem", walk.refusal));
   const remove = button(S.view.connections.walkLabels.removeLabel, "discard source-remove");
   remove.addEventListener("click", () => {
     clearWalkProblems(walk);
@@ -3101,13 +3142,16 @@ async function sendPage(entry, removing) {
     if (result?.saved) {
       S.walk = null;
       // Saved, so not an edit to carry across the render.
-      for (const input of page.querySelectorAll("input")) input.defaultValue = input.value;
-    } else if (result) walk.refusal = result.status || "";
+      for (const input of page.querySelectorAll('input[id^="walk-"]')) input.defaultValue = input.value;
+    } else if (result) {
+      walk.refusal = result.status || "";
+      walk.refusedRemoval = removing;
+    }
     // The buttons were locked, so they dropped focus; unless it has gone
     // elsewhere since.
     const at = document.activeElement;
     if (at === document.body || page.contains(at)) {
-      focusAfter(...[".source-save", ".source-remove", "#settingsBody h2"].map(find => () => document.querySelector(find)));
+      focusAfter(...[...(removing ? [".source-remove"] : [".source-save"]), "#settingsBody h2"].map(find => () => document.querySelector(find)));
     }
   }
   if (result) { apply(result); return; }
@@ -3141,11 +3185,10 @@ function connectionEditor() {
   // catalog's.
   // An added This machine is the exception: its row opens a small editor, since
   // a toggle that saves at once does not belong inside steps saved at Finish.
-  const stepped = entry.card || (current && entry.kind === "local") ? null
+  const stepped = current && entry.kind === "local" ? null
     : current?.walk ? current
     : t.catalog.find(item => item.kind === entry.kind && item.walk);
-  // An account's row still opens its steps from its card.
-  const paged = stepped && current && entry.kind !== "account";
+  const paged = stepped && current;
   if (stepped && !paged) return walkEditor(stepped);
   const heading = node("div", "connection-heading row");
   const title = node("div", "stack");
@@ -3158,15 +3201,15 @@ function connectionEditor() {
     heading.appendChild(status);
   }
   let content = [];
-  if (paged) {
+  if (paged && entry.kind !== "account") {
     content = [
       ...(stepped.walk.checkable ? [walkCheck(stepped, draftOf(stepped))] : []),
       sourcePage(stepped),
       ...(entry.kind === "openclaw" ? [openclawPairing(S.view.openclaw)] : []),
     ];
   } else if (entry.kind === "account") {
-    const accounts = S.view.accounts;
-    content = accountsTab({ ...accounts, rows: accounts.rows.filter(a => a.id === entry.entityId), unattributed: [] });
+    const account = S.view.accounts.rows.find(a => a.id === entry.entityId);
+    content = [accountPage(S.view.accounts, account, stepped)];
   } else if (entry.kind === "host") {
     const hosts = S.view.hosts;
     content = hostsTab({ ...hosts, rows: hosts.rows.filter(h => h.id === entry.entityId) },

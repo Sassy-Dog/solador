@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import {
   guardCsp, calls, openSettings, goToPage, openConnection, addConnection, catalogEntry, partOf, saves, pick,
   withAnthropic, withProvider, withCopilotRow, billedRefused, withOpenClawToken, writesOf,
+  accountsOf, fixture,
 } from "./settings-stub.js";
 
 guardCsp(test);
@@ -420,3 +421,186 @@ for (const id of ["local", "services", "antigravity"]) {
     expect((await saves(page))[0].args).toMatchObject({ kind: id, parts: [], secret: null, addTile: false });
   });
 }
+
+// MARK: a GitHub account
+
+/** Opens the account with repos on its page, once its token's repos are read. */
+async function openAccount(page, baseURL, edit) {
+  const view = await fixture(baseURL, "sample-settings.json");
+  edit?.(view);
+  const { owning } = accountsOf(view);
+  const settings = await openSource(page, baseURL, `account:${owning.id}`, edit);
+  const search = page.locator(`#repo-search-${owning.id}`);
+  await expect(search).toBeEnabled();
+  return { settings, account: owning, search, name: page.locator("#walk-name"), org: page.locator("#account-org") };
+}
+
+test("an account's Save never sends its organizations", async ({ page, baseURL }) => {
+  const { account, name } = await openAccount(page, baseURL);
+  await page.locator(".org-unwatch").first().click();
+  await name.fill("renamed");
+  await save(page).click();
+  const [{ args }] = await saves(page);
+  expect(args).toEqual({
+    kind: "account", row: account.id, parts: ["token", "orgs"], secret: null, inputs: { name: "renamed" }, addTile: false,
+  });
+  await expect(page.locator(`.group[data-account="${account.id}"]`), "it stays on the account").toBeVisible();
+});
+
+test("an account's page has no steps to go to", async ({ page, baseURL }) => {
+  const { settings } = await openAccount(page, baseURL);
+  await expect(page.locator(".edit-account")).toHaveCount(0);
+  await expect(page.locator(".walk-pick"), "both parts are always on").toHaveCount(0);
+  await expect(page.locator(".source-page h3").first()).toHaveText(settings.connections.sourcePage.setupHeading);
+});
+
+test("a token being typed survives Monitor, an organization and a search", async ({ page, baseURL }) => {
+  const { account, search, name } = await openAccount(page, baseURL);
+  await secret(page).fill("ghp_typed");
+  await name.fill("renamed");
+  await page.locator(".source-page > .connection-toggle input").click();
+  await page.locator(".org-unwatch").first().click();
+  await search.fill("claims");
+  await page.locator(`[data-search-results="${account.id}"] .search-row .toggle`).first().click();
+  await expect.poll(async () => (await writesOf(page)).length).toBe(3);
+  await expect(secret(page)).toHaveValue("ghp_typed");
+  await expect(name).toHaveValue("renamed");
+  await save(page).click();
+  expect((await saves(page))[0].args).toMatchObject({ secret: "ghp_typed", inputs: { name: "renamed" } });
+  await expect(secret(page)).toHaveValue("");
+});
+
+test("the repo search keeps its focus and text while the page redraws", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  const { account, search } = await openAccount(page, baseURL);
+  await search.focus();
+  await search.pressSequentially("claims");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#settingsStatus")).toHaveText("Saved.");
+  await expect(search).toBeFocused();
+  await page.keyboard.type("-api");
+  await expect(search).toHaveValue("claims-api");
+  await expect(page.locator(`[data-search-results="${account.id}"] .search-row`)).toHaveCount(1);
+});
+
+test("typing before the token's repos are read keeps the cursor", async ({ page, baseURL }) => {
+  const settings = await fixture(baseURL, "sample-settings.json");
+  const { owning } = accountsOf(settings);
+  let read;
+  const held = new Promise((done) => { read = done; });
+  await openSettings(page, baseURL, undefined, undefined, async (args) => {
+    await held;
+    return { id: args.id, total: 1, totalLabel: "This token can read 1 repo", truncatedNote: null, orgs: [], reason: null };
+  });
+  await openConnection(page, `account:${owning.id}`);
+  await page.locator("#walk-name").fill("");
+  await page.locator("#walk-name").pressSequentially("worker");
+  read();
+  await expect(page.getByText("This token can read 1 repo")).toBeVisible();
+  await expect(page.locator("#walk-name")).toBeFocused();
+  await expect(page.locator("#walk-name")).toHaveValue("worker");
+});
+
+test("an organization is added by name and saves at once", async ({ page, baseURL }) => {
+  const { settings, account, org } = await openAccount(page, baseURL);
+  await expect(page.locator(".field:has(#account-org) .lbl")).toHaveText(settings.accounts.orgAddLabel);
+  await org.fill(" globex ");
+  await page.keyboard.press("Enter");
+  expect((await calls(page, "settings_set_account_org")).map((call) => call.args)).toEqual([
+    { id: account.id, org: "globex", selected: true },
+  ]);
+  await expect(org).toHaveValue("");
+  await expect(org, "ready for the next one").toBeFocused();
+  await page.locator(".org-add").click();
+  expect(await calls(page, "settings_set_account_org"), "a blank box adds nothing").toHaveLength(1);
+});
+
+test("a refused organization stays in its box with Rust's reason under it", async ({ page, baseURL }) => {
+  const { settings, org } = await openAccount(page, baseURL);
+  const reason = "Skipped — personal already watches globex.";
+  await page.evaluate((answer) => { window.__ANSWER__ = answer; }, { status: reason, settings, saved: false });
+  await org.fill("globex");
+  await page.locator(".org-add").click();
+  await expect(page.locator(".field:has(#account-org) .walk-problem")).toHaveText(reason);
+  await expect(org).toHaveValue("globex");
+  // Put right, the reason goes.
+  await org.fill("globex-two");
+  await page.locator(".org-add").click();
+  await expect(page.locator(".field:has(#account-org) .walk-problem")).toHaveCount(0);
+});
+
+test("removing an account names the repos that lose it, and asks once", async ({ page, baseURL }) => {
+  const { settings, account } = await openAccount(page, baseURL);
+  const { walk } = settings.connections.rows.find((row) => row.entityId === account.id);
+  await remove(page).click();
+  await expect(ask(page).locator("h3")).toHaveText(settings.connections.walkLabels.removeTitle.replace("{title}", walk.removeName));
+  await expect(ask(page)).toContainText(walk.removeHelp);
+  expect(await writesOf(page)).toEqual([]);
+  await askYes(page).click();
+  expect((await saves(page)).map((call) => call.args)).toEqual([
+    { kind: "account", row: account.id, parts: [], secret: null, addTile: false },
+  ]);
+});
+
+test("an account's refused save says why above its Save, a refused removal above Remove", async ({ page, baseURL }) => {
+  const { settings, name } = await openAccount(page, baseURL);
+  const y = async (locator) => (await locator.boundingBox()).y;
+  await answerSave(page, { status: "Skipped — that name is taken.", settings, saved: false });
+  await name.fill("personal");
+  await save(page).click();
+  await expect(problems(page)).toHaveText(["Skipped — that name is taken."]);
+  expect(await y(problems(page))).toBeLessThan(await y(save(page)));
+  await expect(name).toHaveValue("personal");
+  await answerSave(page, { status: "Failed — the key could not be deleted.", settings, saved: false });
+  await remove(page).click();
+  await askYes(page).click();
+  await expect(problems(page)).toHaveText(["Failed — the key could not be deleted."]);
+  expect(await y(problems(page))).toBeGreaterThan(await y(save(page)));
+});
+
+// MARK: a machine
+
+async function openHost(page, baseURL) {
+  const settings = await openSettings(page, baseURL);
+  const [host] = settings.hosts.rows;
+  await openConnection(page, `host:${host.id}`);
+  return { settings, host, token: page.locator("#host-edit-token"), hostSave: page.locator(".host-save") };
+}
+
+test("a machine's token being typed survives Monitor, and leaving drops it", async ({ page, baseURL }) => {
+  const { host, token, hostSave } = await openHost(page, baseURL);
+  await page.locator(".host-replace-token").click();
+  await token.fill("typed-token");
+  await page.locator(".connection-toggle input").click();
+  await expect.poll(async () => (await writesOf(page)).length).toBe(1);
+  await expect(token).toHaveValue("typed-token");
+  await page.locator('.nav-item[data-page="about"]').click();
+  await page.locator("#settingsConfirm .discard").click();
+  await openConnection(page, `host:${host.id}`);
+  await expect(token).toBeHidden();
+  await expect(token).toHaveValue("");
+  await hostSave.click();
+  expect((await calls(page, "settings_save_host"))[0].args.token).toBe("");
+});
+
+test("a refused machine save says why above Save and keeps the name and address", async ({ page, baseURL }) => {
+  const { token, hostSave } = await openHost(page, baseURL);
+  const reason = "Skipped — a machine with that name already exists.";
+  await page.evaluate((text) => { window.__HOST_REFUSAL__ = text; }, reason);
+  await page.locator("#host-edit-name").fill("taken");
+  await page.locator("#host-edit-address").fill("10.0.0.9");
+  await page.locator(".host-replace-token").click();
+  await token.fill("typed-token");
+  await hostSave.click();
+  const why = page.locator(".host-details .walk-problem");
+  await expect(why).toHaveText(reason);
+  expect((await why.boundingBox()).y).toBeLessThan((await hostSave.boundingBox()).y);
+  await expect(page.locator("#host-edit-name")).toHaveValue("taken");
+  await expect(page.locator("#host-edit-address")).toHaveValue("10.0.0.9");
+  // Sent, so gone, but its field stays open to type it again.
+  await expect(token).toBeVisible();
+  await expect(token).toHaveValue("");
+  await page.evaluate(() => { window.__HOST_REFUSAL__ = null; });
+  await hostSave.click();
+  await expect(why).toHaveCount(0);
+});

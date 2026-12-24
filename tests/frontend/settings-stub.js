@@ -103,6 +103,13 @@ export async function stubIpc(page, cockpit, settings, probe, updates, discover,
                 return answer;
               }
             }
+            if (command === "settings_save_host" && window.__HOST_REFUSAL__) {
+              return { status: window.__HOST_REFUSAL__, settings, saved: false };
+            }
+            // Rust says whether these two were saved, or refused.
+            if (command === "settings_set_account_org" || command === "settings_save_host" && !window.__HOST_STATUS__) {
+              return { status: "Saved.", settings, saved: true };
+            }
             // Answers as Rust would after a workflows save (#862): the repo
             // carries the list as `parse_workflows` / `workflows_text` leave
             // it (split on comma or newline, trim, drop empties, join with
