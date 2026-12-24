@@ -2152,10 +2152,12 @@ function startWalk(entry, { form = false } = {}) {
   return {
     kind: entry.kind,
     form,
-    // The tile sources whose offer on the page was unticked, the details left
-    // open there, and whether its Save is waiting for an answer.
+    // The page's own: the tile sources whose offer was unticked, the details
+    // left open, the question Save or Remove is asking (`{removing, from}`),
+    // and whether a save is waiting for its answer.
     noTile: new Set(),
     open: new Set(),
+    ask: null,
     saving: false,
     // The row these steps are for, so a draft is never carried onto another
     // account's steps: `null` for a source with one configuration and for an
@@ -2876,12 +2878,12 @@ function sourcePage(entry) {
   const { parts } = entry.walk;
   const walk = draftOf(entry);
   const shared = sharedFields(parts);
-  const page = node("fieldset", "source-page");
-  page.disabled = walk.saving;
-
-  const save = button(t.saveLabel, "primary source-save");
+  // Nothing to fill in or tick, nothing to save.
+  const save = parts.length > 1 || asks(fieldsOf(parts[0], shared, true))
+    ? button(t.saveLabel, "primary source-save") : null;
   const submit = () => { if (!save.disabled) saveSource(entry); };
-  save.addEventListener("click", submit);
+  save?.addEventListener("click", submit);
+  const page = pageFrame(entry, save);
   const reuse = node("div", "source-reuse");
   reuse.setAttribute("aria-live", "polite");
   let reuseFor = null;
@@ -2890,7 +2892,7 @@ function sourcePage(entry) {
     const address = walkReuseAddress(parts, walk);
     if (address !== reuseFor) reuse.replaceChildren(...reuseConfirm(parts, walk, edited));
     reuseFor = address;
-    save.disabled = reuseUnconfirmed(parts, walk);
+    if (save) save.disabled = reuseUnconfirmed(parts, walk);
   };
 
   const remembered = (key, details) => {
@@ -2980,31 +2982,119 @@ function sourcePage(entry) {
     page.appendChild(list);
   }
 
-  if (walk.refusal) page.appendChild(node("p", "help walk-problem source-refusal", walk.refusal));
-  // Nothing to fill in or tick, nothing to save.
-  if (parts.length > 1 || asks(fieldsOf(parts[0], shared, true))) page.appendChild(actionRow(save));
+  page.appendChild(pageActions(entry, save));
   edited();
   return page;
 }
 
-/** The page's Save. It stays on the page: a saved draft starts again from what
- *  Rust kept, and a refused one keeps everything but the key. */
-async function saveSource(entry) {
+/** What holds a source's page: one attribute locks every field while a save is
+ *  on its way, and a change to any of them takes down a question that no longer
+ *  describes what Save would do. */
+function pageFrame(entry, save = null) {
+  const walk = draftOf(entry);
+  const page = node("fieldset", "source-page");
+  page.disabled = walk.saving;
+  const changed = event => {
+    // An edit put back after a render does not bubble, and is not a change.
+    if (!walk.ask || !event.bubbles || event.target.closest(".source-ask")) return;
+    walk.ask = null;
+    page.querySelector(".source-actions").replaceWith(pageActions(entry, save));
+  };
+  // On the way down, before a tick redraws the page.
+  for (const type of ["input", "change"]) page.addEventListener(type, changed, true);
+  return page;
+}
+
+/** Save and Remove, under whatever Rust refused; or the question one of them
+ *  is asking, in their place. `save` is null on a page with nothing to save. */
+function pageActions(entry, save) {
+  const walk = draftOf(entry);
+  const box = node("div", "source-actions");
+  if (walk.ask) {
+    box.appendChild(askBeforeSave(entry, walk.ask));
+    return box;
+  }
+  if (walk.refusal) box.appendChild(node("p", "help walk-problem", walk.refusal));
+  const remove = button(S.view.connections.walkLabels.removeLabel, "discard source-remove");
+  remove.addEventListener("click", () => {
+    clearWalkProblems(walk);
+    askFirst(walk, { removing: true, from: ".source-remove" });
+  });
+  box.appendChild(actionRow(...(save ? [save] : []), remove));
+  return box;
+}
+
+function askFirst(walk, ask) {
+  walk.ask = ask;
+  render();
+  // The safe answer, so a second Enter does not go through with it.
+  document.querySelector(".source-ask-no").focus();
+}
+
+/** The one question before a part is turned off or a source removed, with the
+ *  tile that would be left with nothing to show. */
+function askBeforeSave(entry, { removing, from }) {
+  const { walkLabels: labels, sourcePage: words, cancelLabel } = S.view.connections;
+  const walk = draftOf(entry);
+  const box = node("div", "source-ask");
+  box.setAttribute("role", "alert");
+  const off = entry.walk.parts.filter(part => part.on && !walk.picked.has(part.id));
+  const removals = walkTileRemovals(entry.walk, removing ? removalOf(walk) : walk);
+  box.append(
+    node("h3", null, removing
+      ? labels.removeTitle.replace("{title}", entry.walk.removeName ?? entry.title)
+      : words.turnOffTitle.replace("{parts}", off.map(part => part.title).join(labels.removeTilesJoin))),
+    help(removing ? entry.walk.removeHelp || labels.removeHelp : words.turnOffHelp),
+  );
+  if (removals.length) box.appendChild(walkRemoveTick(removals, walk, labels));
+  else if (removing && entry.walk.removeKeeps) box.appendChild(help(entry.walk.removeKeeps));
+  const yes = button(removing ? labels.removeFinishLabel : words.turnOffLabel, "discard source-ask-yes");
+  yes.addEventListener("click", () => sendPage(entry, removing));
+  const no = button(cancelLabel, "source-ask-no");
+  no.addEventListener("click", () => {
+    walk.ask = null;
+    redrawPage(from);
+  });
+  box.appendChild(actionRow(yes, no));
+  return box;
+}
+
+/** `walk` as a removal: nothing picked, so nothing typed is sent. */
+const removalOf = walk => ({ ...walk, picked: new Set(), secret: "", forgetKey: false });
+
+/** The page's Save: refuses what is blank, asks before anything is turned off,
+ *  and otherwise sends. */
+function saveSource(entry) {
   const walk = S.walk;
-  if (walk.saving) return;
+  const { parts } = entry.walk;
   clearWalkProblems(walk);
-  Object.assign(walk, partProblems(pickedParts(entry.walk.parts, walk), walk));
+  Object.assign(walk, partProblems(pickedParts(parts, walk), walk));
   if (walk.problem || Object.keys(walk.problems).length) {
     render();
-    const field = document.querySelector(".source-page .field:has(.walk-problem), .source-page .field:has(+ .walk-problem)");
-    (walk.problem ? $s("walk-secret") : field?.querySelector("input"))?.focus();
+    const field = document.querySelector(".source-page .field:has(.walk-problem)");
+    (walk.problem ? $s("walk-secret") : field.querySelector("input")).focus();
     return;
   }
+  const removing = !walk.picked.size;
+  if (removing || parts.some(part => part.on && !walk.picked.has(part.id))) {
+    askFirst(walk, { removing, from: ".source-save" });
+    return;
+  }
+  sendPage(entry, false);
+}
+
+/** Sends the page. It stays open: a saved draft starts again from what Rust
+ *  kept, and a refused one keeps everything but the key. A removed source's
+ *  page goes with its row (`render`). */
+async function sendPage(entry, removing) {
+  const walk = S.walk;
+  if (walk.saving) return;
   walk.saving = true;
   const page = document.querySelector(".source-page");
   page.disabled = true;
-  const result = await sendSource(entry, walk);
+  const result = await sendSource(entry, removing ? removalOf(walk) : walk);
   walk.saving = false;
+  walk.ask = null;
   // Handed to Rust, so gone from here, whatever the answer.
   walk.secret = "";
   if (S.walk === walk) {
@@ -3013,19 +3103,23 @@ async function saveSource(entry) {
       // Saved, so not an edit to carry across the render.
       for (const input of page.querySelectorAll("input")) input.defaultValue = input.value;
     } else if (result) walk.refusal = result.status || "";
-    // Save was locked, so it dropped focus; unless focus has gone elsewhere.
+    // The buttons were locked, so they dropped focus; unless it has gone
+    // elsewhere since.
     const at = document.activeElement;
-    if (at === document.body || page.contains(at)) focusAfter(() => document.querySelector(".source-save"));
+    if (at === document.body || page.contains(at)) {
+      focusAfter(...[".source-save", ".source-remove", "#settingsBody h2"].map(find => () => document.querySelector(find)));
+    }
   }
   if (result) { apply(result); return; }
   renderKeepingEdits();
   landFocus();
 }
 
-/** An added This machine's editor: Rust's help, the Monitor toggle (saved at
- *  once, as a host's is) and Remove source, which opens the catalog's steps at
- *  their removal step so the removal still goes through Finish. */
+/** An added This machine's page: Rust's help, the Monitor toggle, saved at once
+ *  as a host's is, and Remove. */
 function localEditor(t, current) {
+  const entry = t.catalog.find(item => item.kind === "local" && item.walk);
+  const page = pageFrame(entry);
   const enabled = checkbox(current.enabled);
   enabled.setAttribute("aria-label", t.monitorLabel);
   enabled.addEventListener("change", () =>
@@ -3033,16 +3127,8 @@ function localEditor(t, current) {
   );
   const monitor = node("label", "connection-toggle");
   monitor.append(enabled, node("span", null, t.monitorLabel));
-  const remove = button(t.walkLabels.removeLabel, "discard walk-remove");
-  remove.addEventListener("click", () => {
-    const steps = t.catalog.find(item => item.kind === "local" && item.walk);
-    S.editor = { ...steps };
-    S.walk = startWalk(steps);
-    S.walk.picked.clear();
-    S.walk.index = walkSteps(steps.walk.parts, S.walk).length - 1;
-    render();
-  });
-  return [help(current.help), monitor, actionRow(remove)];
+  page.append(help(current.help), monitor, pageActions(entry, null));
+  return [page];
 }
 
 function connectionEditor() {

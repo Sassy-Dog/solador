@@ -266,3 +266,157 @@ test("choosing an added source in Add source opens its page", async ({ page, bas
   await expect(page.locator(".source-page")).toBeVisible();
   await expect(page.locator('.nav-item[data-page="source:sentry"]')).toHaveAttribute("aria-current", "page");
 });
+
+// MARK: turning off and removing
+
+const ask = (page) => page.locator(".source-ask");
+const askYes = (page) => ask(page).locator(".source-ask-yes");
+const askNo = (page) => ask(page).locator(".source-ask-no");
+const remove = (page) => page.locator(".source-remove");
+
+test("turning off a part asks once and removes its tile in the same save", async ({ page, baseURL }) => {
+  const settings = await openSource(page, baseURL, "sentry");
+  const words = settings.connections.sourcePage, entry = catalogEntry(settings, "sentry");
+  const [tile] = entry.walk.removeTiles;
+  await pick(page, "crons").locator("input").uncheck();
+  await save(page).click();
+  await expect(ask(page).locator("h3")).toHaveText(words.turnOffTitle.replace("{parts}", partOf(entry, "crons").title));
+  await expect(ask(page)).toContainText(words.turnOffHelp);
+  await expect(ask(page)).toContainText(settings.connections.walkLabels.removeTiles.replace("{tiles}", tile.noun));
+  await expect(save(page), "the question stands in their place").toHaveCount(0);
+  await expect(remove(page)).toHaveCount(0);
+  expect(await saves(page)).toEqual([]);
+  await expect(askYes(page)).toHaveText(words.turnOffLabel);
+  await askYes(page).click();
+  expect((await saves(page)).map((call) => call.args)).toEqual([{
+    kind: "sentry", parts: ["usage"], secret: null, inputs: { orgSlug: "sample-org", quota: "" },
+    addTile: false, removeTiles: [tile.id],
+  }]);
+  await expect(ask(page)).toHaveCount(0);
+  await expect(page.locator(".source-page")).toBeVisible();
+});
+
+test("unticking the tile keeps it", async ({ page, baseURL }) => {
+  await openSource(page, baseURL, "sentry");
+  await pick(page, "crons").locator("input").uncheck();
+  await save(page).click();
+  await ask(page).locator(".walk-remove-tile input").uncheck();
+  await askYes(page).click();
+  expect((await saves(page))[0].args).not.toHaveProperty("removeTiles");
+});
+
+test("Cancel sends nothing and keeps the page as it was", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await openSource(page, baseURL, "sentry");
+  await page.locator("#walk-orgSlug").fill("acme-two");
+  await secret(page).fill("sntrys_x");
+  await pick(page, "crons").locator("input").uncheck();
+  await save(page).focus();
+  await page.keyboard.press("Enter");
+  // The safe answer has focus, and Cancel gives it back.
+  await expect(askNo(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(ask(page)).toHaveCount(0);
+  await expect(save(page)).toBeFocused();
+  await expect(page.locator("#walk-orgSlug")).toHaveValue("acme-two");
+  await expect(secret(page)).toHaveValue("sntrys_x");
+  await expect(pick(page, "crons").locator("input")).not.toBeChecked();
+  expect(await saves(page)).toEqual([]);
+});
+
+test("any change while the question is up takes it down", async ({ page, baseURL }) => {
+  await openSource(page, baseURL, "sentry");
+  await pick(page, "crons").locator("input").uncheck();
+  await save(page).click();
+  await page.locator("#walk-orgSlug").pressSequentially("x");
+  await expect(ask(page)).toHaveCount(0);
+  await expect(page.locator("#walk-orgSlug")).toBeFocused();
+  await save(page).click();
+  await expect(ask(page)).toBeVisible();
+  await pick(page, "crons").locator("input").check();
+  await expect(ask(page)).toHaveCount(0);
+  await expect(save(page)).toBeVisible();
+});
+
+test("Remove asks, names the tile and sends no parts, whatever is typed", async ({ page, baseURL }) => {
+  const settings = await openSource(page, baseURL, "sentry");
+  const { walkLabels } = settings.connections, entry = catalogEntry(settings, "sentry");
+  await secret(page).fill("sntrys_x");
+  await remove(page).click();
+  await expect(ask(page).locator("h3")).toHaveText(walkLabels.removeTitle.replace("{title}", entry.title));
+  await expect(ask(page)).toContainText(walkLabels.removeHelp);
+  await expect(ask(page)).toContainText(entry.walk.removeTiles[0].noun);
+  await expect(askYes(page)).toHaveText(walkLabels.removeFinishLabel);
+  const gone = structuredClone(settings);
+  gone.connections.rows = gone.connections.rows.filter((row) => row.kind !== "sentry");
+  await answerSave(page, { status: "Source removed.", settings: gone, saved: true });
+  await askYes(page).click();
+  expect((await saves(page)).map((call) => call.args)).toEqual([{
+    kind: "sentry", parts: [], secret: null, addTile: false, removeTiles: [entry.walk.removeTiles[0].id],
+  }]);
+  await expect(page.locator('.nav-item[data-page="sources"]')).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("#settingsBody h2").first()).toBeFocused();
+});
+
+test("unticking every part asks to remove the source", async ({ page, baseURL }) => {
+  const settings = await openSource(page, baseURL, "copilot", withCopilotRow);
+  const entry = catalogEntry(settings, "copilot");
+  for (const id of ["personal", "billed"]) await pick(page, id).locator("input").uncheck();
+  await save(page).click();
+  await expect(ask(page).locator("h3")).toHaveText(settings.connections.walkLabels.removeTitle.replace("{title}", entry.title));
+  // No tile to take off, so Rust's sentence for that stands in its place.
+  await expect(ask(page)).toContainText(entry.walk.removeKeeps);
+  await expect(ask(page).locator(".walk-remove-tile")).toHaveCount(0);
+  await askYes(page).click();
+  expect((await saves(page))[0].args).toMatchObject({ kind: "copilot", parts: [], secret: null });
+});
+
+test("a refused removal says why and leaves the page as it was", async ({ page, baseURL }) => {
+  const settings = await openSource(page, baseURL, "sentry");
+  await answerSave(page, { status: "Skipped — the key could not be deleted.", settings, saved: false });
+  await remove(page).click();
+  await askYes(page).click();
+  await expect(problems(page)).toHaveText(["Skipped — the key could not be deleted."]);
+  await expect(ask(page)).toHaveCount(0);
+  for (const id of ["usage", "crons"]) await expect(pick(page, id).locator("input")).toBeChecked();
+});
+
+test("an unread credential store is named, another field still saves, and turning the part off shows Rust's refusal", async ({ page, baseURL }) => {
+  const unread = "Your credential store did not answer.";
+  const settings = await openSource(page, baseURL, "sentry", (view) => {
+    for (const p of catalogEntry(view, "sentry").walk.parts) p.secret.storedLabel = unread;
+  });
+  await expect(page.locator(".walk-stored")).toHaveText(unread);
+  await page.locator("#walk-orgSlug").fill("acme-two");
+  await save(page).click();
+  expect((await saves(page))[0].args).toMatchObject({ secret: null, inputs: { orgSlug: "acme-two" } });
+  await answerSave(page, { status: "Skipped — the credential store could not be read.", settings, saved: false });
+  await pick(page, "crons").locator("input").uncheck();
+  await save(page).click();
+  await askYes(page).click();
+  await expect(problems(page)).toHaveText(["Skipped — the credential store could not be read."]);
+  await expect(pick(page, "crons").locator("input"), "still what was asked for").not.toBeChecked();
+});
+
+/** Service Health and Antigravity added: one part each, with nothing to type. */
+const nothingToType = (settings) => {
+  for (const kind of ["services", "antigravity"]) {
+    const entry = catalogEntry(settings, kind);
+    entry.walk.parts[0].on = true;
+    settings.connections.rows.push({
+      id: kind, kind, title: entry.title, feeds: entry.walk.parts[0].title,
+      status: { text: "Configured", attention: false, color: "#8090ac" },
+    });
+  }
+};
+for (const id of ["local", "services", "antigravity"]) {
+  test(`${id} has no Save, and Remove asks on the page`, async ({ page, baseURL }) => {
+    const settings = await openSource(page, baseURL, id, nothingToType);
+    await expect(save(page)).toHaveCount(0);
+    await expect(page.locator(".source-page h3"), "nothing to set up").toHaveCount(0);
+    await remove(page).click();
+    await expect(ask(page).locator("h3")).toHaveText(settings.connections.walkLabels.removeTitle.replace("{title}", catalogEntry(settings, id).title));
+    expect(await writesOf(page)).toEqual([]);
+    await askYes(page).click();
+    expect((await saves(page))[0].args).toMatchObject({ kind: id, parts: [], secret: null, addTile: false });
+  });
+}
