@@ -881,12 +881,7 @@ fn the_payload_carries_every_section_the_pages_paint() {
     ] {
         assert!(!vm[section].is_null(), "{section}");
     }
-    for part in [
-        "cadences",
-        "windowSize",
-        "layoutBreakpoints",
-        "crashReporting",
-    ] {
+    for part in ["windowSize", "layoutBreakpoints", "crashReporting"] {
         assert!(!vm["general"][part].is_null(), "general.{part}");
     }
 }
@@ -2663,14 +2658,11 @@ fn the_general_tab_shows_the_stored_values_and_the_offered_choices() {
     let (settings, hosts, repos, stored) = sample();
     let vm = view_of(&settings, &hosts, &repos, &stored, &facts());
     let general = &vm["general"];
-    // The shared Refresh Interval is gone from Settings (#615): each
-    // source's cadence is on its tile's page, and this says so.
-    assert!(general["refreshInterval"].is_null());
-    assert!(general["cadenceNote"].is_null());
-    assert_eq!(
-        general["cadences"]["rows"].as_array().map(Vec::len),
-        Some(store::settings::PanelInterval::ALL.len())
-    );
+    // The refresh rates page is painted from the dashboard's readings
+    // (`cadence::rates`), so a second copy here could only disagree with it.
+    for gone in ["refreshInterval", "cadenceNote", "cadences"] {
+        assert!(general[gone].is_null(), "{gone}");
+    }
     // CPU core rows and Row spacing left Settings for each tile's
     // Configure (#647); nothing here may offer them, or it would write a
     // setting nothing reads.

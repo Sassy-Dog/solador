@@ -921,7 +921,7 @@ pub struct OverviewTile {
     pub title: String,
     pub source: String,
     /// Hidden from the overview. A hidden tile still counts for a source's
-    /// "Add a tile" offer; the cadence index prefers one that is shown (#858).
+    /// "Add a tile" offer, and still uses its refresh rate.
     pub hidden: bool,
 }
 
@@ -1458,7 +1458,7 @@ pub fn view(
         "closeLabel": "Done",
         "nav": nav_section(tiles_group, &connections, &updates),
         "connections": connections,
-        "general": general_tab(settings, tiles, &fed, crash),
+        "general": general_tab(settings, crash),
         "accounts": accounts_tab(accounts, repos, stored),
         "hosts": hosts_tab(
             hosts,
@@ -2461,16 +2461,8 @@ fn nav_section(tiles_group: Value, connections: &Value, updates: &Value) -> Valu
     })
 }
 
-fn general_tab(
-    settings: &Settings,
-    tiles: &[OverviewTile],
-    fed: &[&str],
-    crash: CrashFacts,
-) -> Value {
+fn general_tab(settings: &Settings, crash: CrashFacts) -> Value {
     json!({
-        // Where each poll cadence is, and its value (#858). Read-only: a cadence
-        // is edited on the page of a tile it feeds, which each row opens.
-        "cadences": crate::cadence::index(settings, tiles, fed),
         "crashReporting": crash_reporting_section(settings, crash),
         "windowSize": window_size_section(settings),
         "layoutBreakpoints": layout_breakpoints_section(settings),

@@ -3714,7 +3714,7 @@ fn a_failed_cadence_save_rolls_back_and_wakes_nothing() {
 
     let error = panel_interval_save_in(&app, "github", 600).unwrap_err();
     assert!(
-        error.starts_with("Could not save the poll cadence"),
+        error.starts_with("Could not save the refresh rate"),
         "{error}"
     );
     assert_eq!(github_secs(&app), (300, true), "the save rolled back");
@@ -3723,7 +3723,7 @@ fn a_failed_cadence_save_rolls_back_and_wakes_nothing() {
 
     let error = panel_interval_clear_in(&app, "github").unwrap_err();
     assert!(
-        error.starts_with("Could not save the poll cadence"),
+        error.starts_with("Could not save the refresh rate"),
         "{error}"
     );
     assert_eq!(github_secs(&app), (300, true), "the clear rolled back");
@@ -3764,6 +3764,18 @@ fn an_unknown_cadence_panel_is_refused() {
     ] {
         assert!(!woken(wake_notify(&app, target)), "{target:?}");
     }
+}
+
+/// The Refresh rates page is painted from what a save answers with.
+#[test]
+fn saving_a_rate_answers_with_the_new_one() {
+    let (_dir, _rt, app) = app_with_remotes(1);
+    panel_interval_save_in(&app, "services", 120).unwrap();
+    let view = dashboard_view_in(1400.0, &app);
+    let rows = view["refreshRates"]["rows"].as_array().unwrap();
+    let services = rows.iter().find(|r| r["id"] == "services").unwrap();
+    assert_eq!(services["valueText"], "2 minutes");
+    assert_eq!(services["configured"], true);
 }
 
 /// The Containers footer judges staleness by the cadence the store holds

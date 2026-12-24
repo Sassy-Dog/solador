@@ -3192,10 +3192,10 @@ fn settings_payload(app: &App) -> Value {
     )
 }
 
-/// The settings list's Tiles group, for a page that saves tiles: the same one
-/// [`settings_payload`] sends, over the cached credential snapshot, so it reads
-/// no credential store.
-fn tiles_group(app: &App) -> Value {
+/// The overview's tiles and the tile sources something feeds, for the settings
+/// pages the dashboard's readings keep current. Over the cached credential
+/// snapshot, so it reads no credential store: `None` until one has been taken.
+fn tiles_and_fed(app: &App) -> (Vec<settings::OverviewTile>, Option<Vec<&'static str>>) {
     let stored = app
         .stored_secrets
         .lock()
@@ -3211,7 +3211,7 @@ fn tiles_group(app: &App) -> Value {
             &stored,
         )
     });
-    dashboard::tiles_group(&overview_tiles(&store), fed.as_deref())
+    (overview_tiles(&store), fed)
 }
 
 /// The overview's tiles as Settings knows them.
@@ -3445,7 +3445,9 @@ fn dashboard_view_in(width: f64, app: &App) -> Value {
     minimize::apply(&mut view, &layout, &settings.minimized);
     view["windowSize"] = crate::settings::window_size_readout(&settings);
     view["autosize"] = json!(settings.autosize_window);
-    view["tilesGroup"] = tiles_group(app);
+    let (tiles, fed) = tiles_and_fed(app);
+    view["tilesGroup"] = dashboard::tiles_group(&tiles, fed.as_deref());
+    view["refreshRates"] = cadence::rates(&settings, &tiles, fed.as_deref());
     // The version an update is waiting for, or null: the gear marks itself
     // from this, in words Rust put in `labels.settingsUpdate`.
     view["updateAvailable"] = json!(app.update.lock().expect("update state poisoned").offer());
@@ -5753,7 +5755,7 @@ fn sync_app_cadences(app: &App) {
     sync_cadences(&app.store, &app.github, &app.usage, &app.services);
 }
 
-/// One panel's poll cadence, from the page of a tile of that source.
+/// One panel's refresh rate, from App > Refresh rates.
 ///
 /// **Refused, not clamped.** A value under the panel's floor writes nothing and
 /// comes back as an error carrying [`store::settings::IntervalRejection::user_message`]
@@ -5815,7 +5817,7 @@ fn store_panel_interval(app: &App, kind: PanelInterval, secs: u32) -> Result<(),
         );
         if let Err(error) = store.save() {
             store.settings_mut().panel_intervals = previous;
-            return Err(format!("Could not save the poll cadence: {error}"));
+            return Err(format!("Could not save the refresh rate: {error}"));
         }
     }
     // Before the re-render below, so its footers judge staleness by the saved
@@ -5849,7 +5851,7 @@ fn panel_interval_clear_in(app: &App, panel: &str) -> Result<(), String> {
         store.settings_mut().clear_panel_interval(kind);
         if let Err(error) = store.save() {
             store.settings_mut().panel_intervals = previous;
-            return Err(format!("Could not save the poll cadence: {error}"));
+            return Err(format!("Could not save the refresh rate: {error}"));
         }
     }
     sync_app_cadences(app);
@@ -8712,6 +8714,7 @@ fn dump_dashboard_with(
         dump_openclaw(openclaw::Fixture::Connected),
     ];
     cadence::attach(&mut payloads, &cadences);
+    let tiles = layout_tiles(layout.clone());
     let mut view = dashboard::view_with_setup(layout, &payloads, setup);
     minimize::apply(&mut view, layout, &cadences.minimized);
     // The real payload's shape, off as in a fresh store: an e2e spec that wants
@@ -8720,7 +8723,14 @@ fn dump_dashboard_with(
     view["autosize"] = json!(cadences.autosize_window);
     // Every source is set up here, so each type with no tile has a page.
     let fed: Vec<&str> = dashboard::SOURCES.iter().map(|(id, _)| *id).collect();
-    view["tilesGroup"] = dashboard::tiles_group(&layout_tiles(layout.clone()), Some(&fed));
+    view["tilesGroup"] = dashboard::tiles_group(&tiles, Some(&fed));
+    // One type has no source, so the fixture carries a rate that says so.
+    let rated: Vec<&str> = fed
+        .iter()
+        .copied()
+        .filter(|id| *id != "containers")
+        .collect();
+    view["refreshRates"] = cadence::rates(&cadences, &tiles, Some(&rated));
     // The real payload always carries the key; no update is waiting here.
     view["updateAvailable"] = Value::Null;
     view
