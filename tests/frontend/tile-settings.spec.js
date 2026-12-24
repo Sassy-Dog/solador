@@ -176,6 +176,15 @@ test("a menu, a tick and a number each save on their own", async ({ page, baseUR
   expect(await saves(page)).toHaveLength(4);
 });
 
+test("Minimized owners show saves on change", async ({ page, baseURL }) => {
+  await openPage(page, baseURL, REPOS);
+  const choice = page.getByLabel("Minimized owners show");
+  await expect(choice).toHaveValue("totals");
+  await choice.selectOption({ label: "Nothing" });
+  await expect.poll(async () => (await calls(page, "dashboard_save")).at(-1)?.layout.tiles
+    .find((t) => t.id === "overview-ghWorkflows").minimizedOwners).toBe("nothing");
+});
+
 test("a choice shows at once and is not put back while it saves", async ({ page, baseURL }) => {
   await openPage(page, baseURL, HOSTS);
   await page.evaluate(() => { window.__HOLD_SAVE__ = true; });

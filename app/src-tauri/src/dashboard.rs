@@ -2272,7 +2272,8 @@ fn chip_target(source: &Value, tiles: &[&DashboardTile]) -> Value {
     let title = string(source, "title");
     let mut items: Vec<Value> = needing
         .iter()
-        .map(|r| json!({"label":r["label"],"value":r["value"],"color":r["color"]}))
+        // `minimize::apply` reads the id, to keep a name back, and removes it.
+        .map(|r| json!({"id":r["id"],"label":r["label"],"value":r["value"],"color":r["color"]}))
         .collect();
     items.extend(
         list(source, "warnings")

@@ -404,6 +404,8 @@ hr { border:0; border-top:1px solid var(--line); margin:4px 0; width:100%; }
 .gh-card[data-span="true"] { grid-column:1 / -1; }
 .gh-card-head { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 8px;
   margin-bottom:6px; min-width:0; }
+/* A minimized owner is its header alone. */
+.gh-card-head:last-child { margin-bottom:0; }
 .gh-card-head .dot { width:6px; height:6px; flex:none; align-self:center; }
 .gh-owner-name { font-size:12px; font-weight:700; white-space:nowrap;
   overflow:hidden; text-overflow:ellipsis; min-width:0; }

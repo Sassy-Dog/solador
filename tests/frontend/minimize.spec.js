@@ -107,7 +107,7 @@ test("a click shows at once, and a reading already on its way does not undo it",
     }).observe(document.getElementById("dashboardOverview"), { childList: true, subtree: true });
     window.__RELEASE__();
   });
-  await expect.poll(() => page.evaluate(() => window.__MINIMIZED__["repos-all"]?.items)).toEqual(["acme"]);
+  await expect.poll(() => page.evaluate(() => window.__MINIMIZED__["repos-all"]?.items)).toEqual([await arrow(all, "acme").getAttribute("data-item")]);
   await page.evaluate(() => window.__RELEASE_READ__());
   await readings(page, 2);
   expect(await page.evaluate(() => window.seen)).toBe(0);
@@ -182,4 +182,121 @@ test("a copy says which tile it was made from", async ({ page, baseURL }) => {
   await page.evaluate(() => window.soladorDashboard.duplicateTile("repos-all"));
   const saved = await page.evaluate(() => window.__CALLS__.find((c) => c.command === "dashboard_save").args);
   expect(saved.copiedFrom).toBe("repos-all");
+});
+
+// Every place a word is found in the page, attributes included. The other
+// sources' panels are left out: a runner's organization or a container may
+// share a repo's name, and minimizing an owner is about the Repos tile.
+const traces = (page, words) => page.evaluate((words) => {
+  const found = [];
+  for (const el of document.querySelectorAll("html *")) {
+    if (["SCRIPT", "STYLE"].includes(el.tagName) || el.closest("section.panel:not(#reposPanel)")) continue;
+    const said = [...el.attributes].map((a) => `${a.name}="${a.value}"`);
+    for (const n of el.childNodes) if (n.nodeType === 3) said.push(n.data);
+    for (const text of said)
+      for (const word of words)
+        if (text.toLowerCase().includes(word)) found.push(`${el.tagName}.${el.className}: ${text}`);
+  }
+  return found;
+}, words);
+const openView = async (page, id, name) => {
+  await tile(page, id).getByRole("button", { name: "View", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+};
+const showNothing = (layout) => (view) => {
+  for (const t of [...view.tiles, ...view.layout.tiles]) Object.assign(t, { repoLayout: layout, minimizedOwners: "nothing" });
+};
+
+for (const layout of ["cards", "sections"]) {
+  test(`no trace of a held-back repo or owner is left in the page (${layout})`, { tag: "@webkit" }, async ({ page, baseURL }) => {
+    const view = await openDashboard(page, baseURL, "owners", showNothing(layout));
+    const words = view.sources.find((s) => s.id === "ghWorkflows").rows.map((r) => r.id)
+      .filter((id) => id.startsWith("acme/")).flatMap((id) => id.split("/"));
+    const all = tile(page, "repos-all"), inspector = page.locator(".db-inspector");
+    expect(words).toHaveLength(8);
+    // Each view is opened once with the names in it, so what it leaves behind
+    // when it closes is searched too.
+    await openView(page, "repos-all", "Full view");
+    await expect(page.locator("#reposBody")).toContainText("cogwheel");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#fullView")).toBeHidden();
+    expect(await traces(page, words)).not.toEqual([]);
+    for (const id of ["repos-all", "repos-five"]) await arrow(tile(page, id), "acme").click();
+    const closed = all.getByRole("button", { name: "Open minimized owner" });
+    await expect(closed).toHaveAttribute("aria-expanded", "false");
+    await readings(page, 2);
+    expect(await traces(page, words)).toEqual([]);
+    await expect(all.locator(".db-owner").first()).toContainText("Minimized");
+
+    await openView(page, "repos-all", "Detail");
+    for (const kind of ["table", "list"]) {
+      await inspector.locator(`[data-action="detail-view"][data-id="${kind}"]`).click();
+      await expect(inspector).toHaveAttribute("data-detail-view", kind);
+      await expect(inspector.locator(".db-detail-owner")).toHaveText(["Minimized", "globex", "jdoe"]);
+      expect(await traces(page, words)).toEqual([]);
+    }
+    await inspector.locator('[data-action="close"]').click();
+
+    await openView(page, "repos-all", "Full view");
+    const body = page.locator("#reposBody");
+    await expect(body).toContainText("caliper");
+    await expect(body).toHaveAttribute("data-layout", layout);
+    await expect(body.getByRole("button", { name: "Open minimized owner" })).toBeVisible();
+    expect(await traces(page, words)).toEqual([]);
+  });
+}
+
+test("minimizing in the Full view takes the names away before it is saved", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "owners");
+  await openView(page, "repos-all", "Full view");
+  const body = page.locator("#reposBody"), a = arrow(body, "acme");
+  await expect(body).toContainText("cogwheel");
+  await page.evaluate(() => { window.__HOLD__ = "dashboard_minimize"; });
+  await a.focus();
+  await page.keyboard.press("Enter");
+  await expect(body).not.toContainText("cogwheel");
+  await expect(a).toBeFocused();
+  await page.evaluate(() => window.__RELEASE__());
+  await expect(a).toHaveAttribute("aria-expanded", "false");
+  await expect(a).toBeFocused();
+});
+
+for (const where of ["Detail", "Full view"]) {
+  test(`opening an owner in ${where} opens it everywhere`, async ({ page, baseURL }) => {
+    await openDashboard(page, baseURL, "owners");
+    const all = tile(page, "repos-all"), repos = all.locator('.db-item[data-id^="acme/"]');
+    await arrow(all, "acme").click();
+    await expect(repos).toHaveCount(0);
+    await openView(page, "repos-all", where);
+    const view = page.locator(where === "Detail" ? ".db-inspector" : "#reposBody");
+    await expect(view).toContainText("caliper");
+    await expect(view).not.toContainText("cogwheel");
+    // The totals stay: this tile minimizes to name and totals.
+    await expect(view).toContainText("acme");
+    await arrow(view, "acme").click();
+    await expect(view).toContainText("cogwheel");
+    if (where === "Detail") await view.locator('[data-action="close"]').click();
+    else await page.keyboard.press("Escape");
+    await expect(repos).not.toHaveCount(0);
+  });
+}
+
+test("a minimized tile's Detail lists its owners with no arrows", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "owners");
+  // Opened first: a minimized tile is one line, with no View button.
+  await openView(page, "repos-all", "Detail");
+  await arrow(tile(page, "repos-all"), "GitHub Repos").click();
+  const inspector = page.locator(".db-inspector");
+  await expect(inspector.locator(".db-detail-owner")).toHaveCount(3);
+  await expect(inspector.locator(".db-minimize")).toHaveCount(0);
+  await expect(inspector).not.toContainText("cogwheel");
+});
+
+test("one repo's Detail closes when its owner is minimized", async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "owners");
+  const all = tile(page, "repos-all");
+  await all.locator('.db-item[data-id="acme/cogwheel"]').click();
+  await expect(page.locator(".db-inspector")).toContainText("cogwheel");
+  await arrow(all, "acme").click();
+  await expect(page.locator(".db-inspector")).toBeHidden();
 });

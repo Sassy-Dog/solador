@@ -62,6 +62,15 @@ impl ApprovalNotice {
             ),
         }
     }
+
+    /// For a repo the overview keeps back (`minimize::held_back`). The body goes
+    /// too: a workflow's or a branch's name can say as much as the repo's.
+    fn unnamed() -> Self {
+        Self {
+            title: "A repo needs approval".to_owned(),
+            body: "Open Solador to see which one.".to_owned(),
+        }
+    }
 }
 
 /// The run ids already alerted on, and whether the baseline has been seeded.
@@ -96,17 +105,30 @@ impl ApprovalWatch {
     /// back. That is the original's behaviour too (`needsApproval` is empty on an
     /// unreachable health), and it is the safe direction to be wrong in: an
     /// extra banner for a gate that is genuinely still open beats silence.
-    pub fn observe(&mut self, health: &[RepoWorkflowHealth], enabled: bool) -> Vec<ApprovalNotice> {
-        let waiting: Vec<(&RunRef, &str)> = health
+    ///
+    /// `held_back` answers, by slug, for a repo whose notice must not name it.
+    pub fn observe_holding_back(
+        &mut self,
+        health: &[RepoWorkflowHealth],
+        enabled: bool,
+        held_back: impl Fn(&str) -> bool,
+    ) -> Vec<ApprovalNotice> {
+        let waiting: Vec<(&RunRef, &RepoWorkflowHealth)> = health
             .iter()
-            .flat_map(|h| h.needs_approval.iter().map(|run| (run, h.short_name())))
+            .flat_map(|h| h.needs_approval.iter().map(move |run| (run, h)))
             .collect();
 
         let notices = if self.seeded && enabled {
             waiting
                 .iter()
                 .filter(|(run, _)| !self.seen.contains(&run.run_id))
-                .map(|(run, repo)| ApprovalNotice::new(repo, run))
+                .map(|(run, h)| {
+                    if held_back(&h.repo) {
+                        ApprovalNotice::unnamed()
+                    } else {
+                        ApprovalNotice::new(h.short_name(), run)
+                    }
+                })
                 .collect()
         } else {
             Vec::new()
@@ -115,6 +137,12 @@ impl ApprovalWatch {
         self.seen = waiting.iter().map(|(run, _)| run.run_id).collect();
         self.seeded = true;
         notices
+    }
+
+    /// [`Self::observe_holding_back`] with every repo named.
+    #[cfg(test)]
+    fn observe(&mut self, health: &[RepoWorkflowHealth], enabled: bool) -> Vec<ApprovalNotice> {
+        self.observe_holding_back(health, enabled, |_| false)
     }
 }
 
@@ -189,6 +217,34 @@ mod tests {
         // Still parked on the next pass — the gate has not moved, so neither
         // has the signal.
         assert_eq!(watch.observe(&parked, true), Vec::new());
+    }
+
+    /// A repo whose owner is minimized: the banner says one is waiting and
+    /// names neither it, its workflow nor its branch, all of which could be read
+    /// over a shared screen.
+    #[test]
+    fn a_held_back_repo_is_not_named() {
+        let mut watch = ApprovalWatch::new();
+        watch.observe(&[], true);
+        let parked = [
+            health("acme/widget", &[run(1, "Release", "main", "waiting")]),
+            health("globex/api", &[run(2, "Deploy", "main", "waiting")]),
+        ];
+        let notices = watch.observe_holding_back(&parked, true, |repo| repo == "acme/widget");
+        assert_eq!(
+            notices,
+            vec![
+                ApprovalNotice {
+                    title: "A repo needs approval".to_owned(),
+                    body: "Open Solador to see which one.".to_owned(),
+                },
+                ApprovalNotice {
+                    title: "api · needs approval".to_owned(),
+                    body: "Deploy · main is parked at an approval gate.".to_owned(),
+                },
+            ]
+        );
+        assert_eq!(watch.observe(&parked, true), Vec::new(), "still once each");
     }
 
     /// Two repos, two gates, one pass: one notice each, and each names its own

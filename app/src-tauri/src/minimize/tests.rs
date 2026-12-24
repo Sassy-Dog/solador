@@ -30,29 +30,30 @@ fn on_disk(dir: &tempfile::TempDir) -> store::Settings {
 fn minimizing_a_tile_leaves_the_layout_and_its_revision_alone() {
     let (dir, mut store) = store_with(vec![repos("r")]);
     let before = store.dashboard().cloned();
+    let acme = owner_key("acme");
     set(&mut store, "r", None, true).unwrap();
-    set(&mut store, "r", Some("acme"), true).unwrap();
+    set(&mut store, "r", Some(&acme), true).unwrap();
     assert_eq!(store.dashboard().cloned(), before);
     let saved = on_disk(&dir).minimized["r"].clone();
     assert!(saved.tile);
-    assert!(saved.items.contains("acme"));
+    assert!(saved.items.contains(&acme));
 
     set(&mut store, "r", None, false).unwrap();
-    set(&mut store, "r", Some("acme"), false).unwrap();
+    set(&mut store, "r", Some(&acme), false).unwrap();
     assert!(on_disk(&dir).minimized.is_empty());
 }
 
 #[test]
 fn owners_match_without_case() {
     let (_dir, mut store) = store_with(vec![repos("r")]);
-    set(&mut store, "r", Some("Acme-Co"), true).unwrap();
+    set(&mut store, "r", Some(&owner_key("Acme-Co")), true).unwrap();
     let layout = store.dashboard().cloned().unwrap();
     assert!(held_back(
         &layout,
         &store.settings().minimized,
         "ACME-co/api"
     ));
-    set(&mut store, "r", Some("acme-CO"), false).unwrap();
+    set(&mut store, "r", Some(&owner_key("acme-CO")), false).unwrap();
     assert!(store.settings().minimized.is_empty());
 }
 
@@ -61,7 +62,7 @@ fn owners_match_without_case() {
 #[test]
 fn an_owner_stays_minimized_while_it_has_no_repos() {
     let (_dir, mut store) = store_with(vec![repos("r")]);
-    set(&mut store, "r", Some("acme"), true).unwrap();
+    set(&mut store, "r", Some(&owner_key("acme")), true).unwrap();
     forget_gone(&mut store).unwrap();
     let layout = store.dashboard().cloned().unwrap();
     assert!(held_back(&layout, &store.settings().minimized, "acme/new"));
@@ -85,7 +86,7 @@ fn only_a_tile_with_sections_minimizes_one() {
 #[test]
 fn a_refused_save_changes_nothing() {
     let (dir, mut store) = store_with(vec![repos("r")]);
-    set(&mut store, "r", Some("acme"), true).unwrap();
+    set(&mut store, "r", Some(&owner_key("acme")), true).unwrap();
     let before = store.settings().minimized.clone();
     let path = dir.path().join("store.json");
     std::fs::remove_file(&path).unwrap();
@@ -113,7 +114,7 @@ fn a_tile_that_is_gone_is_forgotten_at_launch() {
 fn a_repo_is_held_back_only_when_every_tile_that_shows_it_minimizes_it() {
     let owner = |name: &str| Minimized {
         tile: false,
-        items: [name.to_owned()].into(),
+        items: [owner_key(name)].into(),
     };
     let whole = Minimized {
         tile: true,
@@ -233,7 +234,7 @@ fn a_minimized_machine_or_ai_card_keeps_its_line_only() {
 #[test]
 fn a_minimized_owner_keeps_its_totals_and_sends_no_repos() {
     let open = owners(&State::new());
-    let shut = owners(&state("repos-all", false, &["acme"]));
+    let shut = owners(&state("repos-all", false, &[&owner_key("acme")]));
     let (was, now) = (&open["tiles"][0], &shut["tiles"][0]);
     let (before, after) = (&was["ownerGroups"][0], &now["ownerGroups"][0]);
     assert_eq!(before["minimized"], false);
@@ -296,4 +297,158 @@ fn an_ai_row_with_no_meters_is_a_line() {
     let spend = rows.iter().find(|r| r["id"] == "anthropic-api").unwrap();
     assert!(spend.get("minimizeKey").is_none());
     assert!(spend.get("detail").is_some(), "and it keeps what it says");
+}
+
+/// The key is stored and sits in the page, so it is a fixed hash that names
+/// nobody. A changed hash would open every minimized owner.
+#[test]
+fn an_owners_key_is_stable_and_names_nobody() {
+    assert_eq!(owner_key("acme"), owner_key("ACME"));
+    assert_ne!(owner_key("acme"), owner_key("globex"));
+    assert_eq!(owner_key("a"), "owner-af63dc4c8601ec8c");
+}
+
+/// [`owners`] with the first tile's owners set to show nothing.
+fn owners_showing_nothing(minimized: &State) -> Value {
+    let mut view = crate::dump_owners_dashboard();
+    let mut layout: DashboardLayout = serde_json::from_value(view["layout"].clone()).unwrap();
+    layout.tiles[0].minimized_owners = "nothing".into();
+    apply(&mut view, &layout, minimized);
+    view
+}
+
+/// Every string in `value` that contains `word`, whatever its case.
+fn naming(value: &Value, word: &str) -> Vec<String> {
+    match value {
+        Value::String(text) if text.to_lowercase().contains(word) => vec![text.clone()],
+        Value::Array(items) => items.iter().flat_map(|v| naming(v, word)).collect(),
+        Value::Object(map) => map.values().flat_map(|v| naming(v, word)).collect(),
+        _ => vec![],
+    }
+}
+
+#[test]
+fn nothing_leaves_the_owner_out_of_its_line() {
+    let view = owners_showing_nothing(&state("repos-all", false, &[&owner_key("acme")]));
+    let group = &view["tiles"][0]["ownerGroups"][0];
+    assert_eq!(group["owner"], "Minimized");
+    assert_eq!(group["minimizeLabel"], "Open minimized owner");
+    assert!(group["totalsText"].is_null());
+    assert!(group["runningLabel"].is_null());
+    assert!(group["counts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["value"] == ""));
+    let open = owners(&State::new());
+    assert_eq!(group["color"], open["tiles"][0]["ownerGroups"][0]["color"]);
+    // What the page paints of the tile. `heldOwners` is how Detail finds the
+    // rows to leave out, and is not painted.
+    let mut tile = view["tiles"][0].clone();
+    tile.as_object_mut().unwrap().remove("heldOwners");
+    assert_eq!(naming(&tile, "acme"), Vec::<String>::new());
+    assert!(!naming(&view["tiles"][1], "acme").is_empty(), "open there");
+}
+
+#[test]
+fn detail_is_told_which_owners_to_leave_out() {
+    let view = owners(&state("repos-all", false, &[&owner_key("globex")]));
+    assert_eq!(view["tiles"][0]["heldOwners"], json!({"globex": 1}));
+    assert_eq!(view["tiles"][1]["heldOwners"], json!({}));
+}
+
+#[test]
+fn a_warning_or_scope_does_not_name_what_is_minimized() {
+    let shut = state("r", false, &[&owner_key("acme")]);
+    let text =
+        "\u{26a0} no account claims acme/api, Globex/x (Acme/web) \u{b7} Acme: token refused";
+    let one = DashboardTile {
+        scope: "item:acme/api".into(),
+        ..repos("r")
+    };
+    let layout = layout(0, vec![one]);
+    let view = || {
+        json!({"tiles": [{"id": "r", "title": "R", "scopeLabel": "api", "fullNote": "Scope: api. More.",
+                "warnings": [{"text": text, "color": "#fff"}], "ownerGroups": [], "rows": []}],
+            "sources": [{"id": "ghWorkflows", "warnings": [{"text": text, "color": "#fff"}]}]})
+    };
+    let mut totals = view();
+    apply(&mut totals, &layout, &shut);
+    let tile = &totals["tiles"][0];
+    let said = "\u{26a0} no account claims a minimized repo, Globex/x (a minimized repo) \u{b7} Acme: token refused";
+    assert_eq!(tile["warnings"][0]["text"], said);
+    assert_eq!(tile["detailWarnings"][0]["text"], said);
+    assert_eq!(tile["scopeLabel"], "One repository");
+    assert_eq!(tile["fullNote"], "Scope: One repository. More.");
+
+    let mut layout = layout;
+    layout.tiles[0].minimized_owners = "nothing".into();
+    let mut nothing = view();
+    apply(&mut nothing, &layout, &shut);
+    assert_eq!(
+        nothing["tiles"][0]["warnings"][0]["text"],
+        said.replace("Acme: token", "Minimized: token")
+    );
+}
+
+#[test]
+fn the_alert_panel_counts_what_it_does_not_name() {
+    let trouble = |minimized: &State| {
+        // No single tile shows every repo, so the chip opens the panel.
+        let some = |id: &str, repo: &str| DashboardTile {
+            selected_repos: vec![repo.into()],
+            ..repos(id)
+        };
+        let layout = layout(0, vec![some("a", "acme/api"), some("g", "globex/x")]);
+        let item = |repo: &str, color: &str| json!({"id": repo, "label": repo, "value": "Failed", "color": color});
+        let mut view = json!({"attention": [{"source": "ghWorkflows", "target": {"trouble": {"items": [
+            item("acme/api", "#amber"), item("globex/x", "#red"), {"label": "no account claims acme/api", "value": "", "color": "#w"},
+        ]}}}]});
+        apply(&mut view, &layout, minimized);
+        view["attention"][0]["target"]["trouble"]["items"].clone()
+    };
+    let open = trouble(&State::new());
+    assert_eq!(
+        open[0],
+        json!({"label": "acme/api", "value": "Failed", "color": "#amber"})
+    );
+    let one = trouble(&state("a", false, &[&owner_key("acme")]));
+    assert_eq!(
+        one,
+        json!([
+            {"label": "globex/x", "value": "Failed", "color": "#red"},
+            {"label": "1 repo needs attention", "value": "", "color": "#amber"},
+            {"label": "no account claims a minimized repo", "value": "", "color": "#w"},
+        ])
+    );
+    let mut both = state("a", true, &[]);
+    both.extend(state("g", true, &[]));
+    assert_eq!(trouble(&both)[0]["label"], "2 repos need attention");
+}
+
+#[test]
+fn the_full_view_leaves_out_a_minimized_owners_repos() {
+    let mut tile = repos("r");
+    let full = |tile: &DashboardTile, minimized: &State| {
+        let mut payload = crate::dump_github_owners();
+        apply_full(&mut payload, tile, minimized);
+        payload
+    };
+    let shut = state("r", false, &[&owner_key("acme")]);
+    let open = full(&tile, &State::new());
+    assert_eq!(open["owners"][0]["minimizeLabel"], "Minimize acme");
+    let totals = full(&tile, &shut);
+    let (was, now) = (&open["owners"][0], &totals["owners"][0]);
+    assert_eq!(now["minimized"], true);
+    assert_eq!(now["minimizeKey"], owner_key("acme"));
+    assert_eq!(now["rowIds"], json!([]));
+    assert_eq!(now["totalsText"], was["totalsText"]);
+    assert!(naming(&totals["rows"], "acme").is_empty());
+    assert_eq!(totals["trailing"], open["trailing"]);
+
+    tile.minimized_owners = "nothing".into();
+    let nothing = full(&tile, &shut);
+    assert_eq!(nothing["owners"][0]["owner"], "Minimized");
+    assert_eq!(naming(&nothing, "acme"), Vec::<String>::new());
+    assert!(full(&tile, &state("r", true, &[]))["rows"] == json!([]));
 }

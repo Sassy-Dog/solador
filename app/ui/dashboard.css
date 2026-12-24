@@ -1290,7 +1290,7 @@
 
 /* The arrow that minimizes a tile or a section. Its hit area is a
    pseudo-element, which takes no layout, so the line keeps its height. */
-:is(#dashboardOverview, #tilePage) button.db-minimize {
+:is(#dashboardOverview, #tilePage, #fullView) button.db-minimize {
   position: relative;
   flex: none;
   width: 14px;
@@ -1300,16 +1300,22 @@
   border: 0;
   background: transparent;
   color: var(--db-muted);
+  cursor: pointer;
+  font-family: inherit;
   font-size: 11px;
   line-height: 16px;
   text-align: center;
 }
-:is(#dashboardOverview, #tilePage) button.db-minimize:is(:hover, :focus-visible) { color: var(--db-text); }
-:is(#dashboardOverview, #tilePage) button.db-minimize::after {
+:is(#dashboardOverview, #tilePage, #fullView) button.db-minimize::before { content: "▾"; }
+:is(#dashboardOverview, #tilePage, #fullView) button.db-minimize[aria-expanded="false"]::before { content: "▸"; }
+:is(#dashboardOverview, #tilePage, #fullView) button.db-minimize:is(:hover, :focus-visible) { color: var(--db-text); }
+:is(#dashboardOverview, #tilePage, #fullView) button.db-minimize::after {
   content: "";
   position: absolute;
   inset: -5px -4px;
 }
+:is(#dashboardOverview, #tilePage) .db-detail-owner > .db-dot { margin: 0 6px 2px 4px; }
+:is(#dashboardOverview, #tilePage) .db-detail-owner-totals { font-weight: 400; margin-left: 8px; }
 /* A minimized tile is its title line and gives its row the rest back; it
    shrinks where it is, so nothing beside it moves. */
 :is(#dashboardOverview, #tilePage) .db-tile[data-minimized] { align-self: start; }

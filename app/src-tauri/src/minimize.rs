@@ -10,18 +10,29 @@ use store::{DashboardLayout, DashboardTile, Minimized, Store};
 /// The tiles whose first-level boxes minimize on their own.
 const SECTIONED: [&str; 3] = ["ghWorkflows", "hosts", "aiUsage"];
 
-/// The key a section is kept under. Owners are one owner whatever their case,
-/// as `group_by_owner` groups them; every other section is its row's id.
-pub(crate) fn key(source: &str, item: &str) -> String {
-    if source == "ghWorkflows" {
-        item.to_lowercase()
-    } else {
-        item.to_owned()
-    }
+/// The key an owner is kept under: a fixed hash (64-bit FNV-1a) of its name in
+/// lower case, since owners are one owner whatever their case. The key sits in
+/// the page beside a line that may name nobody, so it is not the name; it is
+/// stored, so the hash must never change.
+pub(crate) fn owner_key(owner: &str) -> String {
+    let hash = owner
+        .to_lowercase()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("owner-{hash:016x}")
 }
 
-/// Minimizes or opens a tile (`item` is `None`) or one of its sections, and
-/// saves it. A refusal or a failed save changes nothing.
+fn owner_of(repo: &str) -> &str {
+    repo.split('/').next().unwrap_or(repo)
+}
+
+/// What a tile's minimized owners are called when it shows nothing of them.
+const UNNAMED_OWNER: &str = "Minimized";
+
+/// Minimizes or opens a tile (`item` is `None`) or one of its sections, by its
+/// `minimizeKey`, and saves it. A refusal or a failed save changes nothing.
 pub(crate) fn set(
     store: &mut Store,
     tile: &str,
@@ -42,10 +53,10 @@ pub(crate) fn set(
     }
     let mut next = store.settings().minimized.clone();
     let entry = next.entry(tile.to_owned()).or_default();
-    match item.map(|id| key(&source, id)) {
+    match item {
         None => entry.tile = on,
-        Some(id) if on => drop(entry.items.insert(id)),
-        Some(id) => drop(entry.items.remove(&id)),
+        Some(id) if on => drop(entry.items.insert(id.to_owned())),
+        Some(id) => drop(entry.items.remove(id)),
     }
     if *entry == Minimized::default() {
         next.remove(tile);
@@ -85,6 +96,10 @@ pub(crate) fn apply(
     minimized: &BTreeMap<String, Minimized>,
 ) {
     let none = Minimized::default();
+    let repo_warnings = view["sources"]
+        .as_array()
+        .and_then(|sources| sources.iter().find(|s| s["id"] == "ghWorkflows"))
+        .map_or(Value::Null, |source| source["warnings"].clone());
     for list in ["tiles", "hiddenTiles"] {
         for view in view[list].as_array_mut().into_iter().flatten() {
             let Some(tile) = layout.tiles.iter().find(|t| view["id"] == t.id) else {
@@ -94,12 +109,73 @@ pub(crate) fn apply(
             view["minimizeLabel"] = json!(arrow_label(text(view, "title"), state.tile));
             view["minimized"] = json!(state.tile);
             match tile.source.as_str() {
-                "ghWorkflows" => apply_owners(view, state),
+                "ghWorkflows" => {
+                    let owners = Owners::of(tile, state);
+                    unname_scope(view, tile, &owners);
+                    apply_owners(view, &owners, &repo_warnings);
+                }
                 source if SECTIONED.contains(&source) => apply_rows(view, state),
                 _ => {}
             }
         }
     }
+    apply_alerts(view, |repo| held_back(layout, minimized, repo));
+}
+
+/// The panel a GitHub Repos alert opens when no one tile shows every repo in
+/// it: the repos `held` keeps back are one line that counts them.
+fn apply_alerts(view: &mut Value, held: impl Fn(&str) -> bool) {
+    let alerts = view["attention"].as_array_mut().into_iter().flatten();
+    for alert in alerts.filter(|a| a["source"] == "ghWorkflows") {
+        let Some(items) = alert
+            .pointer_mut("/target/trouble/items")
+            .and_then(Value::as_array_mut)
+        else {
+            continue;
+        };
+        let (mut repos, mut notes) = (Vec::new(), Vec::new());
+        let mut unnamed: Vec<Value> = Vec::new();
+        for mut item in std::mem::take(items) {
+            match item.as_object_mut().and_then(|i| i.remove("id")) {
+                Some(id) if held(id.as_str().unwrap_or_default()) => unnamed.push(item),
+                Some(_) => repos.push(item),
+                None => {
+                    item["label"] = json!(redact(text(&item, "label"), &held, |_| false));
+                    notes.push(item);
+                }
+            }
+        }
+        if let Some(first) = unnamed.first() {
+            let red = json!(viewmodel::color::hex(viewmodel::color::RED));
+            let worst = unnamed.iter().find(|i| i["color"] == red).unwrap_or(first);
+            let label = match unnamed.len() {
+                1 => "1 repo needs attention".to_owned(),
+                n => format!("{n} repos need attention"),
+            };
+            repos.push(json!({"label": label, "value": "", "color": worst["color"]}));
+        }
+        repos.append(&mut notes);
+        *items = repos;
+    }
+}
+
+/// `text` with every `owner/name` that `repo` hides, and every word that is an
+/// owner `owner` hides, said without the name.
+fn redact(text: &str, repo: impl Fn(&str) -> bool, owner: impl Fn(&str) -> bool) -> String {
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/');
+    text.split_inclusive(char::is_whitespace)
+        .map(|word| {
+            let name = word.trim_matches(|c| !part(c)).trim_end_matches(['.', '/']);
+            let said = match name.split('/').collect::<Vec<_>>()[..] {
+                [account, short] if !account.is_empty() && !short.is_empty() && repo(name) => {
+                    "a minimized repo"
+                }
+                [account] if !account.is_empty() && owner(account) => UNNAMED_OWNER,
+                _ => return word.to_owned(),
+            };
+            word.replacen(name, said, 1)
+        })
+        .collect()
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -143,28 +219,131 @@ fn apply_rows(tile: &mut Value, state: &Minimized) {
     }
 }
 
-/// The owners of a Repos tile. A tile minimized as a whole minimizes them all,
-/// for the views that show it anyway, and only the tile's own arrow opens them.
-fn apply_owners(tile: &mut Value, state: &Minimized) {
-    let shut = |owner: &str| state.tile || state.items.contains(&key("ghWorkflows", owner));
-    for group in tile["ownerGroups"].as_array_mut().into_iter().flatten() {
+/// Which of a Repos tile's owners are minimized, and whether they are named. A
+/// tile minimized as a whole minimizes them all, for the views that show it
+/// anyway, and only the tile's own arrow opens them.
+struct Owners<'a> {
+    state: &'a Minimized,
+    named: bool,
+}
+
+impl<'a> Owners<'a> {
+    fn of(tile: &DashboardTile, state: &'a Minimized) -> Self {
+        Owners {
+            state,
+            named: tile.minimized_owners != "nothing",
+        }
+    }
+
+    fn shut(&self, owner: &str) -> bool {
+        self.state.tile || self.state.items.contains(&owner_key(owner))
+    }
+
+    /// Marks `group` (its name under `owner`) and answers whether it is
+    /// minimized; the caller drops what is under it.
+    fn mark(&self, group: &mut Value) -> bool {
         let owner = text(group, "owner").to_owned();
-        let on = shut(&owner);
-        group["minimizeLabel"] = if state.tile {
+        let on = self.shut(&owner);
+        let unnamed = on && !self.named;
+        group["minimizeKey"] = json!(owner_key(&owner));
+        group["minimized"] = json!(on);
+        group["minimizeLabel"] = if self.state.tile {
             Value::Null
+        } else if unnamed {
+            json!("Open minimized owner")
         } else {
             json!(arrow_label(&owner, on))
         };
-        group["minimizeKey"] = json!(key("ghWorkflows", &owner));
-        group["minimized"] = json!(on);
-        if on {
-            group["rows"] = json!([]);
-            group["hidden"] = json!(0);
-            group["moreLabel"] = Value::Null;
+        if unnamed {
+            group["owner"] = json!(UNNAMED_OWNER);
+            group["totalsText"] = Value::Null;
+        }
+        on
+    }
+
+    fn redact(&self, text: &str) -> String {
+        redact(
+            text,
+            |repo| self.shut(owner_of(repo)),
+            |owner| !self.named && self.shut(owner),
+        )
+    }
+
+    fn redact_all(&self, warnings: &mut Value) {
+        for warning in warnings.as_array_mut().into_iter().flatten() {
+            warning["text"] = json!(self.redact(text(warning, "text")));
         }
     }
+}
+
+/// A tile for one repo names it as its scope.
+fn unname_scope(view: &mut Value, tile: &DashboardTile, owners: &Owners) {
+    let repo = tile.scope.strip_prefix("item:");
+    if !repo.is_some_and(|repo| owners.shut(owner_of(repo))) {
+        return;
+    }
+    const ONE: &str = "One repository";
+    let label = text(view, "scopeLabel").to_owned();
+    if let Some(note) = view["fullNote"].as_str() {
+        view["fullNote"] = json!(note.replacen(&label, ONE, 1));
+    }
+    view["scopeLabel"] = json!(ONE);
+}
+
+fn apply_owners(tile: &mut Value, owners: &Owners, source_warnings: &Value) {
+    // The owners Detail leaves out of the source's rows, and the group that
+    // says so in their place.
+    let mut held = serde_json::Map::new();
+    let groups = tile["ownerGroups"].as_array_mut().into_iter().flatten();
+    for (index, group) in groups.enumerate() {
+        let owner = text(group, "owner").to_owned();
+        if !owners.mark(group) {
+            continue;
+        }
+        group["rows"] = json!([]);
+        group["hidden"] = json!(0);
+        group["moreLabel"] = Value::Null;
+        if !owners.named {
+            group["runningLabel"] = Value::Null;
+            for count in group["counts"].as_array_mut().into_iter().flatten() {
+                count["value"] = json!("");
+            }
+        }
+        held.insert(owner, json!(index));
+    }
+    tile["heldOwners"] = Value::Object(held);
     if let Some(rows) = tile["rows"].as_array_mut() {
-        rows.retain(|row| !shut(text(row, "owner")));
+        rows.retain(|row| !owners.shut(text(row, "owner")));
+    }
+    owners.redact_all(&mut tile["warnings"]);
+    tile["detailWarnings"] = source_warnings.clone();
+    owners.redact_all(&mut tile["detailWarnings"]);
+}
+
+/// [`apply`] for a Repos tile's Full view, whose payload is the panel's own.
+pub(crate) fn apply_full(
+    payload: &mut Value,
+    tile: &DashboardTile,
+    minimized: &BTreeMap<String, Minimized>,
+) {
+    let none = Minimized::default();
+    let owners = Owners::of(tile, minimized.get(&tile.id).unwrap_or(&none));
+    if let Some(rows) = payload["rows"].as_array_mut() {
+        rows.retain(|row| !owners.shut(text(row, "owner")));
+    }
+    for group in payload["owners"].as_array_mut().into_iter().flatten() {
+        if !owners.mark(group) {
+            continue;
+        }
+        group["rowIds"] = json!([]);
+        if !owners.named {
+            for cell in group["cells"].as_array_mut().into_iter().flatten() {
+                cell["text"] = json!("");
+            }
+        }
+    }
+    if payload["footer"].is_object() {
+        payload["footer"]["text"] = json!(owners.redact(text(&payload["footer"], "text")));
     }
 }
 
@@ -177,7 +356,7 @@ pub(crate) fn held_back(
     minimized: &BTreeMap<String, Minimized>,
     repo: &str,
 ) -> bool {
-    let owner = key("ghWorkflows", repo.split('/').next().unwrap_or(repo));
+    let owner = owner_key(owner_of(repo));
     let mut showing = layout.tiles.iter().filter(|t| includes(t, repo)).peekable();
     showing.peek().is_some()
         && showing.all(|t| {

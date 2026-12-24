@@ -4606,11 +4606,12 @@ fn a_layout_save_keeps_what_is_minimized() {
     let (_dir, _rt, app) = app_with_remotes(0);
     tile_in(&app, "r", "ghWorkflows", "all", false);
     let mut store = app.store.lock().unwrap();
-    minimize::set(&mut store, "r", Some("acme"), true).unwrap();
+    let acme = minimize::owner_key("acme");
+    minimize::set(&mut store, "r", Some(&acme), true).unwrap();
     let layout = store.dashboard().cloned().unwrap();
     let revision = layout.revision;
     persist_dashboard(&mut store, layout, revision).unwrap();
-    assert!(store.settings().minimized["r"].items.contains("acme"));
+    assert!(store.settings().minimized["r"].items.contains(&acme));
 }
 
 /// A copy starts as minimized as its original, or it would show the names the
@@ -4628,7 +4629,8 @@ fn a_duplicate_copies_what_is_minimized() {
     };
     {
         let mut store = app.store.lock().unwrap();
-        minimize::set(&mut store, "r", Some("acme"), true).unwrap();
+        let acme = minimize::owner_key("acme");
+        minimize::set(&mut store, "r", Some(&acme), true).unwrap();
         let layout = copy_of(&store, "copy");
         let revision = layout.revision;
         persist_dashboard_copying(&mut store, layout, revision, Some("r")).unwrap();

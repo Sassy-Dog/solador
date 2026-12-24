@@ -2373,9 +2373,16 @@ async fn poll_github(app: &Arc<App>) {
 
     // Re-read like the token, so switching the preference off applies on the
     // next pass rather than on the next launch.
-    let notify_approvals = {
+    let (notify_approvals, layout, minimized) = {
         let store = app.store.lock().expect("store poisoned");
-        store.settings().notify_on_approval_needed
+        (
+            store.settings().notify_on_approval_needed,
+            store
+                .dashboard()
+                .cloned()
+                .unwrap_or_else(dashboard::default_layout),
+            store.settings().minimized.clone(),
+        )
     };
     // Diffed before the results are handed to the panel state, because the diff
     // needs the *previous* pass and `apply_repo_accounts` replaces it
@@ -2384,7 +2391,9 @@ async fn poll_github(app: &Arc<App>) {
     // results, so what the watch diffs and what the panel shows cannot drift.
     let notices = {
         let mut watch = app.approvals.lock().expect("approval watch poisoned");
-        watch.observe(&github::merged_health(&results), notify_approvals)
+        watch.observe_holding_back(&github::merged_health(&results), notify_approvals, |repo| {
+            minimize::held_back(&layout, &minimized, repo)
+        })
     };
 
     {
@@ -3624,7 +3633,12 @@ fn scope_to_tile(
         return Ok(build());
     };
     let tile = tile_from_store(app, id, source)?;
-    Ok(tile_scope::scope_payload(&tile, build()))
+    let mut payload = tile_scope::scope_payload(&tile, build());
+    if source == "ghWorkflows" {
+        let store = app.store.lock().expect("store poisoned");
+        minimize::apply_full(&mut payload, &tile, &store.settings().minimized);
+    }
+    Ok(payload)
 }
 
 /// Everything one cockpit frame reads from the app, before any layout: the
