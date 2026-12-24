@@ -4781,16 +4781,20 @@ fn a_full_views_footer_hides_an_owner_outside_the_tiles_repos() {
 }
 
 /// A source's tile id is the lowest free one, so a source added again takes
-/// the id its removed tile had. The new tile is not the old one.
+/// the id its removed tile had. The new tile is not the old one. A tile already
+/// there keeps what is minimized on it.
 #[test]
 fn a_source_added_again_brings_an_open_tile() {
     let (_dir, _rt, app) = test_app();
-    let has = |app: &App| {
+    let minimized = |app: &App, id: &str| {
         let store = app.store.lock().unwrap();
-        store.settings().minimized.contains_key("added-usage-1")
+        store.settings().minimized.contains_key(id)
     };
+    let has = |app: &App| minimized(app, "added-usage-1");
     save_source_in(&app, "neon", &parts(&["neon"]), Some("nk"), true).unwrap();
-    minimize::set(&mut app.store.lock().unwrap(), "added-usage-1", None, true).unwrap();
+    for id in ["added-usage-1", "overview-hosts"] {
+        minimize::set(&mut app.store.lock().unwrap(), id, None, true).unwrap();
+    }
     save_source_removing_in(
         &app,
         "neon",
@@ -4805,6 +4809,7 @@ fn a_source_added_again_brings_an_open_tile() {
     assert!(has(&app), "kept until something takes the id");
     save_source_in(&app, "neon", &parts(&["neon"]), Some("nk"), true).unwrap();
     assert!(!has(&app));
+    assert!(minimized(&app, "overview-hosts"));
 }
 
 /// A tile's row gap is the tile's own, carried on `dashboard_view`, so a

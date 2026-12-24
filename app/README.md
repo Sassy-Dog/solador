@@ -3965,7 +3965,7 @@ one enabled host with a token and a hidden volume, one disabled host with
 neither and a **pinned certificate that has changed**, so the pin line and the
 Re-pair button render, and a third that has reported no agent version — which,
 beside the first two (behind the newest verified release, and at it), gives every
-host row an `agentRelease` line in a different state; the first also reports plan limits, with Claude's failing; Sentry's and Vercel's keys stored and the other sources' not. Its uuids are hard-coded, so it is
+host row an `agentRelease` line in a different state; the first also reports plan limits, with Claude's failing; Sentry's and Vercel's keys and one GitHub account's token stored, the other sources' not. Its uuids are hard-coded, so it is
 byte-stable across regenerations and covers both sides of every badge. (Its
 container group rules moved out with the editor, #613; see `--dump-containers`
 below.) The Containers fixture's rules (`ruleEditor`, which carries each row's `first` / `last` flags and the `moveUpLabel` / `moveDownLabel` words) are three written-out rules (seeding ships none) plus
