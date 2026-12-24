@@ -2016,8 +2016,8 @@ function goTo(page, options = {}) {
   visit(page, options, () => focusSetting(options.focus));
 }
 
-/** Moves to one setting of the page, by its field's id or as `cadence:<key>`;
- *  to the page's heading without one. */
+/** Moves to one setting of the page by its focus key, a control's `data-setting`;
+ *  to the page's heading without one, or when it is not there. */
 function focusSetting(setting) {
   const marked = setting
     ? [...$s("settingsBody").querySelectorAll(`[data-setting="${CSS.escape(setting)}"]`)].filter(el => !el.closest("[hidden]"))

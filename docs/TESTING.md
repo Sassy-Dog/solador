@@ -328,18 +328,24 @@ input ended out of view). Both passed the Chromium suite.
 `test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. The selection
 rule for the focus half: a refresh-focus spec focuses an element, waits for a
 `dashboard_view` read from the 1 s interval, then asserts focus. Tagged today
-(84 specs in seven files; the two width loops, in `status-layout.spec.js` and
+(95 specs in nine files; the two width loops, in `status-layout.spec.js` and
 `tile-settings.spec.js`, that file's touch loop and the layout loop in
 `minimize.spec.js` count as two each):
 
-- twenty-seven tile-page specs (`tile-settings.spec.js`): when a field saves and what
+- twenty-four tile-page specs (`tile-settings.spec.js`): when a field saves and what
   keeps focus while it does (typing across a reading, leaving by **Done**, the
   list or Escape, a machine's row, a volume tick, a rule's arrows and its armed
-  Delete, #854); a reset pressed during a slow save (two); a rule's menu and a label's Remove across a rebuild (two); the ways in and the way back; a refresh rate link focusing its
-  field in view (#858); the preview's and the dashboard's real size; menus as tall
+  Delete, #854); a reset pressed during a slow save (two); a rule's menu and a label's Remove across a rebuild (two); the ways in and the way back; the preview's and the dashboard's real size; menus as tall
   as text boxes, at a touch screen's text size too (WebKit ignores a `<select>`'s
   vertical padding and least height, so Chromium cannot catch a short menu); and
   how the page and its rule rows line up;
+- five refresh-rate specs (`refresh-rates.spec.js`): a rate saved by leaving its
+  field, a half-typed one left alone by a reading, a refused one asking first, **Use
+  default** during a slow save, and a tile's link focusing the field in view (#858);
+- nine search specs (`settings-search.spec.js`): landing on every setting in the
+  index, one in **Advanced options**, a machine's token and a repo search still
+  loading; opening a result, by click and by keyboard; a result pressed while a
+  rename is saved; Back to the results in a narrow window; and the box staying in view;
 - four Autosize specs (`autosize.spec.js`): the menu's focus, a refit after a
   width change, the height given back once rows are gone for good, and the scroll
   position kept while that is measured;
@@ -428,7 +434,7 @@ because WebView2 is Chromium. CI runs it as the separate, non-required job
 `Frontend e2e (WebKit, non-required)` (see `docs/CI.md`). A mutation check
 (2026-12-04): refusing nothing in the `mousedown` handler of `dashboard.js`
 fails the four #854 specs under WebKit, and commenting out the
-`keepCadenceInView()` call fails the #858 input-in-view spec under WebKit.
+`keepCadenceInView()` call (`focusSetting` does its work today) fails the #858 input-in-view spec under WebKit.
 Under Chromium the same `mousedown` change still passes the two real-press
 specs (Chromium does not clear the focus) and fails only the hand-replayed two,
 and the `keepCadenceInView()` change fails the in-view spec only because that
