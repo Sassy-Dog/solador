@@ -3,6 +3,24 @@
 // where it was typed with Rust's reason under it. A reading never changes a field
 // that is being typed in, is on its way to Rust, or was refused.
 (function () {
+  // The mouse press in progress. A refusal pushes what is under it down the page,
+  // and a button that moves between press and release never gets its click, so an
+  // answer waits for the press to end. Followed by events, as `dashboard.js`
+  // does for its repaints, and ended by anything that can end one: a release that
+  // is never delivered shows itself as a move with no button down.
+  let held = false;
+  const waiting = [];
+  function endPress() {
+    held = false;
+    // The click follows the release in the same task, so go on in a later one.
+    if (waiting.length) setTimeout(() => waiting.splice(0).forEach((go) => go()));
+  }
+  addEventListener("pointerdown", (event) => { if (event.button === 0 && event.isPrimary) held = true; }, true);
+  addEventListener("pointermove", (event) => { if (held && event.isPrimary && !event.buttons) endPress(); }, true);
+  for (const type of ["pointerup", "pointercancel", "contextmenu"]) addEventListener(type, endPress, true);
+  // Not captured: the window's own, as when a dialog or another app takes it.
+  addEventListener("blur", endPress);
+
   /**
    * `root` holds the control(s) and raises the events; `inputs` are what a
    * refusal is about and `alertIn` where it is written. `read` and `write` are
@@ -57,7 +75,8 @@
       clear();
       const mine = { value };
       sent = mine;
-      mine.done = send(value).then(({ ok, error }) => {
+      mine.done = send(value).then(async ({ ok, error }) => {
+        while (held) await new Promise((go) => waiting.push(go));
         // A later change is on its way: its answer is the one that counts.
         if (sent !== mine) return;
         sent = null;

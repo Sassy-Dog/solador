@@ -35,7 +35,8 @@
       tidy: (saved) => { if (!input.value.trim()) input.value = saved; },
       // As typed: Rust reads the duration and says why it cannot.
       send: (text) => change("panel_interval_save", { text }),
-      after: repaint,
+      // A rate that saved answers whatever Use default last failed at.
+      after: () => { failed(""); repaint(); },
     });
     const reset = node("button", "btn", rate.resetLabel);
     reset.type = "button";

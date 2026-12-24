@@ -142,6 +142,82 @@ test("Use default pressed while a rate is still saving is not undone by leaving"
   expect((await calls(page, "panel_interval_save")).map((c) => c.text)).toEqual(["2 minutes", "5 minutes"]);
 });
 
+/** Presses the top edge of `button`, where anything pushed in above it takes it
+ *  from under the pointer, and stays down long enough for a save to be answered. */
+async function holdDown(page, button) {
+  await button.scrollIntoViewIfNeeded();
+  const at = await button.boundingBox();
+  await page.mouse.move(at.x + at.width / 2, at.y + 2);
+  await page.mouse.down();
+  await page.waitForTimeout(150);
+}
+
+/** Tall enough that nothing scrolls: scrolled, an engine that anchors the scroll
+ *  would hold the button still by itself. */
+const unscrolled = (page) => page.setViewportSize({ width: 1280, height: 1800 });
+
+// The press leaves the field, which saves, and the refusal goes in above the
+// button: a button that moves between press and release never gets its click.
+test("a refusal does not take the click from a button further down", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await unscrolled(page);
+  await openPage(page, baseURL);
+  await field(page, "services").fill("30 seconds");
+  await holdDown(page, useDefault(page, "azure_cost"));
+  await page.mouse.up();
+  await expect.poll(() => lastCall(page, "panel_interval_clear")).toMatchObject({ panel: "azure_cost" });
+  await expect(row(page, "services").locator('[role="alert"]')).toContainText("below the 1 minute floor");
+  await expect(field(page, "services")).toHaveValue("30 seconds");
+});
+
+test("a refusal on a tile's page does not take the click either", { tag: "@webkit" }, async ({ page, baseURL }) => {
+  await unscrolled(page);
+  await openPage(page, baseURL, "tile:overview-ghWorkflows");
+  await page.evaluate(() => { window.__REFUSE_SAVE__ = "That name is refused."; });
+  await page.locator("#tile-title").fill("Rack");
+  await holdDown(page, page.getByRole("button", { name: /^Change the refresh rate/ }));
+  await page.mouse.up();
+  // The press landed, and a refused value asks before the page is left.
+  await expect(page.locator("#settingsConfirm")).toBeVisible();
+  await expect(page.locator("#tile-title-problem")).toHaveText("That name is refused.");
+});
+
+// A press that ends some other way than on the button must not hold the answer.
+for (const [how, end] of [
+  ["let go outside the window", (page) => page.mouse.move(-20, -20).then(() => page.mouse.up())],
+  ["cancelled", (page) => page.evaluate(() => document.dispatchEvent(new PointerEvent("pointercancel", { isPrimary: true })))],
+  ["lost to another window", (page) => page.evaluate(() => window.dispatchEvent(new Event("blur")))],
+  ["released unheard", (page) => page.evaluate(() => document.dispatchEvent(new PointerEvent("pointermove", { isPrimary: true, buttons: 0 })))],
+]) {
+  test(`a refusal is shown when the press is ${how}`, { tag: "@webkit" }, async ({ page, baseURL }) => {
+    await openPage(page, baseURL);
+    await field(page, "services").fill("30 seconds");
+    await holdDown(page, useDefault(page, "azure_cost"));
+    await end(page);
+    await expect(row(page, "services").locator('[role="alert"]')).toContainText("below the 1 minute floor");
+    expect(await calls(page, "panel_interval_clear")).toEqual([]);
+  });
+}
+
+test("a failed Use default is forgotten once the rate saves", async ({ page, baseURL }) => {
+  const model = await openPage(page, baseURL);
+  const { id } = model.refreshRates.rows.find((r) => r.configured);
+  const alert = row(page, id).locator('[role="alert"]');
+  await page.evaluate(() => { window.__FAIL_CADENCE__ = true; });
+  await useDefault(page, id).click();
+  await expect(alert).toHaveText("Could not save the refresh rate.");
+  await page.evaluate(() => { window.__FAIL_CADENCE__ = false; });
+  // A reading is not a save: the message has not been answered.
+  const next = structuredClone(model.refreshRates);
+  next.rows.find((r) => r.id === "github").status = "Set to 7 minutes.";
+  await page.evaluate((refreshRates) => window.__SET_DASHBOARD__({ refreshRates }), next);
+  await expect(row(page, "github")).toContainText("Set to 7 minutes.");
+  await expect(alert).toHaveText("Could not save the refresh rate.");
+  await field(page, id).fill("5 hours");
+  await field(page, id).press("Enter");
+  await expect(row(page, id)).toContainText("Set to 5 hours.");
+  await expect(alert).toHaveCount(0);
+});
+
 test("a tile page links to its refresh rate", { tag: "@webkit" }, async ({ page, baseURL }) => {
   await openPage(page, baseURL, "tile:overview-ghWorkflows");
   const link = page.locator('#tilePage [data-rate="github"]');
