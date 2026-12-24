@@ -2371,30 +2371,11 @@ async fn poll_github(app: &Arc<App>) {
         }
     }
 
-    // Re-read like the token, so switching the preference off applies on the
-    // next pass rather than on the next launch.
-    let (notify_approvals, layout, minimized) = {
-        let store = app.store.lock().expect("store poisoned");
-        (
-            store.settings().notify_on_approval_needed,
-            store
-                .dashboard()
-                .cloned()
-                .unwrap_or_else(dashboard::default_layout),
-            store.settings().minimized.clone(),
-        )
-    };
     // Diffed before the results are handed to the panel state, because the diff
     // needs the *previous* pass and `apply_repo_accounts` replaces it
-    // wholesale. Its own lock: this is delivery memory, not anything either
-    // panel renders. `merged_health` rather than a second fold of the same
+    // wholesale. `merged_health` rather than a second fold of the same
     // results, so what the watch diffs and what the panel shows cannot drift.
-    let notices = {
-        let mut watch = app.approvals.lock().expect("approval watch poisoned");
-        watch.observe_holding_back(&github::merged_health(&results), notify_approvals, |repo| {
-            minimize::held_back(&layout, &minimized, repo)
-        })
-    };
+    let notices = approval_notices(app, &github::merged_health(&results));
 
     {
         let mut state = app.github.lock().expect("github state poisoned");
@@ -2566,6 +2547,30 @@ fn deliver_banners(app: &App, what: &str, banners: &[(&str, &str)]) {
             eprintln!("could not show a {what} notification: {e}");
         }
     }
+}
+
+/// The approval notifications one Repos pass calls for. The preference and what
+/// is minimized are re-read each time, so a change applies on the next pass. Its
+/// own lock: this is delivery memory, not anything either panel renders.
+fn approval_notices(
+    app: &App,
+    health: &[::github::workflows::RepoWorkflowHealth],
+) -> Vec<github::notify::ApprovalNotice> {
+    let (enabled, layout, minimized) = {
+        let store = app.store.lock().expect("store poisoned");
+        (
+            store.settings().notify_on_approval_needed,
+            store
+                .dashboard()
+                .cloned()
+                .unwrap_or_else(dashboard::default_layout),
+            store.settings().minimized.clone(),
+        )
+    };
+    let mut watch = app.approvals.lock().expect("approval watch poisoned");
+    watch.observe_holding_back(health, enabled, |repo| {
+        minimize::held_back(&layout, &minimized, repo)
+    })
 }
 
 fn deliver_approval_notices(app: &App, notices: &[github::notify::ApprovalNotice]) {

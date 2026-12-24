@@ -365,15 +365,24 @@ test("an owner's totals stay under their columns in the Full view", async ({ pag
   expect(await lefts(body.locator(".gh-owner").first())).toEqual(await lefts(body.locator(".gh-row-link").first()));
 });
 
-test("Detail closes when its tile is hidden", async ({ page, baseURL }) => {
-  await openDashboard(page, baseURL, "owners");
-  await arrow(tile(page, "repos-all"), "acme").click();
-  await openView(page, "repos-all", "Detail");
-  await expect(page.locator(".db-inspector")).toContainText("caliper");
+for (const from of ["tile", "row"]) test(`Detail opened from a ${from} names nothing more once its tile is hidden`, async ({ page, baseURL }) => {
+  await openDashboard(page, baseURL, "owners", (view) => {
+    for (const s of [...view.tiles, view.sources.find((s) => s.id === "ghWorkflows")])
+      s.warnings = [{ text: "1 repo has no account: acme/orphan", color: "#e0a03a" }];
+  });
+  const all = tile(page, "repos-all"), inspector = page.locator(".db-inspector");
+  await arrow(all, "acme").click();
+  if (from === "tile") await openView(page, "repos-all", "Detail");
+  else await all.locator('.db-item[data-id="globex/caliper"]').click();
+  await expect(inspector).toContainText("caliper");
   await page.evaluate(() => {
     const layout = window.__LAYOUT__();
     layout.tiles.find((t) => t.id === "repos-all").hidden = true;
     window.__SET_LAYOUT__(layout);
   });
-  await expect(page.locator(".db-inspector")).toBeHidden();
+  await expect(all).toHaveCount(0);
+  await readings(page, 2);
+  // It stays open: its Full view button is what says the tile is gone.
+  await expect(inspector).toContainText("caliper");
+  for (const name of ["cogwheel", "orphan"]) await expect(inspector).not.toContainText(name);
 });

@@ -1541,13 +1541,10 @@
     const box = q(".db-inspector"),
       s = source(active.source);
     if (!s) return;
-    const selected = active.tile && model.tiles.find(t => t.id === active.tile);
-    const from = selected || model.tiles.find((t) => t.id === active.fromTile);
-    // Without its tile, which was hidden or removed, nothing says what to leave out.
-    if (active.tile && !selected) {
-      closeInspector(true);
-      return;
-    }
+    // Once its tile is hidden or removed, Detail goes on leaving out what the
+    // tile last left out.
+    active.from = model.tiles.find((t) => t.id === (active.tile ?? active.fromTile)) ?? active.from;
+    const from = active.from, selected = active.tile && from;
     const kept = selectedRows(s);
     // One repo's Detail closes when its owner is minimized in the tile it is from.
     if (active.row && kept.some((r) => detailGroup(from, r.owner)?.minimized)) {

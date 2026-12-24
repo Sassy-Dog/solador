@@ -4664,6 +4664,60 @@ fn a_duplicate_on_a_never_saved_dashboard_leaves_the_other_tiles_alone() {
     assert_eq!(minimized, ["copy", first.id.as_str()]);
 }
 
+/// The poller's own path to an approval notification, on the default dashboard
+/// and on a saved one.
+#[test]
+fn an_approval_for_a_minimized_repo_is_announced_without_its_name() {
+    use ::github::workflows::{health, RepoCounts, WorkflowRun};
+    let now = chrono::Utc::now();
+    let run = WorkflowRun {
+        id: 1,
+        name: "Release".into(),
+        event: "push".into(),
+        status: "waiting".into(),
+        html_url: "https://github.com/acme/widget/actions/runs/1".into(),
+        created_at: now.to_rfc3339(),
+        head_branch: Some("main".into()),
+        conclusion: None,
+        run_started_at: None,
+        display_title: None,
+    };
+    let parked = [health(
+        "acme/widget",
+        &[run],
+        None,
+        RepoCounts::default(),
+        now,
+    )];
+    for saved in [false, true] {
+        let (_dir, _rt, app) = app_with_remotes(0);
+        let mut layout = dashboard::default_layout();
+        let tile = layout.tiles.iter_mut().find(|t| t.source == "ghWorkflows");
+        let id = tile.map(|t| {
+            t.id = if saved { "mine".into() } else { t.id.clone() };
+            t.id.clone()
+        });
+        if saved {
+            app.store.lock().unwrap().save_dashboard(layout).unwrap();
+        }
+        let acme = minimize::owner_key("acme");
+        minimize::set(
+            &mut app.store.lock().unwrap(),
+            &id.unwrap(),
+            Some(&acme),
+            true,
+        )
+        .unwrap();
+        assert!(
+            approval_notices(&app, &[]).is_empty(),
+            "the first only seeds"
+        );
+        let notices = approval_notices(&app, &parked);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].title, "A repo needs approval", "saved: {saved}");
+    }
+}
+
 /// The two answers the page paints repos from: the overview and a tile's Full
 /// view, through the functions the commands call.
 #[test]

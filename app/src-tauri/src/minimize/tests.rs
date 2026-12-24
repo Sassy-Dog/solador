@@ -540,6 +540,17 @@ fn the_real_alert_panel_leaves_out_a_minimized_repo() {
     let nothing = trouble(&both, "nothing");
     assert_eq!(naming(&nothing, "globex"), Vec::<String>::new());
     assert_eq!(naming(&nothing, "token refused").len(), 1);
+
+    let one = state("a", false, &[&key]);
+    assert_eq!(
+        naming(&trouble(&one, "nothing"), "globex: token refused").len(),
+        1
+    );
+    // Whole tiles hide every owner there is, and no other word.
+    let mut whole = state("a", true, &[]);
+    whole.extend(state("b", true, &[]));
+    let nothing = trouble(&whole, "nothing");
+    assert_eq!(naming(&nothing, "minimized: token refused").len(), 1);
 }
 
 /// Only a repo in trouble is ever asked about, and Healthy never shows one.
