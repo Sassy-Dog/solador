@@ -1474,7 +1474,7 @@ fn copilot_is_three_parts_with_one_key_and_reads_the_billing_org() {
         parts[2]["summary"],
         "Additional usage billed to your account"
     );
-    assert_eq!(entry["walk"]["added"], false);
+    assert!(row_of(&fresh, "copilot").is_none());
     // Actions billing's walk says its token's permission feeds Copilot too.
     let billing_part = catalog_entry(&fresh, "actionsBilling")["walk"]["parts"][0].clone();
     let billing = said(&billing_part);
@@ -1536,7 +1536,6 @@ fn copilot_is_three_parts_with_one_key_and_reads_the_billing_org() {
         assert_eq!(row["feeds"], feeds);
         assert_eq!(row["status"]["text"], "Configured");
         let entry = catalog_entry(&vm, "copilot");
-        assert_eq!(entry["walk"]["added"], true, "{feeds}");
         let parts = entry["walk"]["parts"].clone();
         assert_eq!(parts[1]["on"], seat, "{feeds}");
         assert_eq!(parts[2]["on"], billing, "{feeds}");
@@ -1555,7 +1554,6 @@ fn copilot_is_three_parts_with_one_key_and_reads_the_billing_org() {
     let vm = view_of(&settings, &[], &[], &none, &facts());
     assert!(row_of(&vm, "copilot").is_none());
     let entry = catalog_entry(&vm, "copilot");
-    assert_eq!(entry["walk"]["added"], false);
     assert_eq!(entry["walk"]["parts"][1]["on"], false);
     assert_eq!(entry["walk"]["parts"][2]["on"], false);
 
@@ -1743,16 +1741,16 @@ fn a_paused_this_machine_is_a_row_reading_paused_and_not_enabled() {
 }
 
 #[test]
-fn a_paused_this_machine_is_still_added_in_the_steps_and_removal_names_the_toggle() {
-    let paused = catalog_entry(&this_machine_view(false, true), "local");
-    assert_eq!(paused["walk"]["added"], true);
+fn a_paused_this_machine_is_still_added_and_removal_names_the_toggle() {
+    let vm = this_machine_view(false, true);
+    assert!(row_of(&vm, "local").is_some());
+    let paused = catalog_entry(&vm, "local");
     assert_eq!(paused["walk"]["parts"][0]["on"], false);
     let help = paused["walk"]["removeHelp"].as_str().unwrap();
     assert!(help.contains(MONITOR_LABEL), "{help}");
     assert!(help.contains("hidden volumes"), "{help}");
     assert!(help.contains("alert override"), "{help}");
-    let fresh = catalog_entry(&empty_view(), "local");
-    assert_eq!(fresh["walk"]["added"], false);
+    assert!(row_of(&empty_view(), "local").is_none());
 }
 
 /// The steps follow what the operator picks, and each vendor offers only
@@ -2207,15 +2205,10 @@ fn a_sentry_token_with_both_parts_off_is_still_an_added_source() {
         };
         let vm = view_of(&settings, &[], &[], &stored, &facts());
         let walk = &catalog_entry(&vm, "sentry")["walk"];
-        assert_eq!(walk["added"], added, "{key:?} {slug:?}");
+        assert_eq!(row_of(&vm, "sentry").is_some(), added, "{key:?} {slug:?}");
         assert_eq!(walk["parts"][0]["on"], false);
         assert_eq!(walk["parts"][1]["on"], false);
     }
-    // Neon's and Vercel's walks carry no such field: the steps read their one
-    // part, as before.
-    let vm = view_of(&off, &[], &[], &StoredSecrets::default(), &facts());
-    assert!(catalog_entry(&vm, "neon")["walk"]["added"].is_null());
-    assert!(catalog_entry(&vm, "vercel")["walk"]["added"].is_null());
 }
 
 /// A keychain that won't answer is not "no key": the source stays added,
@@ -4960,9 +4953,7 @@ fn a_store_with_no_accounts_offers_steps_that_name_no_row() {
     assert!(account_rows(&vm).is_empty());
     let walk = &catalog_entry(&vm, "account")["walk"];
     assert!(walk["row"].is_null());
-    assert_eq!(walk["added"], false);
     assert_eq!(walk["pick"], false);
-    assert!(walk["cardLabel"].is_null(), "a new account has no card yet");
     assert_eq!(walk["parts"][0]["secret"]["stored"], false);
     assert_eq!(walk["parts"][0]["inputs"][0]["value"], "");
     assert_eq!(walk["parts"][1]["inputs"][0]["value"], "");
@@ -4990,7 +4981,6 @@ fn each_account_row_carries_steps_keyed_by_that_account() {
     let (a, b) = (walk_of(work.id), walk_of(personal.id));
     assert_eq!(a["row"], work.id.to_string());
     assert_eq!(b["row"], personal.id.to_string());
-    assert_eq!(a["added"], true);
     assert_eq!(a["parts"][0]["inputs"][0]["value"], "work");
     assert_eq!(a["parts"][0]["secret"]["stored"], true);
     assert_eq!(b["parts"][0]["inputs"][0]["value"], "personal");

@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import {
   guardCsp, calls, openSettings, goToPage, openConnection, addConnection, catalogEntry, partOf, saves, pick,
   withAnthropic, withProvider, withCopilotRow, billedRefused, withOpenClawToken, writesOf,
-  accountsOf, fixture,
+  accountsOf, fixture, copilotCheckable, checkAnswer, CHECK_REFUSED,
 } from "./settings-stub.js";
 
 guardCsp(test);
@@ -603,4 +603,211 @@ test("a refused machine save says why above Save and keeps the name and address"
   await page.evaluate(() => { window.__HOST_REFUSAL__ = null; });
   await hostSave.click();
   await expect(why).toHaveCount(0);
+});
+
+// MARK: from the steps to the page
+
+/** Finishes OpenAI's steps, with Rust answering that it is now added. */
+async function finishOpenai(page, settings) {
+  const next = structuredClone(settings);
+  const entry = catalogEntry(next, "openai");
+  partOf(entry, "api").on = true;
+  partOf(entry, "api").secret.stored = true;
+  next.connections.rows.push({
+    id: "openai", kind: "openai", title: entry.title, feeds: partOf(entry, "api").title,
+    status: { text: "Configured", attention: false, color: "#8090ac" },
+  });
+  await answerSave(page, { status: "OpenAI saved.", settings: next, saved: true });
+  await pick(page, "api").locator("input").check();
+  await page.locator(".walk-next").click();
+  await secret(page).fill("sk-admin-x");
+  await page.locator(".walk-next").click();
+  await page.locator(".walk-finish").click();
+  await expect(page.locator("#settingsStatus")).toHaveText("OpenAI saved.");
+}
+
+test("a finished source opens its own page", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL);
+  await addConnection(page, "openai");
+  await finishOpenai(page, settings);
+  await expect(page.locator(".source-page")).toBeVisible();
+  await expect(page.locator("#settingsBody h2")).toHaveText("OpenAI");
+  await expect(secret(page)).toHaveValue("");
+  await expect(page.locator("#settingsBody h2")).toBeFocused();
+});
+
+for (const finished of [true, false]) {
+  test(`saving a source from the setup list ${finished ? "returns to that list once it is set up" : "stays on its page while it still needs something"}`, async ({ page, baseURL }) => {
+    const settings = await openSettings(page, baseURL);
+    const { rows: needing, heading } = settings.connectionRoute;
+    expect(needing).toContain("openclaw");
+    await page.evaluate(() => window.__SOLADOR_SETTINGS_TEST__.open({ source: "setup" }));
+    await expect(page.locator(".connection-row")).toHaveCount(needing.length);
+    const left = finished ? needing.filter((id) => id !== "openclaw") : needing;
+    await page.evaluate((view) => { window.__SETTINGS_VIEW__ = () => view; },
+      { ...settings, connectionRoute: { ...settings.connectionRoute, rows: left } });
+    await page.locator('[data-connection="openclaw"]').click();
+    await save(page).click();
+    await expect(page.locator("#settingsStatus")).toHaveText("Source saved.");
+    const asks = await page.evaluate(() => window.__CALLS__.filter((c) => c.command === "settings_view").map((c) => c.args));
+    expect(asks.at(-1), "Rust chooses the list again").toEqual({ route: { source: "setup" } });
+    if (!finished) {
+      await expect(page.locator(".source-page")).toBeVisible();
+      return;
+    }
+    await expect(page.locator(".connection-heading h2")).toHaveText(heading);
+    await expect(page.locator(".connection-heading h2")).toBeFocused();
+    expect(await page.locator(".connection-row").evaluateAll((rows) => rows.map((r) => r.dataset.connection))).toEqual(left);
+  });
+}
+
+test("no added source opens the steps", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, (view) => {
+    withAnthropic(view);
+    withCopilotRow(view);
+    nothingToType(view);
+  });
+  for (const row of settings.connections.rows) {
+    await goToPage(page, "sources");
+    await openConnection(page, row.id);
+    await expect(page.locator("#settingsBody h2").first()).toHaveText(row.title);
+    await expect(page.locator(".walk")).toHaveCount(0);
+  }
+});
+
+// MARK: what a page shows
+
+test("a page reads back its choices and says a key is stored", async ({ page, baseURL }) => {
+  const settings = await openSource(page, baseURL, "anthropic", withAnthropic);
+  const entry = catalogEntry(settings, "anthropic");
+  for (const [id, on] of [["api", true], ["subscription", true], ["local", false]]) {
+    await expect(pick(page, id).locator("input")).toBeChecked({ checked: on });
+  }
+  await expect(page.locator(".walk-stored")).toHaveText(partOf(entry, "api").secret.storedLabel);
+  await expect(secret(page)).toHaveValue("");
+  await expect(part(page, "subscription").locator(".walk-status")).toHaveText(partOf(entry, "subscription").status);
+  await expect(page.locator(".walk-tile"), "it already has a tile").toHaveCount(0);
+});
+
+test("a page shows what is saved and never a key", async ({ page, baseURL }) => {
+  const settings = await openSettings(page, baseURL, undefined, undefined, undefined, (view) => {
+    withProvider({ kind: "neon", id: "orgId" }, "org-saved")(view);
+    withProvider({ kind: "vercel", id: "teamId" }, "team_saved")(view);
+  });
+  for (const kind of ["neon", "vercel", "azure", "sentry"]) {
+    await openConnection(page, kind);
+    const { parts } = catalogEntry(settings, kind).walk;
+    for (const input of parts.flatMap((p) => p.inputs)) {
+      await expect(page.locator(`#walk-${input.id}`)).toHaveValue(String(input.value));
+    }
+    await expect(secret(page)).toHaveCount(parts.some((p) => p.secret) ? 1 : 0);
+    if (await secret(page).count()) await expect(secret(page)).toHaveValue("");
+  }
+});
+
+test("ticking Plan limits says what it reads before Save", async ({ page, baseURL }) => {
+  const settings = await openSource(page, baseURL, "anthropic", (view) => {
+    withAnthropic(view);
+    partOf(catalogEntry(view, "anthropic"), "subscription").on = false;
+  });
+  const { need } = partOf(catalogEntry(settings, "anthropic"), "subscription");
+  await expect(page.locator(".source-page")).not.toContainText(need);
+  await pick(page, "subscription").locator("input").check();
+  await expect(part(page, "subscription").locator(".walk-need")).toHaveText(need);
+});
+
+test("turning off a part names no tile another part still feeds", async ({ page, baseURL }) => {
+  await openSource(page, baseURL, "sentry");
+  await pick(page, "usage").locator("input").uncheck();
+  await save(page).click();
+  await expect(ask(page)).toBeVisible();
+  await expect(ask(page).locator(".walk-remove-tile")).toHaveCount(0);
+  await askYes(page).click();
+  const [{ args }] = await saves(page);
+  expect(args.parts).toEqual(["crons"]);
+  expect(args).not.toHaveProperty("removeTiles");
+});
+
+test("a part that was already off is not turned off", async ({ page, baseURL }) => {
+  await openSource(page, baseURL, "sentry", (view) => { partOf(catalogEntry(view, "sentry"), "crons").on = false; });
+  await save(page).click();
+  await expect(ask(page), "nothing to ask").toHaveCount(0);
+  const [{ args }] = await saves(page);
+  expect(args.parts).toEqual(["usage"]);
+  expect(args, "its tile is not this save's to remove").not.toHaveProperty("removeTiles");
+});
+
+test("a stored token with both parts off can still be removed", async ({ page, baseURL }) => {
+  const settings = await openSource(page, baseURL, "sentry", (view) => {
+    for (const p of catalogEntry(view, "sentry").walk.parts) p.on = false;
+  });
+  await expect(secret(page)).toHaveCount(0);
+  await remove(page).click();
+  await askYes(page).click();
+  expect((await saves(page))[0].args).toMatchObject({
+    kind: "sentry", parts: [], removeTiles: [catalogEntry(settings, "sentry").walk.removeTiles[0].id],
+  });
+});
+
+test("an account nothing depends on is removed with the plain sentence", async ({ page, baseURL }) => {
+  const view = await fixture(baseURL, "sample-settings.json");
+  const { spare } = accountsOf(view);
+  await openSource(page, baseURL, `account:${spare.id}`);
+  await remove(page).click();
+  await expect(ask(page)).toContainText(view.connections.walkLabels.removeHelp);
+  await askYes(page).click();
+  expect((await saves(page))[0].args).toMatchObject({ kind: "account", row: spare.id, parts: [] });
+});
+
+test("one account's typed draft is never on another's page", async ({ page, baseURL }) => {
+  const { settings, name } = await openAccount(page, baseURL);
+  const { spare } = accountsOf(settings);
+  await name.fill("renamed");
+  await secret(page).fill("ghp_typed");
+  await page.locator(`.nav-item[data-page="source:account:${spare.id}"]`).click();
+  await page.locator("#settingsConfirm .discard").click();
+  await expect(name).toHaveValue(spare.label);
+  await expect(secret(page)).toHaveValue("");
+  await secret(page).fill("ghp_spare");
+  await save(page).click();
+  expect((await saves(page)).map((call) => call.args)).toEqual([
+    { kind: "account", row: spare.id, parts: ["token", "orgs"], secret: "ghp_spare", inputs: { name: spare.label }, addTile: false },
+  ]);
+});
+
+test("a replacement OpenClaw token needs no confirmation of a new address", async ({ page, baseURL }) => {
+  await openSource(page, baseURL, "openclaw", withOpenClawToken(true));
+  await page.locator("#walk-gatewayUrl").fill("wss://new.example");
+  await expect(save(page)).toBeDisabled();
+  await secret(page).fill("new-token");
+  await expect(page.locator("[data-walk-reuse]")).toHaveCount(0);
+  await save(page).click();
+  const [{ args }] = await saves(page);
+  expect(args).toMatchObject({ secret: "new-token", inputs: { gatewayUrl: "wss://new.example" } });
+  expect(args).not.toHaveProperty("reuseUrl");
+});
+
+test("Check calls the command once, shows Rust's checking label, and paints Rust's lines", async ({ page, baseURL }) => {
+  const settings = await openSource(page, baseURL, "copilot", copilotCheckable);
+  const labels = settings.connections.walkLabels, check = page.locator(".walk-check-button");
+  await page.evaluate(() => { window.__CHECK__ = () => new Promise((done) => { window.__CHECK_RELEASE__ = done; }); });
+  await expect(check).toHaveText(labels.checkLabel);
+  await expect(page.locator(".walk-check-help")).toHaveText(labels.checkHelp);
+  await page.locator("#walk-username").fill("typed-user");
+  await secret(page).fill("github_pat_typed");
+  await check.click();
+  await expect(check).toHaveText(labels.checkingLabel);
+  await expect(check).toBeDisabled();
+  await page.evaluate((answer) => window.__CHECK_RELEASE__(answer), checkAnswer(settings));
+  await expect(page.locator('[data-check="billed"]')).toHaveText(`Billed to you: ${CHECK_REFUSED}`);
+  await expect(page.locator('[data-check="billed"]')).toHaveClass(/walk-problem/);
+  await expect(page.locator('[data-check="personal"]')).toHaveText("Personal: Read OK just now Read on its own schedule.");
+  await expect(page.locator(".walk-check-summary")).toHaveText("Checked just now.");
+  await expect(check, "the button is back").toHaveText(labels.checkLabel);
+  await expect(pick(page, "billed").locator(".walk-pick-lastread")).toHaveText(CHECK_REFUSED);
+  // It reads what is saved, and leaves what is typed.
+  await expect(page.locator("#walk-username")).toHaveValue("typed-user");
+  await expect(secret(page)).toHaveValue("github_pat_typed");
+  expect(await calls(page, "settings_check_source")).toEqual([{ command: "settings_check_source", args: { kind: "copilot" } }]);
+  expect(await writesOf(page), "a Check writes nothing").toEqual(["settings_check_source"]);
 });

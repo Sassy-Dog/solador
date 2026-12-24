@@ -375,16 +375,11 @@ function focusHeading() {
 }
 
 /** Whether choosing `page` in the list means the page already open, as it is.
- *  Not All sources, which drops its filter, nor an editor that is not the
- *  source's own page (an account's steps go back to its card), nor a source
- *  being removed, which goes back to its first step. In a narrow window the
- *  list covers a page still being filled in, so Add source counts. */
+ *  Not All sources, which drops its filter. In a narrow window the list covers
+ *  a page still being filled in, so Add source counts. */
 function alreadyOpen(page) {
   if (page !== S.page || page === "sources") return false;
-  if (page === "add-source") return narrow.matches;
-  if (!page.startsWith("source:")) return true;
-  if (S.walk && !S.walk.form && !S.walk.picked.size) return false;
-  return Boolean(editorFor(page)?.walk) === Boolean(S.editor?.walk);
+  return page !== "add-source" || narrow.matches;
 }
 
 /** One entry of the list. Its words, badge and status are Rust's. */
@@ -1980,16 +1975,11 @@ function leave(next, ticks) {
 /** The row a `source:` page is for, or undefined once it is gone. */
 const sourceRow = (page) => S.view.connections.rows.find((row) => `source:${row.id}` === page);
 
-/** What a source's page edits. A saved account's page is its card (repos, pause,
- *  organizations); the card's own "Token and organizations…" opens the steps. */
-function editorFor(page) {
-  const row = sourceRow(page);
-  if (!row) return null;
-  return row.kind === "account" ? { ...row, walk: undefined, card: true } : { ...row };
-}
+/** What a source's page edits: its row. */
+const editorFor = (page) => sourceRow(page) || null;
 
 /** Puts a page on screen, dropping everything typed or fetched on the last one.
- *  `editor` names what an id alone cannot: a blank form, an account's steps. */
+ *  `editor` names what an id alone cannot: a blank form, or steps. */
 function showPage(page, { route = null, editor = null } = {}) {
   S.page = page;
   S.editor = editor || editorFor(page);
@@ -2054,9 +2044,8 @@ function openConnection(entry) {
   const saved = S.view.connections.rows.find((row) =>
     entry.entityId ? row.id === entry.id : row.kind === entry.kind && !row.entityId);
   const page = entry.kind === "unattributed" ? "sources" : saved ? `source:${saved.id}` : "add-source";
-  // An added source with one configuration has a page of its own, whichever
-  // list it was chosen from.
-  goTo(page, { route: S.route, editor: saved && !entry.entityId ? null : { ...entry } });
+  // An added source has a page of its own, whichever list it was chosen from.
+  goTo(page, { route: S.route, editor: saved ? null : { ...entry } });
 }
 
 // A host's agent-release line (#489), painted the same in the host's editor and
@@ -2195,9 +2184,6 @@ function startWalk(entry, { form = false } = {}) {
     pick: !fixed,
     picked: new Set(on),
     pickedStart: new Set(on),
-    // Rust says so when a source can exist with every part off (Sentry's token
-    // alone); otherwise a source is added when one of its parts is on.
-    added: entry.walk.added ?? parts.some(part => part.on),
     index: 0,
     secret: "",
     // Two intents, never a credential (#911): forget the stored key, and the
@@ -2208,8 +2194,8 @@ function startWalk(entry, { form = false } = {}) {
     inputs,
     inputsStart: { ...inputs },
     addTile: true,
-    // Whether Ready's offer to remove the tiles a save leaves with no source is
-    // ticked; it starts ticked, and only `finishWalk` sends it.
+    // Whether the page's question also removes the tiles its save leaves with
+    // no source; it starts ticked.
     dropTiles: true,
     // What Next refused: a key's own sentence, and each blank required input's
     // by id. `refusal` is Finish's, which Rust worded.
@@ -2285,40 +2271,12 @@ function walkReuseAddress(parts, walk) {
   return "";
 }
 
-/** Whether Finish may be offered before Ready: the source is already added,
- *  something is picked (a removal goes through its Ready step, which names it),
- *  no tile is on offer to add or to remove (Ready is where the operator accepts
- *  or declines one, and Finish would otherwise do it unasked), and every picked part has what
- *  it needs. A key is stored or typed, every
- *  required input is filled, and a part that asks for nothing (a plan
- *  opt-in) was already on, because its step is the consent. Rust's Finish is
- *  still the only validation; a refusal keeps the steps open. */
-function walkCanFinish(entryWalk, walk) {
-  const { parts, tile } = entryWalk;
-  if (!walk.added || !walk.picked.size) return false;
-  if (walkTileOffers(parts, tile, walk).length) return false;
-  // Ready is where a stored key's reuse at a new address is confirmed.
-  if (walkReuseAddress(parts, walk)) return false;
-  // Ready is also where a tile a save leaves with no source is offered for
-  // removal, ticked: Finish here would take it unasked.
-  if (walkTileRemovals(entryWalk, walk).length) return false;
-  return pickedParts(parts, walk).every(part => {
-    const inputs = part.inputs || [];
-    if (!part.secret && !inputs.length) return part.on;
-    const keyed = !part.secret || !part.secret.missing || part.secret.stored || walk.secret.trim() !== "";
-    return keyed && inputs.filter(input => input.required)
-      .every(input => String(walk.inputs[input.id] ?? "").trim() !== "");
-  });
-}
-
 /** Whether a typed value differs from what the steps opened with. */
 const walkInputsEdited = walk =>
   Boolean(walk) && Object.keys(walk.inputs).some(id => walk.inputs[id] !== walk.inputsStart[id]);
 
-/** Whether the ticked parts differ from what the draft opened with. In the
- *  steps a removal (nothing ticked) is not work to lose: it is one press to ask
- *  for again. */
-const walkPicksEdited = walk => Boolean(walk) && (walk.form || walk.picked.size > 0) &&
+/** Whether the ticked parts differ from what the draft opened with. */
+const walkPicksEdited = walk => Boolean(walk) &&
   (walk.picked.size !== walk.pickedStart.size || [...walk.picked].some(id => !walk.pickedStart.has(id)));
 
 /** One typed, non-secret value. It lives in the draft, so it survives Back and
@@ -2394,7 +2352,7 @@ function walkPickStep(parts, walk, onChange) {
 }
 
 /** The key and the plain inputs `part` asks for, on a step or a page. */
-function partFields(part, walk, onEnter, onEdit) {
+function partFields(part, walk, onEnter, onEdit = () => {}) {
   const content = [];
   if (part.secret) {
     const input = textInput("", "password");
@@ -2433,7 +2391,7 @@ function partFields(part, walk, onEnter, onEdit) {
 }
 
 /** The inputs `part` keeps behind Advanced options, if it has any. */
-function partAdvanced(part, walk, onEnter, onEdit) {
+function partAdvanced(part, walk, onEnter, onEdit = () => {}) {
   const extra = (part.inputs || []).filter(item => item.advanced);
   if (!extra.length) return [];
   const more = advanced(
@@ -2458,9 +2416,8 @@ function partProblems(parts, walk) {
   };
 }
 
-/** One part. Its status only ever comes from a source that is already on: a
- *  first walk has read nothing, because reading is what Finish consents to. */
-function walkPartStep(part, walk, labels, onEnter, onEdit = () => {}, folded = []) {
+/** One part's step: what it needs, then its fields. */
+function walkPartStep(part, walk, labels, onEnter, folded = []) {
   const content = [];
   const rest = [];
   // A part that has a `need` leads with it and keeps the rest of its help
@@ -2477,20 +2434,9 @@ function walkPartStep(part, walk, labels, onEnter, onEdit = () => {}, folded = [
     content.push(node("p", "help walk-also", labels.alsoFor.replace("{title}", other.title)));
     lead(other);
   }
-  if (part.on && part.status) content.push(node("p", "help walk-status", part.status));
-  // The same line the pick row shows, for each part this step carries; a part
-  // folded in is named, since the step is not about it alone.
-  for (const item of [part, ...folded]) {
-    const lastRead = lastReadNode(item, "walk-lastread");
-    if (!lastRead) continue;
-    const line = node("p", "help walk-lastread-row");
-    if (item !== part) line.append(node("strong", "walk-lastread-title", `${item.title}: `));
-    line.appendChild(lastRead);
-    content.push(line);
-  }
-  content.push(...partFields(part, walk, onEnter, onEdit));
+  content.push(...partFields(part, walk, onEnter));
   if (rest.length) content.push(disclosure("walk-more", labels.moreLabel, ...rest));
-  content.push(...partAdvanced(part, walk, onEnter, onEdit));
+  content.push(...partAdvanced(part, walk, onEnter));
   return content;
 }
 
@@ -2550,14 +2496,12 @@ function walkTileOffers(parts, tile, walk) {
   return offers;
 }
 
-/** The tiles Ready offers to remove: the candidates Rust named (the tiles only
- *  this source feeds) whose tile source no picked part still feeds. Removing
- *  the source offers every candidate; unticking parts offers only a tile source
- *  a part that was on when the steps opened fed, since a part that was already
- *  off is not being unticked. Only a source that is already added has a tile to
- *  take back. */
+/** The tiles a page's save would leave with nothing to show: the candidates
+ *  Rust named (the tiles only this source feeds) whose tile source no picked
+ *  part still feeds. Removing the source offers every candidate; unticking
+ *  parts offers only a tile source a part that was on fed, since a part that
+ *  was already off is not being unticked. */
 function walkTileRemovals(entryWalk, walk) {
-  if (!walk.added) return [];
   const sourceOf = part => (part.tile || entryWalk.tile).source;
   const fed = new Set(pickedParts(entryWalk.parts, walk).map(sourceOf));
   const was = new Set(entryWalk.parts.filter(part => part.on).map(sourceOf));
@@ -2596,24 +2540,11 @@ const reuseUnconfirmed = (parts, walk) => walkReuseAddress(parts, walk) !== walk
 
 function walkReadyStep(entryWalk, walk, labels) {
   const { parts, tile } = entryWalk;
-  const removals = walkTileRemovals(entryWalk, walk);
-  if (!walk.picked.size) {
-    const content = [help(entryWalk.removeHelp || labels.removeHelp)];
-    // A removal says what happens to the tile either way: the tick, or Rust's
-    // sentence for why there is none to offer.
-    if (removals.length) content.push(walkRemoveTick(removals, walk, labels));
-    else if (entryWalk.removeKeeps) content.push(help(entryWalk.removeKeeps));
-    return content;
-  }
   const summary = node("ul", "walk-summary");
   for (const part of parts) {
     const on = walk.picked.has(part.id);
-    // A part that was on and is now unticked is turned off by Finish; one that
-    // never was has nothing to say beyond "not set up".
-    const turnsOff = !on && part.on;
-    summary.appendChild(node("li", on ? null : turnsOff ? "walk-off walk-turns-off" : "walk-off",
-      on ? `\u2713 ${part.ready}`
-        : `\u2014 ${part.ready}: ${turnsOff ? labels.turnsOff : labels.notSetUp}`));
+    summary.appendChild(node("li", on ? null : "walk-off",
+      on ? `\u2713 ${part.ready}` : `\u2014 ${part.ready}: ${labels.notSetUp}`));
   }
   const content = [help(labels.readyHelp), summary];
   content.push(...reuseConfirm(parts, walk, render));
@@ -2629,7 +2560,6 @@ function walkReadyStep(entryWalk, walk, labels) {
     offer.append(box, node("span", null, text));
     content.push(offer);
   }
-  if (removals.length) content.push(walkRemoveTick(removals, walk, labels));
   return content;
 }
 
@@ -2642,7 +2572,7 @@ async function sendSource(entry, walk) {
   const forgetKey = walk.forgetKey && picked.some(part => part.secret?.stored && part.secret.forget);
   const reuseUrl = reuseUnconfirmed(parts, walk) ? "" : walk.reuseUrl;
   // The tiles Rust named that this save leaves with no source, unless declined.
-  const removeTiles = walk.dropTiles ? walkTileRemovals(entry.walk, walk).map(item => item.id) : [];
+  const removeTiles = walk.form && walk.dropTiles ? walkTileRemovals(entry.walk, walk).map(item => item.id) : [];
   // Only a picked part's inputs are sent; an unpicked part's are forgotten.
   const inputs = Object.fromEntries(
     picked.flatMap(part => (part.inputs || []).map(input => [input.id, walk.inputs[input.id]])),
@@ -2675,6 +2605,25 @@ async function sendSource(entry, walk) {
   }
 }
 
+/** The overview's setup list as Rust chooses it now, when that is the list this
+ *  page was opened from: a source just saved may no longer belong on it. `null`
+ *  for any other page. */
+async function setupListAgain() {
+  if (!S.route?.rows || !S.routeAsk) return null;
+  try {
+    const view = await callRust("settings_view", { route: S.routeAsk }, "sample-settings.json");
+    return view?.connectionRoute || S.route;
+  } catch { return S.route; }
+}
+
+/** Leaves a saved source for All sources, or for the setup `list`. */
+function showSources(list) {
+  S.walk = null;
+  S.page = "sources";
+  S.editor = null;
+  if (list) S.route = list;
+}
+
 /** The steps' Finish. A refusal leaves them open with the choices and the key
  *  intact. */
 async function finishWalk(entry, control) {
@@ -2682,7 +2631,6 @@ async function finishWalk(entry, control) {
   control.disabled = true;
   // What Next or an earlier Finish refused is stale once Finish is tried again.
   clearWalkProblems(walk);
-  const picked = pickedParts(entry.walk.parts, walk);
   const previous = new Set(S.view.connections.rows.map(row => row.id));
   const result = await sendSource(entry, walk);
   if (!result) {
@@ -2693,43 +2641,30 @@ async function finishWalk(entry, control) {
     return;
   }
   if (!result.saved) walk.refusal = result.status || "";
-  // A page of rows chosen by Rust (the overview's setup chip) is Rust's to
-  // choose again: the saved row may no longer belong on it.
-  const fresh = result.saved && S.walk === walk && S.route?.rows && S.routeAsk
-    ? await callRust("settings_view", { route: S.routeAsk }, "sample-settings.json") : null;
+  const list = result.saved && S.walk === walk ? await setupListAgain() : null;
   // Only while these steps are still on screen: an operator who has gone to
   // another page stays there, with what they typed.
   if (result.saved && S.walk === walk) {
-    S.walk = null;
-    S.page = "sources";
-    S.editor = null;
-    if (fresh?.connectionRoute) S.route = fresh.connectionRoute;
-    // An account that is still there lands on its card, where its repos are
-    // tracked; a removal lands on the list.
-    if (picked.length && "row" in entry.walk) {
-      const rows = result.settings.connections.rows;
-      const saved = walk.entity
-        ? rows.find(row => row.entityId === walk.entity)
-        : rows.find(row => row.kind === walk.kind && !previous.has(row.id));
-      if (saved) {
-        S.page = `source:${saved.id}`;
-        S.editor = { ...saved, walk: undefined, card: true };
-      }
+    const { rows } = result.settings.connections;
+    const saved = rows.find(row => row.kind === walk.kind && (row.entityId ? !previous.has(row.id) : true));
+    // Back to the setup list it came from, or on to its own page.
+    if (list || !saved) showSources(list);
+    else {
+      S.walk = null;
+      S.page = `source:${saved.id}`;
+      S.editor = saved;
     }
+    focusAfter(() => document.querySelector("#settingsBody h2"));
   }
   apply(result);
   if (result.saved) revealCurrent();
 }
 
-/** The steps of a source that has any. A source with one configuration has
- *  its steps on the catalog entry, which its row and Add source both open; a
- *  source with rows (GitHub) carries its own `walk` on each row, filled from
- *  that row, and Add source opens the catalog's blank one. */
+/** The steps that add a source, from its catalog entry. Once it is added it has
+ *  a page instead (`sourcePage`). */
 function walkEditor(entry) {
   const labels = S.view.connections.walkLabels;
   const { parts } = entry.walk;
-  // One draft per row: steps opened on another account start from that one.
-  if (S.walk && S.walk.entity !== (entry.entityId ?? null)) S.walk = null;
   S.walk ||= startWalk(entry);
   const walk = S.walk;
   const steps = walkSteps(parts, walk);
@@ -2758,59 +2693,31 @@ function walkEditor(entry) {
     render();
   };
 
-  // A removal is the Ready step of an added source with nothing picked.
-  const removing = step === "ready" && !walk.picked.size;
   const forward = step === "ready"
-    ? button(removing ? labels.removeFinishLabel : labels.finishLabel, "primary walk-finish")
+    ? button(labels.finishLabel, "primary walk-finish")
     : button(labels.nextLabel, "primary walk-next");
   forward.dataset.walkFocus = "true";
   if (step === "ready") forward.addEventListener("click", () => finishWalk(entry, forward));
   else forward.addEventListener("click", advance);
-  // An added source may have everything unticked: that is how it is removed.
   // Ready's Finish waits for the operator to confirm a stored key's new address.
   const unconfirmed = () => step === "ready" && reuseUnconfirmed(parts, walk);
   const allowForward = () => {
-    forward.disabled = (step === "pick" && !walk.picked.size && !walk.added) || unconfirmed();
+    forward.disabled = (step === "pick" && !walk.picked.size) || unconfirmed();
   };
   allowForward();
 
-  // Finish beside Next, once an added source's picked parts already have
-  // everything they need; it sends what Ready's Finish would.
-  const early = button(labels.finishLabel, "walk-finish-early");
-  early.addEventListener("click", () => finishWalk(entry, early));
-  const allowEarly = () => { early.hidden = step === "ready" || !walkCanFinish(entry.walk, walk); };
-  allowEarly();
-
   const heading = step === "pick" ? labels.pickHeading
     : step !== "ready" ? part.title
-    : walk.picked.size ? labels.readyHeading : labels.removeTitle.replace("{title}", entry.walk.removeName ?? entry.title);
+    : labels.readyHeading;
   const content = step === "pick"
-    ? walkPickStep(parts, walk, () => { paintProgress(); allowForward(); allowEarly(); })
+    ? walkPickStep(parts, walk, () => { paintProgress(); allowForward(); })
     : step === "ready" ? walkReadyStep(entry.walk, walk, labels)
-    : walkPartStep(part, walk, labels, advance, allowEarly, walkFolded(parts, walk)[part.id] || []);
+    : walkPartStep(part, walk, labels, advance, walkFolded(parts, walk)[part.id] || []);
 
   const cancel = button(labels.cancelLabel, "walk-cancel");
   cancel.addEventListener("click", () => goTo("sources"));
   const actions = node("div", "row walk-actions");
   actions.appendChild(cancel);
-  // A one-part source's steps are just Ready once Remove clears the picks.
-  if (walk.added && walk.index === 0 && step !== "ready") {
-    const remove = button(labels.removeLabel, "discard walk-remove");
-    remove.addEventListener("click", () => {
-      walk.picked.clear();
-      walk.secret = "";
-      clearWalkProblems(walk);
-      walk.index = walkSteps(parts, walk).length - 1;
-      render();
-    });
-    actions.appendChild(remove);
-  }
-  // An existing account's repos are tracked on its card, not in these steps.
-  if (entry.walk.cardLabel && walk.index === 0 && step !== "ready") {
-    const card = button(entry.walk.cardLabel, "walk-card");
-    card.addEventListener("click", () => openConnection({ ...entry, walk: undefined, card: true }));
-    actions.appendChild(card);
-  }
   actions.appendChild(node("span", "grow"));
   if (walk.index > 0) {
     const back = button(labels.backLabel, "walk-back");
@@ -2821,15 +2728,14 @@ function walkEditor(entry) {
     });
     actions.appendChild(back);
   }
-  actions.append(early, forward);
+  actions.append(forward);
 
   const page = node("div", "walk");
   page.dataset.step = step;
   // Finish's refusal, where Finish is: the top bar's status line is too small
   // and too far to be the only place it is said.
   const refusal = walk.refusal ? [node("p", "help walk-problem", walk.refusal)] : [];
-  const check = entry.walk.checkable && step !== "ready" ? [walkCheck(entry, walk)] : [];
-  page.append(progress, node("h2", null, heading), ...check, ...content, ...refusal, actions);
+  page.append(progress, node("h2", null, heading), ...content, ...refusal, actions);
   // A render replaces the page, so keyboard focus would fall back to the top.
   // Only if nothing in the new page has taken it since: the frame can land after
   // the operator (or a fast test) has already clicked into another field, and
@@ -2843,8 +2749,7 @@ function walkEditor(entry) {
     // From the heading, the page stays at its top: the control may be far down.
     page.querySelector("[data-walk-focus]")?.focus({ preventScroll: page.contains(at) });
   });
-  // OpenClaw's status and Device Pairing are live session state, not a step:
-  // they sit below the steps whichever step is open.
+  // Live session state, not a step, so it sits below whichever step is open.
   return entry.kind === "openclaw" ? [page, openclawPairing(S.view.openclaw)] : [page];
 }
 
@@ -3134,6 +3039,7 @@ async function sendPage(entry, removing) {
   const page = document.querySelector(".source-page");
   page.disabled = true;
   const result = await sendSource(entry, removing ? removalOf(walk) : walk);
+  const list = result?.saved && S.walk === walk ? await setupListAgain() : null;
   walk.saving = false;
   walk.ask = null;
   // Handed to Rust, so gone from here, whatever the answer.
@@ -3147,6 +3053,8 @@ async function sendPage(entry, removing) {
       walk.refusal = result.status || "";
       walk.refusedRemoval = removing;
     }
+    // Set up now, so on to what is left on the list it was opened from.
+    if (list && !list.rows.includes(S.page.slice("source:".length))) showSources(list);
     // The buttons were locked, so they dropped focus; unless it has gone
     // elsewhere since.
     const at = document.activeElement;
@@ -3179,12 +3087,9 @@ function connectionEditor() {
   const t = S.view.connections;
   const entry = S.editor;
   const current = entry.id ? t.rows.find(row => row.id === entry.id) : null;
-  // An account's card is where its repos are tracked; every other editor of a
-  // source with steps is the steps. A row that carries its own steps (an
-  // account's) opens those, and a source with one configuration opens the
-  // catalog's.
-  // An added This machine is the exception: its row opens a small editor, since
-  // a toggle that saves at once does not belong inside steps saved at Finish.
+  // A source with a form of its own: an account's is on its row, any other's on
+  // its catalog entry. One that is added is a page, one that is not is steps.
+  // This machine has nothing to fill in, only a toggle that saves at once.
   const stepped = current && entry.kind === "local" ? null
     : current?.walk ? current
     : t.catalog.find(item => item.kind === entry.kind && item.walk);

@@ -233,15 +233,9 @@ export async function openConnection(page, id) {
   await page.locator(`[data-connection="${id}"]`).click();
 }
 
-/** An account's card: a saved account's row opens it directly. */
+/** An account's page. */
 export async function openAccountCard(page, id) {
   await openConnection(page, `account:${id}`);
-}
-
-/** An account's steps: its row opens the card, and the card's button leads to them. */
-export async function openAccountSteps(page, id) {
-  await openAccountCard(page, id);
-  await page.locator(".edit-account").click();
 }
 
 export async function addConnection(page, kind) {
