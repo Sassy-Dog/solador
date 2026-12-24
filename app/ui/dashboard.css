@@ -167,6 +167,56 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* Fit window to tiles and the narrow arrow that opens its menu. */
+.db-chrome .db-fit {
+  position: relative;
+  display: flex;
+}
+:is(#dashboardOverview, #fullView) > .db-chrome button.db-fit-more {
+  width: 16px;
+  padding: 5px 0;
+}
+.db-chrome .db-fit-more svg {
+  width: 14px;
+}
+.db-chrome .db-fit-more[aria-expanded="true"] .db-tooltip {
+  visibility: hidden;
+}
+.db-chrome .db-fit-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  min-width: 130px;
+  padding: 3px;
+  background: var(--db-raised);
+  border: 1px solid var(--db-line);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 45%);
+}
+.db-chrome .db-fit-menu[hidden] {
+  display: none;
+}
+.db-chrome .db-fit-menu button {
+  justify-content: flex-start;
+  text-align: left;
+  padding: 4px 8px 4px 24px;
+  position: relative;
+  color: var(--db-text);
+  background: transparent;
+  border-color: transparent;
+}
+.db-chrome .db-fit-menu button:is(:hover, :focus-visible) {
+  background: var(--db-panel);
+  border-color: var(--db-line);
+}
+.db-chrome .db-fit-menu [aria-checked="true"]::before {
+  content: "✓" / "";
+  position: absolute;
+  left: 8px;
+}
 .db-chrome .db-tooltip {
   position: absolute;
   z-index: 10;

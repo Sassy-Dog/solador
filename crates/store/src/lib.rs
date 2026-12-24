@@ -1683,6 +1683,7 @@ mod tests {
             antigravity_plan_usage_enabled: true,
             // On, off its default, so the round trip proves it persists.
             show_window_size: true,
+            autosize_window: true,
             layout_breakpoints: LayoutBreakpoints {
                 compact_max_px: 760,
                 wide_min_px: 1440,

@@ -215,6 +215,7 @@ test("Fit window to tiles sends the measured content height from either view, an
   const measured = () => page.evaluate(() => ({
     contentHeight: Math.ceil(document.body.getBoundingClientRect().height),
     viewportHeight: document.documentElement.clientHeight,
+    auto: false,
   }));
 
   await fit.click();

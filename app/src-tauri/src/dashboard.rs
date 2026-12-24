@@ -2437,6 +2437,13 @@ pub(crate) fn labels() -> Value {
         ("cockpitFailed", COCKPIT_LOAD_FAILED),
         ("tileReadFailed", TILE_READ_FAILED),
         ("fitHeight", "Fit window to tiles"),
+        ("fitMenu", "Window size options"),
+        ("fitNow", "Fit now"),
+        ("autosize", "Autosize"),
+        (
+            "autosizeOff",
+            "Autosize is off because the window's height was changed.",
+        ),
         ("edit", "Edit dashboard"),
         ("done", "Done editing"),
         ("add", "Add tile"),

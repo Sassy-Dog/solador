@@ -3428,6 +3428,7 @@ fn dashboard_view_in(width: f64, app: &App) -> Value {
         settings.layout_breakpoints,
     );
     view["windowSize"] = crate::settings::window_size_readout(&settings);
+    view["autosize"] = json!(settings.autosize_window);
     view["tilesGroup"] = tiles_group(app);
     // The version an update is waiting for, or null: the gear marks itself
     // from this, in words Rust put in `labels.settingsUpdate`.
@@ -5843,6 +5844,43 @@ fn settings_set_show_window_size(enabled: bool, state: tauri::State<'_, Arc<App>
         )
     };
     settings_response(&state, status)
+}
+
+/// Save whether the window follows its content. A save that fails changes
+/// nothing.
+fn set_autosize(app: &App, on: bool) -> Result<(), String> {
+    let mut store = app.store.lock().expect("store poisoned");
+    let was = std::mem::replace(&mut store.settings_mut().autosize_window, on);
+    store.save().map_err(|error| {
+        store.settings_mut().autosize_window = was;
+        format!("Could not save the autosize setting: {error}")
+    })
+}
+
+/// Autosize, on or off, from the menu beside Fit window to tiles.
+#[tauri::command]
+fn window_set_autosize(
+    enabled: bool,
+    window: tauri::WebviewWindow,
+    autosize: tauri::State<'_, window_fit::Autosize>,
+    state: tauri::State<'_, Arc<App>>,
+) -> Result<(), String> {
+    set_autosize(&state, enabled)?;
+    autosize.set(&window, enabled);
+    Ok(())
+}
+
+/// The window's height was changed by hand, so autosize is off whether or not
+/// that can be saved.
+fn autosize_dragged_off(app: &App) {
+    if let Err(error) = set_autosize(app, false) {
+        eprintln!("{error}");
+        app.store
+            .lock()
+            .expect("store poisoned")
+            .settings_mut()
+            .autosize_window = false;
+    }
 }
 
 /// Update the two overview layout breakpoint cutoffs (Compact ↔ Standard and
@@ -8595,6 +8633,7 @@ fn dump_dashboard_with(
     // The real payload's shape, off as in a fresh store: an e2e spec that wants
     // the readout turns it on in its own copy.
     view["windowSize"] = crate::settings::window_size_readout(&cadences);
+    view["autosize"] = json!(cadences.autosize_window);
     // Every source is set up here, so each type with no tile has a page.
     let fed: Vec<&str> = dashboard::SOURCES.iter().map(|(id, _)| *id).collect();
     view["tilesGroup"] = dashboard::tiles_group(&layout_tiles(layout.clone()), Some(&fed));
@@ -9311,6 +9350,7 @@ fn main() {
         .setup({
             let app = Arc::clone(&app);
             move |shell| {
+                use tauri::Manager as _;
                 // Before the handle, deliberately: `deliver_banners` drops
                 // every notice until the handle exists, so claiming the
                 // notification identity here is provably ahead of the first
@@ -9321,6 +9361,18 @@ fn main() {
                 // The poll loops are already running; this is the moment they
                 // gain a way to reach the OS.
                 let _ = app.handle.set(shell.handle().clone());
+                let autosize = window_fit::Autosize::new(
+                    app.store
+                        .lock()
+                        .expect("store poisoned")
+                        .settings()
+                        .autosize_window,
+                );
+                if let Some(window) = shell.get_webview_window("main") {
+                    let app = Arc::clone(&app);
+                    autosize.watch(&window, move || autosize_dragged_off(&app));
+                }
+                shell.manage(autosize);
                 // The launch update check (#308), and the ONLY automatic one.
                 // After the handle, necessarily: it is what `updater()` is
                 // reached through, and what the banner is delivered over.
@@ -9395,6 +9447,7 @@ fn main() {
             settings_set_status_vendor_enabled,
             settings_remove_status_vendor,
             window_fit::window_fit_height,
+            window_set_autosize,
             title_bar::window_chrome,
         ])
         .run(tauri::generate_context!())

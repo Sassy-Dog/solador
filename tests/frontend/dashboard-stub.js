@@ -295,6 +295,13 @@ export async function openDashboard(page, baseURL, expanded = false, prepare = n
               return project();
             }
             if (command === "window_fit_height" && window.__FAIL_FIT__) throw "Couldn't fit the window: exit full screen first";
+            // `false`: not on screen, so an automatic fit was skipped.
+            if (command === "window_fit_height") return !(args.auto && window.__OFF_SCREEN__);
+            if (command === "window_set_autosize") {
+              if (window.__REFUSE_AUTOSIZE__) throw window.__REFUSE_AUTOSIZE__;
+              original.autosize = args.enabled;
+              return null;
+            }
             // `title_bar.rs`'s answer: null where the native title bar stays,
             // which is every test but the ones that set the macOS one.
             if (command === "window_chrome") return window.__WINDOW_CHROME__ ?? null;
