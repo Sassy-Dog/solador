@@ -47,6 +47,11 @@
   at the window's width (a second card only when each gets 320pt, at most 4), dropping LONGEST
   below 380pt and JOBS below 300pt; its Sections keep every column and repeat
   an owner's header at the top of a column that continues it.
+  An owner can be **minimized** in a tile (`minimize.rs`): its repos leave that tile,
+  its Detail and its Full view, and the header stays, as its name and totals or, with
+  the tile's **Minimized owners show** (`minimizedOwners`) on `nothing`, as
+  `Minimized` alone. The totals, the panel's counts and its alerts still include
+  them. An approval notification for a repo that no open tile names does not name it.
   The org's runners are walked the same way (`org_runners`: 100 per page,
   `Link: rel="next"`, de-duplicated by `id`, refused past `RUNNERS_PAGE_CAP`
   pages with `TooManyToCount`): the roster reads a fetch as the complete
