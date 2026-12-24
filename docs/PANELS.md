@@ -209,8 +209,8 @@
   neither half is set up, and the halves are not in `apis`. The
   **organization half owns no credential**: it is a flag
   (`copilot_org_enabled`) that reads the **Actions billing** token and
-  organization fresh on every pass and keeps neither, so its part is refused at
-  Finish until Actions billing is set up (`store::source_save::Requires`, a
+  organization fresh on every pass and keeps neither, so its part is refused
+  until Actions billing is set up (`store::source_save::Requires`, a
   read-only precondition that never writes or deletes that token). Removing
   Actions billing drops the figure on the same frame, and the half then reads `—`
   and says `Actions billing isn't set up` (a `⚠` line named `Additional usage · {organization}`, or plain `Additional usage` until a login is known);
@@ -592,8 +592,8 @@
   empty body under "all clear". `ServiceStatuses::watching` forgets the readings
   of a vendor that leaves the set, which is what stops a re-added vendor
   rendering the status it had when it left — the same rule `StatusWatch` applies
-  to its baseline, and what keeps #297's seed-don't-alert true. Finishing a
-  source's steps wakes the Services loop, because any part of it can add or
+  to its baseline, and what keeps #297's seed-don't-alert true. Saving a
+  source wakes the Services loop, because any part of it can add or
   remove a watched vendor. The panel carries a
   **staleness footer** on `ServiceStatuses`' last-success clock against
   `stale_after_for_cadence` of the Services cadence. A pass succeeds when it

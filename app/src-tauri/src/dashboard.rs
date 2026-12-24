@@ -69,7 +69,7 @@ pub fn default_layout() -> DashboardLayout {
     DashboardLayout::shipped()
 }
 
-/// `layout` with a tile of `source` appended, sized like Add a tile's draft, or
+/// `layout` with a tile of `source` appended, sized as Add a tile sizes one, or
 /// `None` when it already has one. A hidden tile counts: the operator hid it,
 /// and a second one would undo that.
 pub fn with_source_tile(layout: &DashboardLayout, source: &str) -> Option<DashboardLayout> {

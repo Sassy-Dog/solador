@@ -1,6 +1,6 @@
 // The overview receives finished rows, scopes, attention, and copy from Rust.
-// Tile edits are persisted before they appear; polling never replaces a draft
-// form. Existing detailed renderers remain the destination for deeper work.
+// Tile edits are persisted before they appear; polling never replaces what
+// is being typed. Existing detailed renderers remain the destination for deeper work.
 (function () {
   const root = document.getElementById("dashboardOverview");
   const fullView = document.getElementById("fullView");

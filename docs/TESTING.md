@@ -328,7 +328,7 @@ input ended out of view). Both passed the Chromium suite.
 `test("...", { tag: "@webkit" }, async ({ page }) => { ... })`. The selection
 rule for the focus half: a refresh-focus spec focuses an element, waits for a
 `dashboard_view` read from the 1 s interval, then asserts focus. Tagged today
-(81 specs in six files; the two width loops, in `status-layout.spec.js` and
+(84 specs in seven files; the two width loops, in `status-layout.spec.js` and
 `tile-settings.spec.js`, that file's touch loop and the layout loop in
 `minimize.spec.js` count as two each):
 
@@ -383,6 +383,9 @@ rule for the focus half: a refresh-focus spec focuses an element, waits for a
   back to the field after Keep editing (two); and five for Escape (leaving at the same
   scroll position, asking first, clearing the repo search, and not closing the
   Full view underneath, pressed or held);
+- three source-page specs (`source-page.spec.js`): fields locked during a save
+  and focus back on Save after it; Cancel on the turn-off question; and the repo
+  search keeping its focus and text while the page redraws;
 - the three #957 press specs: a press held across the 1 s repaint (dragged off,
   and released on the button), a Space press whose focus moves away, and a
   release that is never reported;

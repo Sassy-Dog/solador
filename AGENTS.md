@@ -165,9 +165,10 @@ Detail for each is in `docs/APP-INTERNALS.md` and `docs/PANELS.md`.
   Copilot's organization half owns no key: it reads the Actions billing token
   and organization, and its part is refused until those are set up
   (`store::source_save::Requires`).
-  `settings_save_source` applies a source's steps at Finish through
+  Steps add a source; an added one is a page (`sourcePage`). Finish and Save changes both go to
+  `settings_save_source`, which applies them through
   `store::source_save`, and whatever can refuse runs before its first write.
-  GitHub's steps are keyed by the account's row as well as by kind (`row`);
+  GitHub's are keyed by the account's row as well as by kind (`row`);
   a new account has no row until Finish.
 - **Where a setting lives**: a tile's own, and what its type shares, on its page in
   Settings → Tiles (saved on change, no Apply; `app/ui/fields.js`), source credentials
