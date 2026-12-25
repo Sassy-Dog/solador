@@ -736,6 +736,57 @@ mod tests {
         assert_eq!(second.summary.month_pace, None);
     }
 
+    /// Both passes list no prior files, the first because there is no export and
+    /// the second because the listing failed, so their fingerprints match. That
+    /// must not pass for a cache hit and hide the failure.
+    #[tokio::test]
+    async fn a_listing_that_starts_failing_is_reported_when_nothing_else_changed() {
+        let mtd = mtd_path("202606151800");
+        let blobs = StubBlobFetcher::new(&[(&mtd, "resourceGroupName,costInUsd\nrg-a,42")]);
+        let first = fetch_summary(&blobs, utc(2026, 6, 15, 19, 0), None)
+            .await
+            .expect("should fetch");
+        assert_eq!(first.prior_error, None);
+
+        let failing = FailingBlobFetcher {
+            inner: blobs,
+            list: Some(PRIOR_PREFIX),
+            ..FailingBlobFetcher::default()
+        };
+        let second = fetch_summary(&failing, utc(2026, 6, 15, 23, 0), Some(&first))
+            .await
+            .expect("should fetch");
+        assert_eq!(second.fingerprint, first.fingerprint);
+        assert!(second.prior_error.is_some());
+    }
+
+    /// The newest prior-month run has only its manifest so far. The figure
+    /// exists and was not read, so it is kept and said, not dropped as missing.
+    #[tokio::test]
+    async fn a_prior_month_run_still_being_written_keeps_the_figure() {
+        let (mtd, prior) = (mtd_path("202606151800"), prior_path("202606151800"));
+        let mtd_row = (mtd.as_str(), "resourceGroupName,costInUsd\nrg-a,10");
+        let prior_row = (prior.as_str(), "resourceGroupName,costInUsd\nrg-a,100");
+        let first = fetch_summary(
+            &StubBlobFetcher::new(&[mtd_row, prior_row]),
+            utc(2026, 6, 15, 19, 0),
+            None,
+        )
+        .await
+        .expect("should fetch");
+
+        let manifest = format!("{PRIOR_PREFIX}/20260501-20260531/202606161800/g/_manifest.json");
+        let writing = StubBlobFetcher::new(&[mtd_row, prior_row, (&manifest, "{}")]);
+        let second = fetch_summary(&writing, utc(2026, 6, 16, 18, 1), Some(&first))
+            .await
+            .expect("should fetch");
+        assert_eq!(second.summary.spend_prior_month, Some(100.0));
+        assert!(matches!(
+            second.prior_error,
+            Some(AzureCostError::NoCsv { .. })
+        ));
+    }
+
     /// A figure kept through a failed listing goes once the listing answers and
     /// holds no export: from then on it is missing, not unread.
     #[tokio::test]

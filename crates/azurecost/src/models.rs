@@ -94,7 +94,9 @@ pub struct CostSummary {
 /// Cost Management writes every run to a fresh timestamped folder, so a changed
 /// path set means new data landed. Unchanged, the cheap blob *list* is all a
 /// poll needs — no partition bodies, which is the whole point (a poll that
-/// re-downloaded every partition every four hours moved ~161 GB/month).
+/// re-downloaded every partition every four hours moved ~161 GB/month). The
+/// exception is a prior month the last pass could not read
+/// ([`FetchResult::prior_error`]), whose own files are tried again.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExportFingerprint {
     pub mtd: Vec<String>,

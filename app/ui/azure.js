@@ -214,7 +214,7 @@ function renderAzure(payload) {
 
   // How old the headline is — a DIFFERENT question from the warning above, and
   // deliberately a different element. `payload.footer` says the poller failed
-  // or is late; `payload.freshness` says the dollars on screen were measured
+  // or is late, or could not read the prior month; `payload.freshness` says the dollars on screen were measured
   // 23h ago. Rust classifies the age against this panel's cadence
   // (`Freshness::classify`) and hands over the finished line, so nothing here
   // compares an age to a threshold — a second rule in this file could disagree

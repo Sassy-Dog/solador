@@ -2244,7 +2244,8 @@ see [the plans' own limits](#the-plans-own-limits). Azure cost is its own loop
 on 4h (`azurecost::POLL_INTERVAL`, its default since the cadence became the
 operator's in [#301](https://github.com/Sassy-Dog/solador/issues/301)), because
 the export is published about once a day and the crate's fingerprint cache makes
-an unchanged cycle cost one blob listing and zero partition bodies. Actions
+an unchanged cycle cost one blob listing and zero partition bodies, unless the
+last one could not read the prior month. Actions
 billing is another loop of its own (`actions_billing_loop`, hourly by default,
 floor 300s, `PanelInterval::ActionsBilling`): two reads of the org's billing
 endpoints per pass (plus the previous month's usage, as a result of its own,
@@ -2285,6 +2286,8 @@ used to hardcode, now derived so an operator who changes the interval does not
 get a warning on every healthy read), and 1.5 cycles of the panel's own cadence on the Crons and metered-provider reads (90m at their 1h default). Between
 the two edges the card shows a dated figure and no warning at all — the state
 neither field can express alone, and the reason they were not folded into one.
+On Azure Cost an otherwise empty `footer` also names a prior month that could
+not be read, on a pass that was on time and succeeded.
 
 The classification happens in exactly one place (`Freshness::classify`, against
 the operator's `PanelInterval` for that panel) and arrives as a finished
@@ -2380,7 +2383,8 @@ that is there and could not be read keeps the figure already on screen for that
 same month (`—` when there is none), names the failure in the footer
 (`⚠ prior month: …`), and is read again on the next pass: a result whose prior
 month failed is never a cache hit in `azurecost::fetch_summary`, which then
-downloads that month's files and nothing else.
+downloads that month's files, and nothing else while the month to date is
+unchanged.
 
 Two things the Claude half deliberately does not have. There is **no progress bar
 on the LAST 5H / LAST 7D token rows** — the original's `fiveHourTokenLimit` and
