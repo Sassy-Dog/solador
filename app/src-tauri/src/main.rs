@@ -4914,6 +4914,7 @@ async fn poll_azure(app: &Arc<App>) {
 
     let previous = {
         let mut state = app.azure.lock().expect("azure state poisoned");
+        state.note_source(&account, &container);
         state.begin();
         state.cached()
     };

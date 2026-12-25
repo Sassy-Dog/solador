@@ -192,6 +192,8 @@ pub struct AzureState {
     /// [`azurecost::fetch_summary`] so an unchanged export downloads not one
     /// partition body.
     cache: Option<azurecost::FetchResult>,
+    /// The storage account and container the retained figures came from.
+    source: Option<(String, String)>,
 }
 
 impl AzureState {
@@ -221,6 +223,17 @@ impl AzureState {
             return None;
         }
         crate::settings::PartRead::recorded(self.last_updated, self.last_error.clone())
+    }
+
+    /// The settings name this export for the pass. A different one than the
+    /// retained figures came from drops them, the cache included: every account
+    /// lays its export out the same way, so nothing in them says whose they are.
+    pub fn note_source(&mut self, account: &str, container: &str) {
+        let source = (account.to_owned(), container.to_owned());
+        if self.source.as_ref().is_some_and(|kept| *kept != source) {
+            *self = AzureState::new();
+        }
+        self.source = Some(source);
     }
 
     /// A SAS is configured and a read is in flight.
@@ -898,6 +911,26 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("⚠ the whole read failed"));
+    }
+
+    /// Without this, one account's prior month could be kept beside another's
+    /// spend.
+    #[test]
+    fn a_different_export_drops_the_figures_and_the_same_one_keeps_them() {
+        let mut state = AzureState::new();
+        state.note_source("acmestorage", "cost-exports");
+        let read = measured().cached().expect("the fixture has read");
+        state.succeeded(read, NOW);
+
+        state.note_source("acmestorage", "cost-exports");
+        assert!(state.cached().is_some());
+
+        for (account, container) in [("otherstorage", "cost-exports"), ("otherstorage", "costs")] {
+            state.note_source(account, container);
+            assert!(state.cached().is_none());
+            assert!(!state.has_succeeded());
+            state.succeeded(measured().cached().expect("the fixture has read"), NOW);
+        }
     }
 
     /// The other half of the same distinction: a real $0.00 month still prints

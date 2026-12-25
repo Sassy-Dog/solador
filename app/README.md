@@ -2378,9 +2378,9 @@ store that recovers is picked up on the next hosts reload, not the next tick.
 cost nothing prints `$0.00`; a missing prior-month export prints `—`. An export
 that is there and could not be read keeps the figure already on screen for that
 same month (`—` when there is none), names the failure in the footer
-(`⚠ prior month: …`), and is read again on the next pass, because
-`azurecost::fetch_summary` leaves the unread files out of the fingerprint its
-cache compares.
+(`⚠ prior month: …`), and is read again on the next pass: a result whose prior
+month failed is never a cache hit in `azurecost::fetch_summary`, which then
+downloads that month's files and nothing else.
 
 Two things the Claude half deliberately does not have. There is **no progress bar
 on the LAST 5H / LAST 7D token rows** — the original's `fiveHourTokenLimit` and

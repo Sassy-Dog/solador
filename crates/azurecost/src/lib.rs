@@ -34,7 +34,7 @@
 //! timestamped folder, so the newest run's partition paths are an identity for
 //! the data. Unchanged since the last success, the read returns the cached
 //! summary and downloads not one partition body. A prior month that failed to
-//! read is left out of that identity, so the next poll tries it again.
+//! read is the exception: the next poll tries it, and only it, again.
 //!
 //! There is no app wiring here: no credential store, no polling loop, no UI.
 //! The caller supplies a container-scoped SAS URL — the shell mints a
