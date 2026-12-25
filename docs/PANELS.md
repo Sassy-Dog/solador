@@ -458,6 +458,9 @@
   paint a setup sentence; with all three missing it says what to add, and a
   credential store that would not answer says that instead.
 - **Azure Cost** — the daily cost export, on its own cadence (4h by default).
+  The prior month is its own export: when only that read fails, the tile keeps
+  the figure it had for that month (`—` when it had none), warns
+  `⚠ prior month: …`, and reads it again on the next pass.
 - **Actions billing** — a GitHub organization's month-to-date hosted Actions
   minutes and **net** spend (the headline), a bar of net spend over the org's
   organization-scoped Actions budget, a per-SKU breakdown, the top repos by

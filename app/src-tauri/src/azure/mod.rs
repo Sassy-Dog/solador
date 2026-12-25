@@ -4,8 +4,8 @@
 //!
 //! Port of `AzureCostPanel`. The data layer
 //! beneath it is [`azurecost`] — including the fingerprint cache that makes an
-//! unchanged export cost one blob listing and no partition downloads — and this
-//! module is the view side, holding to the same rule as every other panel here:
+//! unchanged export cost one blob listing and no partition downloads, unless the
+//! last pass could not read the prior month — and this module is the view side, holding to the same rule as every other panel here:
 //! **every string and colour the frontend paints is made in Rust.**
 //!
 //! Unlike the Usage panel, USD *is* the point: this is a bill, not a
@@ -25,7 +25,9 @@ use viewmodel::cockpit::PanelKind;
 use viewmodel::color;
 use viewmodel::freshness::Freshness;
 
-use crate::panel::{freshness_payload, progress_bar, status_footer, Configured};
+use crate::panel::{
+    attributed_status_footer, freshness_payload, progress_bar, status_footer, Configured,
+};
 
 /// How long past one whole missed cycle the footer waits before it warns.
 ///
@@ -188,8 +190,10 @@ pub struct AzureState {
     loading: bool,
     /// The last successful fetch *with* its fingerprint. Handed back to
     /// [`azurecost::fetch_summary`] so an unchanged export downloads not one
-    /// partition body.
+    /// partition body, the prior month's aside when it was not read last time.
     cache: Option<azurecost::FetchResult>,
+    /// The storage account and container the retained figures came from.
+    source: Option<(String, String)>,
 }
 
 impl AzureState {
@@ -221,12 +225,24 @@ impl AzureState {
         crate::settings::PartRead::recorded(self.last_updated, self.last_error.clone())
     }
 
-    /// A SAS is configured and a read is in flight.
-    pub fn begin(&mut self) {
+    /// A pass is starting on this export: the last successful fetch, for its
+    /// cache check.
+    ///
+    /// A different export than the retained figures came from drops them, the
+    /// cache included: every account lays its export out the same way, so
+    /// nothing in them says whose they are. One method, so no caller can take
+    /// the cached fetch without that check.
+    pub fn begin(&mut self, account: &str, container: &str) -> Option<azurecost::FetchResult> {
+        let source = (account.to_owned(), container.to_owned());
+        if self.source.as_ref().is_some_and(|kept| *kept != source) {
+            *self = AzureState::new();
+        }
+        self.source = Some(source);
         self.sas = Configured::Present;
         if self.summary.is_none() {
             self.loading = true;
         }
+        self.cache.clone()
     }
 
     pub fn succeeded(&mut self, result: azurecost::FetchResult, at: u64) {
@@ -251,12 +267,6 @@ impl AzureState {
     #[must_use]
     pub fn has_succeeded(&self) -> bool {
         self.last_updated.is_some()
-    }
-
-    /// The fingerprinted last success, for the next read's cache check.
-    #[must_use]
-    pub fn cached(&self) -> Option<azurecost::FetchResult> {
-        self.cache.clone()
     }
 }
 
@@ -498,6 +508,20 @@ pub fn view(state: &AzureState, budget: f64, cadence_secs: u64, now: u64) -> Val
         now,
         stale_after_secs(cadence_secs),
     );
+    // The month to date read and the prior month did not. No "last ok" clock:
+    // the only one kept is the whole read's, and that read succeeded.
+    if payload["footer"].is_null() {
+        let prior_error = state.cache.as_ref().and_then(|c| c.prior_error.as_ref());
+        payload["footer"] = attributed_status_footer(
+            "prior month",
+            None,
+            prior_error
+                .map(azurecost::AzureCostError::user_message)
+                .as_deref(),
+            now,
+            0,
+        );
+    }
     payload
 }
 
@@ -590,6 +614,7 @@ pub fn fixture_state(kind: Fixture, at: u64) -> AzureState {
             azurecost::FetchResult {
                 summary,
                 fingerprint: azurecost::ExportFingerprint::default(),
+                prior_error: None,
             },
             at,
         ),
@@ -603,6 +628,7 @@ pub fn fixture_state(kind: Fixture, at: u64) -> AzureState {
                         ..summary
                     },
                     fingerprint: azurecost::ExportFingerprint::default(),
+                    prior_error: None,
                 },
                 at,
             );
@@ -705,7 +731,7 @@ mod tests {
     #[test]
     fn a_configured_panel_with_no_read_yet_says_it_is_reading() {
         let mut state = AzureState::new();
-        state.begin();
+        state.begin("acmestorage", "cost-exports");
         assert_eq!(
             view(&state, BUDGET, CADENCE, NOW)["message"]["text"],
             LOADING_MESSAGE
@@ -762,7 +788,7 @@ mod tests {
             payload["footer"]["text"],
             "⚠ Azure CLI could not mint a SAS: Please run 'az login' · last ok 1m ago"
         );
-        assert!(state.cached().is_some(), "the fingerprint cache survives");
+        assert!(state.cache.is_some(), "the fingerprint cache survives");
     }
 
     /// The reported bug. A fresh panel has not read the credential store, so it
@@ -857,6 +883,49 @@ mod tests {
             stats[1]["value"], "$1,942.18",
             "an unknown prior month must not disturb the projection"
         );
+    }
+
+    /// A dash with no reason sends the operator looking for the break. A failed
+    /// pass outranks it: that warning covers the whole reading.
+    #[test]
+    fn a_prior_month_that_could_not_be_read_says_why() {
+        let mut state = measured();
+        assert!(view(&state, BUDGET, CADENCE, NOW)["footer"].is_null());
+
+        let error = azurecost::AzureCostError::Unreachable("reset".to_owned());
+        let reason = error.user_message();
+        state.cache.as_mut().expect("a read succeeded").prior_error = Some(error);
+        assert_eq!(
+            view(&state, BUDGET, CADENCE, NOW)["footer"]["text"],
+            format!("⚠ prior month: {reason}")
+        );
+
+        state.failed("the whole read failed".to_owned());
+        let footer = view(&state, BUDGET, CADENCE, NOW)["footer"]["text"].clone();
+        assert!(footer
+            .as_str()
+            .unwrap()
+            .starts_with("⚠ the whole read failed"));
+    }
+
+    /// Without this, one account's prior month could be kept beside another's
+    /// spend.
+    #[test]
+    fn a_different_export_drops_the_figures_and_the_same_one_keeps_them() {
+        let read = measured().cache.expect("the fixture has read");
+        let mut state = AzureState::new();
+        assert!(state.begin("acmestorage", "cost-exports").is_none());
+        state.succeeded(read.clone(), NOW);
+        assert_eq!(
+            state.begin("acmestorage", "cost-exports"),
+            Some(read.clone())
+        );
+
+        for (account, container) in [("otherstorage", "cost-exports"), ("otherstorage", "costs")] {
+            assert!(state.begin(account, container).is_none());
+            assert!(!state.has_succeeded());
+            state.succeeded(read.clone(), NOW);
+        }
     }
 
     /// The other half of the same distinction: a real $0.00 month still prints
@@ -1084,7 +1153,7 @@ mod tests {
     fn a_read_is_reported_only_for_a_configured_export_and_carries_its_own_error() {
         assert_eq!(AzureState::new().last_read(), None, "not looked at yet");
         let mut state = AzureState::new();
-        state.begin();
+        state.begin("acmestorage", "cost-exports");
         assert_eq!(state.last_read(), None, "in flight, nothing recorded");
         state.failed("export unreadable".into());
         let read = state.last_read().expect("a recorded failure");

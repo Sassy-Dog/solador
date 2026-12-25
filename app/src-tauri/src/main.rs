@@ -4912,11 +4912,11 @@ async fn poll_azure(app: &Arc<App>) {
         return;
     }
 
-    let previous = {
-        let mut state = app.azure.lock().expect("azure state poisoned");
-        state.begin();
-        state.cached()
-    };
+    let previous = app
+        .azure
+        .lock()
+        .expect("azure state poisoned")
+        .begin(&account, &container);
 
     // Minted per poll rather than cached. `az` costs a second or two against a
     // four-hour cadence, and a cache would need an expiry clock, an
@@ -4957,7 +4957,8 @@ async fn poll_azure(app: &Arc<App>) {
         }
     };
     // An unchanged export costs one blob listing and no partition bodies — the
-    // fingerprint from the last success is what buys that.
+    // fingerprint from the last success is what buys that. A prior month the
+    // last pass could not read is downloaded again.
     let result = azurecost::fetch_summary(
         &azurecost::SasBlobFetcher::new(&sas),
         github::now_utc(),

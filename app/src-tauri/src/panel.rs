@@ -166,7 +166,8 @@ pub fn status_footer(
 /// warning's job is to send a reader to a block on the card, and no card shows an
 /// id (#846). The ids stay keys, scopes and line matching; only this prefix is
 /// words. **Actions billing is the exception**: it still passes its own `usage` and
-/// `budget` labels (the two halves of one card), which are not row ids.
+/// `budget` labels (the two halves of one card), which are not row ids. Azure
+/// Cost passes `prior month`, the one figure on its card that can fail alone.
 #[must_use]
 pub fn attributed_status_footer(
     source: &str,

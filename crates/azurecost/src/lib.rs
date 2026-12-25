@@ -27,14 +27,15 @@
 //! re-extrapolating against a month it does not cover.
 //!
 //! **A missing figure is not a zero.** A failed MTD read is an error, not $0. A
-//! missing prior-month export folds to 0 deliberately and is documented as
-//! best-effort; that is the one place a zero stands in for absent data, and it
-//! never blanks the card.
+//! missing prior-month export is `None`, and one that could not be read also
+//! reports why; neither blanks the card.
 //!
 //! **An unchanged export costs nothing.** Every run lands in a fresh
 //! timestamped folder, so the newest run's partition paths are an identity for
 //! the data. Unchanged since the last success, the read returns the cached
-//! summary and downloads not one partition body.
+//! summary and downloads not one partition body. A prior month that failed to
+//! read is the exception: the next poll tries it again, and only it while the
+//! month to date is unchanged.
 //!
 //! There is no app wiring here: no credential store, no polling loop, no UI.
 //! The caller supplies a container-scoped SAS URL — the shell mints a
@@ -71,7 +72,7 @@ pub use reader::{
 /// own fixed cadence (`PanelInterval::AzureCost`'s default) rather than a minute-scale one — polling a
 /// daily file every 30 seconds moves a great deal of egress to learn nothing.
 /// Paired with the fingerprint cache, an unchanged cycle downloads nothing at
-/// all.
+/// all, unless the last one could not read the prior month.
 pub const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(4 * 60 * 60);
 
 #[cfg(test)]
