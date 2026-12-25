@@ -3708,10 +3708,11 @@ size and place it was created with instead (seen on macOS 26), because the size 
 had was set by the app, at launch or by a fit. A maximized window comes back
 maximized without that, and one that left full screen on another display keeps its
 size but not its old position.
+The Windows plugin makes no exception for full screen: closing there saves that size.
 No frontend plugin permission or JavaScript dependency is needed.
 
-**Fit window to tiles** and **Autosize** are the only things that resize the window
-from inside the app, both through one command. The frontend measures `document.body`'s height and its own viewport's, in
+Apart from putting saved bounds back, **Fit window to tiles** and **Autosize** are the
+only things that resize the window from inside the app, both through one command. The frontend measures `document.body`'s height and its own viewport's, in
 CSS pixels, which are logical points. It passes both to the app-defined
 `window_fit_height` command in `src/window_fit.rs`. The command changes the
 window's height by the difference, so the bottom margin ends up equal to the
@@ -3780,8 +3781,9 @@ defaults after malformed JSON. It also runs Autosize on that window: its own fit
 width change, a width drag held past a fit, a height change, maximizing, turning it
 on over a maximized window, a window near the bottom of the screen and
 content taller than it. Then full screen and back, which must return the window to
-the same bounds with Autosize still on, turning it on while in full screen, and,
-with more than one display, moving to each of the others and back. It is deliberately separate from headless `./dev test` and
+the same bounds with Autosize still on, or maximized if it was; turning it on while in
+full screen; on macOS, closing and quitting from full screen; and, with more than one
+display, moving to each of the others and back, with full screen on each. It is deliberately separate from headless `./dev test` and
 the frontend suite: browsers cannot verify native window placement. The
 2026-10-07 macOS run also passed three successive restarts on each of three
 connected displays (1× and 2×), using both window close and application exit.

@@ -86,6 +86,8 @@ fn full_screen(window: &tauri::WebviewWindow, on: bool) {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
+    // On the way in, macOS says so before the animation, not after it.
+    std::thread::sleep(Duration::from_secs(1));
     settle();
     assert_eq!(window.is_fullscreen().unwrap(), on, "full screen");
 }
@@ -98,10 +100,35 @@ fn bounds(window: &tauri::WebviewWindow) -> [f64; 4] {
     [size.width, size.height, place.x, place.y]
 }
 
+/// Full screen and back leaves the window where it was.
+fn round_trip(window: &tauri::WebviewWindow, what: &str) {
+    let before = bounds(window);
+    full_screen(window, true);
+    full_screen(window, false);
+    let after = bounds(window);
+    for (after, before) in after.into_iter().zip(before) {
+        near(after, before, what);
+    }
+}
+
 /// Autosize through full screen and back, where the window's height is the
 /// screen's and neither the app's nor the operator's.
 fn fullscreen(window: &tauri::WebviewWindow) {
     resize(window, 700.0, 520.0);
+    let normal = bounds(window);
+    window.maximize().unwrap();
+    settle();
+    round_trip(window, "the maximized window after full screen");
+    assert!(
+        window.is_maximized().unwrap(),
+        "full screen undid the maximized state"
+    );
+    window.unmaximize().unwrap();
+    settle();
+    for (after, before) in bounds(window).into_iter().zip(normal) {
+        near(after, before, "unmaximized after full screen");
+    }
+
     let (following, turned_off) = follow(window);
     assert!(ask(window, &following, 500.0));
     near(height(window), 500.0, "the fit before full screen");
@@ -183,7 +210,8 @@ fn displays(window: &tauri::WebviewWindow, monitors: &[tauri::Monitor]) {
             assert!(following.is_on(), "changing display turned autosize off");
             assert!(ask(window, &following, want));
             near(height(window), want, "the fit on the display moved to");
-            assert!(following.is_on());
+            round_trip(window, "the window after full screen on another display");
+            assert!(following.is_on(), "full screen there turned autosize off");
         }
     }
     // On the last display too, a height change is the operator's.
@@ -303,9 +331,9 @@ fn main() {
         report(panic);
         std::process::exit(101);
     }));
-    let mode = std::env::args()
-        .nth(1)
-        .expect("write, read, maximize, unmaximize, minimize, autosize, fullscreen or displays");
+    let mode = std::env::args().nth(1).expect(
+        "write, read, maximize, unmaximize, minimize, autosize, fullscreen, displays or full",
+    );
     assert!(matches!(
         mode.as_str(),
         "write"
@@ -316,6 +344,7 @@ fn main() {
             | "autosize"
             | "fullscreen"
             | "displays"
+            | "full"
     ));
     let scratch = std::path::PathBuf::from(
         std::env::var_os("SOLADOR_WINDOW_SMOKE_DIR").expect("scratch directory"),
@@ -382,6 +411,9 @@ fn main() {
                     fullscreen(&window);
                 } else if mode == "displays" {
                     displays(&window, &monitors);
+                } else if mode == "full" {
+                    // Closed or quit from there.
+                    full_screen(&window, true);
                 }
                 let size = window.inner_size().unwrap();
                 let position = window.outer_position().unwrap();

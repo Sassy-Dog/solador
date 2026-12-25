@@ -44,10 +44,19 @@ with tempfile.TemporaryDirectory(prefix="window-state-", dir=root / "tmp") as di
     assert launch("read") == expected, "unmaximized bounds must survive restart"
     # Their asserts are in the example: a panic there writes no result file.
     launch("autosize")
-    launch("fullscreen")
+    left = launch("fullscreen")
+    assert launch("read") == left, "the bounds after full screen must survive restart"
+    if sys.platform == "darwin":
+        # Windows saves the full-screen size instead (app/README.md).
+        for ending in ("close", "quit"):
+            expected = launch("write")
+            launch("full", 0, ending)
+            assert launch("read") == expected, f"{ending} in full screen must keep the bounds from before it"
     monitors = json.loads((scratch / "monitors.json").read_text())
     wanted = int(sys.argv[1]) if len(sys.argv) > 1 else 1
     assert len(monitors) >= wanted, f"expected {wanted} displays: {monitors}"
+    scales = {monitor["scaleFactor"] for monitor in monitors}
+    assert wanted < 2 or len(scales) > 1, f"expected displays at two scales: {monitors}"
     if len(monitors) > 1:
         launch("displays")
         print(f"PASS: autosize stays on and refits across {len(monitors)} displays")
