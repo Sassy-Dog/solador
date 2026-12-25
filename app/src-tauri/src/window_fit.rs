@@ -127,6 +127,14 @@ impl Fitted {
         change
     }
 
+    /// The window left full screen, and its size may take a moment to settle.
+    /// No drag is held across that, so the heights before it stop counting:
+    /// one of them would hide the height the window settles at.
+    fn left_full_screen(&mut self, now: Instant) {
+        self.before.clear();
+        self.settling_until = Some(now + SETTLES_ANIMATED);
+    }
+
     /// The window moved, which is all that arrives between two displays of one
     /// scale. Still at the fitted height, it takes the fit along; at any other,
     /// the resize that comes with it decides.
@@ -293,7 +301,7 @@ impl Autosize {
         }
         if left_fullscreen {
             if let Some(fitted) = following.fitted.as_mut() {
-                fitted.settling_until = Some(now + SETTLES_ANIMATED);
+                fitted.left_full_screen(now);
             }
         }
         let Some(fitted) = following.fitted.as_mut() else {
@@ -692,6 +700,37 @@ mod tests {
         assert_eq!(
             judge(Some(&reported), (700.0, 760.0), Some("A"), false, now),
             Change::Settling
+        );
+    }
+
+    /// macOS can leave full screen at the size the window was created with, for
+    /// the moment before the app puts its own back. That one may be a height
+    /// from before an earlier fit too.
+    #[test]
+    fn the_height_put_back_after_full_screen_is_the_one_followed() {
+        let start = Instant::now();
+        let mut at = Fitted::next(
+            None,
+            480.0,
+            (700.0, 500.0),
+            Some("A".into()),
+            true,
+            start,
+            SETTLES,
+        );
+        at.before.push((480.0, start));
+        let left = start + BEFORE_COUNTS * 2;
+        at.left_full_screen(left);
+        assert_eq!(step(&mut at, (1024.0, 768.0), left), Change::Settling);
+        let soon = left + Duration::from_millis(5);
+        step(&mut at, (700.0, 480.0), soon);
+        assert_eq!(at.height, 480.0);
+        // So a move takes the fit along, and a height change there is theirs.
+        at.moved_to(480.0, Some("B".into()));
+        let later = left + SETTLES_ANIMATED * 2;
+        assert_eq!(
+            at.resized((700.0, 540.0), Some("B"), false, later),
+            Change::Dragged
         );
     }
 
