@@ -3750,7 +3750,8 @@ heights count as the app's own too. A width drag held across a fit goes back to 
 height it began at, so the heights from before the last four fits count in a resize
 that changes the width, however long the drag was held, and for 5 seconds after
 their fit, or after a resize last came back to one, otherwise (never when
-maximized). A drag held across more than four fits has lost its starting height. A
+maximized). A drag held across more than four fits has lost its starting height, and
+leaving full screen forgets them all, since no drag is held across it. A
 window tool that changes the width and gives a height within 4 points of one of
 those keeps Autosize on. And
 whatever arrives within 0.3 s of a fit (1 s after leaving the maximized state or full
