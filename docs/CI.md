@@ -4,8 +4,8 @@
 queue group. A manual dispatch runs the full suite, and so does a call from
 `release.yml` (`workflow_call` with `full: true`, which reaches the selector as
 `CI_FORCE_FULL=true`, #926): the release's test gate never narrows to the paths
-a tag push happens to change. That call skips the unsigned bundle and WebKit
-jobs and runs everything else. `scripts/ci_changes.py`
+a tag push happens to change. That call skips the unsigned bundle, WebKit
+and native window jobs and runs everything else. `scripts/ci_changes.py`
 selects jobs and steps from the complete Git diff; it never uses GitHub's
 changed-files API or workflow-level path filters.
 
@@ -15,8 +15,8 @@ changed-files API or workflow-level path filters.
 | `app/ui/`, `tests/frontend/`, the root `README.md` (`site.spec.js` holds the setup page's coding-agent prompt to it) | Rust view-model parity tests, frontend server tests and Playwright (Chromium) on macOS, including the Rust fixture generator; plus the non-required WebKit job below |
 | `agent/` outside `deploy/`, agent build script | Agent Rust on Linux, macOS and Windows, with `crates/subscription`'s tests on Linux; Linux static musl build; build script changes also select helpers |
 | `agent/deploy/`, explicit agent signing/feed helpers | Shell lint, deploy/versioning/feed/signing helper suites on Linux/macOS; versioning on Windows |
-| `app/src-tauri/`, app build/run/icon helpers | Workspace Rust on macOS/Windows, frontend tests, unsigned universal macOS bundle; helper script changes also select helpers |
-| `crates/` | Workspace Rust, frontend and macOS bundle; also Linux agent/musl when the crate is in the agent's local dependency graph; `crates/hostsetup/remote/` (shell the crate embeds) also selects helpers |
+| `app/src-tauri/`, app build/run/icon helpers | Workspace Rust on macOS/Windows, frontend tests, unsigned universal macOS bundle, the non-required native window job below; helper script changes also select helpers |
+| `crates/` | Workspace Rust, frontend, macOS bundle and the native window job; also Linux agent/musl when the crate is in the agent's local dependency graph; `crates/hostsetup/remote/` (shell the crate embeds) also selects helpers |
 | Shared inputs, agent signing public keys, any other workflow, selection policy, or an unrecognized path | Full suite |
 
 Mixed changes take the union. Shared inputs include `Cargo.toml`, `Cargo.lock`,
@@ -50,6 +50,16 @@ required job depends on it, and its failure is a red check that does not block
 merge. It does not run for `merge_group`, because it cannot block a merge and
 the queue should not wait on it; PRs and main pushes run it. Making it required
 waits on the soak. Locally it is `./dev test --webkit` (`docs/TESTING.md`).
+
+The `bundle` selection output also selects **Native window (…, non-required)**
+(`native-window` in `ci.yml`, #972), on `macos-latest` and `windows-latest`. It
+runs the window harness (`scripts/window-state-smoke.py`, described in
+`app/README.md`) in the runner's own desktop session: saved bounds, full screen,
+and Autosize. On macOS `scripts/window-smoke-displays.m` first opens two virtual
+displays, at 1× and 2×, through a private macOS API, and the harness fails if it
+does not find them. The Windows runner has one display, so changing display is
+not covered there. Like WebKit it does not block a merge or a release, and does
+not run for `merge_group`.
 
 All five existing required check names remain unchanged. An unneeded job skips
 through a job condition, which GitHub accepts for required checks. The required

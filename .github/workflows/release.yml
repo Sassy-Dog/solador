@@ -67,7 +67,7 @@ jobs:
   # It declares no environment and passes no secrets (neither `secrets:` nor
   # `secrets: inherit`): the suite runs credential-free, as it does on a fork's
   # pull request, and ci_changes_test.py asserts this block says so. The unsigned
-  # bundle and WebKit jobs are skipped in this call (ci.yml says why).
+  # bundle, WebKit and native window jobs are skipped in this call (ci.yml says why).
   tests:
     name: Full test suite
     permissions:

@@ -3702,11 +3702,17 @@ and reset to the configured defaults once, then remember the next placement.
 Only the `main` window is tracked. Visibility, fullscreen and decorations are
 not restored: launching opens a visible window with its configured frame.
 Minimized windows do not replace the normal saved bounds. On macOS, fullscreen
-also preserves normal bounds, and writes replace the state file atomically.
+also preserves normal bounds, and writes replace the state file atomically. Those
+bounds are put back when the window leaves full screen: macOS can return it at the
+size and place it was created with instead (seen on macOS 26), because the size it
+had was set by the app, at launch or by a fit. A maximized window comes back
+maximized without that, and one that left full screen on another display keeps its
+size but not its old position.
+The Windows plugin makes no exception for full screen: closing there saves that size.
 No frontend plugin permission or JavaScript dependency is needed.
 
-**Fit window to tiles** and **Autosize** are the only things that resize the window
-from inside the app, both through one command. The frontend measures `document.body`'s height and its own viewport's, in
+Apart from putting saved bounds back, **Fit window to tiles** and **Autosize** are the
+only things that resize the window from inside the app, both through one command. The frontend measures `document.body`'s height and its own viewport's, in
 CSS pixels, which are logical points. It passes both to the app-defined
 `window_fit_height` command in `src/window_fit.rs`. The command changes the
 window's height by the difference, so the bottom margin ends up equal to the
@@ -3757,7 +3763,9 @@ force-quit or crash. Delete `.window-state.json` while the app is closed to
 reset its geometry.
 
 An opt-in native smoke harness uses the same registration with a blank webview
-and temporary HOME/config directories under the repository's `tmp/`. It opens
+and temporary HOME/config directories under the repository's `tmp/` (on Windows,
+which takes no config directory from the environment, `%APPDATA%\app.solador.window-state-smoke\`,
+never the app's own). It opens
 and closes its own test window and never starts cockpit polling or accesses
 credentials. Run from an unlocked desktop session:
 
@@ -3772,11 +3780,15 @@ saved hidden state, recovers from an off-screen position, and opens with
 defaults after malformed JSON. It also runs Autosize on that window: its own fits, a
 width change, a width drag held past a fit, a height change, maximizing, turning it
 on over a maximized window, a window near the bottom of the screen and
-content taller than it. It is deliberately separate from headless `./dev test` and
+content taller than it. Then full screen and back, which must return the window to
+the same bounds with Autosize still on, or maximized if it was; turning it on while in
+full screen; on macOS, closing and quitting from full screen; and, with more than one
+display, moving to each of the others and back, with full screen on each. It is deliberately separate from headless `./dev test` and
 the frontend suite: browsers cannot verify native window placement. The
 2026-10-07 macOS run also passed three successive restarts on each of three
 connected displays (1× and 2×), using both window close and application exit.
-Windows has not been exercised by this smoke run. This does not cover the
+CI runs it on macOS, with two virtual displays at 1× and 2×, and on Windows, which has
+one display there (**Native window**, non-required, `docs/CI.md`). This does not cover the
 Tauri IPC boundary described below.
 
 ### Configuration
@@ -4199,7 +4211,8 @@ cannot see.
       follows the tiles and Autosize stays on. Enter and leave full screen, and move
       the window to a second display if there is one: still on. Then drag the bottom
       edge: the window stays where you put it, the highlight goes and a line says
-      Autosize is off. No automated test drags a real window edge.
+      Autosize is off. No automated test drags a real window edge, or changes display
+      on Windows.
 - [ ] **Second terminal**, with the same `SOLADOR_STORE_DIR` exported —
       `target/debug/solador-app host list` prints the seeded host as
       `unpaired (plain HTTP)` and exits `0`: the command mode reached this
