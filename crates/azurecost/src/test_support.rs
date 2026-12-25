@@ -109,3 +109,35 @@ impl BlobFetcher for CountingBlobFetcher {
         self.inner.get_blob_text(path).await
     }
 }
+
+/// A [`StubBlobFetcher`] that refuses some requests: `list` and `get` name the
+/// path prefixes whose listing or download fails, as a dropped connection does.
+#[derive(Debug, Default)]
+pub(crate) struct FailingBlobFetcher {
+    pub(crate) inner: StubBlobFetcher,
+    pub(crate) list: Option<&'static str>,
+    pub(crate) get: Option<&'static str>,
+}
+
+impl FailingBlobFetcher {
+    fn check(refused: Option<&str>, path: &str) -> Result<(), AzureCostError> {
+        match refused {
+            Some(prefix) if path.starts_with(prefix) => {
+                Err(AzureCostError::Unreachable("connection reset".to_owned()))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+impl BlobFetcher for FailingBlobFetcher {
+    async fn list_blobs(&self, prefix: &str) -> Result<Vec<String>, AzureCostError> {
+        Self::check(self.list, prefix)?;
+        self.inner.list_blobs(prefix).await
+    }
+
+    async fn get_blob_text(&self, path: &str) -> Result<String, AzureCostError> {
+        Self::check(self.get, path)?;
+        self.inner.get_blob_text(path).await
+    }
+}

@@ -194,7 +194,9 @@ where
 /// - **MTD is required, prior month is best-effort.** A failed MTD read
 ///   propagates; a missing prior-month export yields `None` — unknown, not a
 ///   claimed $0 — and leaves `error` `None`, so half an outage never blanks the
-///   card.
+///   card. A prior month that is there and could not be *read* is reported in
+///   [`FetchResult::prior_error`], keeps the figure `previous` had for that same
+///   month, and is read again on the next poll.
 /// - **Month rollover falls back.** On the 1st the current month may not be
 ///   exported yet. Rather than showing an error, the read drops to the last
 ///   completed month, stamps `as_of_month`, and projects that month to itself
@@ -234,25 +236,33 @@ where
     // Best-effort, and taken relative to whichever month is actually on show.
     // A missing export leaves the path list empty, which leaves prior unknown —
     // stable across polls, so cache hits keep working, and it flips to a miss
-    // the cycle the export first appears.
-    let prior_blobs = select_latest_run(
+    // the cycle the export first appears. Any other failure leaves the list
+    // empty too, so it flips to a miss as soon as the listing answers.
+    let (prior_blobs, mut prior_error) = match select_latest_run(
         fetcher,
         options.prior_prefix,
         prior_month_date(covered_month),
     )
     .await
-    .unwrap_or_default();
+    {
+        Ok(blobs) => (blobs, None),
+        Err(AzureCostError::NoBlobs { .. }) => (Vec::new(), None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
 
     // The identity of the data this read would build from. Unchanged against
     // the last success means nothing new landed, so the cached summary stands
     // and not one partition body moves.
-    let fingerprint = ExportFingerprint {
+    let mut fingerprint = ExportFingerprint {
         mtd: mtd_blobs,
         prior: prior_blobs,
     };
     if let Some(previous) = previous {
         if previous.fingerprint == fingerprint {
-            return Ok(previous.clone());
+            return Ok(FetchResult {
+                prior_error,
+                ..previous.clone()
+            });
         }
     }
 
@@ -261,9 +271,34 @@ where
     // say "unknown" instead of claiming last month cost nothing.
     let mut spend_prior_month = None;
     if !fingerprint.prior.is_empty() {
-        if let Ok(prior) = aggregate(fetcher, &fingerprint.prior).await {
-            spend_prior_month = Some(prior.total);
+        match aggregate(fetcher, &fingerprint.prior).await {
+            Ok(prior) => spend_prior_month = Some(prior.total),
+            Err(error) => {
+                prior_error = Some(error);
+                // These partitions were not read, so they must not identify
+                // this result: the next poll would take it for a cache hit and
+                // keep the gap until a new export landed, a day later.
+                fingerprint.prior.clear();
+            }
         }
+    }
+    if prior_error.is_some() {
+        // A completed month's total does not vanish because one read failed.
+        // Only the same month's, though: after a rollover "prior" is another
+        // month, and the old figure under that label would be wrong.
+        let month_folder = format!(
+            "{}/{}/",
+            options.mtd_prefix,
+            month_range_folder(covered_month)
+        );
+        spend_prior_month = previous
+            .filter(|p| {
+                p.fingerprint
+                    .mtd
+                    .iter()
+                    .any(|blob| blob.starts_with(&month_folder))
+            })
+            .and_then(|p| p.summary.spend_prior_month);
     }
 
     let summary = CostSummary {
@@ -288,13 +323,16 @@ where
     Ok(FetchResult {
         summary,
         fingerprint,
+        prior_error,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{assert_resources, utc, CountingBlobFetcher, StubBlobFetcher};
+    use crate::test_support::{
+        assert_resources, utc, CountingBlobFetcher, FailingBlobFetcher, StubBlobFetcher,
+    };
 
     fn mtd_path(run: &str) -> String {
         format!("{MTD_PREFIX}/20260601-20260630/{run}/g/000001.csv")
@@ -598,6 +636,127 @@ mod tests {
             .expect("should fetch");
         assert_ne!(second.fingerprint, first.fingerprint);
         assert_eq!(second.summary.spend_prior_month, Some(100.0));
+    }
+
+    /// One dropped download must not be cached as the answer: with the same
+    /// export still in place, the next poll reads the prior month again.
+    #[tokio::test]
+    async fn a_failed_prior_month_download_is_read_again_on_the_next_poll() {
+        let (mtd, prior) = (mtd_path("202606151800"), prior_path("202606151800"));
+        let blobs = StubBlobFetcher::new(&[
+            (&mtd, "resourceGroupName,costInUsd\nrg-a,10"),
+            (&prior, "resourceGroupName,costInUsd\nrg-a,100"),
+        ]);
+        let failing = FailingBlobFetcher {
+            inner: blobs.clone(),
+            get: Some(PRIOR_PREFIX),
+            ..FailingBlobFetcher::default()
+        };
+
+        let first = fetch_summary(&failing, utc(2026, 6, 15, 0, 0), None)
+            .await
+            .expect("the month to date still reads");
+        assert_eq!(first.summary.spend_prior_month, None);
+        assert!(first.prior_error.is_some(), "the failure must be reported");
+
+        let second = fetch_summary(&blobs, utc(2026, 6, 15, 4, 0), Some(&first))
+            .await
+            .expect("should fetch");
+        assert_eq!(second.summary.spend_prior_month, Some(100.0));
+        assert_eq!(second.prior_error, None);
+    }
+
+    /// The daily export lands, its month-to-date half reads and its prior half
+    /// does not. The last completed month was already known, so it stays,
+    /// whether the listing or the download failed.
+    #[tokio::test]
+    async fn a_failed_prior_month_read_keeps_the_figure_already_read() {
+        let (mtd, prior) = (mtd_path("202606151800"), prior_path("202606151800"));
+        let first = fetch_summary(
+            &StubBlobFetcher::new(&[
+                (&mtd, "resourceGroupName,costInUsd\nrg-a,10"),
+                (&prior, "resourceGroupName,costInUsd\nrg-a,100"),
+            ]),
+            utc(2026, 6, 15, 19, 0),
+            None,
+        )
+        .await
+        .expect("should fetch");
+
+        let (mtd, prior) = (mtd_path("202606161800"), prior_path("202606161800"));
+        for (list, get) in [(Some(PRIOR_PREFIX), None), (None, Some(PRIOR_PREFIX))] {
+            let failing = FailingBlobFetcher {
+                inner: StubBlobFetcher::new(&[
+                    (&mtd, "resourceGroupName,costInUsd\nrg-a,25"),
+                    (&prior, "resourceGroupName,costInUsd\nrg-a,100"),
+                ]),
+                list,
+                get,
+            };
+            let second = fetch_summary(&failing, utc(2026, 6, 16, 19, 0), Some(&first))
+                .await
+                .expect("should fetch");
+            assert!((second.summary.spend_mtd - 25.0).abs() < 1e-6);
+            assert_eq!(second.summary.spend_prior_month, Some(100.0));
+            assert!(second.prior_error.is_some(), "the failure must be reported");
+        }
+    }
+
+    /// In July "prior month" means June. May's figure, kept from a June read,
+    /// must not be shown under that label when June's cannot be read.
+    #[tokio::test]
+    async fn a_figure_kept_from_another_month_is_not_carried_over() {
+        let first = fetch_summary(
+            &StubBlobFetcher::new(&[
+                (
+                    &mtd_path("202606301800"),
+                    "resourceGroupName,costInUsd\nrg-a,10",
+                ),
+                (
+                    &prior_path("202606301800"),
+                    "resourceGroupName,costInUsd\nrg-a,100",
+                ),
+            ]),
+            utc(2026, 6, 30, 19, 0),
+            None,
+        )
+        .await
+        .expect("should fetch");
+        assert_eq!(first.summary.spend_prior_month, Some(100.0));
+
+        let july = format!("{MTD_PREFIX}/20260701-20260731/202607021800/g/000001.csv");
+        let failing = FailingBlobFetcher {
+            inner: StubBlobFetcher::new(&[(&july, "resourceGroupName,costInUsd\nrg-a,3")]),
+            list: Some(PRIOR_PREFIX),
+            ..FailingBlobFetcher::default()
+        };
+        let second = fetch_summary(&failing, utc(2026, 7, 2, 19, 0), Some(&first))
+            .await
+            .expect("should fetch");
+        assert_eq!(second.summary.spend_prior_month, None);
+    }
+
+    /// An export that is not there is not a failure, so nothing warns, even
+    /// when the pass before it could not list the folder.
+    #[tokio::test]
+    async fn a_missing_prior_month_export_is_not_reported_as_a_failure() {
+        let mtd = mtd_path("202606151800");
+        let blobs = StubBlobFetcher::new(&[(&mtd, "resourceGroupName,costInUsd\nrg-a,42")]);
+        let failing = FailingBlobFetcher {
+            inner: blobs.clone(),
+            list: Some(PRIOR_PREFIX),
+            ..FailingBlobFetcher::default()
+        };
+        let first = fetch_summary(&failing, utc(2026, 6, 15, 0, 0), None)
+            .await
+            .expect("should fetch");
+        assert!(first.prior_error.is_some());
+
+        let second = fetch_summary(&blobs, utc(2026, 6, 15, 4, 0), Some(&first))
+            .await
+            .expect("should fetch");
+        assert_eq!(second.summary.spend_prior_month, None);
+        assert_eq!(second.prior_error, None);
     }
 
     /// The cached summary is returned verbatim, projection included — that is

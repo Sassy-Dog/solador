@@ -6,6 +6,8 @@
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
+use crate::error::AzureCostError;
+
 /// Spend for one grouping key (a resource group, or a `meterCategory`), in USD.
 ///
 /// Resource-group names arrive lowercased — Azure treats them
@@ -47,7 +49,9 @@ pub struct CostAggregate {
 pub struct CostSummary {
     pub spend_mtd: f64,
     /// Best-effort: a missing or unreadable prior-month export leaves this
-    /// `None` rather than failing the whole read.
+    /// `None` rather than failing the whole read. An unreadable one keeps the
+    /// figure an earlier read had for the same month, when there is one, and
+    /// says why in [`FetchResult::prior_error`].
     ///
     /// `Option` rather than the bare `f64` the original carries
     /// (`AzureCostModels`, which folds a missing export to 0): a real
@@ -103,4 +107,8 @@ pub struct ExportFingerprint {
 pub struct FetchResult {
     pub summary: CostSummary,
     pub fingerprint: ExportFingerprint,
+    /// Why this pass could not read the prior month, when it could not. `None`
+    /// when it read, and when no prior-month export exists: that is an absence,
+    /// not a failure.
+    pub prior_error: Option<AzureCostError>,
 }

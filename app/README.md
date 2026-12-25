@@ -2374,15 +2374,13 @@ is made, since an empty bearer token buys one 401 per tick and blames the agent
 for a failure on this side. That read still happens once per `spawn_host`, so a
 store that recovers is picked up on the next hosts reload, not the next tick.
 
-**One fabricated zero survives, and it is named rather than hidden.** Azure's
-`PRIOR MONTH` renders `$0.00` when the prior-month export is missing, because
-`azurecost::CostSummary::spend_prior_month` is a bare `f64` the crate documents
-as best-effort ("a missing prior-month export leaves this 0 rather than failing
-the whole read") and the original's `AzureCostService` does the same. It is the one
-figure on either panel that cannot tell "we spent nothing" from "we could not
-look" — the Usage panel solved exactly this shape with `Unmeasured` enums, and
-lifting `spend_prior_month` to an `Option` is the same fix, in `crates/azurecost`
-rather than here.
+**Azure's `PRIOR MONTH` tells "nothing spent" from "not read".** A month that
+cost nothing prints `$0.00`; a missing prior-month export prints `—`. An export
+that is there and could not be read keeps the figure already on screen for that
+same month (`—` when there is none), names the failure in the footer
+(`⚠ prior month: …`), and is read again on the next pass, because
+`azurecost::fetch_summary` leaves the unread files out of the fingerprint its
+cache compares.
 
 Two things the Claude half deliberately does not have. There is **no progress bar
 on the LAST 5H / LAST 7D token rows** — the original's `fiveHourTokenLimit` and

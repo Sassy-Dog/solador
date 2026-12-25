@@ -25,7 +25,9 @@ use viewmodel::cockpit::PanelKind;
 use viewmodel::color;
 use viewmodel::freshness::Freshness;
 
-use crate::panel::{freshness_payload, progress_bar, status_footer, Configured};
+use crate::panel::{
+    attributed_status_footer, freshness_payload, progress_bar, status_footer, Configured,
+};
 
 /// How long past one whole missed cycle the footer waits before it warns.
 ///
@@ -498,6 +500,20 @@ pub fn view(state: &AzureState, budget: f64, cadence_secs: u64, now: u64) -> Val
         now,
         stale_after_secs(cadence_secs),
     );
+    // The month to date read and the prior month did not. No "last ok" clock:
+    // the only one kept is the whole read's, and that read succeeded.
+    if payload["footer"].is_null() {
+        let prior_error = state.cache.as_ref().and_then(|c| c.prior_error.as_ref());
+        payload["footer"] = attributed_status_footer(
+            "prior month",
+            None,
+            prior_error
+                .map(azurecost::AzureCostError::user_message)
+                .as_deref(),
+            now,
+            0,
+        );
+    }
     payload
 }
 
@@ -590,6 +606,7 @@ pub fn fixture_state(kind: Fixture, at: u64) -> AzureState {
             azurecost::FetchResult {
                 summary,
                 fingerprint: azurecost::ExportFingerprint::default(),
+                prior_error: None,
             },
             at,
         ),
@@ -603,6 +620,7 @@ pub fn fixture_state(kind: Fixture, at: u64) -> AzureState {
                         ..summary
                     },
                     fingerprint: azurecost::ExportFingerprint::default(),
+                    prior_error: None,
                 },
                 at,
             );
@@ -857,6 +875,29 @@ mod tests {
             stats[1]["value"], "$1,942.18",
             "an unknown prior month must not disturb the projection"
         );
+    }
+
+    /// A dash with no reason sends the operator looking for the break. A failed
+    /// pass outranks it: that warning covers the whole reading.
+    #[test]
+    fn a_prior_month_that_could_not_be_read_says_why() {
+        let mut state = measured();
+        assert!(view(&state, BUDGET, CADENCE, NOW)["footer"].is_null());
+
+        let error = azurecost::AzureCostError::Unreachable("reset".to_owned());
+        let reason = error.user_message();
+        state.cache.as_mut().expect("a read succeeded").prior_error = Some(error);
+        assert_eq!(
+            view(&state, BUDGET, CADENCE, NOW)["footer"]["text"],
+            format!("⚠ prior month: {reason}")
+        );
+
+        state.failed("the whole read failed".to_owned());
+        let footer = view(&state, BUDGET, CADENCE, NOW)["footer"]["text"].clone();
+        assert!(footer
+            .as_str()
+            .unwrap()
+            .starts_with("⚠ the whole read failed"));
     }
 
     /// The other half of the same distinction: a real $0.00 month still prints
