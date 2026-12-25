@@ -4136,6 +4136,7 @@ dependencies = [
  "futures-util",
  "glob",
  "mac-notification-sys",
+ "objc2",
  "rcgen",
  "serde",
  "serde_json",

@@ -35,7 +35,7 @@ the first tag cut after #926 is the live test of the mint-only publish and of
 the test gate. On that run, confirm in order: (1) the **Full test suite** job
 ran, and ran every job (Rust agent, Rust workspace + frontend e2e, Windows
 workspace tests, and the Secrets guard), not a path-narrowed subset; it
-skips *macOS bundle (unsigned)* and the WebKit job on purpose; (2) **Signed
+skips *macOS bundle (unsigned)*, the WebKit job and the native window job on purpose; (2) **Signed
 release build** and **Windows release build (signed installer)** started only
 after it finished green; (3) the rest is the usual: both legs attach to the
 draft, `publish` verifies both signatures and publishes. If the suite is red,

@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
-use tauri::{plugin::TauriPlugin, LogicalPosition, LogicalSize, Manager, Runtime, Window};
+use tauri::{plugin::TauriPlugin, LogicalPosition, LogicalSize, Manager, Monitor, Runtime, Window};
 
 const FILENAME: &str = ".window-state.json";
 
@@ -56,34 +56,71 @@ impl Bounds {
     }
 
     fn restore<R: Runtime>(&self, window: &Window<R>) -> tauri::Result<()> {
-        window.set_size(LogicalSize::new(self.width, self.height))?;
-        // Compare everything in AppKit's shared point coordinate space.
-        // Rectangle intersection also handles a window spanning a display.
-        let on_screen = window.available_monitors()?.iter().any(|monitor| {
-            let scale = monitor.scale_factor();
-            let origin = monitor.position().to_logical::<f64>(scale);
-            let size = monitor.size().to_logical::<f64>(scale);
-            self.x < origin.x + size.width
-                && self.x + self.width > origin.x
-                && self.y < origin.y + size.height
-                && self.y + self.height > origin.y
-        });
-        if on_screen {
-            window.set_position(LogicalPosition::new(self.x, self.y))?;
-        }
+        self.place(window, &window.available_monitors()?)?;
         if self.maximized {
             window.maximize()?;
         }
         Ok(())
     }
+
+    /// The size, and the position if it is on one of these displays.
+    fn place<R: Runtime>(&self, window: &Window<R>, monitors: &[Monitor]) -> tauri::Result<()> {
+        window.set_size(LogicalSize::new(self.width, self.height))?;
+        if monitors.iter().any(|monitor| self.touches(monitor)) {
+            window.set_position(LogicalPosition::new(self.x, self.y))?;
+        }
+        Ok(())
+    }
+
+    /// Compare everything in AppKit's shared point coordinate space.
+    /// Rectangle intersection also handles a window spanning a display.
+    fn touches(&self, monitor: &Monitor) -> bool {
+        let scale = monitor.scale_factor();
+        let origin = monitor.position().to_logical::<f64>(scale);
+        let size = monitor.size().to_logical::<f64>(scale);
+        self.x < origin.x + size.width
+            && self.x + self.width > origin.x
+            && self.y < origin.y + size.height
+            && self.y + self.height > origin.y
+    }
 }
 
-type Cache = Arc<Mutex<Option<Bounds>>>;
+#[derive(Default)]
+struct Kept {
+    bounds: Option<Bounds>,
+    /// The window was in full screen when last seen.
+    fullscreen: bool,
+}
+
+type Cache = Arc<Mutex<Kept>>;
 
 fn capture<R: Runtime>(window: &Window<R>, cache: &Cache) {
     // Read the native window before locking: runtime calls can dispatch window
     // events, so holding a cache lock across them risks a reentrant deadlock.
-    if window.is_minimized().unwrap_or(true) || window.is_fullscreen().unwrap_or(true) {
+    if window.is_minimized().unwrap_or(true) {
+        return;
+    }
+    let Ok(fullscreen) = window.is_fullscreen() else {
+        return;
+    };
+    let left = {
+        let mut kept = cache.lock().unwrap();
+        let left = kept.fullscreen && !fullscreen;
+        kept.fullscreen = fullscreen;
+        kept.bounds.filter(|bounds| left && !bounds.maximized)
+    };
+    if fullscreen {
+        return;
+    }
+    // AppKit can leave full screen at the frame the window was created with,
+    // not the one it had, which the app set itself (at launch, or by a fit).
+    // Not a maximized window's: that state comes back on its own. The position
+    // only on the display it left full screen on, which may be another by now.
+    if let Some(bounds) = left {
+        let here = window.current_monitor().ok().flatten();
+        if let Err(error) = bounds.place(window, here.as_slice()) {
+            eprintln!("Could not put the window back after full screen: {error}");
+        }
         return;
     }
     let Ok(current) = Bounds::read(window) else {
@@ -92,18 +129,18 @@ fn capture<R: Runtime>(window: &Window<R>, cache: &Cache) {
     if !current.valid() {
         return;
     }
-    let mut saved = cache.lock().unwrap();
+    let mut kept = cache.lock().unwrap();
     if current.maximized {
-        if let Some(normal) = saved.as_mut() {
+        if let Some(normal) = kept.bounds.as_mut() {
             normal.maximized = true;
         }
     } else {
-        *saved = Some(current);
+        kept.bounds = Some(current);
     }
 }
 
 fn save<R: Runtime>(app: &tauri::AppHandle<R>, cache: &Cache) {
-    let Some(main) = *cache.lock().unwrap() else {
+    let Some(main) = cache.lock().unwrap().bounds else {
         return;
     };
     let write = || -> Result<(), Box<dyn std::error::Error>> {
@@ -137,7 +174,7 @@ pub(super) fn plugin<R: Runtime>() -> TauriPlugin<R> {
                 .and_then(|bytes| serde_json::from_slice::<SavedState>(&bytes).ok())
                 .map(|saved| saved.main)
                 .filter(Bounds::valid);
-            *cache.lock().unwrap() = restored.or_else(|| Bounds::read(&window).ok());
+            cache.lock().unwrap().bounds = restored.or_else(|| Bounds::read(&window).ok());
             if let Some(bounds) = restored {
                 if let Err(error) = bounds.restore(&window) {
                     eprintln!("Could not restore window position: {error}");

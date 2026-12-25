@@ -143,3 +143,8 @@ rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 # The plan-usage pass against a local stand-in for the vendor: the same pin the
 # client crates test with.
 wiremock = "0.6"
+
+# The window harness (examples/window_state_smoke.rs) enters full screen the way
+# the green button does. Already in Cargo.lock through tao.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.6"

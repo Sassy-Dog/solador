@@ -418,7 +418,7 @@ class ReleaseGateWorkflowTests(unittest.TestCase):
     # The jobs of ci.yml that gate a release, and the ones that opt out with
     # `!inputs.full`. Every ci.yml job must be in exactly one of these.
     GATE_JOBS = {"changes", "agent-tests", "rust-workspace", "windows-tests", "secrets-guard"}
-    OPT_OUT_JOBS = {"frontend-webkit", "macos-bundle"}
+    OPT_OUT_JOBS = {"frontend-webkit", "macos-bundle", "native-window"}
 
     def test_the_gate_is_exactly_the_jobs_ci_declares(self):
         ci = self.ci()
@@ -506,9 +506,9 @@ class ReleaseGateWorkflowTests(unittest.TestCase):
         self.assertNotIn("secrets.", ci)
         self.assertNotRegex(ci, r"(?m)^\s+environment:")
 
-    def test_webkit_and_the_unsigned_bundle_stay_out_of_the_gate(self):
+    def test_webkit_the_unsigned_bundle_and_the_window_harness_stay_out_of_the_gate(self):
         ci = self.ci()
-        for name in ("frontend-webkit", "macos-bundle"):
+        for name in ("frontend-webkit", "macos-bundle", "native-window"):
             with self.subTest(job=name):
                 self.assertIn("!inputs.full", self.job(ci, name))
 

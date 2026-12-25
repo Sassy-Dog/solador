@@ -654,6 +654,53 @@ jobs:
         if: ${{ needs.changes.outputs.rust_scope == 'agent' }}
         run: cargo test --locked -p solador-agent
 
+  # The harness in scripts/window-state-smoke.py on a real desktop session (#972):
+  # saved bounds, full screen, other displays and Autosize, which no unit test and
+  # no browser can check. NON-REQUIRED, like frontend-webkit: it drives real window
+  # animations and, on macOS, a private API for the extra displays, so it is a red
+  # check that does not block a merge, and the merge queue does not run it.
+  native-window:
+    needs: changes
+    # Not part of the release gate (#926), for the same reason.
+    if: ${{ needs.changes.outputs.bundle == 'true' && github.event_name != 'merge_group' && !inputs.full }}
+    name: Native window (${{ matrix.os }}, non-required)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The runner's own display and two virtual ones.
+          - os: macos-latest
+            displays: 3
+          # No second display here: Windows needs a driver for one.
+          - os: windows-latest
+            displays: 1
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.1
+        with:
+          workspaces: .
+
+      - name: Build the harness
+        run: cargo build --locked -p solador-app --example window_state_smoke
+
+      - name: Open two virtual displays
+        if: ${{ runner.os == 'macOS' }}
+        run: |
+          set -euo pipefail
+          clang -fobjc-arc -framework Cocoa -framework CoreGraphics \
+            scripts/window-smoke-displays.m -o "$RUNNER_TEMP/displays"
+          nohup "$RUNNER_TEMP/displays" > "$RUNNER_TEMP/displays.log" 2>&1 &
+          sleep 5
+          cat "$RUNNER_TEMP/displays.log"
+
+      - name: Drive a real window
+        run: python3 scripts/window-state-smoke.py ${{ matrix.displays }}
+
   secrets-guard:
     needs: changes
     if: ${{ always() }}
